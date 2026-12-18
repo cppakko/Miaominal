@@ -104,7 +104,6 @@ pub(crate) fn icon_button_with_tooltip(
         .p_0()
         .rounded(px(corner_radius))
         .bg(background)
-        .hover(|style| style.bg(background.blend(foreground.opacity(0.08))))
         .active(|style| style.bg(background.blend(foreground.opacity(0.12))))
         .cursor_pointer()
         .text_color(foreground)

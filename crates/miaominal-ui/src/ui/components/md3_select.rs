@@ -13,7 +13,8 @@ where
     let roles = miaominal_settings::current_theme().material.roles;
 
     Select::new(state)
-        .appearance(false)
+        .appearance(true)
+        .border_color(gpui_kit::transparent_black())
         .rounded(px(14.0))
         .bg(rgb(roles.surface_container_highest))
         .text_color(rgb(roles.on_surface))

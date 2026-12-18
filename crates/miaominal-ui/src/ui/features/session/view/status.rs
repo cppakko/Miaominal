@@ -1,5 +1,8 @@
 use crate::ui::assets::AppIcon;
-use crate::ui::components::animation::{BasicDialogConfig, render_basic_dialog_with_config};
+use crate::ui::components::animation::{
+    BasicDialogConfig, list_enter_animation, render_basic_dialog_with_config,
+    status_indicator_animation_id,
+};
 use crate::ui::components::icon_button;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::tokens::color_with_alpha;
@@ -13,7 +16,9 @@ use crate::ui::features::session::{
     SessionTabState,
 };
 use crate::ui::i18n;
+use gpui_kit::AnimationExt as _;
 use gpui_kit::component::Disableable;
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{Context, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
 use miaominal_core::profile::SessionProfile;
@@ -440,16 +445,18 @@ impl SessionController {
                         )
                     })
                     .child(
-                        div()
-                            .text_size(miaominal_settings::FontSize::Input.scaled())
-                            .text_color(rgb(text_muted))
-                            .child(i18n::string_args(
+                        LiveRegion::new(
+                            SharedString::from(format!("session-reconnect-attempt-{tab_id}")),
+                            i18n::string_args(
                                 "session.workspace.reconnect_attempt",
                                 &[
                                     ("attempt", &attempt.to_string()),
                                     ("max", &MAX_RECONNECT_ATTEMPTS.to_string()),
                                 ],
-                            )),
+                            ),
+                        )
+                        .text_size(miaominal_settings::FontSize::Input.scaled())
+                        .text_color(rgb(text_muted)),
                     )
                     .child(
                         div().w_full().p_4().child(
@@ -890,6 +897,15 @@ impl SessionController {
                     .ok();
                 },
             ))
+            .with_animation(
+                status_indicator_animation_id(format!("reconnect-{tab_id}")),
+                list_enter_animation(),
+                |button, progress| {
+                    button.opacity(progress).bottom(space(
+                        ShellMetrics::FAB_BOTTOM_INSET - 6.0 * (1.0 - progress),
+                    ))
+                },
+            )
             .into_any_element()
     }
 }

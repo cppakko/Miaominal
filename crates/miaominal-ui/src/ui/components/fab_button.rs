@@ -83,6 +83,7 @@ pub(crate) fn fab_icon_button(
             ShellMetrics::FAB_RADIUS,
         ))
         .shadow_md()
+        .active(|style| style.shadow_sm())
         .p_0()
         .child(Icon::new(icon).size(space(ShellMetrics::FAB_ICON_SIZE)))
 }
