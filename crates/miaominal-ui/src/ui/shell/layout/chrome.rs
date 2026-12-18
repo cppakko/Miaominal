@@ -660,6 +660,7 @@ pub(in crate::ui::shell) trait ChromeAppViewExt: Sized {
         visible_tabs: &[VisibleTopbarTab],
         current_active_tab_id: Option<TabId>,
         window: &mut Window,
+        reduce_motion: bool,
     );
 
     fn seed_topbar_tab_enter_visibility(&mut self, tab_id: TabId, from_visibility: f32);
@@ -740,9 +741,21 @@ impl ChromeAppViewExt for AppView {
         visible_tabs: &[VisibleTopbarTab],
         current_active_tab_id: Option<TabId>,
         window: &mut Window,
+        reduce_motion: bool,
     ) {
         let now = Instant::now();
         let duration = support::CONTAINER_TRANSITION_DURATION;
+        if reduce_motion {
+            self.workspace.topbar_entering_tabs.clear();
+            self.workspace.topbar_exiting_tabs.clear();
+            self.workspace.topbar_active_transition = None;
+            self.workspace.topbar_visible_active_tab_id = current_active_tab_id;
+            self.workspace.topbar_previous_visible_tabs = visible_tabs
+                .iter()
+                .map(|tab| tab.snapshot.clone())
+                .collect();
+            return;
+        }
         let current_tab_ids: Vec<_> = visible_tabs.iter().map(|tab| tab.snapshot.tab_id).collect();
 
         for tab in visible_tabs {
@@ -800,10 +813,22 @@ impl ChromeAppViewExt for AppView {
         });
 
         if self.workspace.topbar_visible_active_tab_id != current_active_tab_id {
+            let started_at = self
+                .workspace
+                .topbar_active_transition
+                .as_ref()
+                .filter(|previous| previous.from_tab_id == current_active_tab_id)
+                .map_or(now, |previous| {
+                    crate::ui::components::animation::reversed_start(
+                        previous.started_at,
+                        previous.duration,
+                        now,
+                    )
+                });
             self.workspace.topbar_active_transition = Some(TopbarActiveTabTransition {
                 from_tab_id: self.workspace.topbar_visible_active_tab_id,
                 to_tab_id: current_active_tab_id,
-                started_at: now,
+                started_at,
                 duration,
             });
             self.workspace.topbar_visible_active_tab_id = current_active_tab_id;
@@ -911,13 +936,18 @@ impl ChromeAppViewExt for AppView {
             .clear();
         let drop_geometry = self.shell.topbar_drop_geometry.clone();
         let now = Instant::now();
+        if cx.reduce_motion() {
+            for slot in &mut self.shell.topbar_drop_slots {
+                slot.duration = Duration::ZERO;
+            }
+        }
         prune_closed_topbar_drop_slots(&mut self.shell.topbar_drop_slots, now);
         let active = self.workspace.active_topbar_tab;
         let tabs = self.collect_visible_topbar_tabs(active, cx);
         let active_changed = self.workspace.topbar_visible_active_tab_id != active;
         let tab_layout_animating = !self.workspace.topbar_entering_tabs.is_empty()
             || !self.workspace.topbar_exiting_tabs.is_empty();
-        self.sync_topbar_tab_animation_state(&tabs, active, window);
+        self.sync_topbar_tab_animation_state(&tabs, active, window, cx.reduce_motion());
         if self
             .shell
             .topbar_drop_slots

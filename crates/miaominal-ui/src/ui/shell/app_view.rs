@@ -873,6 +873,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.reduce_motion() {
+            self.advance_pane_split_animation(window, cx);
+            return;
+        }
         if self.shell.pane_animation_frame_pending {
             return;
         }
@@ -917,7 +921,7 @@ impl AppView {
         };
 
         let duration_seconds = animation.duration.as_secs_f32();
-        if duration_seconds <= f32::EPSILON {
+        if cx.reduce_motion() || duration_seconds <= f32::EPSILON {
             self.workspace.workspace.pane_split_animation = None;
             if let Some(close) = animation.pending_close {
                 self.finish_pane_close_animation(close, window, cx);

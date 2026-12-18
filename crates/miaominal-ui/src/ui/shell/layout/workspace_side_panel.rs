@@ -1,3 +1,4 @@
+use crate::ui::components::animation::{reversed_start, transition_progress};
 use crate::ui::shell::SessionSidePanelView;
 use crate::ui::{
     components::{SegmentedSwitch, editor_button},
@@ -20,82 +21,38 @@ pub(in crate::ui::shell::layout) fn workspace_side_panel_render_state(
     visible: &mut bool,
     transition: &mut Option<WorkspaceSidePanelTransition>,
     window: &mut Window,
+    reduce_motion: bool,
 ) -> Option<f32> {
     let now = std::time::Instant::now();
     let duration = OVERLAY_ENTER_DURATION;
-
-    match desired_visible {
-        true => match transition {
-            Some(current) if current.phase == WorkspaceSidePanelTransitionPhase::Exiting => {
-                *transition = Some(WorkspaceSidePanelTransition {
-                    phase: WorkspaceSidePanelTransitionPhase::Entering,
-                    started_at: now,
-                    ..*current
-                });
-            }
-            Some(_) => {}
-            None => {
-                if !*visible {
-                    *visible = true;
-                    *transition = Some(WorkspaceSidePanelTransition {
-                        phase: WorkspaceSidePanelTransitionPhase::Entering,
-                        started_at: now,
-                        duration,
-                    });
-                }
-            }
-        },
-        false => {
-            if *visible {
-                match transition {
-                    Some(current)
-                        if current.phase == WorkspaceSidePanelTransitionPhase::Entering =>
-                    {
-                        *transition = Some(WorkspaceSidePanelTransition {
-                            phase: WorkspaceSidePanelTransitionPhase::Exiting,
-                            started_at: now,
-                            ..*current
-                        });
-                    }
-                    None => {
-                        *transition = Some(WorkspaceSidePanelTransition {
-                            phase: WorkspaceSidePanelTransitionPhase::Exiting,
-                            started_at: now,
-                            duration,
-                        });
-                    }
-                    _ => {}
-                }
-            }
+    if transition.is_some() || desired_visible != *visible {
+        let phase = if desired_visible {
+            WorkspaceSidePanelTransitionPhase::Entering
+        } else {
+            WorkspaceSidePanelTransitionPhase::Exiting
+        };
+        let started_at = match *transition {
+            Some(current) if current.phase == phase => current.started_at,
+            Some(current) => reversed_start(current.started_at, current.duration, now),
+            None => now,
+        };
+        let progress = transition_progress(started_at, duration, now, reduce_motion);
+        if progress < 1.0 {
+            *visible = true;
+            *transition = Some(WorkspaceSidePanelTransition {
+                phase,
+                started_at,
+                duration,
+            });
+            window.request_animation_frame();
+            return Some(if desired_visible {
+                progress
+            } else {
+                1.0 - progress
+            });
         }
     }
-
-    if let Some(current) = *transition {
-        let duration_seconds = current.duration.as_secs_f32();
-        if duration_seconds <= f32::EPSILON {
-            *transition = None;
-            *visible = current.phase == WorkspaceSidePanelTransitionPhase::Entering;
-            return visible.then_some(1.0);
-        }
-
-        let elapsed = now.saturating_duration_since(current.started_at);
-        let progress = (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0);
-        let eased = progress * progress * (3.0 - 2.0 * progress);
-
-        if progress >= 1.0 {
-            *transition = None;
-            *visible = current.phase == WorkspaceSidePanelTransitionPhase::Entering;
-            return visible.then_some(1.0);
-        }
-
-        window.request_animation_frame();
-
-        return Some(match current.phase {
-            WorkspaceSidePanelTransitionPhase::Entering => eased,
-            WorkspaceSidePanelTransitionPhase::Exiting => 1.0 - eased,
-        });
-    }
-
+    *transition = None;
     *visible = desired_visible;
     desired_visible.then_some(1.0)
 }

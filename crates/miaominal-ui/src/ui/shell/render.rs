@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::animation::{reversed_start, transition_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
@@ -147,6 +148,7 @@ impl Render for AppView {
                         show_known_hosts_sidebar,
                     ),
                     window,
+                    cx.reduce_motion(),
                 )
             };
         let shell_body = if primary_view_transition.animating {
@@ -428,18 +430,31 @@ impl AppView {
         }
 
         if self.workspace.visible_primary_view != Some(desired) {
-            let from = self
-                .workspace
-                .primary_view_transition
-                .map(|transition| transition.to)
-                .or(self.workspace.visible_primary_view)
-                .unwrap_or(desired);
+            let previous = self.workspace.primary_view_transition;
+            let mut from = self.workspace.visible_primary_view.unwrap_or(desired);
+            let mut started_at = now;
+            if let Some(active) = previous
+                && matches!(
+                    (active.from, active.to, desired),
+                    (
+                        PrimaryViewKind::Sidebar(_),
+                        PrimaryViewKind::Sidebar(_),
+                        PrimaryViewKind::Sidebar(_)
+                    )
+                )
+            {
+                if active.from == desired {
+                    started_at = reversed_start(active.started_at, active.duration, now);
+                } else if now.saturating_duration_since(active.started_at) < active.duration / 2 {
+                    from = active.from;
+                }
+            }
             self.workspace.visible_primary_view = Some(desired);
             if self.should_animate_primary_view_transition(from, desired) {
                 self.workspace.primary_view_transition = Some(PrimaryViewTransition {
                     from,
                     to: desired,
-                    started_at: now,
+                    started_at,
                     duration,
                 });
             } else {
@@ -456,38 +471,16 @@ impl AppView {
             };
         };
 
-        if !self.primary_view_exists(transition.from, cx)
+        let eased = transition_progress(
+            transition.started_at,
+            transition.duration,
+            now,
+            cx.reduce_motion(),
+        );
+        if eased >= 1.0
+            || !self.primary_view_exists(transition.from, cx)
             || !self.primary_view_exists(transition.to, cx)
         {
-            self.workspace.primary_view_transition = None;
-            self.workspace.visible_primary_view = Some(desired);
-            self.shell.shell_state.visible_page_editor_sidebar =
-                self.page_editor_sidebar_for_view(desired, cx);
-            self.shell.shell_state.page_editor_sidebar_transition = None;
-            return PrimaryViewTransitionRenderState {
-                from: desired,
-                to: desired,
-                visibility: 1.0,
-                animating: false,
-            };
-        }
-
-        let duration_seconds = transition.duration.as_secs_f32();
-        if duration_seconds <= f32::EPSILON {
-            self.finish_primary_view_transition(desired, cx);
-            return PrimaryViewTransitionRenderState {
-                from: desired,
-                to: desired,
-                visibility: 1.0,
-                animating: false,
-            };
-        }
-
-        let elapsed = now.saturating_duration_since(transition.started_at);
-        let progress = (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0);
-        let eased = progress * progress * (3.0 - 2.0 * progress);
-
-        if progress >= 1.0 {
             self.finish_primary_view_transition(desired, cx);
             return PrimaryViewTransitionRenderState {
                 from: desired,
@@ -782,119 +775,50 @@ impl AppView {
         &mut self,
         desired: Option<PageEditorSidebarKind>,
         window: &mut Window,
+        reduce_motion: bool,
     ) -> Option<PageEditorSidebarRenderState> {
         let now = Instant::now();
-        let duration = super::support::EDITOR_SIDEBAR_TRANSITION_DURATION;
-
-        match desired {
-            Some(kind) => match self.shell.shell_state.page_editor_sidebar_transition {
-                Some(transition) if transition.kind == kind => {
-                    if transition.phase == PageEditorSidebarTransitionPhase::Exiting {
-                        self.shell.shell_state.page_editor_sidebar_transition =
-                            Some(PageEditorSidebarTransition {
-                                phase: PageEditorSidebarTransitionPhase::Entering,
-                                started_at: now,
-                                ..transition
-                            });
-                    }
-                }
-                _ => {
-                    if self.shell.shell_state.visible_page_editor_sidebar != Some(kind)
-                        || self
-                            .shell
-                            .shell_state
-                            .page_editor_sidebar_transition
-                            .is_some()
-                    {
-                        self.shell.shell_state.visible_page_editor_sidebar = Some(kind);
-                        self.shell.shell_state.page_editor_sidebar_transition =
-                            Some(PageEditorSidebarTransition {
-                                kind,
-                                phase: PageEditorSidebarTransitionPhase::Entering,
-                                started_at: now,
-                                duration,
-                            });
-                    }
-                }
-            },
-            None => {
-                if let Some(kind) = self.shell.shell_state.visible_page_editor_sidebar {
-                    match self.shell.shell_state.page_editor_sidebar_transition {
-                        Some(transition) if transition.kind == kind => {
-                            if transition.phase == PageEditorSidebarTransitionPhase::Entering {
-                                self.shell.shell_state.page_editor_sidebar_transition =
-                                    Some(PageEditorSidebarTransition {
-                                        phase: PageEditorSidebarTransitionPhase::Exiting,
-                                        started_at: now,
-                                        ..transition
-                                    });
-                            }
-                        }
-                        _ => {
-                            self.shell.shell_state.page_editor_sidebar_transition =
-                                Some(PageEditorSidebarTransition {
-                                    kind,
-                                    phase: PageEditorSidebarTransitionPhase::Exiting,
-                                    started_at: now,
-                                    duration,
-                                });
-                        }
-                    }
+        let state = &mut self.shell.shell_state;
+        let phase = if desired.is_some() {
+            PageEditorSidebarTransitionPhase::Entering
+        } else {
+            PageEditorSidebarTransitionPhase::Exiting
+        };
+        if let Some(kind) = desired.or(state.visible_page_editor_sidebar) {
+            let current = state
+                .page_editor_sidebar_transition
+                .filter(|active| active.kind == kind);
+            if !reduce_motion && (current.is_some() || desired != state.visible_page_editor_sidebar)
+            {
+                let duration = super::support::EDITOR_SIDEBAR_TRANSITION_DURATION;
+                let started_at = match current {
+                    Some(active) if active.phase == phase => active.started_at,
+                    Some(active) => reversed_start(active.started_at, active.duration, now),
+                    None => now,
+                };
+                let progress = transition_progress(started_at, duration, now, reduce_motion);
+                if progress < 1.0 {
+                    state.visible_page_editor_sidebar = Some(kind);
+                    state.page_editor_sidebar_transition = Some(PageEditorSidebarTransition {
+                        kind,
+                        phase,
+                        started_at,
+                        duration,
+                    });
+                    window.request_animation_frame();
+                    return Some(PageEditorSidebarRenderState {
+                        kind,
+                        visibility: if desired.is_some() {
+                            progress
+                        } else {
+                            1.0 - progress
+                        },
+                    });
                 }
             }
         }
-
-        if let Some(transition) = self.shell.shell_state.page_editor_sidebar_transition {
-            let duration_seconds = transition.duration.as_secs_f32();
-            if duration_seconds <= f32::EPSILON {
-                self.shell.shell_state.page_editor_sidebar_transition = None;
-                self.shell.shell_state.visible_page_editor_sidebar = match transition.phase {
-                    PageEditorSidebarTransitionPhase::Entering => Some(transition.kind),
-                    PageEditorSidebarTransitionPhase::Exiting => None,
-                };
-                return self
-                    .shell
-                    .shell_state
-                    .visible_page_editor_sidebar
-                    .map(|kind| PageEditorSidebarRenderState {
-                        kind,
-                        visibility: 1.0,
-                    });
-            }
-
-            let elapsed = now.saturating_duration_since(transition.started_at);
-            let progress = (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0);
-            let eased = progress * progress * (3.0 - 2.0 * progress);
-
-            if progress >= 1.0 {
-                self.shell.shell_state.page_editor_sidebar_transition = None;
-                self.shell.shell_state.visible_page_editor_sidebar = match transition.phase {
-                    PageEditorSidebarTransitionPhase::Entering => Some(transition.kind),
-                    PageEditorSidebarTransitionPhase::Exiting => None,
-                };
-
-                return self
-                    .shell
-                    .shell_state
-                    .visible_page_editor_sidebar
-                    .map(|kind| PageEditorSidebarRenderState {
-                        kind,
-                        visibility: 1.0,
-                    });
-            }
-
-            window.request_animation_frame();
-
-            return Some(PageEditorSidebarRenderState {
-                kind: transition.kind,
-                visibility: match transition.phase {
-                    PageEditorSidebarTransitionPhase::Entering => eased,
-                    PageEditorSidebarTransitionPhase::Exiting => 1.0 - eased,
-                },
-            });
-        }
-
-        self.shell.shell_state.visible_page_editor_sidebar = desired;
+        state.page_editor_sidebar_transition = None;
+        state.visible_page_editor_sidebar = desired;
         desired.map(|kind| PageEditorSidebarRenderState {
             kind,
             visibility: 1.0,
@@ -1149,7 +1073,10 @@ impl AppView {
             window,
             cx,
         );
-        let incoming_opacity = if full_surface_to_full_surface {
+        let management = from_uses_sidebar && to_uses_sidebar;
+        let incoming_opacity = if management {
+            1.0
+        } else if full_surface_to_full_surface {
             0.7 + progress * 0.3
         } else {
             0.82 + progress * 0.18
@@ -1162,15 +1089,27 @@ impl AppView {
         };
         let incoming_x_shift = axis_direction * (1.0 - progress) * 22.0;
         let outgoing_x_shift = axis_direction * progress * -22.0;
+        let direction = match (transition.from, transition.to) {
+            (PrimaryViewKind::Sidebar(from), PrimaryViewKind::Sidebar(to)) => {
+                let index = |section| {
+                    SidebarSection::all()
+                        .into_iter()
+                        .position(|entry| entry == section)
+                        .unwrap_or(usize::MAX)
+                };
+                if index(from) > index(to) { -1.0 } else { 1.0 }
+            }
+            _ => 1.0,
+        };
         let incoming_y_shift = if full_surface_to_full_surface {
             0.0
         } else {
-            (1.0 - progress) * 8.0
+            (1.0 - progress) * 8.0 * direction
         };
         let outgoing_y_shift = if full_surface_to_full_surface {
             0.0
         } else {
-            progress * -10.0
+            progress * -8.0 * direction
         };
 
         div()
@@ -1215,6 +1154,7 @@ impl AppView {
                                     .bottom(px(-outgoing_y_shift))
                                     .left(px(outgoing_x_shift))
                                     .opacity(outgoing_opacity)
+                                    .bg(ShellColors::current().canvas)
                                     .child(outgoing_surface),
                             ),
                     ),

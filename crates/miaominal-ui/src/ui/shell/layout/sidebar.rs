@@ -1,10 +1,9 @@
 use super::super::*;
 use crate::ui::components::animation::CONTAINER_TRANSITION_DURATION;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
-use gpui_kit::component::{
-    Selectable, button::ButtonCustomVariant, scroll::ScrollableElement as _,
-};
-use gpui_kit::{Pixels, SpringConfig, SpringState, ease_in_out};
+use gpui_kit::base::motion::TransitionState;
+use gpui_kit::component::{button::ButtonCustomVariant, scroll::ScrollableElement as _};
+use gpui_kit::{Pixels, RenderOnce, SpringConfig, SpringState, ease_in_out};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -15,6 +14,7 @@ use std::time::Instant;
 const DOCK_ACTION_SPRING: SpringConfig = SpringConfig::new(800.0, 51.0, 1.0);
 /// Settling tolerance in logical pixels.
 const DOCK_ACTION_SPRING_EPSILON: f32 = 0.5;
+const NAV_GAP: f32 = 8.0;
 const DOCK_ACTION_ENTER_OFFSET: f32 = 8.0;
 /// Longest step, in seconds, the dock spring takes between two renders.
 const DOCK_ACTION_MAX_FRAME_DELTA: f32 = 1.0 / 30.0;
@@ -35,6 +35,7 @@ pub(in crate::ui::shell) struct DockAction {
 pub(in crate::ui::shell) struct DockActionMotion {
     /// Natural width of the current command, measured after layout.
     measured: Option<Pixels>,
+    selection: TransitionState<f32>,
     width: Option<SpringState>,
     updated_at: Option<Instant>,
     /// Key of the shown command and when it appeared (enter fade/slide).
@@ -121,11 +122,6 @@ fn sidebar_item(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let colors = ShellColors::current();
-    let background = if is_selected {
-        colors.selected
-    } else {
-        colors.navigation_bar
-    };
     let foreground = if is_selected {
         colors.on_selected
     } else {
@@ -141,7 +137,7 @@ fn sidebar_item(
     };
     Button::new(item_id)
         .ghost()
-        .selected(is_selected)
+        .aria_selected(is_selected)
         .accessibility_label(section.title())
         .tooltip(section.title())
         .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
@@ -149,17 +145,42 @@ fn sidebar_item(
         .rounded_full()
         .custom(
             ButtonCustomVariant::new(cx)
-                .color(background)
+                .color(foreground.opacity(0.0))
                 .foreground(foreground)
-                .hover(background.blend(foreground.opacity(0.08)))
-                .active(if is_selected {
-                    background
-                } else {
-                    background.blend(foreground.opacity(0.12))
-                }),
+                .hover(foreground.opacity(0.08))
+                .active(foreground.opacity(0.12)),
         )
         .child(section.icon())
         .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct NavigationIndicator {
+    motion: TransitionState<f32>,
+    selected: usize,
+}
+
+impl RenderOnce for NavigationIndicator {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let policy = crate::ui::components::animation::indicator_motion(cx);
+        let position = self
+            .motion
+            .sample(self.selected as f32, policy, window, cx)
+            .value;
+        let scale = window.scale_factor();
+        let snap = |units| {
+            (f32::from(space(units).to_pixels(window.rem_size())) * scale - 0.5).ceil() / scale
+        };
+        div()
+            .absolute()
+            .left(px(
+                position * (snap(ShellMetrics::NAV_INDICATOR_WIDTH) + snap(NAV_GAP))
+            ))
+            .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
+            .h(space(ShellMetrics::NAV_INDICATOR_HEIGHT))
+            .rounded_full()
+            .bg(ShellColors::current().selected)
+    }
 }
 
 /// Bottom navigation dock. When the current page has a primary command (for
@@ -172,6 +193,15 @@ pub(in crate::ui::shell) fn render_sidebar(
     cx: &App,
 ) -> impl IntoElement {
     let colors = ShellColors::current();
+    let sections = SidebarSection::all()
+        .into_iter()
+        .chain([SidebarSection::Settings]);
+    let selected = app.shell.shell_state.sidebar_section;
+    let motion = app.shell.dock_action_motion.borrow().selection.clone();
+    let selected_index = sections
+        .clone()
+        .position(|section| section == selected)
+        .unwrap_or_default();
     div()
         .w_full()
         .h(space(ShellMetrics::NAV_BAR_HEIGHT))
@@ -196,56 +226,42 @@ pub(in crate::ui::shell) fn render_sidebar(
                         .min_w_0()
                         .h_full()
                         .items_center()
-                        .gap(space(8.0))
                         .overflow_x_scrollbar()
-                        .children(SidebarSection::all().into_iter().map({
-                            let entity = command_source.clone();
-                            move |section| {
-                                let entity = entity.clone();
-                                div()
-                                    .w(space(56.0))
-                                    .h(space(48.0))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .child(sidebar_item(
-                                        section,
-                                        app.shell.shell_state.sidebar_section == section,
-                                        cx,
-                                        move |_, cx| {
-                                            entity.update(cx, |controller, cx| {
-                                                controller.emit(
-                                                    AppCommand::SidebarSectionRequested(section),
-                                                    cx,
-                                                );
-                                            })
-                                        },
-                                    ))
-                            }
-                        }))
                         .child(
-                            div()
-                                .w(space(56.0))
-                                .h(space(48.0))
-                                .flex_shrink_0()
-                                .flex()
+                            h_flex()
+                                .relative()
+                                .h_full()
+                                .flex_none()
                                 .items_center()
-                                .child(sidebar_item(
-                                    SidebarSection::Settings,
-                                    app.shell.shell_state.sidebar_section
-                                        == SidebarSection::Settings,
-                                    cx,
-                                    move |_, cx| {
-                                        command_source.update(cx, |controller, cx| {
-                                            controller.emit(
-                                                AppCommand::SidebarSectionRequested(
-                                                    SidebarSection::Settings,
-                                                ),
-                                                cx,
-                                            );
-                                        })
-                                    },
-                                )),
+                                .gap(space(NAV_GAP))
+                                .child(NavigationIndicator {
+                                    motion,
+                                    selected: selected_index,
+                                })
+                                .children(sections.map(move |section| {
+                                    let entity = command_source.clone();
+                                    div()
+                                        .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
+                                        .h(space(48.0))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .child(sidebar_item(
+                                            section,
+                                            selected == section,
+                                            cx,
+                                            move |_, cx| {
+                                                entity.update(cx, |controller, cx| {
+                                                    controller.emit(
+                                                        AppCommand::SidebarSectionRequested(
+                                                            section,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                })
+                                            },
+                                        ))
+                                })),
                         ),
                 )
                 .child(render_dock_action_slot(

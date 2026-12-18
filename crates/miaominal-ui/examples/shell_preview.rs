@@ -1012,7 +1012,10 @@ fn main() {
                             for _ in 0..if delay == 350 { 12 } else { 1 } {
                                 cx.background_executor().timer(Duration::from_millis(30)).await;
                                 cx.update(|cx| {
-                                    handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                                    handle.update(cx, |_, window, cx| {
+                                        window.render_frame(cx);
+                                        assert_eq!(window.find(target).selected(), Some(true), "{target} should expose the current destination during navigation");
+                                    }).unwrap();
                                 });
                             }
                         }

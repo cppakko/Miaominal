@@ -114,7 +114,11 @@ pub(in crate::ui::shell) fn render_workspace_surface(
     let is_split = !matches!(layout, PaneLayout::Leaf(_));
     let zoom_render_state = if let Some(animation) = app.workspace.workspace.pane_zoom_animation {
         let now = std::time::Instant::now();
-        if !is_split || !layout.contains(animation.pane_id) || animation.is_finished(now) {
+        if cx.reduce_motion()
+            || !is_split
+            || !layout.contains(animation.pane_id)
+            || animation.is_finished(now)
+        {
             app.workspace.workspace.pane_zoom_animation = None;
             None
         } else {
@@ -162,6 +166,7 @@ pub(in crate::ui::shell) fn render_workspace_surface(
         &mut side_panel_visible,
         &mut side_panel_transition,
         window,
+        cx.reduce_motion(),
     );
     session_panel.set_side_panel_transition_state(side_panel_visible, side_panel_transition);
 
@@ -179,6 +184,7 @@ pub(in crate::ui::shell) fn render_workspace_surface(
         &mut agent_panel_visible,
         &mut agent_panel_transition,
         window,
+        cx.reduce_motion(),
     );
     app.controllers
         .agent
