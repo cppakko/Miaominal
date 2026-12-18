@@ -2925,8 +2925,10 @@ impl SftpController {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let extended = material.extended;
-        let progress_center_visibility = self.tab_progress_render_visibility(tab_id, window);
-        let favorites_panel_visibility = self.tab_favorites_render_visibility(tab_id, window);
+        let progress_center_visibility =
+            self.tab_progress_render_visibility(tab_id, window, cx.reduce_motion());
+        let favorites_panel_visibility =
+            self.tab_favorites_render_visibility(tab_id, window, cx.reduce_motion());
         let Some(sftp_tab) = self.tab(tab_id).map(|tab| tab.clone()) else {
             return Self::render_missing_sftp_page_content(fallback_section);
         };

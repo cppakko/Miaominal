@@ -873,12 +873,14 @@ impl SftpController {
         &self,
         tab_id: TabId,
         window: &mut Window,
+        reduce_motion: bool,
     ) -> Option<f32> {
         let mut tab = self.tab_mut(tab_id)?;
         progress_center_render_visibility(
             tab.layout.favorites_panel_visible,
             &mut tab.layout.favorites_panel_transition,
             window,
+            reduce_motion,
         )
     }
 
@@ -3659,12 +3661,14 @@ impl SftpController {
         &self,
         tab_id: TabId,
         window: &mut Window,
+        reduce_motion: bool,
     ) -> Option<f32> {
         let mut tab = self.tab_mut(tab_id)?;
         progress_center_render_visibility(
             tab.layout.progress_center_visible,
             &mut tab.layout.progress_center_transition,
             window,
+            reduce_motion,
         )
     }
 

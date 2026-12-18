@@ -71,9 +71,10 @@ impl SessionController {
         &self,
         tab_id: TabId,
         window: &mut Window,
+        reduce_motion: bool,
     ) -> Option<f32> {
         self.tab_mut(tab_id)?
             .sftp_progress_layout
-            .render_visibility(window)
+            .render_visibility(window, reduce_motion)
     }
 }

@@ -420,7 +420,7 @@ fn render_session_workspace_sftp_progress_panel(
         .controllers
         .session
         .read(cx)
-        .sample_sftp_progress_visibility(session_tab_id, window)
+        .sample_sftp_progress_visibility(session_tab_id, window, cx.reduce_motion())
         .unwrap_or(0.0);
     if visibility <= 0.0 {
         return None;

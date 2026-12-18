@@ -1,5 +1,7 @@
 //! Shared progress-panel geometry and transitions; each feature retains its own state.
-use crate::ui::components::animation::CONTAINER_TRANSITION_DURATION;
+use crate::ui::components::animation::{
+    CONTAINER_TRANSITION_DURATION, reversed_start, transition_progress,
+};
 use gpui_kit::{Pixels, Window};
 use std::time::{Duration, Instant};
 
@@ -42,6 +44,12 @@ pub(crate) fn update_progress_center_state(
         return false;
     }
 
+    let started_at = match *transition {
+        Some(current) if current.phase != phase => {
+            reversed_start(current.started_at, current.duration, started_at)
+        }
+        _ => started_at,
+    };
     *current_visible = visible;
     *transition = Some(ProgressPanelTransition {
         phase,
@@ -55,22 +63,19 @@ pub(crate) fn progress_center_render_visibility(
     visible: bool,
     transition: &mut Option<ProgressPanelTransition>,
     window: &mut Window,
+    reduce_motion: bool,
 ) -> Option<f32> {
     let Some(current_transition) = *transition else {
         return visible.then_some(1.0);
     };
 
-    let duration_seconds = current_transition.duration.as_secs_f32();
-    if duration_seconds <= f32::EPSILON {
-        *transition = None;
-        return visible.then_some(1.0);
-    }
-
-    let elapsed = Instant::now().saturating_duration_since(current_transition.started_at);
-    let progress = (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0);
-    let eased = progress * progress * (3.0 - 2.0 * progress);
-
-    if progress >= 1.0 {
+    let eased = transition_progress(
+        current_transition.started_at,
+        current_transition.duration,
+        Instant::now(),
+        reduce_motion,
+    );
+    if eased >= 1.0 {
         *transition = None;
         return visible.then_some(1.0);
     }
@@ -81,4 +86,39 @@ pub(crate) fn progress_center_render_visibility(
         ProgressPanelTransitionPhase::Entering => eased,
         ProgressPanelTransitionPhase::Exiting => 1.0 - eased,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_center_reverses_without_replaying_or_resetting() {
+        let start = Instant::now();
+        let mut visible = false;
+        let mut motion = None;
+        let elapsed = CONTAINER_TRANSITION_DURATION / 4;
+        assert!(update_progress_center_state(
+            &mut visible,
+            &mut motion,
+            true,
+            start
+        ));
+        assert!(!update_progress_center_state(
+            &mut visible,
+            &mut motion,
+            true,
+            start + elapsed
+        ));
+        assert_eq!(motion.unwrap().started_at, start);
+        assert!(update_progress_center_state(
+            &mut visible,
+            &mut motion,
+            false,
+            start + elapsed
+        ));
+        let closing = motion.unwrap();
+        assert_eq!(closing.phase, ProgressPanelTransitionPhase::Exiting);
+        assert_eq!(closing.started_at + closing.duration, start + elapsed * 2);
+    }
 }

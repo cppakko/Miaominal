@@ -73,8 +73,12 @@ impl SessionSftpProgressLayoutState {
         )
     }
 
-    pub(crate) fn render_visibility(&mut self, window: &mut Window) -> Option<f32> {
-        progress_center_render_visibility(self.visible, &mut self.transition, window)
+    pub(crate) fn render_visibility(
+        &mut self,
+        window: &mut Window,
+        reduce_motion: bool,
+    ) -> Option<f32> {
+        progress_center_render_visibility(self.visible, &mut self.transition, window, reduce_motion)
     }
 
     pub(crate) fn flex(&self) -> f32 {
