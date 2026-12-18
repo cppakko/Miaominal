@@ -129,8 +129,10 @@ fn main() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&cache).unwrap();
     miaominal_paths::initialize_embedded_runtime(&data, &cache).unwrap();
+    let english = std::env::var("MIAOMINAL_PREVIEW_LANGUAGE").as_deref() == Ok("en");
+    let language = if english { "en" } else { "zh-CN" };
     let mut settings = format!(
-        "language = \"zh-CN\"\ncompleted_onboarding_version = 1\nlocal_vault_enabled = false\ntheme_id = \"{theme}\"\ninterface_font_size = {font}\nseed_color = \"{seed}\"\n"
+        "language = \"{language}\"\ncompleted_onboarding_version = 1\nlocal_vault_enabled = false\ntheme_id = \"{theme}\"\ninterface_font_size = {font}\nseed_color = \"{seed}\"\n"
     );
     if scenario == "vault-unlock" {
         settings = settings.replace("local_vault_enabled = false", "local_vault_enabled = true");
@@ -652,13 +654,13 @@ fn main() {
                             handle.update(cx, |_, window, _| {
                                 let group = window.find(id);
                                 assert_eq!(group.role(), Some(gpui_kit::Role::Group));
-                                assert_eq!(group.label(), Some("视图模式"));
+                                assert_eq!(group.label(), Some(if english { "View mode" } else { "视图模式" }));
                                 if let Some(expected) = control_size {
                                     assert_eq!(group.bounds().size, expected, "all view switchers must have identical geometry");
                                 } else {
                                     control_size = Some(group.bounds().size);
                                 }
-                                for (suffix, selected, label) in [("grid", true, "网格视图"), ("list", false, "列表视图")] {
+                                for (suffix, selected, label) in [("grid", true, if english { "Grid view" } else { "网格视图" }), ("list", false, if english { "List view" } else { "列表视图" })] {
                                     let button = window.find(gpui_kit::SharedString::from(format!("{id}-{suffix}")));
                                     assert_eq!(button.role(), Some(gpui_kit::Role::Button));
                                     assert_eq!(button.checked(), Some(selected));
@@ -950,7 +952,7 @@ fn main() {
                             }
                             cx.update(|cx| {
                                 handle.update(cx, |_, window, cx| {
-                                    assert!(!window.find_all_by_label("保存规则").is_empty(), "forward result must open its rule editor");
+                                    assert!(!window.find_all_by_label(if english { "Save rule" } else { "保存规则" }).is_empty(), "forward result must open its rule editor");
                                     window.click("forwarding-editor-cancel", cx);
                                 }).unwrap();
                             });
@@ -964,7 +966,7 @@ fn main() {
                         handle.update(cx, |_, window, cx| {
                             window.click("search-input-region", cx);
                             window.press("ctrl-a", cx);
-                            window.input("界面字号", cx);
+                            window.input(if english { "Interface font size" } else { "界面字号" }, cx);
                         }).unwrap();
                     });
                     cx.background_executor().timer(Duration::from_millis(80)).await;
@@ -1111,6 +1113,11 @@ fn main() {
                             }
                             // Capture the settled surface after the transition wait.
                             window.render_frame(cx);
+                            if scenario == "local" {
+                                let content = window.find("empty-state-content").bounds();
+                                let navigation = window.find("sidebar-hosts").bounds();
+                                assert!(content.bottom() <= navigation.top(), "empty state must stay above navigation");
+                            }
                             window
                                 .render_to_image()
                                 .expect("capture native GPUI frame")
