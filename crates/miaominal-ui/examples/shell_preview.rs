@@ -912,6 +912,7 @@ fn main() {
                         cx.update(|cx| {
                             handle.update(cx, |_, window, cx| {
                                 window.click("search-input-region", cx);
+                                window.render_frame(cx);
                                 window.press("ctrl-a", cx);
                                 window.input("SSH", cx);
                             }).unwrap();
@@ -920,29 +921,43 @@ fn main() {
                         cx.update(|cx| {
                             handle.update(cx, |_, window, cx| {
                                 window.render_frame(cx);
-                                for id in ["search-result:host:preview-0", "search-result:forward:preview-0:search-rule", "search-result:setting:settings.openssh_integration.mode.label"] {
-                                    assert!(window.try_find(id).is_some(), "{page} must include {id}");
-                                }
                                 window.render_to_image().unwrap().save(output.with_file_name(format!("global-search-{page}.png"))).unwrap();
-                                window.press("escape", cx);
+                                for id in ["search-result:host:preview-0", "search-result:forward:preview-0:search-rule", "search-result:setting:settings.openssh_integration.mode.label"] {
+                                    for _ in 0..40 {
+                                        if window.try_find(id).is_some_and(|item| item.visible()) { break; }
+                                        window.press("down", cx);
+                                        window.render_frame(cx);
+                                    }
+                                    assert!(window.try_find(id).is_some_and(|item| item.visible()), "{page} must include {id}");
+                                }
+                                if page == "sidebar-keychain" {
+                                    let forward = "search-result:forward:preview-0:search-rule";
+                                    for _ in 0..40 {
+                                        if window.try_find(forward).is_some_and(|item| item.visible()) { break; }
+                                        window.press("up", cx);
+                                        window.render_frame(cx);
+                                    }
+                                    window.click(forward, cx);
+                                } else {
+                                    window.press("escape", cx);
+                                }
                             }).unwrap();
                         });
                         if page == "sidebar-keychain" {
+                            for _ in 0..12 {
+                                cx.background_executor().timer(Duration::from_millis(30)).await;
+                                cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
+                            }
                             cx.update(|cx| {
                                 handle.update(cx, |_, window, cx| {
-                                    window.click("search-input-region", cx);
-                                    window.click("search-result:forward:preview-0:search-rule", cx);
+                                    assert!(!window.find_all_by_label("保存规则").is_empty(), "forward result must open its rule editor");
+                                    window.click("forwarding-editor-cancel", cx);
                                 }).unwrap();
                             });
                             for _ in 0..12 {
                                 cx.background_executor().timer(Duration::from_millis(30)).await;
                                 cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
                             }
-                            cx.update(|cx| {
-                                handle.update(cx, |_, window, _| {
-                                    assert!(!window.find_all_by_label("保存规则").is_empty(), "forward result must open its rule editor");
-                                }).unwrap();
-                            });
                         }
                     }
                     cx.update(|cx| {
