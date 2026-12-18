@@ -1,15 +1,19 @@
-use gpui_kit::component::h_flex;
-use gpui_kit::{
-    Animation, AnimationExt as _, App, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, ease_in_out, prelude::FluentBuilder as _, px, rgb,
+use super::animation::indicator_motion;
+use gpui_kit::base::motion::transition;
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    h_flex,
 };
-use std::{rc::Rc, time::Duration};
+use gpui_kit::{
+    App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px, rgb,
+};
+use std::rc::Rc;
 
 const DEFAULT_WIDTH: f32 = 204.0;
 const DEFAULT_HEIGHT: f32 = 34.0;
 const DEFAULT_PADDING: f32 = 2.0;
-const ANIMATION_DURATION: Duration = Duration::from_millis(180);
 
 type SegmentedSwitchClick = dyn Fn(usize, &mut Window, &mut App);
 
@@ -129,10 +133,14 @@ impl RenderOnce for SegmentedSwitch {
             inner_width / item_count as f32
         };
         let segment_height = (self.height - self.padding * 2.0).max(0.0);
-        let selected_left = self.padding + segment_width * selected_index as f32;
-        let state_id: ElementId = (self.id.clone(), "selected-index").into();
-        let selected_state = window.use_keyed_state(state_id, cx, |_, _| selected_index);
-        let previous_index = *selected_state.read(cx);
+        let position = transition(
+            (self.id.clone(), "selected-index"),
+            selected_index as f32,
+            indicator_motion(cx),
+            window,
+            cx,
+        )
+        .clamp(0.0, item_count.saturating_sub(1) as f32);
 
         let mut root = h_flex()
             .id(self.id.clone())
@@ -156,35 +164,7 @@ impl RenderOnce for SegmentedSwitch {
                 .rounded(px(999.0))
                 .bg(rgb(roles.secondary_container));
 
-            let indicator = if previous_index != selected_index {
-                let from_left =
-                    self.padding + segment_width * previous_index.min(item_count - 1) as f32;
-                let to_left = selected_left;
-                let selected_state = selected_state.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(ANIMATION_DURATION).await;
-                    selected_state.update(cx, |state, _| *state = selected_index);
-                })
-                .detach();
-
-                indicator
-                    .left(px(from_left))
-                    .with_animation(
-                        ElementId::from((
-                            self.id.clone(),
-                            format!("indicator-to-{selected_index}"),
-                        )),
-                        Animation::new(ANIMATION_DURATION).with_easing(ease_in_out),
-                        move |element, delta| {
-                            element.left(px(from_left + (to_left - from_left) * delta))
-                        },
-                    )
-                    .into_any_element()
-            } else {
-                indicator.left(px(selected_left)).into_any_element()
-            };
-
-            root = root.child(indicator);
+            root = root.child(indicator.left(px(self.padding + segment_width * position)));
         }
 
         for (index, item) in self.items.into_iter().enumerate() {
@@ -199,18 +179,26 @@ impl RenderOnce for SegmentedSwitch {
             } else {
                 text_muted
             };
-            let mut item = div()
-                .id((self.id.clone(), format!("item-{index}")))
+            let foreground = Hsla::from(rgb(foreground));
+            let item = Button::new((self.id.clone(), format!("item-{index}")))
+                .ghost()
+                .aria_selected(selected)
+                .accessibility_label(label.clone())
+                .disabled(disabled)
+                .when_some(tooltip, |button, tooltip| button.tooltip(tooltip))
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(foreground.opacity(0.0))
+                        .foreground(foreground)
+                        .hover(foreground.opacity(0.08))
+                        .active(foreground.opacity(0.12)),
+                )
                 .w(px(segment_width))
                 .h(px(segment_height))
                 .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .rounded(px(999.0))
-                .text_color(rgb(foreground))
+                .p_0()
+                .min_w_0()
+                .rounded_full()
                 .child(
                     div()
                         .w_full()
@@ -222,33 +210,66 @@ impl RenderOnce for SegmentedSwitch {
                         .line_height(miaominal_settings::scaled_line_height(16.0))
                         .when(selected, |this| this.font_weight(FontWeight::SEMIBOLD))
                         .child(label),
-                );
-
-            if let Some(tooltip) = tooltip {
-                item = item.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                )
+                .when_some(self.on_click.clone(), |button, on_click| {
+                    button.on_click(move |_, window, cx| on_click(index, window, cx))
                 });
-            }
-
-            if disabled {
-                item = item.opacity(0.5);
-            } else {
-                item = item.cursor_pointer();
-            }
-
-            if !selected && !disabled {
-                item = item.hover(move |this| this.bg(rgb(roles.surface_container_highest)));
-            }
-
-            if !disabled && let Some(on_click) = self.on_click.clone() {
-                item = item.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    on_click(index, window, cx)
-                });
-            }
-
             root = root.child(item);
         }
 
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{
+        AppContext as _, Context, Render, TestAppContext, component::Root, test::TestWindowExt as _,
+    };
+    use std::cell::Cell;
+
+    struct SwitchHarness(Rc<Cell<usize>>);
+
+    impl Render for SwitchHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let presses = self.0.clone();
+            SegmentedSwitch::new("switch-test")
+                .item("First")
+                .item_with_tooltip_disabled("Second", "Unavailable", true)
+                .item("Third")
+                .selected_index(2)
+                .on_click(move |index, _, _| presses.set(presses.get() + index + 1))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn segments_expose_selection_and_skip_disabled_actions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let presses = Rc::new(Cell::new(0));
+        let output = presses.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|_| SwitchHarness(output));
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            let item = |index: usize| {
+                ElementId::from((ElementId::from("switch-test"), format!("item-{index}")))
+            };
+            window.render_frame(cx);
+            assert_eq!(window.find(item(2)).selected(), Some(true));
+            assert_eq!(window.find(item(0)).selected(), Some(false));
+            assert_eq!(window.find(item(1)).disabled(), Some(true));
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(item(0)).focused(), Some(true));
+            window.press("enter", cx);
+            assert_eq!(presses.get(), 1);
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(item(2)).focused(), Some(true));
+            window.press("space", cx);
+            assert_eq!(presses.get(), 4);
+        });
     }
 }

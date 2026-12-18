@@ -3,6 +3,8 @@
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{BasicDialogHeaderAlignment, BasicDialogIcon, basic_dialog_panel};
 use crate::ui::contracts::navigation::SidebarSection;
+use gpui_kit::base::motion::Transition;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Animation, AnimationExt as _, ease_in_out, linear};
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, Window, div, prelude::*, px};
 use std::time::{Duration, Instant};
@@ -20,6 +22,74 @@ const EMPTY_STATE_SCENE: &str = "empty-state";
 const STATUS_INDICATOR_SCENE: &str = "status-indicator";
 const PAGE_CONTAINER_ENTER_OFFSET: f32 = 10.0;
 const BOTTOM_POPUP_ENTER_OFFSET: f32 = 32.0;
+
+pub(in crate::ui) fn indicator_motion(cx: &App) -> Transition {
+    Transition::new(CONTAINER_TRANSITION_DURATION)
+        .easing(cx.theme().motion_tokens().easing_move.clone())
+}
+
+pub(in crate::ui) fn reversed_start(
+    started_at: Instant,
+    duration: Duration,
+    now: Instant,
+) -> Instant {
+    let elapsed = now.saturating_duration_since(started_at);
+    now.checked_sub(duration.saturating_sub(elapsed))
+        .unwrap_or(now)
+}
+
+pub(in crate::ui) fn transition_progress(
+    started_at: Instant,
+    duration: Duration,
+    now: Instant,
+    reduce_motion: bool,
+) -> f32 {
+    let elapsed = now.saturating_duration_since(started_at);
+    if reduce_motion || elapsed >= duration {
+        return 1.0;
+    }
+    let progress = elapsed.as_secs_f32() / duration.as_secs_f32();
+    progress * progress * (3.0 - 2.0 * progress)
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn reversing_preserves_position_and_remaining_travel_time() {
+        let start = Instant::now();
+        let duration = CONTAINER_TRANSITION_DURATION;
+        let now = start + duration / 4;
+        let reversed = reversed_start(start, duration, now);
+        assert_eq!(
+            transition_progress(start, duration, now, false),
+            1.0 - transition_progress(reversed, duration, now, false)
+        );
+        assert_eq!(
+            transition_progress(reversed, duration, now + duration / 4, false),
+            1.0
+        );
+        assert_eq!(reversed_start(reversed, duration, now), start);
+        assert_eq!(
+            reversed_start(start, duration, start + duration * 2),
+            start + duration * 2
+        );
+    }
+
+    #[test]
+    fn immediate_and_reduced_motion_settle_without_a_frame() {
+        let start = Instant::now();
+        assert_eq!(
+            transition_progress(start, Duration::ZERO, start, false),
+            1.0
+        );
+        assert_eq!(
+            transition_progress(start, OVERLAY_ENTER_DURATION, start, true),
+            1.0
+        );
+    }
+}
 
 pub(in crate::ui) fn short_feedback_animation() -> Animation {
     Animation::new(SHORT_FEEDBACK_DURATION).with_easing(linear)
