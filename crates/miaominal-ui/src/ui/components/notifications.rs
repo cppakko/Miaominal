@@ -559,6 +559,13 @@ fn schedule_notification_removals(removals: Vec<(String, u64)>, cx: &mut App) {
     if removals.is_empty() {
         return;
     }
+    if cx.reduce_motion() {
+        cx.global_mut::<GlobalNotificationCenter>()
+            .0
+            .finish_removals(&removals);
+        refresh_app_windows(cx);
+        return;
+    }
     refresh_app_windows(cx);
     cx.spawn(async move |cx| {
         cx.background_executor()
@@ -776,6 +783,12 @@ pub(crate) fn render_status_center_popover(
         } else {
             NOTIFICATION_PANEL_HEIGHT - NOTIFICATION_PANEL_HEADER_HEIGHT
         };
+        let list_height = gpui_kit::base::motion::transition(
+            "notification-history-height",
+            list_height,
+            super::animation::indicator_motion(cx),
+            window, cx,
+        );
         let roles = miaominal_settings::current_theme().material.roles;
         let popover = cx.entity().clone();
         let clear_all = || {
@@ -1015,6 +1028,10 @@ fn render_notification_history_entry(
     div()
         .flex_none()
         .w(px(NOTIFICATION_ENTRY_WIDTH))
+        .when(is_dismissing, |row| {
+            row.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
+        })
         .child(animated_entry)
         .into_any_element()
 }
@@ -1099,6 +1116,21 @@ mod tests {
         assert_eq!(entries[0].id, "same");
         assert_eq!(entries[0].message, "updated");
         assert!(!entries[0].read);
+    }
+
+    #[gpui_kit::test]
+    fn reduced_motion_removes_notifications_without_a_timer(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            initialize_notification_center(cx);
+            let center = &mut cx.global_mut::<GlobalNotificationCenter>().0;
+            center.publish(&note(Some("first"), AppNotificationPriority::Normal));
+            center.publish(&note(Some("second"), AppNotificationPriority::Normal));
+            remove_notification("first", cx);
+            assert_eq!(notification_center_entries(cx).len(), 1);
+            clear_all_notifications(cx);
+            assert!(notification_center_entries(cx).is_empty());
+        });
     }
 
     #[test]

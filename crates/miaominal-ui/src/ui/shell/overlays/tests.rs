@@ -466,6 +466,31 @@ fn stable_surface_reclaims_focus_after_navigation_and_restores_the_new_fallback(
 }
 
 #[gpui_kit::test]
+fn reduced_motion_finishes_exit_and_restores_focus_in_one_frame(cx: &mut TestAppContext) {
+    let (handle, view) = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("trigger-input", cx);
+        window.click("open-lower", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("lower-input").focused(), Some(true));
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(view.read(cx).overlays.exiting.is_empty());
+        assert!(window.try_find("lower-input").is_none());
+        assert_eq!(window.find("trigger-input").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn exiting_surface_keeps_its_form_but_cannot_route_pointer_callbacks(cx: &mut TestAppContext) {
     let (handle, view) = fixture(cx);
     cx.update_window(handle, |_, window, cx| {

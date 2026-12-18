@@ -22,6 +22,7 @@ const EMPTY_STATE_SCENE: &str = "empty-state";
 const STATUS_INDICATOR_SCENE: &str = "status-indicator";
 const PAGE_CONTAINER_ENTER_OFFSET: f32 = 10.0;
 const BOTTOM_POPUP_ENTER_OFFSET: f32 = 32.0;
+const DIALOG_ENTER_OFFSET: f32 = 6.0;
 
 pub(in crate::ui) fn indicator_motion(cx: &App) -> Transition {
     Transition::new(CONTAINER_TRANSITION_DURATION)
@@ -213,7 +214,14 @@ fn render_prompt_overlay_with_radius(
                     .when_some(radius, |this, radius| this.rounded(px(radius)))
                     .bg(color_with_alpha(scrim, (136.0 * delta).round() as u8)),
             )
-            .child(div().relative().w_full().opacity(delta).child(panel))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .opacity(delta)
+                    .top(px((1.0 - delta) * DIALOG_ENTER_OFFSET))
+                    .child(panel),
+            )
             .into_any_element();
     }
 
@@ -234,7 +242,11 @@ fn render_prompt_overlay_with_radius(
         .child(div().relative().w_full().child(panel).with_animation(
             overlay_animation_id(format!("{stable_key}-panel")),
             overlay_enter_animation(),
-            |element, delta| element.opacity(delta),
+            |element, delta| {
+                element
+                    .opacity(delta)
+                    .top(px((1.0 - delta) * DIALOG_ENTER_OFFSET))
+            },
         ))
         .into_any_element()
 }

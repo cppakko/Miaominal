@@ -143,8 +143,9 @@ impl WindowOverlayState {
     fn render(&mut self, height: f32, window: &mut Window, cx: &App) -> AnyElement {
         let now = Instant::now();
         let duration = crate::ui::components::animation::OVERLAY_ENTER_DURATION;
-        self.exiting
-            .retain(|surface| now.saturating_duration_since(surface.started_at) < duration);
+        self.exiting.retain(|surface| {
+            !cx.reduce_motion() && now.saturating_duration_since(surface.started_at) < duration
+        });
         if !self.exiting.is_empty() {
             window.request_animation_frame();
         }
@@ -152,11 +153,12 @@ impl WindowOverlayState {
             .exiting
             .iter()
             .map(|surface| {
-                let progress = (now
-                    .saturating_duration_since(surface.started_at)
-                    .as_secs_f32()
-                    / duration.as_secs_f32())
-                .clamp(0., 1.);
+                let progress = crate::ui::components::animation::transition_progress(
+                    surface.started_at,
+                    duration,
+                    now,
+                    cx.reduce_motion(),
+                );
                 // Exiting presentation keeps its captured forms; it cannot act on them.
                 div()
                     .absolute()
