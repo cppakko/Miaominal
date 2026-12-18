@@ -606,7 +606,7 @@ fn main() {
                         handle.update(cx, |_, window, cx| {
                             assert!(window.try_find("rdp-launch-submit").is_some(), "the host menu must open the remote desktop panel");
                             if scenario == "rdp-direct" {
-                                window.within("rdp-mode").click(1usize, cx);
+                                window.within("rdp-mode").click("rdp-mode-direct", cx);
                             }
                         }).unwrap();
                     });
