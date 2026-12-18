@@ -532,7 +532,7 @@ impl AgentController {
         let search_match_count = self.conversation_search_match_count();
         let search_current_match = self.conversation_search_current_match();
         let search_status = self.conversation_search_status();
-        let search_visibility = self.advance_conversation_search_bar(window);
+        let search_visibility = self.advance_conversation_search_bar(window, cx.reduce_motion());
 
         let close_search_entity = entity.clone();
         let next_entity = entity.clone();
@@ -762,7 +762,7 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let search_visibility = self.advance_session_filter_bar(window);
+        let search_visibility = self.advance_session_filter_bar(window, cx.reduce_motion());
         session_agent_history::render_session_agent_history_panel(
             self,
             entity,

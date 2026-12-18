@@ -7,7 +7,7 @@ pub(in crate::ui::shell::layout) fn advance_terminal_search_overlay(
     app.controllers
         .session
         .read(cx)
-        .sample_terminal_search_overlay(window)
+        .sample_terminal_search_overlay(window, cx.reduce_motion())
 }
 pub(in crate::ui::shell::layout) fn render_terminal_search_overlay(
     app: &AppView,

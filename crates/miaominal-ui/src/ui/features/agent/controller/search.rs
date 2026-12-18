@@ -6,7 +6,7 @@ use crate::ui::features::agent::conversation_view::SessionAgentConversationView;
 use crate::ui::i18n;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{Context, Entity, Window, px};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CONVERSATION_SEARCH_STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -53,12 +53,10 @@ impl AgentController {
         }
         forms.session_filter_open = true;
         forms.session_filter_visible = true;
-        forms.session_filter_animation = Some(TerminalSearchAnimation {
-            started_at: Instant::now(),
-            duration: OVERLAY_ENTER_DURATION,
-            from: forms.session_filter_visibility,
-            to: 1.0,
-        });
+        forms.session_filter_animation = Some(TerminalSearchAnimation::new(
+            forms.session_filter_visibility,
+            1.0,
+        ));
         set_input_value(&forms.session_filter_input, "", window, cx);
         forms
             .session_filter_input
@@ -73,12 +71,10 @@ impl AgentController {
         }
         forms.session_filter_open = false;
         forms.session_filter_visible = true;
-        forms.session_filter_animation = Some(TerminalSearchAnimation {
-            started_at: Instant::now(),
-            duration: OVERLAY_ENTER_DURATION,
-            from: forms.session_filter_visibility,
-            to: 0.0,
-        });
+        forms.session_filter_animation = Some(TerminalSearchAnimation::new(
+            forms.session_filter_visibility,
+            0.0,
+        ));
         self.runtime.get_mut().foreground.search_query = None;
         cx.notify();
     }
@@ -106,12 +102,10 @@ impl AgentController {
         }
         forms.conversation_search_open = true;
         forms.conversation_search_visible = true;
-        forms.conversation_search_animation = Some(TerminalSearchAnimation {
-            started_at: Instant::now(),
-            duration: OVERLAY_ENTER_DURATION,
-            from: forms.conversation_search_visibility,
-            to: 1.0,
-        });
+        forms.conversation_search_animation = Some(TerminalSearchAnimation::new(
+            forms.conversation_search_visibility,
+            1.0,
+        ));
         forms.match_count = 0;
         forms.current_match = None;
         forms.status = None;
@@ -124,17 +118,15 @@ impl AgentController {
 
     pub(in crate::ui) fn close_conversation_search(&mut self, cx: &mut Context<Self>) {
         let forms = &mut self.forms.chat_search;
-        if !forms.conversation_search_open && !forms.conversation_search_visible {
+        if !forms.conversation_search_open {
             return;
         }
         forms.conversation_search_open = false;
         forms.conversation_search_visible = true;
-        forms.conversation_search_animation = Some(TerminalSearchAnimation {
-            started_at: Instant::now(),
-            duration: OVERLAY_ENTER_DURATION,
-            from: forms.conversation_search_visibility,
-            to: 0.0,
-        });
+        forms.conversation_search_animation = Some(TerminalSearchAnimation::new(
+            forms.conversation_search_visibility,
+            0.0,
+        ));
         self.clear_conversation_search_runtime(cx);
         cx.notify();
     }
@@ -334,6 +326,7 @@ impl AgentController {
     pub(in crate::ui) fn advance_conversation_search_bar(
         &mut self,
         window: &mut Window,
+        reduce_motion: bool,
     ) -> Option<f32> {
         let forms = &mut self.forms.chat_search;
         advance_search_bar(
@@ -342,10 +335,15 @@ impl AgentController {
             &mut forms.conversation_search_visibility,
             &mut forms.conversation_search_animation,
             window,
+            reduce_motion,
         )
     }
 
-    pub(in crate::ui) fn advance_session_filter_bar(&mut self, window: &mut Window) -> Option<f32> {
+    pub(in crate::ui) fn advance_session_filter_bar(
+        &mut self,
+        window: &mut Window,
+        reduce_motion: bool,
+    ) -> Option<f32> {
         let forms = &mut self.forms.chat_search;
         advance_search_bar(
             forms.session_filter_open,
@@ -353,6 +351,7 @@ impl AgentController {
             &mut forms.session_filter_visibility,
             &mut forms.session_filter_animation,
             window,
+            reduce_motion,
         )
     }
 
@@ -543,27 +542,9 @@ fn advance_search_bar(
     visibility: &mut f32,
     animation: &mut Option<TerminalSearchAnimation>,
     window: &mut Window,
+    reduce_motion: bool,
 ) -> Option<f32> {
-    if let Some(active_animation) = *animation {
-        let duration_seconds = active_animation.duration.as_secs_f32();
-        if duration_seconds <= f32::EPSILON {
-            *visibility = active_animation.to;
-            *animation = None;
-        } else {
-            let elapsed = Instant::now().saturating_duration_since(active_animation.started_at);
-            let progress = (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0);
-            let eased = progress * progress * (3.0 - 2.0 * progress);
-            *visibility =
-                active_animation.from + (active_animation.to - active_animation.from) * eased;
-            if progress >= 1.0 {
-                *visibility = active_animation.to;
-                *animation = None;
-            } else {
-                window.request_animation_frame();
-            }
-        }
-    }
-
+    TerminalSearchAnimation::advance(animation, visibility, window, reduce_motion);
     if *visibility <= f32::EPSILON && !open {
         *visible = false;
         return None;

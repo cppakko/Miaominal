@@ -1,9 +1,7 @@
-use std::time::Instant;
-
 use gpui_kit::{Context, FocusHandle, Window};
 
 use super::SessionController;
-use crate::ui::components::animation::{OVERLAY_ENTER_DURATION, TerminalSearchAnimation};
+use crate::ui::components::animation::TerminalSearchAnimation;
 use crate::ui::contracts::workspace::TabId;
 use crate::ui::i18n;
 
@@ -38,14 +36,11 @@ impl SessionController {
         let search_input = self.terminal_search_input();
         {
             let mut search = self.terminal_search_mut();
+            if !search.open {
+                search.animation = Some(TerminalSearchAnimation::new(search.visibility, 1.0));
+            }
             search.open = true;
             search.visible = true;
-            search.animation = Some(TerminalSearchAnimation {
-                started_at: Instant::now(),
-                duration: OVERLAY_ENTER_DURATION,
-                from: search.visibility,
-                to: 1.0,
-            });
             search.total = 0;
             search.current = None;
             search.status = None;
@@ -67,17 +62,12 @@ impl SessionController {
     ) {
         {
             let mut search = self.terminal_search_mut();
-            if !search.open && !search.visible {
+            if !search.open {
                 return;
             }
             search.open = false;
             search.visible = true;
-            search.animation = Some(TerminalSearchAnimation {
-                started_at: Instant::now(),
-                duration: OVERLAY_ENTER_DURATION,
-                from: search.visibility,
-                to: 0.0,
-            });
+            search.animation = Some(TerminalSearchAnimation::new(search.visibility, 0.0));
         }
         self.clear_terminal_search_target();
         self.search_target.set(None);

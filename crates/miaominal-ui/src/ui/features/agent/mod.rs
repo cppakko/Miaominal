@@ -3,9 +3,8 @@ use crate::ui::components::overlay_target::OverlayTarget;
 
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
-    OVERLAY_ENTER_DURATION, TerminalSearchAnimation, WorkspaceSidePanelTransition,
-    container_transition_animation, list_enter_animation, overlay_enter_animation,
-    render_basic_dialog, short_feedback_animation,
+    TerminalSearchAnimation, WorkspaceSidePanelTransition, container_transition_animation,
+    list_enter_animation, overlay_enter_animation, render_basic_dialog, short_feedback_animation,
 };
 use crate::ui::components::forms::{
     new_input_state, set_input_placeholder, set_input_value, set_textarea_placeholder,

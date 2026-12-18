@@ -384,10 +384,45 @@ fn sidebar_section_animation_key(section: SidebarSection) -> &'static str {
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::ui) struct TerminalSearchAnimation {
-    pub(in crate::ui) started_at: Instant,
-    pub(in crate::ui) duration: Duration,
-    pub(in crate::ui) from: f32,
-    pub(in crate::ui) to: f32,
+    started_at: Instant,
+    duration: Duration,
+    from: f32,
+    to: f32,
+}
+
+impl TerminalSearchAnimation {
+    pub(in crate::ui) fn new(from: f32, to: f32) -> Self {
+        Self {
+            started_at: Instant::now(),
+            duration: OVERLAY_ENTER_DURATION.mul_f32((to - from).abs().clamp(0.0, 1.0)),
+            from,
+            to,
+        }
+    }
+
+    pub(in crate::ui) fn advance(
+        animation: &mut Option<Self>,
+        visibility: &mut f32,
+        window: &mut Window,
+        reduce_motion: bool,
+    ) {
+        let Some(active) = *animation else {
+            return;
+        };
+        let progress = transition_progress(
+            active.started_at,
+            active.duration,
+            Instant::now(),
+            reduce_motion,
+        );
+        if progress >= 1.0 {
+            *visibility = active.to;
+            *animation = None;
+        } else {
+            *visibility = active.from + (active.to - active.from) * progress;
+            window.request_animation_frame();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

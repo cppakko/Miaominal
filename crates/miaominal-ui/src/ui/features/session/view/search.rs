@@ -1,35 +1,27 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::animation::TerminalSearchAnimation;
 use crate::ui::components::{SearchInputStyle, icon_button, search_filter_input};
 use crate::ui::features::session::SessionController;
 use crate::ui::i18n;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::{Entity, FocusHandle, IntoElement, Styled, Window, div, prelude::*, px, rgb};
-use std::time::Instant;
 
 impl SessionController {
-    pub(crate) fn sample_terminal_search_overlay(&self, window: &mut Window) -> Option<f32> {
+    pub(crate) fn sample_terminal_search_overlay(
+        &self,
+        window: &mut Window,
+        reduce_motion: bool,
+    ) -> Option<f32> {
         let mut search = self.terminal_search_mut();
 
-        if let Some(animation) = search.animation {
-            let duration_seconds = animation.duration.as_secs_f32();
-            if duration_seconds <= f32::EPSILON {
-                search.visibility = animation.to;
-                search.animation = None;
-            } else {
-                let elapsed = Instant::now().saturating_duration_since(animation.started_at);
-                let progress = (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0);
-                let eased = progress * progress * (3.0 - 2.0 * progress);
-                search.visibility = animation.from + (animation.to - animation.from) * eased;
-
-                if progress >= 1.0 {
-                    search.visibility = animation.to;
-                    search.animation = None;
-                } else {
-                    window.request_animation_frame();
-                }
-            }
-        }
+        let search = &mut *search;
+        TerminalSearchAnimation::advance(
+            &mut search.animation,
+            &mut search.visibility,
+            window,
+            reduce_motion,
+        );
 
         if search.visibility <= f32::EPSILON && !search.open {
             search.visible = false;
@@ -110,6 +102,7 @@ impl SessionController {
                                     .compact()
                                     .tab_stop(false)
                                     .label("Aa")
+                                    .toggled(case_sensitive)
                                     .tooltip(i18n::string("search.tooltips.match_case"))
                                     .bg(rgb(if case_sensitive {
                                         roles.primary_container
@@ -134,6 +127,7 @@ impl SessionController {
                                     .compact()
                                     .tab_stop(false)
                                     .label(".*")
+                                    .toggled(use_regex)
                                     .tooltip(i18n::string("search.tooltips.use_regex"))
                                     .bg(rgb(if use_regex {
                                         roles.primary_container
@@ -156,7 +150,10 @@ impl SessionController {
                                     .min_w(px(48.0))
                                     .text_size(miaominal_settings::FontSize::Body.scaled())
                                     .text_color(rgb(text_muted))
-                                    .child(counter),
+                                    .child(gpui_kit::component::live_region::LiveRegion::new(
+                                        "terminal-search-count",
+                                        counter,
+                                    )),
                             )
                             .child(icon_button(
                                 AppIcon::ChevronUp,
