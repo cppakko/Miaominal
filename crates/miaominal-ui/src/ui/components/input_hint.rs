@@ -169,7 +169,7 @@ fn render_hinted_control(
     text_metrics: Option<(Pixels, Pixels)>,
     hint_font: Option<SharedString>,
     hint_color: Option<gpui_kit::Hsla>,
-) -> impl IntoElement {
+) -> gpui_kit::Div {
     let default_hint_x = size.input_px();
     let default_hint_y = size.input_py();
     let hint_left = hint_left.unwrap_or(default_hint_x);
@@ -223,6 +223,7 @@ fn render_hinted_control(
 #[derive(IntoElement)]
 pub(crate) struct HintedInput {
     input: Input,
+    focus_radius: Option<Pixels>,
     state: Entity<InputState>,
     size: Size,
     hint_left: Option<Pixels>,
@@ -239,6 +240,7 @@ pub(crate) struct HintedInput {
 impl HintedInput {
     pub(crate) fn new(state: &Entity<InputState>) -> Self {
         Self {
+            focus_radius: None,
             input: Input::new(state).focus_bordered(false).border_0(),
             state: state.clone(),
             size: Size::default(),
@@ -271,7 +273,15 @@ impl HintedInput {
         self
     }
 
+    pub(crate) fn focus_ring(mut self, radius: Pixels) -> Self {
+        self.focus_radius = Some(radius);
+        self
+    }
+
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        if disabled {
+            self.focus_radius = None;
+        }
         self.input = self.input.disabled(disabled);
         self
     }
@@ -312,6 +322,16 @@ impl RenderOnce for HintedInput {
         let hint = input_hint(self.state.entity_id(), cx);
         let is_empty = self.state.read(cx).value().is_empty();
         let is_focused = self.state.focus_handle(cx).is_focused(window);
+        let ring = self.focus_radius.map(|radius| {
+            let opacity = gpui_kit::base::motion::transition(
+                gpui_kit::ElementId::from(("input-focus", self.state.entity_id())),
+                if is_focused { 1.0_f32 } else { 0.0 },
+                gpui_kit::base::motion::Transition::new(super::animation::SHORT_FEEDBACK_DURATION),
+                window,
+                cx,
+            );
+            (radius, opacity)
+        });
         render_hinted_control(
             self.input,
             hint,
@@ -328,6 +348,21 @@ impl RenderOnce for HintedInput {
             self.text_metrics,
             None,
             self.hint_color,
+        )
+        .when_some(
+            ring.filter(|(_, opacity)| *opacity > 0.0),
+            |control, (radius, opacity)| {
+                let primary = miaominal_settings::current_theme().material.roles.primary;
+                control.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .border_2()
+                        .border_color(rgb(primary))
+                        .opacity(opacity),
+                )
+            },
         )
     }
 }

@@ -42,11 +42,8 @@ pub(in crate::ui::features::hosts) fn host_card(
     } else {
         colors.card
     };
-    let hover = if editing {
-        colors.selected
-    } else {
-        colors.hover
-    };
+    let (hover, pressed) =
+        crate::ui::components::catalog_card::card_state_layers(editing.then_some(surface));
     let tags = visible_tags(&profile.tags);
     // Groups are optional: an ungrouped host simply has no subtitle.
     let subtitle: Option<SharedString> = if profile.is_local() {
@@ -119,7 +116,7 @@ pub(in crate::ui::features::hosts) fn host_card(
                         .color(surface)
                         .foreground(colors.foreground)
                         .hover(hover)
-                        .active(colors.selected),
+                        .active(pressed),
                 )
                 .accessibility_label(i18n::string_args(
                     "hosts.home.connect_name",

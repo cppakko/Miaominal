@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::components::md3_switch;
+use gpui_kit::AnimationExt as _;
 use gpui_kit::component::Disableable;
 use miaominal_core::proxy::{ProxyAuthMode, ProxyProtocol};
 
@@ -945,6 +946,8 @@ impl SettingsController {
                     this.child(
                         div()
                             .id("ai-provider-test-status")
+                            .border_1()
+                            .border_color(rgb(if ok { roles.secondary } else { roles.error }))
                             .w_full()
                             .px_3()
                             .py_2()
@@ -952,7 +955,15 @@ impl SettingsController {
                             .bg(rgb(bg))
                             .text_color(rgb(fg))
                             .text_size(miaominal_settings::FontSize::Body.scaled())
-                            .child(message),
+                            .child(gpui_kit::component::live_region::LiveRegion::new(
+                                "ai-provider-test-message",
+                                message,
+                            ))
+                            .with_animation(
+                                "ai-provider-status-enter",
+                                crate::ui::components::animation::short_feedback_animation(),
+                                |item, progress| item.opacity(progress),
+                            ),
                     )
                 },
             )

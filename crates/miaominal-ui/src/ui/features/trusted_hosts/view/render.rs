@@ -2,7 +2,7 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::render_basic_dialog;
 use crate::ui::components::card_grid;
 use crate::ui::components::catalog_card::{
-    catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
+    card_feedback, catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
     catalog_card_surface, catalog_card_title,
 };
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
@@ -237,8 +237,7 @@ fn trusted_host_card(
             ))
         });
 
-    catalog_card_surface()
-        .id(item_id)
+    card_feedback(catalog_card_surface().id(item_id), None)
         .test_support()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, {

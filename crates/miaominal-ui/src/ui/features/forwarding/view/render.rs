@@ -1,7 +1,7 @@
 use crate::ui::assets::AppIcon;
 use crate::ui::components::catalog_card::{
-    catalog_card_content, catalog_card_icon, catalog_card_subtitle, catalog_card_surface,
-    catalog_card_title,
+    card_feedback, catalog_card_content, catalog_card_icon, catalog_card_subtitle,
+    catalog_card_surface, catalog_card_title,
 };
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
@@ -120,48 +120,49 @@ fn render_forward_rule_card(
         state,
     );
 
-    catalog_card_surface()
-        .id(item_id)
-        .test_support()
-        .cursor_pointer()
-        .when(editing, |card| card.bg(ShellColors::current().selected))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            let controller = click_controller.clone();
-            let profile_id = click_profile_id.clone();
-            let rule_id = click_rule_id.clone();
-            controller.update(cx, |controller, cx| {
-                controller.edit_port_forward_rule(profile_id.clone(), rule_id.clone(), window, cx);
-            });
-        })
-        .context_menu(move |menu, _window, _cx| {
-            build_forward_rule_context_menu(
-                menu,
-                menu_controller.clone(),
-                actions.clone(),
-                menu_profile_id.clone(),
-                menu_rule_id.clone(),
-                state.session_active,
-                menu_listen_host.clone(),
-                menu_listen_port,
-                menu_kind,
-            )
-        })
-        .child(catalog_card_content(
-            catalog_card_icon(AppIcon::Forward),
-            catalog_card_title(title),
-            Some(profile.name.clone().into()),
-            Some(
-                div()
-                    .flex_shrink_0()
-                    .w(px(FORWARD_RULE_CARD_ACTION_WIDTH))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(control)
-                    .into_any_element(),
-            ),
-            None,
-        ))
+    card_feedback(
+        catalog_card_surface().id(item_id),
+        editing.then(|| ShellColors::current().selected),
+    )
+    .test_support()
+    .cursor_pointer()
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        let controller = click_controller.clone();
+        let profile_id = click_profile_id.clone();
+        let rule_id = click_rule_id.clone();
+        controller.update(cx, |controller, cx| {
+            controller.edit_port_forward_rule(profile_id.clone(), rule_id.clone(), window, cx);
+        });
+    })
+    .context_menu(move |menu, _window, _cx| {
+        build_forward_rule_context_menu(
+            menu,
+            menu_controller.clone(),
+            actions.clone(),
+            menu_profile_id.clone(),
+            menu_rule_id.clone(),
+            state.session_active,
+            menu_listen_host.clone(),
+            menu_listen_port,
+            menu_kind,
+        )
+    })
+    .child(catalog_card_content(
+        catalog_card_icon(AppIcon::Forward),
+        catalog_card_title(title),
+        Some(profile.name.clone().into()),
+        Some(
+            div()
+                .flex_shrink_0()
+                .w(px(FORWARD_RULE_CARD_ACTION_WIDTH))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(control)
+                .into_any_element(),
+        ),
+        None,
+    ))
 }
 
 fn render_forward_rule_list_row(
@@ -192,34 +193,42 @@ fn render_forward_rule_list_row(
         state,
     );
 
-    list_item_card(
-        catalog_card_icon(AppIcon::Forward).into_any_element(),
-        v_flex()
-            .flex_1()
-            .min_w(px(0.0))
-            .justify_center()
-            .child(catalog_card_title(title))
-            .child(catalog_card_subtitle(profile.name.clone()))
-            .into_any_element(),
-        None,
-        Some(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .flex_shrink_0()
-                .child(control)
+    card_feedback(
+        list_item_card(
+            catalog_card_icon(AppIcon::Forward).into_any_element(),
+            v_flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .justify_center()
+                .child(catalog_card_title(title))
+                .child(catalog_card_subtitle(profile.name.clone()))
                 .into_any_element(),
-        ),
-        move |window, cx| {
-            let controller = click_controller.clone();
-            let profile_id = click_profile_id.clone();
-            let rule_id = click_rule_id.clone();
-            controller.update(cx, |controller, cx| {
-                controller.edit_port_forward_rule(profile_id.clone(), rule_id.clone(), window, cx);
-            });
-        },
+            None,
+            Some(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(control)
+                    .into_any_element(),
+            ),
+            move |window, cx| {
+                let controller = click_controller.clone();
+                let profile_id = click_profile_id.clone();
+                let rule_id = click_rule_id.clone();
+                controller.update(cx, |controller, cx| {
+                    controller.edit_port_forward_rule(
+                        profile_id.clone(),
+                        rule_id.clone(),
+                        window,
+                        cx,
+                    );
+                });
+            },
+        )
+        .id(item_id),
+        editing.then(|| ShellColors::current().selected),
     )
-    .id(item_id)
     .test_support()
     .cursor_pointer()
     .context_menu(move |menu, _window, _cx| {
@@ -236,7 +245,6 @@ fn render_forward_rule_list_row(
         )
     })
     .border_0()
-    .when(editing, |row| row.bg(ShellColors::current().selected))
 }
 
 impl ForwardingController {

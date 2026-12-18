@@ -1,6 +1,6 @@
 use super::components::host_card;
 use crate::ui::assets::AppIcon;
-use crate::ui::components::empty_state::{EmptyState, empty_state_tonal_action};
+use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
 use crate::ui::components::{animated_card_collection, view_mode_switcher};
 use crate::ui::contracts::navigation::ProfileViewMode;
@@ -440,7 +440,12 @@ impl HostsController {
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
             .gap(space(24.0))
-            .when(visible.is_empty(), |content| content.h_full().min_h_0())
+            .when(visible.is_empty(), |content| {
+                content
+                    .h_full()
+                    .min_h_0()
+                    .pb(space(ShellMetrics::NAV_CONTENT_SAFE_AREA))
+            })
             .when(!visible.is_empty(), |content| content.pb(space(112.0)));
         if !quick_items.is_empty() {
             content = content.child(
@@ -527,6 +532,11 @@ impl HostsController {
                     ))
             };
             empty
+                .size(if quick_items.is_empty() {
+                    EmptyStateSize::Page
+                } else {
+                    EmptyStateSize::Panel
+                })
                 .build_page()
                 .id("hosts-empty-region")
                 .test_support()

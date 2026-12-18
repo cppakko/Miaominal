@@ -11,7 +11,6 @@ use gpui_kit::{
 
 pub(crate) fn footer_tool_button(id: impl Into<ElementId>, selected: bool, cx: &App) -> Button {
     let colors = ShellColors::current();
-    let highlight = colors.selected.opacity(0.24);
     Button::new(id)
         .custom(
             ButtonCustomVariant::new(cx)
@@ -21,8 +20,9 @@ pub(crate) fn footer_tool_button(id: impl Into<ElementId>, selected: bool, cx: &
                 } else {
                     colors.muted
                 })
-                .hover(highlight)
-                .active(highlight),
+                .hover_foreground(colors.primary)
+                .hover(colors.primary.opacity(0.08))
+                .active(colors.primary.opacity(0.12)),
         )
         .rounded(px(999.0))
         .size(space(ShellMetrics::TOOL_SIZE))
@@ -93,16 +93,21 @@ pub(crate) fn icon_button_with_tooltip(
     let background = background.unwrap_or_else(default_icon_button_background);
     let foreground = foreground.unwrap_or_else(default_icon_button_foreground);
 
+    let background = gpui_kit::Hsla::from(rgb(background));
+    let foreground = gpui_kit::Hsla::from(rgb(foreground));
     let mut button = Button::new(button_id)
         .text()
         .tab_stop(false)
+        .accessibility_label(tooltip.clone())
         .tooltip(tooltip)
         .size(px(size))
         .p_0()
         .rounded(px(corner_radius))
-        .bg(rgb(background))
+        .bg(background)
+        .hover(|style| style.bg(background.blend(foreground.opacity(0.08))))
+        .active(|style| style.bg(background.blend(foreground.opacity(0.12))))
         .cursor_pointer()
-        .text_color(rgb(foreground))
+        .text_color(foreground)
         .child(icon.element().small())
         .on_click(move |_, window, cx| on_click(window, cx));
 

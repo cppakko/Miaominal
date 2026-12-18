@@ -1,7 +1,7 @@
 use crate::ui::assets::AppIcon;
 use crate::ui::components::catalog_card::{
-    catalog_card_content, catalog_card_icon, catalog_card_subtitle, catalog_card_surface,
-    catalog_card_title,
+    card_feedback, catalog_card_content, catalog_card_icon, catalog_card_subtitle,
+    catalog_card_surface, catalog_card_title,
 };
 use crate::ui::components::empty_state::{EmptyState, empty_state_tonal_action};
 use crate::ui::components::group_accent::group_accent_palette;
@@ -69,16 +69,15 @@ fn snippet_package_card(
     let icon = miaominal_core::snippet::package_initials(&title)
         .unwrap_or_else(|| i18n::string("snippets.package_card.fallback_icon"));
 
-    let mut card = catalog_card_surface()
-        .id(item_id)
-        .test_support()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
-            on_click(window, cx);
-        });
-    if is_selected {
-        card = card.bg(rgb(palette.accent_container));
-    }
+    let card = card_feedback(
+        catalog_card_surface().id(item_id),
+        is_selected.then(|| rgb(palette.accent_container).into()),
+    )
+    .test_support()
+    .cursor_pointer()
+    .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
+        on_click(window, cx);
+    });
     card.child(catalog_card_content(
         div()
             .size(px(ShellMetrics::CARD_ICON_SIZE))
@@ -122,21 +121,22 @@ fn snippet_command_card(
         .unwrap_or_else(|| i18n::string("snippets.preview.empty"));
     let item_id = SharedString::from(format!("snippet-card-{}", snippet.id.as_str()));
 
-    catalog_card_surface()
-        .id(item_id)
-        .test_support()
-        .cursor_pointer()
-        .when(editing, |card| card.bg(ShellColors::current().selected))
-        .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
-            on_click(window, cx);
-        })
-        .child(catalog_card_content(
-            catalog_card_icon(AppIcon::Notebook),
-            catalog_card_title(snippet.description.clone()),
-            Some(preview.into()),
-            None,
-            None,
-        ))
+    card_feedback(
+        catalog_card_surface().id(item_id),
+        editing.then(|| ShellColors::current().selected),
+    )
+    .test_support()
+    .cursor_pointer()
+    .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
+        on_click(window, cx);
+    })
+    .child(catalog_card_content(
+        catalog_card_icon(AppIcon::Notebook),
+        catalog_card_title(snippet.description.clone()),
+        Some(preview.into()),
+        None,
+        None,
+    ))
 }
 
 fn snippet_list_row(
@@ -152,41 +152,43 @@ fn snippet_list_row(
         (!snippet.language.trim().is_empty()).then(|| snippet.language.trim().to_string());
     let item_id = SharedString::from(format!("snippet-row-{}", snippet.id.as_str()));
 
-    list_item_card(
-        catalog_card_icon(AppIcon::Notebook).into_any_element(),
-        v_flex()
-            .flex_1()
-            .min_w(px(0.0))
-            .justify_center()
-            .child(catalog_card_title(snippet.description.clone()))
-            .child(catalog_card_subtitle(preview))
-            .into_any_element(),
-        Some(
+    card_feedback(
+        list_item_card(
+            catalog_card_icon(AppIcon::Notebook).into_any_element(),
             v_flex()
-                .items_end()
-                .gap_1()
-                .flex_shrink_0()
-                .when_some(package_label, |this, package| {
-                    this.child(
-                        div()
-                            .text_size(miaominal_settings::FontSize::Body.scaled())
-                            .text_color(rgb(roles.on_surface_variant))
-                            .child(package),
-                    )
-                })
-                .when_some(language_label, |this, language| {
-                    this.child(catalog_card_subtitle(language))
-                })
+                .flex_1()
+                .min_w(px(0.0))
+                .justify_center()
+                .child(catalog_card_title(snippet.description.clone()))
+                .child(catalog_card_subtitle(preview))
                 .into_any_element(),
-        ),
-        None,
-        move |window, cx| {
-            on_click(window, cx);
-        },
+            Some(
+                v_flex()
+                    .items_end()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .when_some(package_label, |this, package| {
+                        this.child(
+                            div()
+                                .text_size(miaominal_settings::FontSize::Body.scaled())
+                                .text_color(rgb(roles.on_surface_variant))
+                                .child(package),
+                        )
+                    })
+                    .when_some(language_label, |this, language| {
+                        this.child(catalog_card_subtitle(language))
+                    })
+                    .into_any_element(),
+            ),
+            None,
+            move |window, cx| {
+                on_click(window, cx);
+            },
+        )
+        .id(item_id),
+        editing.then(|| ShellColors::current().selected),
     )
-    .id(item_id)
     .test_support()
-    .when(editing, |row| row.bg(ShellColors::current().selected))
 }
 
 impl SnippetsController {

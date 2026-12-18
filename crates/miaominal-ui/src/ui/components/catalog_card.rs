@@ -144,3 +144,27 @@ mod tests {
         );
     }
 }
+pub(in crate::ui) fn card_feedback(
+    card: gpui_kit::Stateful<Div>,
+    selected: Option<Hsla>,
+) -> gpui_kit::Stateful<Div> {
+    let colors = ShellColors::current();
+    let (hover, pressed) = card_state_layers(selected);
+    card.bg(selected.unwrap_or(colors.card))
+        .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(pressed))
+}
+
+pub(in crate::ui) fn card_state_layers(selected: Option<Hsla>) -> (Hsla, Hsla) {
+    let colors = ShellColors::current();
+    match selected {
+        Some(fill) => (
+            fill.blend(colors.on_selected.opacity(0.08)),
+            fill.blend(colors.on_selected.opacity(0.12)),
+        ),
+        None => (
+            colors.hover,
+            colors.card.blend(colors.foreground.opacity(0.12)),
+        ),
+    }
+}

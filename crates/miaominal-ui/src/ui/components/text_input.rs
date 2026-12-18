@@ -34,6 +34,7 @@ pub(crate) fn surface_text_input(
     let roles = miaominal_settings::current_theme().material.roles;
 
     HintedInput::new(input)
+        .focus_ring(px(14.0))
         .w_full()
         .border_0()
         .rounded(px(14.0))
