@@ -1289,31 +1289,28 @@ mod monitor_layout_tests {
     ) -> (AnyWindowHandle, Entity<MonitorTrendTestView>) {
         cx.update(gpui_kit::init);
         let roles = miaominal_settings::current_theme().material.roles;
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(240.0), px(88.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| MonitorTrendTestView {
-                        chart: MonitorTrendChart::new(
-                            primary,
-                            roles.primary,
-                            secondary,
-                            roles.secondary,
-                            100.0,
-                            vec![0.0, 25.0, 100.0],
-                        ),
-                    })
-                },
-            )
-            .expect("open monitor chart test window")
-        });
+        let (handle, view) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(240.0), px(88.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|_| MonitorTrendTestView {
+                    chart: MonitorTrendChart::new(
+                        primary,
+                        roles.primary,
+                        secondary,
+                        roles.secondary,
+                        100.0,
+                        vec![0.0, 25.0, 100.0],
+                    ),
+                })
+            },
+        );
         cx.simulate_window_scale_factor_change(handle, 1.0);
         (handle, view)
     }

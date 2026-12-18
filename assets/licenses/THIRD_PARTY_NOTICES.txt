@@ -497,6 +497,17 @@ Origin: https://crates.io/api/v1/crates/ashpd/0.13.10/download!/LICENSE
 Full text SHA-256: ae26bc7b1bc91fb8648f6a298decbb1a77090a56c9d04e2c23b8365e5f54acb5
 
 ==============================================================================
+ashpd@0.14.3
+License: MIT
+Source: https://crates.io/api/v1/crates/ashpd/0.14.3/download
+Upstream: https://github.com/bilelmoussaoui/ashpd
+Upstream authors/developers: Bilal Elmoussaoui <bil.elmoussaoui@gmail.com>
+Copyright (C) 2024-2025 GNOME Foundation
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/ashpd/0.14.3/download!/LICENSE
+Full text SHA-256: ae26bc7b1bc91fb8648f6a298decbb1a77090a56c9d04e2c23b8365e5f54acb5
+
+==============================================================================
 async-broadcast@0.7.2
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/async-broadcast/0.7.2/download
@@ -601,16 +612,16 @@ Origin: https://crates.io/api/v1/crates/async-net/2.0.0/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
-async-process@2.5.0
+async-process@2.6.0
 License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/async-process/2.5.0/download
+Source: https://crates.io/api/v1/crates/async-process/2.6.0/download
 Upstream: https://github.com/smol-rs/async-process
 Upstream authors/developers: Stjepan Glavina <stjepang@gmail.com>
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/async-process/2.5.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/async-process/2.6.0/download!/LICENSE-APACHE
 Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/async-process/2.5.0/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/async-process/2.6.0/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
@@ -640,16 +651,16 @@ Origin: https://crates.io/api/v1/crates/async-signal/0.2.14/download!/LICENSE-MI
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
-async-task@4.7.1
+async-task@4.8.0
 License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/async-task/4.7.1/download
+Source: https://crates.io/api/v1/crates/async-task/4.8.0/download
 Upstream: https://github.com/smol-rs/async-task
 Upstream authors/developers: Stjepan Glavina <stjepang@gmail.com>
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/async-task/4.7.1/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/async-task/4.8.0/download!/LICENSE-APACHE
 Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/async-task/4.7.1/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/async-task/4.8.0/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
@@ -828,6 +839,19 @@ Origin: https://crates.io/api/v1/crates/base64/0.22.1/download!/LICENSE-MIT
 Full text SHA-256: 0dd882e53de11566d50f8e8e2d5a651bcf3fabee4987d70f306233cf39094ba7
 
 ==============================================================================
+base64@0.23.1
+License: MIT OR Apache-2.0
+Source: https://crates.io/api/v1/crates/base64/0.23.1/download
+Upstream: https://github.com/marshallpierce/rust-base64
+Upstream authors/developers: Marshall Pierce <marshall@mpierce.org>
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/base64/0.23.1/download!/LICENSE-APACHE
+Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/base64/0.23.1/download!/LICENSE-MIT
+Full text SHA-256: ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c
+
+==============================================================================
 base64ct@1.8.3
 License: Apache-2.0 OR MIT
 Source: https://crates.io/api/v1/crates/base64ct/1.8.3/download
@@ -866,18 +890,18 @@ Origin: https://crates.io/api/v1/crates/bincode/1.3.3/download!/LICENSE.md
 Full text SHA-256: 90d7e062634054e6866d3c81e6a2b3058a840e6af733e98e80bdfe1a7dec6912
 
 ==============================================================================
-bit-set@0.10.0
+bit-set@0.11.1
 License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/bit-set/0.10.0/download
-Upstream: https://github.com/contain-rs/bit-set
+Source: https://crates.io/api/v1/crates/bit-set/0.11.1/download
+Upstream: https://github.com/contain-rs/bit-vec
 Upstream authors/developers: Alexis Beingessner <a.beingessner@gmail.com>
 Copyright 2012-2014 The Rust Project Developers. See the COPYRIGHT
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/bit-set/0.10.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/bit-set/0.11.1/download!/LICENSE-APACHE
 Full text SHA-256: af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/bit-set/0.10.0/download!/LICENSE-MIT
-Full text SHA-256: 6b56ddc7cd80419e5e22e075f2252d720f6cbe17e3e2c17383095ee2712bcffa
+Origin: https://crates.io/api/v1/crates/bit-set/0.11.1/download!/LICENSE-MIT
+Full text SHA-256: f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7
 
 ==============================================================================
 bit-set@0.8.0
@@ -894,6 +918,20 @@ Origin: https://crates.io/api/v1/crates/bit-set/0.8.0/download!/LICENSE-MIT
 Full text SHA-256: f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7
 
 ==============================================================================
+bit-vec@0.10.2
+License: Apache-2.0 OR MIT
+Source: https://crates.io/api/v1/crates/bit-vec/0.10.2/download
+Upstream: https://github.com/contain-rs/bit-vec
+Upstream authors/developers: Alexis Beingessner <a.beingessner@gmail.com>
+Copyright 2012-2023 The Rust Project Developers. See the COPYRIGHT
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/bit-vec/0.10.2/download!/LICENSE-APACHE
+Full text SHA-256: af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/bit-vec/0.10.2/download!/LICENSE-MIT
+Full text SHA-256: f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7
+
+==============================================================================
 bit-vec@0.8.0
 License: Apache-2.0 OR MIT
 Source: https://crates.io/api/v1/crates/bit-vec/0.8.0/download
@@ -905,20 +943,6 @@ Origin: https://crates.io/api/v1/crates/bit-vec/0.8.0/download!/LICENSE-APACHE
 Full text SHA-256: af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/bit-vec/0.8.0/download!/LICENSE-MIT
-Full text SHA-256: f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7
-
-==============================================================================
-bit-vec@0.9.1
-License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/bit-vec/0.9.1/download
-Upstream: https://github.com/contain-rs/bit-vec
-Upstream authors/developers: Alexis Beingessner <a.beingessner@gmail.com>
-Copyright 2012-2023 The Rust Project Developers. See the COPYRIGHT
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/bit-vec/0.9.1/download!/LICENSE-APACHE
-Full text SHA-256: af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/bit-vec/0.9.1/download!/LICENSE-MIT
 Full text SHA-256: f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7
 
 ==============================================================================
@@ -1922,19 +1946,6 @@ Origin: https://crates.io/api/v1/crates/directories/6.0.0/download!/LICENSE-MIT
 Full text SHA-256: 11955c617c19899b5c36d78c916739d1686f2e7ad8e3cec684c2f0f73b0db950
 
 ==============================================================================
-dirs-sys@0.4.1
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/dirs-sys/0.4.1/download
-Upstream: https://github.com/dirs-dev/dirs-sys-rs
-Upstream authors/developers: Simon Ochsenreither <simon@ochsenreither.de>
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/dirs-sys/0.4.1/download!/LICENSE-APACHE
-Full text SHA-256: 2efd6a447c8c5d5f27b34282a9b2bfa999b2c56b450cb25e336553da6eb0d1cd
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/dirs-sys/0.4.1/download!/LICENSE-MIT
-Full text SHA-256: 6a2e0ade09a7d5f816f11566fee2b151b32235a7fad52b41d49cce96f833c1a9
-
-==============================================================================
 dirs-sys@0.5.0
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/dirs-sys/0.5.0/download
@@ -1945,19 +1956,6 @@ Origin: https://crates.io/api/v1/crates/dirs-sys/0.5.0/download!/LICENSE-APACHE
 Full text SHA-256: 2efd6a447c8c5d5f27b34282a9b2bfa999b2c56b450cb25e336553da6eb0d1cd
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/dirs-sys/0.5.0/download!/LICENSE-MIT
-Full text SHA-256: 6a2e0ade09a7d5f816f11566fee2b151b32235a7fad52b41d49cce96f833c1a9
-
-==============================================================================
-dirs@5.0.1
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/dirs/5.0.1/download
-Upstream: https://github.com/soc/dirs-rs
-Upstream authors/developers: Simon Ochsenreither <simon@ochsenreither.de>
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/dirs/5.0.1/download!/LICENSE-APACHE
-Full text SHA-256: 2efd6a447c8c5d5f27b34282a9b2bfa999b2c56b450cb25e336553da6eb0d1cd
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/dirs/5.0.1/download!/LICENSE-MIT
 Full text SHA-256: 6a2e0ade09a7d5f816f11566fee2b151b32235a7fad52b41d49cce96f833c1a9
 
 ==============================================================================
@@ -2601,6 +2599,18 @@ Origin: https://crates.io/api/v1/crates/font-types/0.11.3/download!/LICENSE-MIT
 Full text SHA-256: 8a62fa27ffdccc3df19dce90f8bb3d572e27aecffc1a383d0c2601834dcec434
 
 ==============================================================================
+font-types@0.12.7
+License: MIT OR Apache-2.0
+Source: https://crates.io/api/v1/crates/font-types/0.12.7/download
+Upstream: https://github.com/googlefonts/fontations
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/font-types/0.12.7/download!/LICENSE-APACHE
+Full text SHA-256: eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/font-types/0.12.7/download!/LICENSE-MIT
+Full text SHA-256: 7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427
+
+==============================================================================
 fontconfig-parser@0.5.8
 License: MIT
 Source: https://crates.io/api/v1/crates/fontconfig-parser/0.5.8/download
@@ -2620,6 +2630,19 @@ Origin: https://crates.io/api/v1/crates/fontdb/0.23.0/download!/LICENSE
 Full text SHA-256: 59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00
 Document: tests/fonts/LICENSE.txt
 Origin: https://crates.io/api/v1/crates/fontdb/0.23.0/download!/tests/fonts/LICENSE.txt
+Full text SHA-256: b84fdd2c3da5db56385cdbb639795e90aa3e035c53bc3591135f18df3331451f
+
+==============================================================================
+fontdb@0.24.0
+License: MIT
+Source: https://crates.io/api/v1/crates/fontdb/0.24.0/download
+Upstream: https://github.com/RazrFalcon/fontdb
+Upstream authors/developers: Yevhenii Reizner <razrfalcon@gmail.com>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/fontdb/0.24.0/download!/LICENSE
+Full text SHA-256: 59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00
+Document: tests/fonts/LICENSE.txt
+Origin: https://crates.io/api/v1/crates/fontdb/0.24.0/download!/tests/fonts/LICENSE.txt
 Full text SHA-256: b84fdd2c3da5db56385cdbb639795e90aa3e035c53bc3591135f18df3331451f
 
 ==============================================================================
@@ -2978,19 +3001,6 @@ Origin: https://crates.io/api/v1/crates/ghash/0.6.0/download!/LICENSE-MIT
 Full text SHA-256: b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0
 
 ==============================================================================
-gif@0.13.3
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/gif/0.13.3/download
-Upstream: https://github.com/image-rs/image-gif
-Upstream authors/developers: The image-rs Developers
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gif/0.13.3/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/gif/0.13.3/download!/LICENSE-MIT
-Full text SHA-256: 77257f3d2181236b1aee78920238062ae64efe13c5d858b2db126e79c9e1b14f
-
-==============================================================================
 gif@0.14.2
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/gif/0.14.2/download
@@ -3115,19 +3125,19 @@ Origin: https://crates.io/api/v1/crates/globwalk/0.8.1/download!/LICENSE
 Full text SHA-256: eb69eece7d469c69466506e5819153646d8fb57b0350dadb62ac693f8a765c6b
 
 ==============================================================================
-glow@0.17.0
+glow@0.18.0
 License: MIT OR Apache-2.0 OR Zlib
-Source: https://crates.io/api/v1/crates/glow/0.17.0/download
+Source: https://crates.io/api/v1/crates/glow/0.18.0/download
 Upstream: https://github.com/grovesNL/glow
 Upstream authors/developers: Joshua Groves <josh@joshgroves.com>; Dzmitry Malyshau <kvarkus@gmail.com>
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/glow/0.17.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/glow/0.18.0/download!/LICENSE-APACHE
 Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/glow/0.17.0/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/glow/0.18.0/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 Document: LICENSE-ZLIB
-Origin: https://crates.io/api/v1/crates/glow/0.17.0/download!/LICENSE-ZLIB
+Origin: https://crates.io/api/v1/crates/glow/0.18.0/download!/LICENSE-ZLIB
 Full text SHA-256: b3ec01ad0869c5c50937bc68780cd0bb44e235ad858dfa54a7a381dced9b115a
 
 ==============================================================================
@@ -3154,218 +3164,208 @@ Origin: https://crates.io/api/v1/crates/gpu-allocator/0.28.0/download!/LICENSE-M
 Full text SHA-256: ba824ff61dc6c7650681e3478d7421ba76e94515c0e165ad6477031b4d522c8c
 
 ==============================================================================
-gpui-base@0.11.0
+gpui-base@1.0.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-base/0.11.0/download
+Source: https://crates.io/api/v1/crates/gpui-base/1.0.0/download
 Upstream: https://github.com/longbridge/gpui-kit
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-base/0.11.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui-base/1.0.0/download!/LICENSE-APACHE
 Full text SHA-256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811
 
 ==============================================================================
-gpui-component-macros@0.11.0
+gpui-component-macros@1.0.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-component-macros/0.11.0/download
+Source: https://crates.io/api/v1/crates/gpui-component-macros/1.0.0/download
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-component-macros/0.11.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui-component-macros/1.0.0/download!/LICENSE-APACHE
 Full text SHA-256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811
 
 ==============================================================================
-gpui-component@0.11.0
+gpui-component@1.0.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-component/0.11.0/download
+Source: https://crates.io/api/v1/crates/gpui-component/1.0.0/download
 Upstream: https://github.com/longbridge/gpui-kit
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-component/0.11.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui-component/1.0.0/download!/LICENSE-APACHE
 Full text SHA-256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811
 
 ==============================================================================
-gpui-kit-assets@0.11.0
+gpui-kit-assets@1.0.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-kit-assets/0.11.0/download
+Source: https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download
 Upstream: https://github.com/longbridge/gpui-kit
 Document: LICENSE-LUCIDE
-Origin: https://crates.io/api/v1/crates/gpui-kit-assets/0.11.0/download!/LICENSE-LUCIDE
+Origin: https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download!/LICENSE-LUCIDE
 Full text SHA-256: b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57
 Document: assets/icons/copyright.svg
-Origin: https://crates.io/api/v1/crates/gpui-kit-assets/0.11.0/download!/assets/icons/copyright.svg
+Origin: https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download!/assets/icons/copyright.svg
 Full text SHA-256: c48dd4821477080b092fcf209b3c45314c0405f0b5830a3f84b02ef02d0a7823
 
 ==============================================================================
-gpui-kit@0.11.0
+gpui-kit@1.0.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-kit/0.11.0/download
+Source: https://crates.io/api/v1/crates/gpui-kit/1.0.0/download
 Upstream: https://github.com/longbridge/gpui-kit
 Document: LICENSE-APACHE
-Origin: https://raw.githubusercontent.com/longbridge/gpui-kit/e97fe438129c5e4ccab504f2e6fafd9a4e396bba/LICENSE-APACHE
+Origin: https://raw.githubusercontent.com/longbridge/gpui-kit/9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-APACHE
 Full text SHA-256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811
 Document: LICENSE-DOCS.md
-Origin: https://raw.githubusercontent.com/longbridge/gpui-kit/e97fe438129c5e4ccab504f2e6fafd9a4e396bba/LICENSE-DOCS.md
+Origin: https://raw.githubusercontent.com/longbridge/gpui-kit/9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-DOCS.md
 Full text SHA-256: 8a9ccf144b2d5bf5aae56abdc6e723e17e1ba4de1f5d515b3b644288fd4fc16f
 
 ==============================================================================
-gpui-pre-apple@0.3.14
+gpui-macros@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-apple/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui-macros/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-apple/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui-macros/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-collections@0.3.14
+gpui-pre-macros@0.3.16
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-collections/0.3.14/download
+Source: https://crates.io/api/v1/crates/gpui-pre-macros/0.3.16/download
 Upstream: https://github.com/zed-industries/zed
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-collections/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui-pre-macros/0.3.16/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-derive-refineable@0.3.14
+gpui@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-derive-refineable/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-derive-refineable/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-http-client@0.3.14
+gpui_derive_refineable@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-http-client/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_derive_refineable/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-http-client/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_derive_refineable/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-linux@0.3.14
+gpui_http_client@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-linux/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_http_client/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_http_client/0.3.0/download!/LICENSE-APACHE
+Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
+
+==============================================================================
+gpui_platform@0.3.0
+License: Apache-2.0
+Source: https://crates.io/api/v1/crates/gpui_platform/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_platform/0.3.0/download!/LICENSE-APACHE
+Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
+
+==============================================================================
+gpui_platform_apple@0.3.0
+License: Apache-2.0
+Source: https://crates.io/api/v1/crates/gpui_platform_apple/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_platform_apple/0.3.0/download!/LICENSE-APACHE
+Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
+
+==============================================================================
+gpui_platform_linux@0.3.0
+License: Apache-2.0
+Source: https://crates.io/api/v1/crates/gpui_platform_linux/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Copyright 2022 - 2025 Zed Industries, Inc.
 Copyright 2022 The Arboard contributors
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-linux/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_platform_linux/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-macos@0.3.14
+gpui_platform_macos@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-macos/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_platform_macos/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-macos/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_platform_macos/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-macros@0.3.14
+gpui_platform_windows@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-macros/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_platform_windows/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-macros/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_platform_windows/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-platform@0.3.14
+gpui_refineable@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-platform/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_refineable/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-platform/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_refineable/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-refineable@0.3.14
+gpui_renderer_d3d11@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-refineable/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_renderer_d3d11/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-refineable/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_renderer_d3d11/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-scheduler@0.3.14
+gpui_renderer_wgpu@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-scheduler/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_renderer_wgpu/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-scheduler/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_renderer_wgpu/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-shared-string@0.3.14
+gpui_scheduler@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-shared-string/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_scheduler/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-shared-string/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_scheduler/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-sum-tree@0.3.14
+gpui_shared_string@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-sum-tree/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_shared_string/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-sum-tree/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_shared_string/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-util@0.3.14
+gpui_sum_tree@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-util/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_sum_tree/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-util/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_sum_tree/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
-gpui-pre-wgpu@0.3.14
+gpui_util@0.3.0
 License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-wgpu/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
+Source: https://crates.io/api/v1/crates/gpui_util/0.3.0/download
+Upstream: https://github.com/zed-industries/gpui
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-wgpu/0.3.14/download!/LICENSE-APACHE
-Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
-
-==============================================================================
-gpui-pre-windows@0.3.14
-License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-windows/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-windows/0.3.14/download!/LICENSE-APACHE
-Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
-
-==============================================================================
-gpui-pre-ztracing-macro@0.3.14
-License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-ztracing-macro/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-ztracing-macro/0.3.14/download!/LICENSE-APACHE
-Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
-
-==============================================================================
-gpui-pre-ztracing@0.3.14
-License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre-ztracing/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre-ztracing/0.3.14/download!/LICENSE-APACHE
-Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
-
-==============================================================================
-gpui-pre@0.3.14
-License: Apache-2.0
-Source: https://crates.io/api/v1/crates/gpui-pre/0.3.14/download
-Upstream: https://github.com/zed-industries/zed
-Upstream authors/developers: Nathan Sobo <nathan@zed.dev>
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/gpui-pre/0.3.14/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/gpui_util/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a
 
 ==============================================================================
@@ -3444,6 +3444,15 @@ Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d6
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/half/2.7.1/download!/LICENSE-MIT
 Full text SHA-256: 508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1
+
+==============================================================================
+harfrust@0.12.0
+License: MIT
+Source: https://crates.io/api/v1/crates/harfrust/0.12.0/download
+Upstream: https://github.com/harfbuzz/harfrust
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/harfrust/0.12.0/download!/LICENSE
+Full text SHA-256: 3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2
 
 ==============================================================================
 harfrust@0.5.2
@@ -3949,23 +3958,13 @@ Origin: https://crates.io/api/v1/crates/image/0.25.10/download!/LICENSE-MIT
 Full text SHA-256: c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3
 
 ==============================================================================
-imagesize@0.13.0
+imagesize@0.15.0
 License: MIT
-Source: https://crates.io/api/v1/crates/imagesize/0.13.0/download
+Source: https://crates.io/api/v1/crates/imagesize/0.15.0/download
 Upstream: https://github.com/Roughsketch/imagesize
 Upstream authors/developers: Maid Dog <maiddogsrl@gmail.com>
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/imagesize/0.13.0/download!/LICENSE
-Full text SHA-256: fa0d694967d5c279e70a5c7b7e4b9929e4c1c8c1b8506998e66fc2f1547b200a
-
-==============================================================================
-imagesize@0.14.0
-License: MIT
-Source: https://crates.io/api/v1/crates/imagesize/0.14.0/download
-Upstream: https://github.com/Roughsketch/imagesize
-Upstream authors/developers: Maid Dog <maiddogsrl@gmail.com>
-Document: LICENSE
-Origin: https://crates.io/api/v1/crates/imagesize/0.14.0/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/imagesize/0.15.0/download!/LICENSE
 Full text SHA-256: fa0d694967d5c279e70a5c7b7e4b9929e4c1c8c1b8506998e66fc2f1547b200a
 
 ==============================================================================
@@ -3981,22 +3980,22 @@ Origin: https://crates.io/api/v1/crates/indexmap/2.14.0/download!/LICENSE-MIT
 Full text SHA-256: ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055
 
 ==============================================================================
-inotify-sys@0.1.5
+inotify-sys@0.1.8
 License: ISC
-Source: https://crates.io/api/v1/crates/inotify-sys/0.1.5/download
+Source: https://crates.io/api/v1/crates/inotify-sys/0.1.8/download
 Upstream: https://github.com/hannobraun/inotify-sys
 Upstream authors/developers: Hanno Braun <hb@hannobraun.de>
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/inotify-sys/0.1.5/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/inotify-sys/0.1.8/download!/LICENSE
 Full text SHA-256: 7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9
 
 ==============================================================================
-inotify@0.11.2
+inotify@0.11.5
 License: ISC
-Source: https://crates.io/api/v1/crates/inotify/0.11.2/download
+Source: https://crates.io/api/v1/crates/inotify/0.11.5/download
 Upstream: https://github.com/hannobraun/inotify-rs
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/inotify/0.11.2/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/inotify/0.11.5/download!/LICENSE
 Full text SHA-256: 7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9
 
 ==============================================================================
@@ -4024,16 +4023,6 @@ Full text SHA-256: 6aed14a79871456730ce9c74d0e927e9097e63b4085c4395af363d431ede5
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/inout/0.2.2/download!/LICENSE-MIT
 Full text SHA-256: a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c
-
-==============================================================================
-instant@0.1.13
-License: BSD-3-Clause
-Source: https://crates.io/api/v1/crates/instant/0.1.13/download
-Upstream: https://github.com/sebcrozet/instant
-Upstream authors/developers: sebcrozet <developer@crozet.re>
-Document: LICENSE
-Origin: https://crates.io/api/v1/crates/instant/0.1.13/download!/LICENSE
-Full text SHA-256: cafd574024390a2f68d29f16725abee480a0b8eba39ecd8dc78014182451894f
 
 ==============================================================================
 inventory@0.3.24
@@ -4121,19 +4110,6 @@ Origin: https://crates.io/api/v1/crates/itertools/0.11.0/download!/LICENSE-MIT
 Full text SHA-256: 7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545
 
 ==============================================================================
-itertools@0.13.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/itertools/0.13.0/download
-Upstream: https://github.com/rust-itertools/itertools
-Upstream authors/developers: bluss
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/itertools/0.13.0/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/itertools/0.13.0/download!/LICENSE-MIT
-Full text SHA-256: 7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545
-
-==============================================================================
 itertools@0.14.0
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/itertools/0.14.0/download
@@ -4173,6 +4149,19 @@ Origin: https://crates.io/api/v1/crates/jiff-core/1.0.1/download!/LICENSE-MIT
 Full text SHA-256: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f
 
 ==============================================================================
+jiff-tzdb-platform@0.1.3
+License: Unlicense OR MIT
+Source: https://crates.io/api/v1/crates/jiff-tzdb-platform/0.1.3/download
+Upstream: https://github.com/BurntSushi/jiff
+Upstream authors/developers: Andrew Gallant <jamslam@gmail.com>
+Document: COPYING
+Origin: https://crates.io/api/v1/crates/jiff-tzdb-platform/0.1.3/download!/COPYING
+Full text SHA-256: 01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/jiff-tzdb-platform/0.1.3/download!/LICENSE-MIT
+Full text SHA-256: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f
+
+==============================================================================
 jiff-tzdb-platform@1.0.0
 License: Unlicense OR MIT
 Source: https://crates.io/api/v1/crates/jiff-tzdb-platform/1.0.0/download
@@ -4183,6 +4172,19 @@ Origin: https://crates.io/api/v1/crates/jiff-tzdb-platform/1.0.0/download!/COPYI
 Full text SHA-256: 01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/jiff-tzdb-platform/1.0.0/download!/LICENSE-MIT
+Full text SHA-256: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f
+
+==============================================================================
+jiff-tzdb@0.1.10
+License: Unlicense OR MIT
+Source: https://crates.io/api/v1/crates/jiff-tzdb/0.1.10/download
+Upstream: https://github.com/BurntSushi/jiff
+Upstream authors/developers: Andrew Gallant <jamslam@gmail.com>
+Document: COPYING
+Origin: https://crates.io/api/v1/crates/jiff-tzdb/0.1.10/download!/COPYING
+Full text SHA-256: 01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/jiff-tzdb/0.1.10/download!/LICENSE-MIT
 Full text SHA-256: 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f
 
 ==============================================================================
@@ -4303,27 +4305,6 @@ Origin: https://crates.io/api/v1/crates/khronos-egl/6.0.0/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
-kurbo@0.11.3
-License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/kurbo/0.11.3/download
-Upstream: https://github.com/linebender/kurbo
-Upstream authors/developers: Raph Levien <raph.levien@gmail.com>
-Copyright 2018 the Kurbo Authors
-Copyright 2019 the Kurbo Authors
-Copyright 2020 the Kurbo Authors
-Copyright 2021 the Kurbo Authors
-Copyright 2022 the Kurbo Authors
-Copyright 2023 the Kurbo Authors
-Copyright 2024 the Kurbo Authors
-Copyright 2025 the Kurbo Authors
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/kurbo/0.11.3/download!/LICENSE-APACHE
-Full text SHA-256: 50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/kurbo/0.11.3/download!/LICENSE-MIT
-Full text SHA-256: 23c23145f6eac25c28cdcc03d38506a5712a9a8cffb5bd5301457f6173ea696e
-
-==============================================================================
 kurbo@0.13.1
 License: Apache-2.0 OR MIT
 Source: https://crates.io/api/v1/crates/kurbo/0.13.1/download
@@ -4393,16 +4374,15 @@ Origin: https://crates.io/api/v1/crates/libappindicator/0.9.0/download!/LICENSE-
 Full text SHA-256: eb227437252b2a7a9c1fc342c93ade1f3d7ce38cc6dd754f613db07d53ceff0b
 
 ==============================================================================
-libc@0.2.185
+libc@0.2.191
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/libc/0.2.185/download
+Source: https://crates.io/api/v1/crates/libc/0.2.191/download
 Upstream: https://github.com/rust-lang/libc
-Upstream authors/developers: The Rust Project Developers
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/libc/0.2.185/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/libc/0.2.191/download!/LICENSE-APACHE
 Full text SHA-256: b30df9a48463d1c99c6a66cdee623b1b0832c3811d58a80b338268d71cea190e
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/libc/0.2.185/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/libc/0.2.191/download!/LICENSE-MIT
 Full text SHA-256: 123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e
 
 ==============================================================================
@@ -4629,6 +4609,38 @@ Origin: https://crates.io/api/v1/crates/mach2/0.6.0/download!/LICENSE-MIT
 Full text SHA-256: 3f9f0f7e5a5911a8042e32c83ff5d061ce1ffd02e8a207ec2135a44ad73b4191
 
 ==============================================================================
+macro_rules_attribute-proc_macro@0.2.3
+License: Apache-2.0 OR MIT OR Zlib
+Source: https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download
+Upstream: https://github.com/danielhenrymantilla/macro_rules_attribute-rs
+Upstream authors/developers: Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download!/LICENSE-APACHE
+Full text SHA-256: dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download!/LICENSE-MIT
+Full text SHA-256: 603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137
+Document: LICENSE-ZLIB
+Origin: https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download!/LICENSE-ZLIB
+Full text SHA-256: 1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca
+
+==============================================================================
+macro_rules_attribute@0.2.3
+License: Apache-2.0 OR MIT OR Zlib
+Source: https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download
+Upstream: https://github.com/danielhenrymantilla/macro_rules_attribute-rs
+Upstream authors/developers: Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download!/LICENSE-APACHE
+Full text SHA-256: dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download!/LICENSE-MIT
+Full text SHA-256: 603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137
+Document: LICENSE-ZLIB
+Origin: https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download!/LICENSE-ZLIB
+Full text SHA-256: 1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca
+
+==============================================================================
 markdown@1.0.0
 License: MIT
 Source: https://crates.io/api/v1/crates/markdown/1.0.0/download
@@ -4686,17 +4698,17 @@ Origin: https://crates.io/api/v1/crates/material-colors/0.4.2/download!/LICENSE-
 Full text SHA-256: ce3ff5339a951131e636d24c25e1d46d2b793ea6831ff668ffbe003eeca2f4d7
 
 ==============================================================================
-md-5@0.10.6
+md-5@0.11.0
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/md-5/0.10.6/download
+Source: https://crates.io/api/v1/crates/md-5/0.11.0/download
 Upstream: https://github.com/RustCrypto/hashes
 Upstream authors/developers: RustCrypto Developers
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/md-5/0.10.6/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/md-5/0.11.0/download!/LICENSE-APACHE
 Full text SHA-256: 6aed14a79871456730ce9c74d0e927e9097e63b4085c4395af363d431ede5c8f
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/md-5/0.10.6/download!/LICENSE-MIT
-Full text SHA-256: b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1
+Origin: https://crates.io/api/v1/crates/md-5/0.11.0/download!/LICENSE-MIT
+Full text SHA-256: 831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25
 
 ==============================================================================
 md5@0.8.0
@@ -4886,30 +4898,28 @@ Origin: https://crates.io/api/v1/crates/muda/0.19.3/download!/LICENSE.spdx
 Full text SHA-256: 135bd40d7e81207369801d42a130c337371322df59687bf986fb8216352d71b6
 
 ==============================================================================
-naga-types@30.0.1
+naga-types@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/naga-types/30.0.1/download
+Source: https://crates.io/api/v1/crates/naga-types/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/naga-types/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/naga-types/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/naga-types/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/naga-types/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
-naga@30.0.1
+naga@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/naga/30.0.1/download
+Source: https://crates.io/api/v1/crates/naga/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/naga/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/naga/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/naga/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/naga/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
 new_debug_unreachable@1.0.6
@@ -4991,16 +5001,16 @@ Origin: https://crates.io/api/v1/crates/notify-rust/4.18.0/download!/LICENSE-MIT
 Full text SHA-256: d848c165548bd3f33419b71c3c3bb7cacec620d93383483393410688cba68431
 
 ==============================================================================
-notify-types@2.1.0
+notify-types@2.3.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/notify-types/2.1.0/download
+Source: https://crates.io/api/v1/crates/notify-types/2.3.1/download
 Upstream: https://github.com/notify-rs/notify.git
 Upstream authors/developers: Daniel Faust <hessijames@gmail.com>
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/notify-types/2.1.0/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/notify-types/2.3.1/download!/LICENSE-APACHE
 Full text SHA-256: 7ebd41b9bcb764647508f32011f0e5502764f6f4b492c303dd71ca304b336b2d
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/notify-types/2.1.0/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/notify-types/2.3.1/download!/LICENSE-MIT
 Full text SHA-256: b63e167d61ced1d872a588c5ac764b0dda477d62209dc4f6b6bfea5517d0a24c
 
 ==============================================================================
@@ -5011,6 +5021,16 @@ Upstream: https://github.com/notify-rs/notify.git
 Upstream authors/developers: Félix Saparelli <me@passcod.name>; Daniel Faust <hessijames@gmail.com>; Aron Heinecke <Ox0p54r36@t-online.de>
 Document: LICENSE-CC0
 Origin: https://crates.io/api/v1/crates/notify/8.2.0/download!/LICENSE-CC0
+Full text SHA-256: 29f359024dacaa3361dcddf5a9316e8458028ff062b63105a61e04a16566f968
+
+==============================================================================
+notify@9.0.0
+License: CC0-1.0
+Source: https://crates.io/api/v1/crates/notify/9.0.0/download
+Upstream: https://github.com/notify-rs/notify.git
+Upstream authors/developers: Félix Saparelli <me@passcod.name>; Daniel Faust <hessijames@gmail.com>; Aron Heinecke <Ox0p54r36@t-online.de>
+Document: LICENSE-CC0
+Origin: https://crates.io/api/v1/crates/notify/9.0.0/download!/LICENSE-CC0
 Full text SHA-256: 29f359024dacaa3361dcddf5a9316e8458028ff062b63105a61e04a16566f968
 
 ==============================================================================
@@ -5253,6 +5273,15 @@ Origin: https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a5
 Full text SHA-256: 7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54
 
 ==============================================================================
+objc2-core-services@0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+Source: https://crates.io/api/v1/crates/objc2-core-services/0.3.2/download
+Upstream: https://github.com/madsmtm/objc2
+Document: LICENSE.md
+Origin: https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
+Full text SHA-256: 7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54
+
+==============================================================================
 objc2-core-text@0.3.2
 License: Zlib OR Apache-2.0 OR MIT
 Source: https://crates.io/api/v1/crates/objc2-core-text/0.3.2/download
@@ -5407,13 +5436,13 @@ Origin: https://crates.io/api/v1/crates/once_cell_polyfill/1.70.2/download!/LICE
 Full text SHA-256: 6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6
 
 ==============================================================================
-oo7@0.6.0
+oo7@0.7.3
 License: MIT
-Source: https://crates.io/api/v1/crates/oo7/0.6.0/download
+Source: https://crates.io/api/v1/crates/oo7/0.7.3/download
 Upstream: https://github.com/linux-credentials/oo7
 Upstream authors/developers: Bilal Elmoussaoui; Sophie Herold; Maximiliano Sandoval
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/oo7/0.6.0/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/oo7/0.7.3/download!/LICENSE
 Full text SHA-256: fb1def6675e300ebd48f65bbc6f57d874edee332abdb110d01a3a1924b20dc9c
 
 ==============================================================================
@@ -5617,6 +5646,19 @@ Origin: https://crates.io/api/v1/crates/paste/1.0.15/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
+pastey@0.2.3
+License: MIT OR Apache-2.0
+Source: https://crates.io/api/v1/crates/pastey/0.2.3/download
+Upstream: https://github.com/as1100k/pastey
+Upstream authors/developers: Aditya Kumar <git@adityais.dev>; David Tolnay <dtolnay@gmail.com>
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/pastey/0.2.3/download!/LICENSE-APACHE
+Full text SHA-256: b30df9a48463d1c99c6a66cdee623b1b0832c3811d58a80b338268d71cea190e
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/pastey/0.2.3/download!/LICENSE-MIT
+Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
+
+==============================================================================
 pathfinder_geometry@0.5.1
 License: MIT/Apache-2.0
 Source: https://crates.io/api/v1/crates/pathfinder_geometry/0.5.1/download
@@ -5646,19 +5688,6 @@ Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256
 Document: LICENSE-MIT
 Origin: https://raw.githubusercontent.com/servo/pathfinder/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-MIT
 Full text SHA-256: 0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720
-
-==============================================================================
-pbkdf2@0.12.2
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/pbkdf2/0.12.2/download
-Upstream: https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2
-Upstream authors/developers: RustCrypto Developers
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/pbkdf2/0.12.2/download!/LICENSE-APACHE
-Full text SHA-256: 6aed14a79871456730ce9c74d0e927e9097e63b4085c4395af363d431ede5c8f
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/pbkdf2/0.12.2/download!/LICENSE-MIT
-Full text SHA-256: 8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5
 
 ==============================================================================
 pbkdf2@0.13.0
@@ -5857,19 +5886,6 @@ Full text SHA-256: 6aed14a79871456730ce9c74d0e927e9097e63b4085c4395af363d431ede5
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/pkcs8/0.11.0/download!/LICENSE-MIT
 Full text SHA-256: 73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa
-
-==============================================================================
-png@0.17.16
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/png/0.17.16/download
-Upstream: https://github.com/image-rs/image-png
-Upstream authors/developers: The image-rs Developers
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/png/0.17.16/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/png/0.17.16/download!/LICENSE-MIT
-Full text SHA-256: eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652
 
 ==============================================================================
 png@0.18.1
@@ -6402,6 +6418,18 @@ Origin: https://crates.io/api/v1/crates/read-fonts/0.37.0/download!/LICENSE-MIT
 Full text SHA-256: 8a62fa27ffdccc3df19dce90f8bb3d572e27aecffc1a383d0c2601834dcec434
 
 ==============================================================================
+read-fonts@0.41.0
+License: MIT OR Apache-2.0
+Source: https://crates.io/api/v1/crates/read-fonts/0.41.0/download
+Upstream: https://github.com/googlefonts/fontations
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/read-fonts/0.41.0/download!/LICENSE-APACHE
+Full text SHA-256: eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/read-fonts/0.41.0/download!/LICENSE-MIT
+Full text SHA-256: 7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427
+
+==============================================================================
 ref-cast-impl@1.0.25
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/ref-cast-impl/1.0.25/download
@@ -6496,9 +6524,9 @@ Origin: https://crates.io/api/v1/crates/reqwest/0.13.4/download!/LICENSE-MIT
 Full text SHA-256: 917c0fe02296eec634820b2758519e39278716bb0104f055cfee771bd7a4c534
 
 ==============================================================================
-resvg@0.45.1
+resvg@0.49.0
 License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/resvg/0.45.1/download
+Source: https://crates.io/api/v1/crates/resvg/0.49.0/download
 Upstream: https://github.com/linebender/resvg
 Copyright 2017 the Resvg Authors
 Copyright 2018 the Resvg Authors
@@ -6506,27 +6534,10 @@ Copyright 2019 the Resvg Authors
 Copyright 2020 the Resvg Authors
 Copyright 2023 the Resvg Authors
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/resvg/0.45.1/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/resvg/0.49.0/download!/LICENSE-APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/resvg/0.45.1/download!/LICENSE-MIT
-Full text SHA-256: f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d
-
-==============================================================================
-resvg@0.46.0
-License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/resvg/0.46.0/download
-Upstream: https://github.com/linebender/resvg
-Copyright 2017 the Resvg Authors
-Copyright 2018 the Resvg Authors
-Copyright 2019 the Resvg Authors
-Copyright 2020 the Resvg Authors
-Copyright 2023 the Resvg Authors
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/resvg/0.46.0/download!/LICENSE-APACHE
-Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/resvg/0.46.0/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/resvg/0.49.0/download!/LICENSE-MIT
 Full text SHA-256: f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d
 
 ==============================================================================
@@ -6887,19 +6898,6 @@ Full text SHA-256: b30df9a48463d1c99c6a66cdee623b1b0832c3811d58a80b338268d71cea1
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/rustversion/1.0.22/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
-
-==============================================================================
-rustybuzz@0.20.1
-License: MIT
-Source: https://crates.io/api/v1/crates/rustybuzz/0.20.1/download
-Upstream: https://github.com/harfbuzz/rustybuzz
-Upstream authors/developers: Caleb Maclennan <caleb@alerque.com>; Laurenz Stampfl <laurenz.stampfl@gmail.com>; Yevhenii Reizner <razrfalcon@gmail.com>; خالد حسني (Khaled Hosny) <khaled@aliftype.com>
-Document: LICENSE
-Origin: https://crates.io/api/v1/crates/rustybuzz/0.20.1/download!/LICENSE
-Full text SHA-256: 3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2
-Document: scripts/ms-use/COPYING
-Origin: https://crates.io/api/v1/crates/rustybuzz/0.20.1/download!/scripts/ms-use/COPYING
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
 ryu@1.0.23
@@ -7464,6 +7462,18 @@ Origin: https://crates.io/api/v1/crates/skrifa/0.40.0/download!/LICENSE-MIT
 Full text SHA-256: 8a62fa27ffdccc3df19dce90f8bb3d572e27aecffc1a383d0c2601834dcec434
 
 ==============================================================================
+skrifa@0.44.0
+License: MIT OR Apache-2.0
+Source: https://crates.io/api/v1/crates/skrifa/0.44.0/download
+Upstream: https://github.com/googlefonts/fontations
+Document: LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/skrifa/0.44.0/download!/LICENSE-APACHE
+Full text SHA-256: eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0
+Document: LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/skrifa/0.44.0/download!/LICENSE-MIT
+Full text SHA-256: 7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427
+
+==============================================================================
 slab@0.4.12
 License: MIT
 Source: https://crates.io/api/v1/crates/slab/0.4.12/download
@@ -7523,17 +7533,17 @@ Origin: https://crates.io/api/v1/crates/smol_str/0.3.6/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
-socket2@0.6.3
+socket2@0.6.7
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/socket2/0.6.3/download
+Source: https://crates.io/api/v1/crates/socket2/0.6.7/download
 Upstream: https://github.com/rust-lang/socket2
 Upstream authors/developers: Alex Crichton <alex@alexcrichton.com>; Thomas de Zeeuw <thomasdezeeuw@gmail.com>
 Copyright 2015 The Rust Project Developers.
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/socket2/0.6.3/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/socket2/0.6.7/download!/LICENSE-APACHE
 Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/socket2/0.6.3/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/socket2/0.6.7/download!/LICENSE-MIT
 Full text SHA-256: 378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397
 
 ==============================================================================
@@ -7739,23 +7749,6 @@ Origin: https://raw.githubusercontent.com/nical/rust_debug/93f414cd572b5c2781df9
 Full text SHA-256: 7e98bed7f100747aaae7d82ab94fbe6b76fd6b84b09a3aaa413bff8196d0fbb1
 
 ==============================================================================
-svgtypes@0.15.3
-License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/svgtypes/0.15.3/download
-Upstream: https://github.com/linebender/svgtypes
-Copyright 2018 the SVG Types Authors
-Copyright 2021 the SVG Types Authors
-Copyright 2022 the SVG Types Authors
-Copyright 2023 the SVG Types Authors
-Copyright 2024 the SVG Types Authors
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/svgtypes/0.15.3/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/svgtypes/0.15.3/download!/LICENSE-MIT
-Full text SHA-256: bb7d16c928ad39fd073ae51d636ef8b62ec893ccea4058a0b5829bec76ad1fca
-
-==============================================================================
 svgtypes@0.16.1
 License: Apache-2.0 OR MIT
 Source: https://crates.io/api/v1/crates/svgtypes/0.16.1/download
@@ -7880,13 +7873,13 @@ Origin: https://crates.io/api/v1/crates/sys-locale/0.3.2/download!/LICENSE-MIT
 Full text SHA-256: 5cc390ab5e5e6507f467368cbab1297552d64bfd863f4b496c7928508bcfefd8
 
 ==============================================================================
-taffy@0.15.1
+taffy@0.16.1
 License: MIT
-Source: https://crates.io/api/v1/crates/taffy/0.15.1/download
+Source: https://crates.io/api/v1/crates/taffy/0.16.1/download
 Upstream: https://github.com/DioxusLabs/taffy
 Upstream authors/developers: Alice Cecile <alice.i.cecile@gmail.com>; Johnathan Kelley <jkelleyrtp@gmail.com>; Nico Burns <nico@nicoburns.com>
 Document: LICENSE
-Origin: https://raw.githubusercontent.com/DioxusLabs/taffy/0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a/LICENSE
+Origin: https://raw.githubusercontent.com/DioxusLabs/taffy/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE
 Full text SHA-256: f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a
 
 ==============================================================================
@@ -8017,24 +8010,24 @@ Origin: https://crates.io/api/v1/crates/tiny-keccak/2.0.2/download!/LICENSE
 Full text SHA-256: a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499
 
 ==============================================================================
-tiny-skia-path@0.11.4
+tiny-skia-path@0.12.0
 License: BSD-3-Clause
-Source: https://crates.io/api/v1/crates/tiny-skia-path/0.11.4/download
-Upstream: https://github.com/RazrFalcon/tiny-skia/tree/master/path
+Source: https://crates.io/api/v1/crates/tiny-skia-path/0.12.0/download
+Upstream: https://github.com/linebender/tiny-skia/tree/master/path
 Upstream authors/developers: Yevhenii Reizner <razrfalcon@gmail.com>
 Copyright 2006 The Android Open Source Project
 Copyright 2008 The Android Open Source Project
 Copyright 2014 Google Inc.
 Copyright 2020 Yevhenii Reizner
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/tiny-skia-path/0.11.4/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/tiny-skia-path/0.12.0/download!/LICENSE
 Full text SHA-256: 6d41e05f1d54fe726997cb0334ec539f1dff50600b1d5d90462ec2b392770ced
 
 ==============================================================================
-tiny-skia@0.11.4
+tiny-skia@0.12.0
 License: BSD-3-Clause
-Source: https://crates.io/api/v1/crates/tiny-skia/0.11.4/download
-Upstream: https://github.com/RazrFalcon/tiny-skia
+Source: https://crates.io/api/v1/crates/tiny-skia/0.12.0/download
+Upstream: https://github.com/linebender/tiny-skia
 Upstream authors/developers: Yevhenii Reizner <razrfalcon@gmail.com>
 Copyright 2006 The Android Open Source Project
 Copyright 2009 The Android Open Source Project
@@ -8045,7 +8038,7 @@ Copyright 2016 Google Inc.
 Copyright 2018 Google Inc.
 Copyright 2020 Yevhenii Reizner
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/tiny-skia/0.11.4/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/tiny-skia/0.12.0/download!/LICENSE
 Full text SHA-256: 6d41e05f1d54fe726997cb0334ec539f1dff50600b1d5d90462ec2b392770ced
 
 ==============================================================================
@@ -8450,19 +8443,6 @@ Origin: https://crates.io/api/v1/crates/unicase/2.9.0/download!/LICENSE-MIT
 Full text SHA-256: 2d01890414494742ba4a509fcec8efa40f6d8be22cbd72be7cff08d6fda4ec89
 
 ==============================================================================
-unicode-bidi-mirroring@0.4.0
-License: MIT/Apache-2.0
-Source: https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download
-Upstream: https://github.com/RazrFalcon/unicode-bidi-mirroring
-Upstream authors/developers: Yevhenii Reizner <razrfalcon@gmail.com>
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download!/LICENSE-MIT
-Full text SHA-256: 59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00
-
-==============================================================================
 unicode-bidi@0.3.18
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/unicode-bidi/0.3.18/download
@@ -8480,19 +8460,6 @@ Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256
 Document: LICENSE-MIT
 Origin: https://crates.io/api/v1/crates/unicode-bidi/0.3.18/download!/LICENSE-MIT
 Full text SHA-256: 7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0
-
-==============================================================================
-unicode-ccc@0.4.0
-License: MIT/Apache-2.0
-Source: https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download
-Upstream: https://github.com/RazrFalcon/unicode-ccc
-Upstream authors/developers: Yevhenii Reizner <razrfalcon@gmail.com>
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download!/LICENSE-MIT
-Full text SHA-256: 59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00
 
 ==============================================================================
 unicode-id@0.3.6
@@ -8536,23 +8503,6 @@ Upstream authors/developers: Axel Forsman <axelsfor@gmail.com>
 Document: LICENSE
 Origin: https://crates.io/api/v1/crates/unicode-linebreak/0.1.5/download!/LICENSE
 Full text SHA-256: 50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a
-
-==============================================================================
-unicode-properties@0.1.3
-License: MIT/Apache-2.0
-Source: https://crates.io/api/v1/crates/unicode-properties/0.1.3/download
-Upstream: https://github.com/unicode-rs/unicode-properties
-Upstream authors/developers: Charles Lew <crlf0710@gmail.com>; Manish Goregaokar <manishsmail@gmail.com>
-Copyright 2012-2015 The Rust Project Developers. See the COPYRIGHT
-Document: COPYRIGHT
-Origin: https://crates.io/api/v1/crates/unicode-properties/0.1.3/download!/COPYRIGHT
-Full text SHA-256: 23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/unicode-properties/0.1.3/download!/LICENSE-APACHE
-Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/unicode-properties/0.1.3/download!/LICENSE-MIT
-Full text SHA-256: 7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0
 
 ==============================================================================
 unicode-script@0.5.8
@@ -8658,9 +8608,9 @@ Origin: https://crates.io/api/v1/crates/url/2.5.9/download!/LICENSE-MIT
 Full text SHA-256: b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5
 
 ==============================================================================
-usvg@0.45.1
+usvg@0.49.0
 License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/usvg/0.45.1/download
+Source: https://crates.io/api/v1/crates/usvg/0.49.0/download
 Upstream: https://github.com/linebender/resvg
 Copyright 2018 the Resvg Authors
 Copyright 2019 the Resvg Authors
@@ -8668,29 +8618,12 @@ Copyright 2021 the Resvg Authors
 Copyright 2022 the Resvg Authors
 Copyright 2023 the Resvg Authors
 Copyright 2024 the Resvg Authors
+Copyright 2025 the Resvg Authors
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/usvg/0.45.1/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/usvg/0.49.0/download!/LICENSE-APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/usvg/0.45.1/download!/LICENSE-MIT
-Full text SHA-256: f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d
-
-==============================================================================
-usvg@0.46.0
-License: Apache-2.0 OR MIT
-Source: https://crates.io/api/v1/crates/usvg/0.46.0/download
-Upstream: https://github.com/linebender/resvg
-Copyright 2018 the Resvg Authors
-Copyright 2019 the Resvg Authors
-Copyright 2021 the Resvg Authors
-Copyright 2022 the Resvg Authors
-Copyright 2023 the Resvg Authors
-Copyright 2024 the Resvg Authors
-Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/usvg/0.46.0/download!/LICENSE-APACHE
-Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
-Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/usvg/0.46.0/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/usvg/0.49.0/download!/LICENSE-MIT
 Full text SHA-256: f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d
 
 ==============================================================================
@@ -8920,82 +8853,88 @@ Origin: https://crates.io/api/v1/crates/weezl/0.1.12/download!/LICENSE-MIT
 Full text SHA-256: 776aa6f89099bf24a9bceac4b7d9ad8946c017161de770698b5a5cc8de0254a6
 
 ==============================================================================
-wgpu-core-deps-windows-linux-android@30.0.1
+wgpu-core-deps-linux-android-bsd@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/wgpu-core-deps-windows-linux-android/30.0.1/download
+Source: https://crates.io/api/v1/crates/wgpu-core-deps-linux-android-bsd/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/wgpu-core-deps-windows-linux-android/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu-core-deps-linux-android-bsd/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/wgpu-core-deps-windows-linux-android/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/wgpu-core-deps-linux-android-bsd/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
-wgpu-core@30.0.1
+wgpu-core@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/wgpu-core/30.0.1/download
+Source: https://crates.io/api/v1/crates/wgpu-core/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/wgpu-core/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu-core/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/wgpu-core/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/wgpu-core/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
-wgpu-hal@30.0.1
+wgpu-hal@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/wgpu-hal/30.0.1/download
+Source: https://crates.io/api/v1/crates/wgpu-hal/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/wgpu-hal/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu-hal/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/wgpu-hal/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/wgpu-hal/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
-wgpu-naga-bridge@30.0.1
+wgpu-naga-bridge@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/wgpu-naga-bridge/30.0.1/download
+Source: https://crates.io/api/v1/crates/wgpu-naga-bridge/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/wgpu-naga-bridge/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu-naga-bridge/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/wgpu-naga-bridge/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/wgpu-naga-bridge/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
-wgpu-types@30.0.1
+wgpu-sync@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/wgpu-types/30.0.1/download
+Source: https://crates.io/api/v1/crates/wgpu-sync/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/wgpu-types/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu-sync/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/wgpu-types/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/wgpu-sync/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
-wgpu@30.0.1
+wgpu-types@31.0.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/wgpu/30.0.1/download
+Source: https://crates.io/api/v1/crates/wgpu-types/31.0.1/download
 Upstream: https://github.com/gfx-rs/wgpu
-Upstream authors/developers: gfx-rs developers
 Document: LICENSE.APACHE
-Origin: https://crates.io/api/v1/crates/wgpu/30.0.1/download!/LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu-types/31.0.1/download!/LICENSE.APACHE
 Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
 Document: LICENSE.MIT
-Origin: https://crates.io/api/v1/crates/wgpu/30.0.1/download!/LICENSE.MIT
-Full text SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+Origin: https://crates.io/api/v1/crates/wgpu-types/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
+
+==============================================================================
+wgpu@31.0.1
+License: MIT OR Apache-2.0
+Source: https://crates.io/api/v1/crates/wgpu/31.0.1/download
+Upstream: https://github.com/gfx-rs/wgpu
+Document: LICENSE.APACHE
+Origin: https://crates.io/api/v1/crates/wgpu/31.0.1/download!/LICENSE.APACHE
+Full text SHA-256: bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec
+Document: LICENSE.MIT
+Origin: https://crates.io/api/v1/crates/wgpu/31.0.1/download!/LICENSE.MIT
+Full text SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
 
 ==============================================================================
 which@8.0.6
@@ -9046,19 +8985,6 @@ Origin: https://crates.io/api/v1/crates/windows-collections/0.3.2/download!/lice
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
-windows-core@0.58.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-core/0.58.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-core/0.58.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-core/0.58.0/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
 windows-core@0.62.2
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/windows-core/0.62.2/download
@@ -9083,19 +9009,6 @@ Origin: https://crates.io/api/v1/crates/windows-future/0.3.2/download!/license-m
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
-windows-implement@0.58.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-implement/0.58.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-implement/0.58.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-implement/0.58.0/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
 windows-implement@0.60.2
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/windows-implement/0.60.2/download
@@ -9105,19 +9018,6 @@ Origin: https://crates.io/api/v1/crates/windows-implement/0.60.2/download!/licen
 Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
 Document: license-mit
 Origin: https://crates.io/api/v1/crates/windows-implement/0.60.2/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
-windows-interface@0.58.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-interface/0.58.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-interface/0.58.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-interface/0.58.0/download!/license-mit
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
@@ -9182,19 +9082,6 @@ Origin: https://crates.io/api/v1/crates/windows-registry/0.6.1/download!/license
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
-windows-result@0.2.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-result/0.2.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-result/0.2.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-result/0.2.0/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
 windows-result@0.4.1
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/windows-result/0.4.1/download
@@ -9207,19 +9094,6 @@ Origin: https://crates.io/api/v1/crates/windows-result/0.4.1/download!/license-m
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
-windows-strings@0.1.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-strings/0.1.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-strings/0.1.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-strings/0.1.0/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
 windows-strings@0.5.1
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/windows-strings/0.5.1/download
@@ -9229,32 +9103,6 @@ Origin: https://crates.io/api/v1/crates/windows-strings/0.5.1/download!/license-
 Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
 Document: license-mit
 Origin: https://crates.io/api/v1/crates/windows-strings/0.5.1/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
-windows-sys@0.48.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-sys/0.48.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-sys/0.48.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-sys/0.48.0/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
-windows-sys@0.52.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-sys/0.52.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-sys/0.52.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-sys/0.52.0/download!/license-mit
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
@@ -9296,19 +9144,6 @@ Origin: https://crates.io/api/v1/crates/windows-sys/0.61.2/download!/license-mit
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
-windows-targets@0.48.5
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows-targets/0.48.5/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows-targets/0.48.5/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows-targets/0.48.5/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
 windows-targets@0.52.6
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/windows-targets/0.52.6/download
@@ -9346,19 +9181,6 @@ Origin: https://crates.io/api/v1/crates/windows-threading/0.2.1/download!/licens
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
-windows@0.58.0
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows/0.58.0/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows/0.58.0/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows/0.58.0/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
 windows@0.62.2
 License: MIT OR Apache-2.0
 Source: https://crates.io/api/v1/crates/windows/0.62.2/download
@@ -9368,19 +9190,6 @@ Origin: https://crates.io/api/v1/crates/windows/0.62.2/download!/license-apache-
 Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
 Document: license-mit
 Origin: https://crates.io/api/v1/crates/windows/0.62.2/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
-windows_aarch64_msvc@0.48.5
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows_aarch64_msvc/0.48.5/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows_aarch64_msvc/0.48.5/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows_aarch64_msvc/0.48.5/download!/license-mit
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
@@ -9406,19 +9215,6 @@ Origin: https://crates.io/api/v1/crates/windows_aarch64_msvc/0.53.1/download!/li
 Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
 Document: license-mit
 Origin: https://crates.io/api/v1/crates/windows_aarch64_msvc/0.53.1/download!/license-mit
-Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
-
-==============================================================================
-windows_x86_64_msvc@0.48.5
-License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download
-Upstream: https://github.com/microsoft/windows-rs
-Upstream authors/developers: Microsoft
-Document: license-apache-2.0
-Origin: https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download!/license-apache-2.0
-Full text SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
-Document: license-mit
-Origin: https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download!/license-mit
 Full text SHA-256: 3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf
 
 ==============================================================================
@@ -9547,26 +9343,6 @@ Origin: https://crates.io/api/v1/crates/xcursor/0.3.10/download!/LICENSE
 Full text SHA-256: 31dc8e96da19f1bb02bb4b6cd18d35c50287fa778c4722efd349ae2f2d5938be
 
 ==============================================================================
-xim-ctext@0.3.0
-License: MIT
-Source: https://crates.io/api/v1/crates/xim-ctext/0.3.0/download
-Upstream: https://github.com/Riey/xim-rs
-Upstream authors/developers: Riey <creeper844@gmail.com>
-Document: LICENSE
-Origin: https://raw.githubusercontent.com/Riey/xim-rs/65f77e44524ba487285a63aac4080faf2c05b4ed/LICENSE
-Full text SHA-256: efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e
-
-==============================================================================
-xim-parser@0.2.2
-License: MIT
-Source: https://crates.io/api/v1/crates/xim-parser/0.2.2/download
-Upstream: https://github.com/Riey/xim-rs
-Upstream authors/developers: Riey <creeper844@gmail.com>
-Document: LICENSE
-Origin: https://raw.githubusercontent.com/Riey/xim-rs/7300de35a111de2df1a694bf70454532a8419685/LICENSE
-Full text SHA-256: efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e
-
-==============================================================================
 xkbcommon@0.8.0
 License: MIT
 Source: https://crates.io/api/v1/crates/xkbcommon/0.8.0/download
@@ -9618,6 +9394,16 @@ Upstream authors/developers: Evgeniy Reizner <razrfalcon@gmail.com>
 Document: LICENSE
 Origin: https://crates.io/api/v1/crates/xmlwriter/0.1.0/download!/LICENSE
 Full text SHA-256: 2cdce1ff4ca8f455ef169691ea493407e23c32ecdea5fd9b3a6fc82be5b49b5a
+
+==============================================================================
+xxhash-rust@0.8.21
+License: BSL-1.0
+Source: https://crates.io/api/v1/crates/xxhash-rust/0.8.21/download
+Upstream: https://github.com/DoumanAsh/xxhash-rust
+Upstream authors/developers: Douman <douman@gmx.se>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/xxhash-rust/0.8.21/download!/LICENSE
+Full text SHA-256: c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566
 
 ==============================================================================
 yazi@0.2.1
@@ -9697,23 +9483,43 @@ Origin: https://crates.io/api/v1/crates/zbus-secret-service-keyring-store/1.0.0/
 Full text SHA-256: 157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d
 
 ==============================================================================
-zbus@5.14.0
+zbus@5.19.0
 License: MIT
-Source: https://crates.io/api/v1/crates/zbus/5.14.0/download
+Source: https://crates.io/api/v1/crates/zbus/5.19.0/download
 Upstream: https://github.com/z-galaxy/zbus/
 Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/zbus/5.14.0/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/zbus/5.19.0/download!/LICENSE
 Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
 
 ==============================================================================
-zbus_macros@5.14.0
+zbus@6.3.0
 License: MIT
-Source: https://crates.io/api/v1/crates/zbus_macros/5.14.0/download
+Source: https://crates.io/api/v1/crates/zbus/6.3.0/download
+Upstream: https://github.com/z-galaxy/zbus/
+Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zbus/6.3.0/download!/LICENSE
+Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
+
+==============================================================================
+zbus_macros@5.19.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zbus_macros/5.19.0/download
 Upstream: https://github.com/z-galaxy/zbus/
 Upstream authors/developers: Marc-André Lureau <marcandre.lureau@redhat.com>; Zeeshan Ali Khan <zeeshanak@gnome.org>
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/zbus_macros/5.14.0/download!/LICENSE
+Origin: https://crates.io/api/v1/crates/zbus_macros/5.19.0/download!/LICENSE
+Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
+
+==============================================================================
+zbus_macros@6.6.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zbus_macros/6.6.0/download
+Upstream: https://github.com/z-galaxy/zbus/
+Upstream authors/developers: Marc-André Lureau <marcandre.lureau@redhat.com>; Zeeshan Ali Khan <zeeshanak@gnome.org>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zbus_macros/6.6.0/download!/LICENSE
 Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
 
 ==============================================================================
@@ -9724,6 +9530,16 @@ Upstream: https://github.com/z-galaxy/zbus/
 Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
 Document: LICENSE
 Origin: https://crates.io/api/v1/crates/zbus_names/4.3.5/download!/LICENSE
+Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
+
+==============================================================================
+zbus_utils@6.2.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zbus_utils/6.2.0/download
+Upstream: https://github.com/z-galaxy/zbus/
+Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>; turbocooler <turbocooler@cocaine.ninja>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zbus_utils/6.2.0/download!/LICENSE
 Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
 
 ==============================================================================
@@ -9747,28 +9563,48 @@ Origin: https://crates.io/api/v1/crates/zcheapstr/1.2.0/download!/LICENSE
 Full text SHA-256: 59871bb1612f8a0569655c10b995636827eceab42c6578cebdc45ad2922e0142
 
 ==============================================================================
-zed-font-kit@0.14.1-zed
+zed-font-kit@0.3.0
 License: MIT OR Apache-2.0
-Source: https://crates.io/api/v1/crates/zed-font-kit/0.14.1-zed/download
+Source: https://crates.io/api/v1/crates/zed-font-kit/0.3.0/download
 Upstream: https://github.com/servo/font-kit
 Upstream authors/developers: Patrick Walton <pcwalton@mimiga.net>
 Copyright © 2018 The Pathfinder Project Developers.
 Copyright © 2020 The Pathfinder Project Developers.
 Document: LICENSE-APACHE
-Origin: https://crates.io/api/v1/crates/zed-font-kit/0.14.1-zed/download!/LICENSE-APACHE
+Origin: https://crates.io/api/v1/crates/zed-font-kit/0.3.0/download!/LICENSE-APACHE
 Full text SHA-256: 143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4
 Document: LICENSE-MIT
-Origin: https://crates.io/api/v1/crates/zed-font-kit/0.14.1-zed/download!/LICENSE-MIT
+Origin: https://crates.io/api/v1/crates/zed-font-kit/0.3.0/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
-zed-xim@0.4.0-zed
+zed-xim-ctext@0.3.0
 License: MIT
-Source: https://crates.io/api/v1/crates/zed-xim/0.4.0-zed/download
+Source: https://crates.io/api/v1/crates/zed-xim-ctext/0.3.0/download
 Upstream: https://github.com/Riey/xim-rs
 Upstream authors/developers: Riey <creeper844@gmail.com>
 Document: LICENSE
-Origin: https://crates.io/api/v1/crates/zed-xim/0.4.0-zed/download!/LICENSE
+Origin: https://raw.githubusercontent.com/Riey/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE
+Full text SHA-256: efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e
+
+==============================================================================
+zed-xim-parser@0.3.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zed-xim-parser/0.3.0/download
+Upstream: https://github.com/Riey/xim-rs
+Upstream authors/developers: Riey <creeper844@gmail.com>
+Document: LICENSE
+Origin: https://raw.githubusercontent.com/Riey/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE
+Full text SHA-256: efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e
+
+==============================================================================
+zed-xim@0.3.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zed-xim/0.3.0/download
+Upstream: https://github.com/Riey/xim-rs
+Upstream authors/developers: Riey <creeper844@gmail.com>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zed-xim/0.3.0/download!/LICENSE
 Full text SHA-256: efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e
 
 ==============================================================================
@@ -9901,6 +9737,26 @@ Origin: https://crates.io/api/v1/crates/zerovec/0.11.9/download!/LICENSE
 Full text SHA-256: f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2
 
 ==============================================================================
+zgvariant@2.0.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zgvariant/2.0.0/download
+Upstream: https://github.com/z-galaxy/zgvariant/
+Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zgvariant/2.0.0/download!/LICENSE
+Full text SHA-256: 8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660
+
+==============================================================================
+zgvariant_derive@2.0.0
+License: MIT
+Source: https://crates.io/api/v1/crates/zgvariant_derive/2.0.0/download
+Upstream: https://github.com/z-galaxy/zgvariant/
+Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zgvariant_derive/2.0.0/download!/LICENSE
+Full text SHA-256: 8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660
+
+==============================================================================
 zmij@1.0.21
 License: MIT
 Source: https://crates.io/api/v1/crates/zmij/1.0.21/download
@@ -9911,16 +9767,24 @@ Origin: https://crates.io/api/v1/crates/zmij/1.0.21/download!/LICENSE-MIT
 Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
-zune-core@0.4.12
-License: MIT OR Apache-2.0 OR Zlib
-Source: https://crates.io/api/v1/crates/zune-core/0.4.12/download
-Copyright (c) 2023.
-Document: LICENSE-ZLIB
-Origin: https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE-ZLIB
-Full text SHA-256: 7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352
-Document: LICENSE.md
-Origin: https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE.md
-Full text SHA-256: 7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b
+zocket@0.2.1
+License: MIT
+Source: https://crates.io/api/v1/crates/zocket/0.2.1/download
+Upstream: https://github.com/z-galaxy/zocket
+Upstream authors/developers: Zeeshan Ali Khan <zeenix@gmail.com>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zocket/0.2.1/download!/LICENSE
+Full text SHA-256: b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171
+
+==============================================================================
+zruntime@0.2.5
+License: MIT
+Source: https://crates.io/api/v1/crates/zruntime/0.2.5/download
+Upstream: https://github.com/z-galaxy/zruntime
+Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Document: LICENSE
+Origin: https://crates.io/api/v1/crates/zruntime/0.2.5/download!/LICENSE
+Full text SHA-256: ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e
 
 ==============================================================================
 zune-core@0.5.1
@@ -9949,21 +9813,6 @@ Full text SHA-256: 7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee
 Document: LICENSE.md
 Origin: https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md
 Full text SHA-256: ab06c4120a17af4c930cde89c9a9087e2b6e8be08ed21652f32d2cbd7d890dc4
-
-==============================================================================
-zune-jpeg@0.4.21
-License: MIT OR Apache-2.0 OR Zlib
-Source: https://crates.io/api/v1/crates/zune-jpeg/0.4.21/download
-Upstream: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
-Upstream authors/developers: caleb <etemesicaleb@gmail.com>
-Copyright (c) 2023.
-Copyright (c) 2025.
-Document: LICENSE-ZLIB
-Origin: https://raw.githubusercontent.com/etemesi254/zune-image/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE-ZLIB
-Full text SHA-256: 7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352
-Document: LICENSE.md
-Origin: https://raw.githubusercontent.com/etemesi254/zune-image/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE.md
-Full text SHA-256: 7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b
 
 ==============================================================================
 zune-jpeg@0.5.15
@@ -10002,16 +9851,6 @@ Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>
 Document: LICENSE
 Origin: https://crates.io/api/v1/crates/zvariant_derive/5.15.1/download!/LICENSE
 Full text SHA-256: 260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad
-
-==============================================================================
-zvariant_utils@3.5.0
-License: MIT
-Source: https://crates.io/api/v1/crates/zvariant_utils/3.5.0/download
-Upstream: https://github.com/z-galaxy/zbus/
-Upstream authors/developers: Zeeshan Ali Khan <zeeshanak@gnome.org>; turbocooler <turbocooler@cocaine.ninja>
-Document: LICENSE
-Origin: https://crates.io/api/v1/crates/zvariant_utils/3.5.0/download!/LICENSE
-Full text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
 
 ==============================================================================
 zvariant_utils@4.2.0
@@ -12177,6 +12016,29 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+==============================================================================
+SHA-256: 1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca
+
+zlib License
+
+(C) 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
 SHA-256: 1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c
@@ -17814,6 +17676,31 @@ license <LICENSE-MIT>, at your option. All files in this project may not be
 copied, modified, or distributed except according to those terms.
 
 ==============================================================================
+SHA-256: 603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137
+
+MIT License
+
+Copyright (c) 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
 SHA-256: 60a7062291b01ba068f300612cdbdc20382ac1d4934f07bcdd7167c15299f309
 
 Copyright (c) 2015 Keegan McAllister
@@ -19447,35 +19334,6 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-==============================================================================
-SHA-256: 6b56ddc7cd80419e5e22e075f2252d720f6cbe17e3e2c17383095ee2712bcffa
-
-Copyright (c) 2026 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 SHA-256: 6b7374c39a57e57fc2c38eb529c4c88340152b10f51dd5ae2d819dfa67f61715
@@ -21771,6 +21629,35 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
+SHA-256: 7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427
+
+Copyright (c) 2019 Fontations Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
 SHA-256: 7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0
 
 Copyright (c) 2015 The Rust Project Developers
@@ -22156,19 +22043,6 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-
-==============================================================================
-SHA-256: 7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b
-
-Copyright (c) zune-image developers
-
-Licensed under the Apache License, Version 2.0
-<LICENSE-APACHE or
-http://www.apache.org/licenses/LICENSE-2.0> or the MIT
-license <LICENSE-MIT or http://opensource.org/licenses/MIT>,
-at your option. All files in the project carrying such
-notice may not be copied, modified, or distributed except
-according to those terms
 
 ==============================================================================
 SHA-256: 7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9
@@ -23737,6 +23611,35 @@ SHA-256: 8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5
 
 Copyright (c) 2017 Artyom Pavlov
 Copyright (c) 2018-2023 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+SHA-256: 8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660
+
+Copyright (c) 2026 Zeeshan Ali Khan & zgvariant contributors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -25345,6 +25248,31 @@ SHA-256: ab06c4120a17af4c930cde89c9a9087e2b6e8be08ed21652f32d2cbd7d890dc4
 // at your option. All files in the project carrying such
 // notice may not be copied, modified, or distributed except
 // according to those terms
+
+==============================================================================
+SHA-256: ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c
+
+The MIT License (MIT)
+
+Copyright (c) 2025 Alice Maz, Marshall Pierce
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ==============================================================================
 SHA-256: ab796384cae4da5ddd2f8926b18ac6237096a01017b9916ce8027e70825b8e3c
@@ -30433,6 +30361,35 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
+SHA-256: b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171
+
+Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
 SHA-256: b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1
 
 Copyright (c) 2006-2009 Graydon Hoare
@@ -33010,37 +32967,6 @@ if necessary.  Here is a sample; alter the names:
 That's all there is to it!
 
 ==============================================================================
-SHA-256: cafd574024390a2f68d29f16725abee480a0b8eba39ecd8dc78014182451894f
-
-Copyright (c) 2019, Sébastien Crozet
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the author nor the names of its contributors may be used
-   to endorse or promote products derived from this software without specific
-   prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-==============================================================================
 SHA-256: cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f
 
 Apache License
@@ -34361,29 +34287,209 @@ LGPL or other licenses. For more information check the license of each GNOME
 library.
 
 ==============================================================================
-SHA-256: dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21
+SHA-256: dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717
 
-MIT License
+Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
 
-Copyright (c) 2025 The gfx-rs developers
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+   1. Definitions.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
 
 ==============================================================================
 SHA-256: dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff
@@ -35268,6 +35374,112 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
+SHA-256: eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0
+
+Apache License
+
+Version 2.0, January 2004
+
+http://www.apache.org/licenses/
+
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+1. Definitions.
+
+"License" shall mean the terms and conditions for use, reproduction, and distribution as defined by Sections 1 through 9 of this document.
+
+"Licensor" shall mean the copyright owner or entity authorized by the copyright owner that is granting the License.
+
+"Legal Entity" shall mean the union of the acting entity and all other entities that control, are controlled by, or are under common control with that entity. For the purposes of this definition, "control" means (i) the power, direct or indirect, to cause the direction or management of such entity, whether by contract or otherwise, or (ii) ownership of fifty percent (50%) or more of the outstanding shares, or (iii) beneficial ownership of such entity.
+
+"You" (or "Your") shall mean an individual or Legal Entity exercising permissions granted by this License.
+
+"Source" form shall mean the preferred form for making modifications, including but not limited to software source code, documentation source, and configuration files.
+
+"Object" form shall mean any form resulting from mechanical transformation or translation of a Source form, including but not limited to compiled object code, generated documentation, and conversions to other media types.
+
+"Work" shall mean the work of authorship, whether in Source or Object form, made available under the License, as indicated by a copyright notice that is included in or attached to the work (an example is provided in the Appendix below).
+
+"Derivative Works" shall mean any work, whether in Source or Object form, that is based on (or derived from) the Work and for which the editorial revisions, annotations, elaborations, or other modifications represent, as a whole, an original work of authorship. For the purposes of this License, Derivative Works shall not include works that remain separable from, or merely link (or bind by name) to the interfaces of, the Work and Derivative Works thereof.
+
+"Contribution" shall mean any work of authorship, including the original version of the Work and any modifications or additions to that Work or Derivative Works thereof, that is intentionally submitted to Licensor for inclusion in the Work by the copyright owner or by an individual or Legal Entity authorized to submit on behalf of the copyright owner. For the purposes of this definition, "submitted" means any form of electronic, verbal, or written communication sent to the Licensor or its representatives, including but not limited to communication on electronic mailing lists, source code control systems, and issue tracking systems that are managed by, or on behalf of, the Licensor for the purpose of discussing and improving the Work, but excluding communication that is conspicuously marked or otherwise designated in writing by the copyright owner as "Not a Contribution."
+
+"Contributor" shall mean Licensor and any individual or Legal Entity on behalf of whom a Contribution has been received by Licensor and subsequently incorporated within the Work.
+
+2. Grant of Copyright License. Subject to the terms and conditions of this License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare Derivative Works of, publicly display, publicly perform, sublicense, and distribute the Work and such Derivative Works in Source or Object form.
+
+3. Grant of Patent License. Subject to the terms and conditions of this License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Work, where such license applies only to those patent claims licensable by such Contributor that are necessarily infringed by their Contribution(s) alone or by combination of their Contribution(s) with the Work to which such Contribution(s) was submitted. If You institute patent litigation against any entity (including a cross-claim or counterclaim in a lawsuit) alleging that the Work or a Contribution incorporated within the Work constitutes direct or contributory patent infringement, then any patent licenses granted to You under this License for that Work shall terminate as of the date such litigation is filed.
+
+4. Redistribution. You may reproduce and distribute copies of the Work or Derivative Works thereof in any medium, with or without modifications, and in Source or Object form, provided that You meet the following conditions:
+
+You must give any other recipients of the Work or Derivative Works a copy of this License; and
+You must cause any modified files to carry prominent notices stating that You changed the files; and
+You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work, excluding those notices that do not pertain to any part of the Derivative Works; and
+If the Work includes a "NOTICE" text file as part of its distribution, then any Derivative Works that You distribute must include a readable copy of the attribution notices contained within such NOTICE file, excluding those notices that do not pertain to any part of the Derivative Works, in at least one of the following places: within a NOTICE text file distributed as part of the Derivative Works; within the Source form or documentation, if provided along with the Derivative Works; or, within a display generated by the Derivative Works, if and wherever such third-party notices normally appear. The contents of the NOTICE file are for informational purposes only and do not modify the License. You may add Your own attribution notices within Derivative Works that You distribute, alongside or as an addendum to the NOTICE text from the Work, provided that such additional attribution notices cannot be construed as modifying the License.
+
+You may add Your own copyright statement to Your modifications and may provide additional or different license terms and conditions for use, reproduction, or distribution of Your modifications, or for any such Derivative Works as a whole, provided Your use, reproduction, and distribution of the Work otherwise complies with the conditions stated in this License.
+5. Submission of Contributions. Unless You explicitly state otherwise, any Contribution intentionally submitted for inclusion in the Work by You to the Licensor shall be under the terms and conditions of this License, without any additional terms or conditions. Notwithstanding the above, nothing herein shall supersede or modify the terms of any separate license agreement you may have executed with Licensor regarding such Contributions.
+
+6. Trademarks. This License does not grant permission to use the trade names, trademarks, service marks, or product names of the Licensor, except as required for reasonable and customary use in describing the origin of the Work and reproducing the content of the NOTICE file.
+
+7. Disclaimer of Warranty. Unless required by applicable law or agreed to in writing, Licensor provides the Work (and each Contributor provides its Contributions) on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied, including, without limitation, any warranties or conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A PARTICULAR PURPOSE. You are solely responsible for determining the appropriateness of using or redistributing the Work and assume any risks associated with Your exercise of permissions under this License.
+
+8. Limitation of Liability. In no event and under no legal theory, whether in tort (including negligence), contract, or otherwise, unless required by applicable law (such as deliberate and grossly negligent acts) or agreed to in writing, shall any Contributor be liable to You for damages, including any direct, indirect, special, incidental, or consequential damages of any character arising as a result of this License or out of the use or inability to use the Work (including but not limited to damages for loss of goodwill, work stoppage, computer failure or malfunction, or any and all other commercial damages or losses), even if such Contributor has been advised of the possibility of such damages.
+
+9. Accepting Warranty or Additional Liability. While redistributing the Work or Derivative Works thereof, You may choose to offer, and charge a fee for, acceptance of support, warranty, indemnity, or other liability obligations and/or rights consistent with this License. However, in accepting such obligations, You may act only on Your own behalf and on Your sole responsibility, not on behalf of any other Contributor, and only if You agree to indemnify, defend, and hold each Contributor harmless for any liability incurred by, or claims asserted against, such Contributor by reason of your accepting any such warranty or additional liability.
+
+END OF TERMS AND CONDITIONS
+
+Copyright 2019 Fontations Developers
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+==============================================================================
+SHA-256: ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e
+
+Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
+benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
+(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+
+Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
+
+==============================================================================
 SHA-256: ec353d4fecf7963b4c054384557e5dbc3c7a717997eb4a3815b315721a6aa75a
 
 Copyright 2018 Parity Technologies (UK) Ltd.
@@ -35983,6 +36195,31 @@ SHA-256: f421b8e542226295b847c1503204b08051bfd48150c645f065a41b06b60671ad
 MIT License
 
 Copyright (c) 2021 Riey
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+SHA-256: f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25
+
+MIT License
+
+Copyright (c) 2026 The gfx-rs developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

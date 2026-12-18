@@ -36,6 +36,12 @@ pub(in crate::ui::shell) enum FloatingTabDragGhostBackend {
     NativeSurface,
 }
 
+pub(super) struct OpeningDragGhost {
+    pub(super) payload: DraggedTab,
+    pub(super) position: Point<Pixels>,
+    pub(super) cue: TabDragGhostCue,
+}
+
 pub(in crate::ui::shell) struct FloatingTabDragGhost {
     pub(in crate::ui::shell) backend: FloatingTabDragGhostBackend,
     pub(in crate::ui::shell) payload: DraggedTab,
@@ -70,6 +76,7 @@ pub(in crate::ui::shell) struct ShellUiState {
     pub(in crate::ui::shell) workspace_forms: WorkspaceForms,
     pub(in crate::ui::shell) shell_state: ShellState,
     pub(in crate::ui::shell) tab_drag_ghost: Option<FloatingTabDragGhost>,
+    pub(super) opening_drag_ghost: Option<OpeningDragGhost>,
     pub(in crate::ui::shell) topbar_drop_geometry:
         std::rc::Rc<std::cell::RefCell<TopbarDropGeometry>>,
     pub(in crate::ui::shell) topbar_drop_slots: Vec<TopbarDropSlotTransition>,

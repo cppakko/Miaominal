@@ -3158,27 +3158,23 @@ mod tests {
     ) {
         cx.update(gpui_kit::init);
         let catalog = Rc::new(CatalogFixture::default());
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(900.0), px(720.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let controller = cx.new(|cx| {
-                            HostsController::new(test_args(&catalog, vec![]), window, cx)
-                        });
-                        EmptyPageHarness { controller }
-                    })
-                },
-            )
-            .expect("open host empty-page window")
-        });
+        let (handle, view) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(900.0), px(720.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller =
+                        cx.new(|cx| HostsController::new(test_args(&catalog, vec![]), window, cx));
+                    EmptyPageHarness { controller }
+                })
+            },
+        );
         for height in [720.0, 480.0, 720.0] {
             cx.simulate_window_resize(handle, size(px(900.0), px(height)));
             cx.update_window(handle, |_, window, cx| {
@@ -3363,32 +3359,29 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let (window_handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.), px(1200.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let controller = cx.new(|cx| {
-                            let mut args = test_args(&source, vec![]);
-                            args.session_store = Some(SessionStore::with_path(store_path.clone()));
-                            HostsController::new(args, window, cx)
-                        });
-                        controller.update(cx, |controller, cx| {
-                            controller.add_profile(vec![], window, cx)
-                        });
-                        Harness { controller }
-                    })
-                },
-            )
-            .expect("open host editor test window")
-        });
+        let (window_handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1200.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller = cx.new(|cx| {
+                        let mut args = test_args(&source, vec![]);
+                        args.session_store = Some(SessionStore::with_path(store_path.clone()));
+                        HostsController::new(args, window, cx)
+                    });
+                    controller.update(cx, |controller, cx| {
+                        controller.add_profile(vec![], window, cx)
+                    });
+                    Harness { controller }
+                })
+            },
+        );
         let controller = cx.update(|cx| harness.read(cx).controller.clone());
         let forms = cx.update(|cx| controller.read(cx).host_editor_forms());
         let name_id = ("input", forms.name_input.entity_id());
@@ -3466,32 +3459,29 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let (window_handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.), px(1200.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let controller = cx.new(|cx| {
-                            let mut args = test_args(&source, vec![]);
-                            args.session_store = Some(SessionStore::with_path(store_path.clone()));
-                            HostsController::new(args, window, cx)
-                        });
-                        controller.update(cx, |controller, cx| {
-                            controller.add_profile(vec![], window, cx)
-                        });
-                        Harness { controller }
-                    })
-                },
-            )
-            .expect("open host editor test window")
-        });
+        let (window_handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1200.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller = cx.new(|cx| {
+                        let mut args = test_args(&source, vec![]);
+                        args.session_store = Some(SessionStore::with_path(store_path.clone()));
+                        HostsController::new(args, window, cx)
+                    });
+                    controller.update(cx, |controller, cx| {
+                        controller.add_profile(vec![], window, cx)
+                    });
+                    Harness { controller }
+                })
+            },
+        );
         let controller = cx.update(|cx| harness.read(cx).controller.clone());
         let forms = cx.update(|cx| controller.read(cx).host_editor_forms());
         let name_id = ("input", forms.name_input.entity_id());
@@ -3699,8 +3689,8 @@ mod tests {
             "miaominal-host-editor-replacement-{}.json",
             uuid::Uuid::new_v4()
         ));
-        let (window_handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let (window_handle, view) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
                     let controller = cx.new(|cx| {
                         let mut args = test_args(&catalog, original.clone());
@@ -3709,9 +3699,7 @@ mod tests {
                     });
                     Harness { controller }
                 })
-            })
-            .expect("open host replacement test window")
-        });
+            });
         let controller = cx.update(|cx| view.read(cx).controller.clone());
         cx.update_window(window_handle, |_, window, cx| {
             controller.update(cx, |controller, cx| {
@@ -3871,37 +3859,33 @@ mod tests {
             }
         }
 
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1000.0), px(760.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let profiles = catalog.profiles();
-                    let controller = cx
-                        .new(|cx| HostsController::new(test_args(&catalog, profiles), window, cx));
-                    output_controller.replace(Some(controller.clone()));
-                    let subscription =
-                        cx.subscribe(&controller, move |_, command: &AppCommand, _| {
-                            if let AppCommand::OpenTab(request) = command {
-                                recorded_commands.borrow_mut().push(request.clone());
-                            }
-                        });
-                    let view = cx.new(|_| HostMenuPageHarness {
-                        controller,
-                        search_triggered: search_triggered_for_view,
-                        _subscription: subscription,
-                    });
-                    cx.new(|cx| Root::new(view, window, cx))
-                },
-            )
-            .expect("open host menu test window")
-        });
+        let (handle, _) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1000.0), px(760.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let profiles = catalog.profiles();
+                let controller =
+                    cx.new(|cx| HostsController::new(test_args(&catalog, profiles), window, cx));
+                output_controller.replace(Some(controller.clone()));
+                let subscription = cx.subscribe(&controller, move |_, command: &AppCommand, _| {
+                    if let AppCommand::OpenTab(request) = command {
+                        recorded_commands.borrow_mut().push(request.clone());
+                    }
+                });
+                let view = cx.new(|_| HostMenuPageHarness {
+                    controller,
+                    search_triggered: search_triggered_for_view,
+                    _subscription: subscription,
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+        );
 
         let add_forwarding_label = i18n::string("hosts.menu.add_port_forwarding");
 

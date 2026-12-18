@@ -119,51 +119,46 @@ fn assert_empty_keychain_page_geometry(cx: &mut TestAppContext, page_view: Keych
     let source = catalog.clone();
     let runtime_handle = runtime.handle().clone();
     let known_hosts = KnownHostsStore::with_path(directory.path().join("known_hosts"));
-    let (handle, _view) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Default::default(),
-                    size(px(900.0), px(720.0)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            move |window, cx| {
-                cx.new(|cx| {
-                    let query_source = source.clone();
-                    let controller = cx.new(|cx| {
-                        let mut controller = KeychainController::new(
-                            KeychainControllerArgs {
-                                managed_keys: Vec::new(),
-                                runtime: runtime_handle,
-                                keychain_store: None,
-                                secrets: SecretStore::with_credentials(
-                                    CredentialStore::with_backend(
-                                        "keychain-empty-geometry-tests",
-                                        EmptyCredentials,
-                                    ),
-                                ),
-                                known_hosts,
-                                local_vault_status: LocalVaultStatus::Disabled,
-                                managed_key_query: ManagedKeyQueryPort::new(move |_| {
-                                    query_source.keys.borrow().clone()
-                                }),
-                                managed_key_commit: ManagedKeyCommitPort::new(source.clone()),
-                            },
-                            CatalogQueryPort::new(source.clone()),
-                            window,
-                            cx,
-                        );
-                        controller.page_view = page_view;
-                        controller
-                    });
-                    EmptyPageGeometryHarness { controller }
-                })
-            },
-        )
-        .expect("open keychain empty-page geometry window")
-    });
+    let (handle, _view) = crate::ui::windowing::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                Default::default(),
+                size(px(900.0), px(720.0)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                let query_source = source.clone();
+                let controller = cx.new(|cx| {
+                    let mut controller = KeychainController::new(
+                        KeychainControllerArgs {
+                            managed_keys: Vec::new(),
+                            runtime: runtime_handle,
+                            keychain_store: None,
+                            secrets: SecretStore::with_credentials(CredentialStore::with_backend(
+                                "keychain-empty-geometry-tests",
+                                EmptyCredentials,
+                            )),
+                            known_hosts,
+                            local_vault_status: LocalVaultStatus::Disabled,
+                            managed_key_query: ManagedKeyQueryPort::new(move |_| {
+                                query_source.keys.borrow().clone()
+                            }),
+                            managed_key_commit: ManagedKeyCommitPort::new(source.clone()),
+                        },
+                        CatalogQueryPort::new(source.clone()),
+                        window,
+                        cx,
+                    );
+                    controller.page_view = page_view;
+                    controller
+                });
+                EmptyPageGeometryHarness { controller }
+            })
+        },
+    );
 
     for scale in [1.0, 2.0] {
         cx.simulate_window_scale_factor_change(handle, scale);
@@ -241,8 +236,10 @@ fn retained_rename_surface_cannot_edit_replacement_and_failed_save_keeps_draft(
     let source = catalog.clone();
     let key_store = store.clone();
     let runtime_handle = runtime.handle().clone();
-    let (window_handle, view) = cx.update(|cx| {
-        gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |window, cx| {
+    let (window_handle, view) = crate::ui::windowing::open_test_window(
+        gpui_kit::WindowOptions::default(),
+        cx,
+        move |window, cx| {
             cx.new(|cx| {
                 let query_source = source.clone();
                 let controller = cx.new(|cx| {
@@ -279,9 +276,8 @@ fn retained_rename_surface_cannot_edit_replacement_and_failed_save_keeps_draft(
                     snapshot,
                 }
             })
-        })
-        .expect("open keychain lifecycle test window")
-    });
+        },
+    );
     let controller = view.read_with(cx, |view, _| view.controller.clone());
     let old_input = controller.read_with(cx, |owner, _| owner.forms.rename_name_input.clone());
     cx.update_window(window_handle, |_, window, cx| {

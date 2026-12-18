@@ -394,7 +394,7 @@ fn main() {
                 );
             }
             miaominal_ui::initialize_application_state(runtime_handle.clone(), cx);
-            let (handle, _) = gpui_kit::open_window(
+            let opening = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         point(px(0.0), px(0.0)),
@@ -409,20 +409,20 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| miaominal_ui::AppView::new(runtime_handle.clone(), window, cx))
                 },
-            )
-            .unwrap();
-            // Creation can constrain the initial bounds to the active display.
-            // Request the review viewport again through the real native window;
-            // never override GPUI's scale without resizing its render target.
-            handle
-                .update(cx, |_, window, _| {
-                    window.resize(size(px(width), px(height)))
-                })
-                .unwrap();
+            );
             cx.spawn(async move |cx| {
+                let (handle, _) = opening.await.unwrap();
+                // Creation can constrain the initial bounds to the active display.
+                // Request the review viewport again through the real native window;
+                // never override GPUI's scale without resizing its render target.
+                handle
+                    .update(cx, |_, window, _| {
+                        window.resize(size(px(width), px(height)))
+                    })
+                    .unwrap();
                 cx.background_executor()
                     .timer(Duration::from_millis(1500))
                     .await;

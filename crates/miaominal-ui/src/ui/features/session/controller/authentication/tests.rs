@@ -56,48 +56,39 @@ fn open_authentication_fixture(
     cx.update(gpui_kit::init);
     let channels = session_channels();
     let commands = channels.connection.commands.clone();
-    let (window, view) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Default::default(),
-                    size(px(800.), px(700.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    let owner = cx.new(|_| SessionController::new_for_test());
-                    let mut payload = session_payload("fixture");
-                    payload.commands = Some(commands);
-                    if keyboard {
-                        payload.pending_keyboard_interactive = Some(challenge());
-                        payload.pending_keyboard_interactive_request_id = 81;
-                    } else {
-                        payload.pending_host_key = Some(host_prompt());
-                        payload.pending_host_key_request_id = 101;
-                    }
-                    owner.read(cx).insert_tab(TAB, payload);
-                    owner.update(cx, |owner, cx| {
-                        owner.sync_visible_authentication_inputs(
-                            Some(TAB),
-                            &[TAB],
-                            false,
-                            window,
-                            cx,
-                        )
-                    });
-                    let snapshot = owner
-                        .read(cx)
-                        .overlay_snapshots(owner.clone(), &[TAB], cx)
-                        .remove(0);
-                    AuthenticationFixture { owner, snapshot }
-                })
-            },
-        )
-        .expect("open authentication fixture")
-    });
+    let (window, view) = crate::ui::windowing::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                Default::default(),
+                size(px(800.), px(700.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        |window, cx| {
+            cx.new(|cx| {
+                let owner = cx.new(|_| SessionController::new_for_test());
+                let mut payload = session_payload("fixture");
+                payload.commands = Some(commands);
+                if keyboard {
+                    payload.pending_keyboard_interactive = Some(challenge());
+                    payload.pending_keyboard_interactive_request_id = 81;
+                } else {
+                    payload.pending_host_key = Some(host_prompt());
+                    payload.pending_host_key_request_id = 101;
+                }
+                owner.read(cx).insert_tab(TAB, payload);
+                owner.update(cx, |owner, cx| {
+                    owner.sync_visible_authentication_inputs(Some(TAB), &[TAB], false, window, cx)
+                });
+                let snapshot = owner
+                    .read(cx)
+                    .overlay_snapshots(owner.clone(), &[TAB], cx)
+                    .remove(0);
+                AuthenticationFixture { owner, snapshot }
+            })
+        },
+    );
     (window, view, channels)
 }
 

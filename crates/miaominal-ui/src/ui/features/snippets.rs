@@ -1113,40 +1113,37 @@ mod tests {
             "miaominal-snippet-ui-{}.json",
             uuid::Uuid::new_v4()
         ));
-        let (window_handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.), px(1200.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let controller = cx.new(|cx| {
-                            SnippetsController::new(
-                                SnippetCatalogPort::new(Rc::new(catalog.clone())),
-                                Some(SnippetStore::with_path(path.clone())),
-                                None,
-                                window,
-                                cx,
-                            )
-                        });
-                        controller.update(cx, |controller, cx| {
-                            controller.open_snippets_editor(window, cx)
-                        });
-                        let subscription = subscribe_save_requests(&controller, window, cx);
-                        Harness {
-                            controller,
-                            _subscription: subscription,
-                        }
-                    })
-                },
-            )
-            .expect("open snippet editor test window")
-        });
+        let (window_handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1200.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller = cx.new(|cx| {
+                        SnippetsController::new(
+                            SnippetCatalogPort::new(Rc::new(catalog.clone())),
+                            Some(SnippetStore::with_path(path.clone())),
+                            None,
+                            window,
+                            cx,
+                        )
+                    });
+                    controller.update(cx, |controller, cx| {
+                        controller.open_snippets_editor(window, cx)
+                    });
+                    let subscription = subscribe_save_requests(&controller, window, cx);
+                    Harness {
+                        controller,
+                        _subscription: subscription,
+                    }
+                })
+            },
+        );
         let controller = cx.update(|cx| harness.read(cx).controller.clone());
         let forms = cx.update(|cx| controller.read(cx).snippets_forms());
         let description_id = ("input", forms.description_input.entity_id());

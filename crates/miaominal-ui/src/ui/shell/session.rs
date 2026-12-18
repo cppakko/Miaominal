@@ -1338,24 +1338,21 @@ mod tests {
     fn open_notification_test_window(
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, Entity<SessionNotificationTestView>) {
-        cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(800.), px(600.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| SessionNotificationTestView {
-                        show_workspace: false,
-                    })
-                },
-            )
-            .expect("open notification test window")
-        })
+        crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(800.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|_| SessionNotificationTestView {
+                    show_workspace: false,
+                })
+            },
+        )
     }
 
     #[test]

@@ -10,10 +10,7 @@ use futures::StreamExt;
 use gpui_kit::WindowDecorations;
 #[cfg(target_os = "macos")]
 use gpui_kit::point;
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
-};
+use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use miaominal_ui::AppAssets;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use std::io::Cursor;
@@ -123,21 +120,44 @@ fn ensure_graphical_session() -> Result<(), String> {
     Ok(())
 }
 
-fn open_main_window(cx: &mut App, runtime: TokioHandle) -> AnyWindowHandle {
-    let (handle, _) = gpui_kit::open_window(app_window_options(cx), cx, |window, cx| {
+#[derive(Default)]
+struct OpeningMainWindow(bool);
+
+impl gpui_kit::Global for OpeningMainWindow {}
+
+fn open_main_window(cx: &mut App, runtime: TokioHandle) {
+    if std::mem::replace(&mut cx.default_global::<OpeningMainWindow>().0, true) {
+        return;
+    }
+    let opening = gpui_kit::open_window(app_window_options(cx), cx, move |window, cx| {
         miaominal_ui::configure_main_window_close(window, cx);
         cx.new(|cx| miaominal_ui::AppView::new(runtime.clone(), window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| {
+            cx.global_mut::<OpeningMainWindow>().0 = false;
+            match result {
+                Ok((handle, _)) => {
+                    miaominal_ui::initialize_system_tray(handle, cx);
+                    cx.activate(true);
+                }
+                Err(error) => {
+                    show_startup_error("Miaominal".into(), error.to_string());
+                    cx.quit();
+                }
+            }
+        });
     })
-    .expect("failed to open main window");
-    handle
+    .detach();
 }
 
 fn open_detached_window(
     placement: Option<miaominal_ui::DetachedWindowPlacement>,
     cx: &mut App,
     runtime: TokioHandle,
-) -> anyhow::Result<miaominal_ui::DetachedWindowTarget> {
-    let (handle, view) = gpui_kit::open_window(
+) -> gpui_kit::Task<anyhow::Result<miaominal_ui::DetachedWindowTarget>> {
+    let opening = gpui_kit::open_window(
         app_window_options_with_placement(placement, cx),
         cx,
         move |window, cx| {
@@ -145,8 +165,11 @@ fn open_detached_window(
             miaominal_ui::configure_detached_window_close(&view, window, cx);
             view
         },
-    )?;
-    Ok(miaominal_ui::DetachedWindowTarget::new(handle, view))
+    );
+    cx.spawn(async move |_| {
+        let (handle, view) = opening.await?;
+        Ok(miaominal_ui::DetachedWindowTarget::new(handle, view))
+    })
 }
 
 fn activate_main_window(cx: &mut App, runtime: TokioHandle) {
@@ -155,8 +178,8 @@ fn activate_main_window(cx: &mut App, runtime: TokioHandle) {
     }
 
     if cx.windows().is_empty() {
-        let main_window = open_main_window(cx, runtime);
-        miaominal_ui::initialize_system_tray(main_window, cx);
+        open_main_window(cx, runtime);
+        return;
     }
 
     let window = cx
@@ -345,10 +368,7 @@ fn main() {
         })
         .detach();
 
-        let main_window = open_main_window(cx, application_runtime.clone());
-        miaominal_ui::initialize_system_tray(main_window, cx);
-
-        cx.activate(true);
+        open_main_window(cx, application_runtime);
     });
 
     runtime.block_on(instance_server.shutdown());

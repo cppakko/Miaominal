@@ -2661,28 +2661,25 @@ mod tests {
         });
 
         let steps = OnboardingStep::steps(true);
-        let (handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(960.0), px(640.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| OnboardingStepperHarness {
-                        active_step: OnboardingStep::Welcome,
-                        steps,
-                        portable_vault_ready: false,
-                        base_font: 14.0,
-                        selection_count: 0,
-                    })
-                },
-            )
-            .expect("open onboarding stepper window")
-        });
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.0), px(640.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|_| OnboardingStepperHarness {
+                    active_step: OnboardingStep::Welcome,
+                    steps,
+                    portable_vault_ready: false,
+                    base_font: 14.0,
+                    selection_count: 0,
+                })
+            },
+        );
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -2741,28 +2738,25 @@ mod tests {
         let steps = OnboardingStep::steps(true);
         for base_font in [14.0, 22.0] {
             for (width, height) in [(720.0, 480.0), (1040.0, 800.0)] {
-                let (handle, _) = cx.update(|cx| {
-                    gpui_kit::open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                                Default::default(),
-                                size(px(width), px(height)),
-                            ))),
-                            ..Default::default()
-                        },
-                        cx,
-                        |_, cx| {
-                            cx.new(|_| OnboardingStepperHarness {
-                                active_step: OnboardingStep::Security,
-                                steps,
-                                portable_vault_ready: false,
-                                base_font,
-                                selection_count: 0,
-                            })
-                        },
-                    )
-                    .expect("open layout test window")
-                });
+                let (handle, _) = crate::ui::windowing::open_test_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(width), px(height)),
+                        ))),
+                        ..Default::default()
+                    },
+                    cx,
+                    |_, cx| {
+                        cx.new(|_| OnboardingStepperHarness {
+                            active_step: OnboardingStep::Security,
+                            steps,
+                            portable_vault_ready: false,
+                            base_font,
+                            selection_count: 0,
+                        })
+                    },
+                );
 
                 cx.update_window(handle, |_, window, cx| {
                     window.render_frame(cx);
@@ -2827,30 +2821,27 @@ mod tests {
             SettingsPersistencePort::new(|_| {}),
         );
 
-        let (handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(1040.0), px(920.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let settings = cx.new(|cx| {
-                        SettingsController::new(
-                            args,
-                            CatalogQueryPort::new(Rc::new(EmptyCatalog)),
-                            window,
-                            cx,
-                        )
-                    });
-                    cx.new(|_| OnboardingPageHarness { settings })
-                },
-            )
-            .expect("open onboarding page test window")
-        });
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1040.0), px(920.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let settings = cx.new(|cx| {
+                    SettingsController::new(
+                        args,
+                        CatalogQueryPort::new(Rc::new(EmptyCatalog)),
+                        window,
+                        cx,
+                    )
+                });
+                cx.new(|_| OnboardingPageHarness { settings })
+            },
+        );
         let settings = cx.update(|cx| harness.read(cx).settings.clone());
 
         cx.update_window(handle, |_, window, cx| {

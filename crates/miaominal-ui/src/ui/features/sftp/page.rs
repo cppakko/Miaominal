@@ -39,7 +39,7 @@ const SFTP_BREADCRUMB_WIDTH_SAFETY_MARGIN: f32 = 8.0;
 const SFTP_REMOTE_FAVORITES_PANEL_WIDTH: f32 = 220.0;
 const SFTP_REMOTE_FAVORITES_SLIDE_OFFSET: f32 = 24.0;
 
-#[derive(IntoElement)]
+#[derive(gpui_kit::IntoElement)]
 struct SftpBrowserTable {
     table: Entity<TableState<SftpBrowserTableDelegate>>,
     has_floating_menu: bool,
@@ -965,13 +965,7 @@ where
         table,
         menu_builder,
     } = section;
-    let menu_builder: Rc<super::context_menu::SftpMenuBuilder> = Rc::new(menu_builder);
-    let content = super::context_menu::SftpTableContextMenu::new(
-        (section_id.clone(), "table-menu").into(),
-        table.clone(),
-        content.into_any_element(),
-        menu_builder.clone(),
-    );
+    let menu_table = table.clone();
 
     sftp_panel_card()
         .bg(ShellColors::current().canvas)
@@ -984,13 +978,18 @@ where
         .id(section_id)
         .flex()
         .flex_col()
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        .capture_any_mouse_down(move |event, _, cx| {
+            if event.button != MouseButton::Right {
+                return;
+            }
             table.update(cx, |table, cx| {
                 table.delegate_mut().take_nested_context_menu_requested();
                 table.set_right_clicked_row(None, cx);
             });
         })
-        .context_menu(move |menu, window, cx| menu_builder(menu, window, cx))
+        .context_menu(move |menu, window, cx| {
+            menu_builder(menu.action_context(menu_table.focus_handle(cx)), window, cx)
+        })
         .child(
             div().w_full().flex_shrink_0().px_3().pt_2().pb_2().child(
                 v_flex()

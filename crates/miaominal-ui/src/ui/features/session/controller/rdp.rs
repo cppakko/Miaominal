@@ -91,40 +91,37 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(gpui_kit::init);
-        let (handle, fixture) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(800.), px(700.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        let owner = cx.new(|_| {
-                            SessionController::new_for_test_with_profiles(vec![
-                                SessionProfile::blank("host", 1),
-                            ])
-                        });
-                        owner.update(cx, |owner, cx| owner.open_rdp_launch("host", cx));
-                        let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
-                        let subscription = cx.observe(&owner, |_, _, cx| cx.notify());
-                        LaunchFixture {
-                            owner,
-                            snapshot,
-                            _owner_subscription: subscription,
-                        }
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, fixture) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(800.), px(700.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|cx| {
+                    let owner = cx.new(|_| {
+                        SessionController::new_for_test_with_profiles(vec![SessionProfile::blank(
+                            "host", 1,
+                        )])
+                    });
+                    owner.update(cx, |owner, cx| owner.open_rdp_launch("host", cx));
+                    let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
+                    let subscription = cx.observe(&owner, |_, _, cx| cx.notify());
+                    LaunchFixture {
+                        owner,
+                        snapshot,
+                        _owner_subscription: subscription,
+                    }
+                })
+            },
+        );
         cx.update_window(handle, |_, window, cx| {
             let owner = fixture.read(cx).owner.clone();
             window.render_frame(cx);
-            window.within("rdp-mode").click(1usize, cx);
+            window.within("rdp-mode").click("rdp-mode-direct", cx);
             assert_eq!(
                 owner.read(cx).rdp_launch_draft().unwrap().mode,
                 RdpConnectionMode::Direct
@@ -134,13 +131,16 @@ mod tests {
             });
             window.render_frame(cx);
             for _ in 0..6 {
-                if window.within("rdp-mode").find(1usize).focused() == Some(true) {
+                if window.within("rdp-mode").find("rdp-mode-direct").focused() == Some(true) {
                     break;
                 }
                 window.focus_next(cx);
                 window.render_frame(cx);
             }
-            assert_eq!(window.within("rdp-mode").find(1usize).focused(), Some(true));
+            assert_eq!(
+                window.within("rdp-mode").find("rdp-mode-direct").focused(),
+                Some(true)
+            );
             window.press("space", cx);
             assert_eq!(
                 owner.read(cx).rdp_launch_draft().unwrap().mode,
@@ -171,40 +171,37 @@ mod tests {
     #[gpui_kit::test]
     fn invalid_direct_port_disables_rdp_launch_submit(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
-        let (handle, fixture) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(800.), px(700.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        let owner = cx.new(|_| {
-                            SessionController::new_for_test_with_profiles(vec![
-                                SessionProfile::blank("host", 1),
-                            ])
-                        });
-                        owner.update(cx, |owner, cx| owner.open_rdp_launch("host", cx));
-                        let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
-                        let subscription = cx.observe(&owner, |_, _, cx| cx.notify());
-                        LaunchFixture {
-                            owner,
-                            snapshot,
-                            _owner_subscription: subscription,
-                        }
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, fixture) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(800.), px(700.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|cx| {
+                    let owner = cx.new(|_| {
+                        SessionController::new_for_test_with_profiles(vec![SessionProfile::blank(
+                            "host", 1,
+                        )])
+                    });
+                    owner.update(cx, |owner, cx| owner.open_rdp_launch("host", cx));
+                    let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
+                    let subscription = cx.observe(&owner, |_, _, cx| cx.notify());
+                    LaunchFixture {
+                        owner,
+                        snapshot,
+                        _owner_subscription: subscription,
+                    }
+                })
+            },
+        );
         cx.update_window(handle, |_, window, cx| {
             let owner = fixture.read(cx).owner.clone();
             window.render_frame(cx);
-            window.within("rdp-mode").click(1usize, cx);
+            window.within("rdp-mode").click("rdp-mode-direct", cx);
             owner.update(cx, |owner, cx| owner.sync_rdp_launch_input(window, cx));
             let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
             fixture.update(cx, |fixture, cx| {
@@ -346,13 +343,12 @@ mod tests {
                 div().children(self.0.read(cx).render_rdp_status_section(self.0.clone()))
             }
         }
-        let (handle, _) = cx.update(|cx| {
+        let (handle, _) = {
             let panel_owner = owner.clone();
-            gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, move |_, cx| {
                 cx.new(|_| PanelFixture(panel_owner))
             })
-            .unwrap()
-        });
+        };
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let id = owner.read(cx).rdp_sessions()[0].id().to_string();
@@ -399,17 +395,17 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(gpui_kit::init);
-        let (handle, owner) = cx.update(|cx| {
-            let owner = cx.new(|_| {
+        let owner = cx.update(|cx| {
+            cx.new(|_| {
                 SessionController::new_for_test_with_profiles(vec![SessionProfile::blank(
                     "host", 1,
                 )])
-            });
-            let (handle, _) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| BlankView))
-                    .unwrap();
-            (handle, owner)
+            })
         });
+        let (handle, _) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| BlankView)
+            });
         cx.update_window(handle, |_, window, cx| {
             owner.update(cx, |owner, cx| {
                 owner.open_rdp_launch("host", cx);

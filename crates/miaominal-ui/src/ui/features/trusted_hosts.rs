@@ -384,34 +384,31 @@ mod tests {
         cx.update(gpui_kit::init);
         let directory = tempfile::tempdir().unwrap();
         let store = KnownHostsStore::with_path(directory.path().join("known_hosts"));
-        let (handle, _view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(900.0), px(720.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| {
-                    cx.new(|cx| EmptyPageGeometryHarness {
-                        controller: cx.new(|cx| {
-                            let mut controller = TrustedHostsController::new(
-                                store,
-                                entries,
-                                CatalogQueryPort::new(Rc::new(EmptyCatalog)),
-                                window,
-                                cx,
-                            );
-                            controller.set_trusted_host_filter(filter, cx);
-                            controller
-                        }),
-                    })
-                },
-            )
-            .expect("open trusted-hosts empty-page geometry window")
-        });
+        let (handle, _view) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(900.0), px(720.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| EmptyPageGeometryHarness {
+                    controller: cx.new(|cx| {
+                        let mut controller = TrustedHostsController::new(
+                            store,
+                            entries,
+                            CatalogQueryPort::new(Rc::new(EmptyCatalog)),
+                            window,
+                            cx,
+                        );
+                        controller.set_trusted_host_filter(filter, cx);
+                        controller
+                    }),
+                })
+            },
+        );
 
         for scale in [1.0, 2.0] {
             cx.simulate_window_scale_factor_change(handle, scale);

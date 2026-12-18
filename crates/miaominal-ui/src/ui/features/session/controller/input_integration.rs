@@ -204,44 +204,41 @@ fn open_input_fixture(
         first.connection.commands.clone(),
         second.connection.commands.clone(),
     ];
-    let (window, view) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Default::default(),
-                    size(px(640.), px(480.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    let owner = cx.new(|_| SessionController::new_for_test());
-                    for (id, commands) in [FIRST, SECOND].into_iter().zip(senders) {
-                        let mut payload = session_payload("fixture");
-                        payload.commands = Some(commands);
-                        payload.terminal.push_text(modes);
-                        owner.read(cx).insert_tab(id, payload);
-                    }
-                    let pane = PaneViewState::new(cx.focus_handle());
-                    pane.terminal_focus.focus(window, cx);
-                    let blink = cx.new(|_| TerminalCursorBlink::new());
-                    let _blink_subscription = cx.observe(&blink, |_, _, cx| cx.notify());
-                    TerminalInputFixture {
-                        owner,
-                        pane,
-                        active: Some(FIRST),
-                        drag: TerminalDragState::default(),
-                        requested: Vec::new(),
-                        parked_input: Vec::new(),
-                        blink,
-                        _blink_subscription,
-                    }
-                })
-            },
-        )
-        .expect("open terminal input fixture")
-    });
+    let (window, view) = crate::ui::windowing::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                Default::default(),
+                size(px(640.), px(480.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        |window, cx| {
+            cx.new(|cx| {
+                let owner = cx.new(|_| SessionController::new_for_test());
+                for (id, commands) in [FIRST, SECOND].into_iter().zip(senders) {
+                    let mut payload = session_payload("fixture");
+                    payload.commands = Some(commands);
+                    payload.terminal.push_text(modes);
+                    owner.read(cx).insert_tab(id, payload);
+                }
+                let pane = PaneViewState::new(cx.focus_handle());
+                pane.terminal_focus.focus(window, cx);
+                let blink = cx.new(|_| TerminalCursorBlink::new());
+                let _blink_subscription = cx.observe(&blink, |_, _, cx| cx.notify());
+                TerminalInputFixture {
+                    owner,
+                    pane,
+                    active: Some(FIRST),
+                    drag: TerminalDragState::default(),
+                    requested: Vec::new(),
+                    parked_input: Vec::new(),
+                    blink,
+                    _blink_subscription,
+                }
+            })
+        },
+    );
     (window, view, first, second)
 }
 

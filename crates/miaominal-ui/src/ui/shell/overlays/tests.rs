@@ -297,20 +297,17 @@ fn initial_scope() -> OverlayScope {
 
 fn fixture(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Harness>) {
     cx.update(gpui_kit::init);
-    let (handle, view) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Default::default(),
-                    size(px(800.), px(700.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| Harness::new(window, cx)),
-        )
-        .expect("open overlay test window")
-    });
+    let (handle, view) = crate::ui::windowing::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                Default::default(),
+                size(px(800.), px(700.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        |window, cx| cx.new(|cx| Harness::new(window, cx)),
+    );
     (handle, view)
 }
 

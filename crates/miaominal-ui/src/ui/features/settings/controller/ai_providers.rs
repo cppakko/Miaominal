@@ -1322,10 +1322,12 @@ mod tests {
         // Prevent the durable worker from committing until the submitting window and owner
         // are dropped. Release the guard before running the test executor's receiver task.
         let sync_guard = miaominal_secrets::lock_sync_data();
-        let closed_owner = cx.update(|cx| {
+        let closed_owner = {
             let mut owner = None;
-            let (handle, harness) =
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+            let (handle, harness) = crate::ui::windowing::open_test_window(
+                gpui_kit::WindowOptions::default(),
+                cx,
+                |window, cx| {
                     let settings = cx.new(|cx| {
                         SettingsController::new(
                             args,
@@ -1342,14 +1344,16 @@ mod tests {
                         owner: settings,
                         retained: None,
                     })
-                })
-                .unwrap();
-            handle
-                .update(cx, |_, window, _| window.remove_window())
-                .unwrap();
-            drop(harness);
+                },
+            );
+            cx.update(|cx| {
+                handle
+                    .update(cx, |_, window, _| window.remove_window())
+                    .unwrap();
+                drop(harness);
+            });
             owner.unwrap()
-        });
+        };
         assert!(closed_owner.upgrade().is_none());
         assert!(store.update(|settings| settings.recent_connections_count = 3));
         drop(sync_guard);

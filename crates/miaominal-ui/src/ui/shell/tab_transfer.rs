@@ -1,6 +1,8 @@
 //! Physical detached-window operations and feature-port wiring. Workspace owns
 //! resource extraction, installation, rollback and source completion.
-use super::app_view::{FloatingTabDragGhost, FloatingTabDragGhostBackend, HoveredExternalTabDrop};
+use super::app_view::{
+    FloatingTabDragGhost, FloatingTabDragGhostBackend, HoveredExternalTabDrop, OpeningDragGhost,
+};
 use super::panes::{PaneTabDropTarget, PaneTabDropZone};
 use super::*;
 use crate::ui::bridge_security_platform::{
@@ -331,13 +333,46 @@ impl AppView {
         if !self.can_open_tab_in_new_window(tab_id, cx) {
             return;
         }
-        let target = match crate::ui::windowing::open_detached_window(placement, cx) {
+        let opening = match crate::ui::windowing::open_detached_window(placement, cx) {
             Ok(target) => target,
             Err(error) => {
                 self.report_transfer_failure(error.to_string(), cx);
                 return;
             }
         };
+        cx.spawn_in(window, async move |source, cx| {
+            let target = match opening.await {
+                Ok(target) => target,
+                Err(error) => {
+                    let _ = source.update(cx, |source, cx| {
+                        source.report_transfer_failure(error.to_string(), cx)
+                    });
+                    return;
+                }
+            };
+            let target_window = target.window();
+            let result = source.update_in(cx, |source, window, cx| {
+                if !source.can_open_tab_in_new_window(tab_id, cx) {
+                    return false;
+                }
+                crate::ui::windowing::register_detached_window(&target, cx);
+                source.finish_opening_tab_window(tab_id, target, window, cx);
+                true
+            });
+            if !matches!(result, Ok(true)) {
+                let _ = target_window.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
+    }
+
+    fn finish_opening_tab_window(
+        &mut self,
+        tab_id: TabId,
+        target: crate::ui::windowing::DetachedWindowTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(bundle) = self.extract_detached_tab_bundle(tab_id, window, cx) else {
             let (target_window, _) = target.into_parts();
             let _ = target_window.update(cx, |_, window, _| window.remove_window());
@@ -403,8 +438,12 @@ impl AppView {
     }
 
     pub(in crate::ui::shell) fn close_tab_drag_ghost(&mut self, cx: &mut Context<Self>) -> bool {
+        let pending = self.shell.opening_drag_ghost.take();
+        if let Some(opening) = pending.as_ref() {
+            opening.payload.set_in_window_ghost_hidden(false);
+        }
         let Some(ghost) = self.shell.tab_drag_ghost.take() else {
-            return false;
+            return pending.is_some();
         };
         ghost.native.invalidate();
         ghost.payload.set_in_window_ghost_hidden(false);
@@ -502,16 +541,62 @@ impl AppView {
         // eager initial draw of the popup does not double-render active_drag.
         payload.set_in_window_ghost_hidden(true);
         let ghost_payload = payload.clone();
-        let handle = match cx.open_window(options, move |_, cx| {
+        self.shell.opening_drag_ghost = Some(OpeningDragGhost {
+            payload: payload.clone(),
+            position: cursor_position,
+            cue,
+        });
+        let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| TabDragGhostView::new(ghost_payload, cue))
-        }) {
-            Ok(handle) => handle,
-            Err(error) => {
-                payload.set_in_window_ghost_hidden(false);
-                log::debug!("failed to open floating tab drag ghost window: {error:?}");
-                return;
+        });
+        let payload = payload.clone();
+        cx.spawn_in(source_window, async move |source, cx| {
+            let result = opening.await;
+            let installed = source.update_in(cx, |source, window, cx| {
+                let Some(pending) = source.shell.opening_drag_ghost.take_if(|pending| {
+                    std::sync::Arc::ptr_eq(&pending.payload.ghost_shared, &payload.ghost_shared)
+                }) else {
+                    return false;
+                };
+                match &result {
+                    Ok(handle) => {
+                        source.install_drag_ghost(*handle, &payload, cue, window, cx);
+                        if source.shell.tab_drag_ghost.is_some() {
+                            source.sync_tab_drag_ghost(
+                                &payload,
+                                pending.position,
+                                pending.cue,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        payload.set_in_window_ghost_hidden(false);
+                        log::debug!("failed to open floating tab drag ghost window: {error:?}");
+                        window.refresh();
+                    }
+                }
+                true
+            });
+            if !matches!(installed, Ok(true))
+                && let Ok(handle) = result
+            {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
-        };
+        })
+        .detach();
+    }
+
+    fn install_drag_ghost(
+        &mut self,
+        handle: gpui_kit::WindowHandle<TabDragGhostView>,
+        payload: &DraggedTab,
+        cue: TabDragGhostCue,
+        source_window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let grab_offset = payload.grab_offset();
         let Ok(view) = handle.entity(cx) else {
             payload.set_in_window_ghost_hidden(false);
             let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -536,16 +621,6 @@ impl AppView {
                 return;
             }
         };
-        crate::ui::bridge_security_platform::schedule_drag_ghost_move(
-            &native,
-            raw_origin,
-            local_origin,
-            source_window.scale_factor(),
-            grab_offset,
-            TAB_DRAG_GHOST_HEIGHT,
-            TAB_DRAG_GHOST_RADIUS,
-            cx,
-        );
         source_window.refresh();
         self.shell.tab_drag_ghost = Some(FloatingTabDragGhost {
             backend: FloatingTabDragGhostBackend::Popup {
@@ -568,6 +643,14 @@ impl AppView {
     ) {
         if !crate::ui::bridge_security_platform::supports_floating_drag_ghost(window) {
             return;
+        }
+        if let Some(pending) = &mut self.shell.opening_drag_ghost {
+            if std::sync::Arc::ptr_eq(&pending.payload.ghost_shared, &payload.ghost_shared) {
+                pending.position = position;
+                pending.cue = cue;
+                return;
+            }
+            self.close_tab_drag_ghost(cx);
         }
         if self
             .shell

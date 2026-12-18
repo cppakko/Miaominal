@@ -111,32 +111,29 @@ mod tests {
         cx: &mut TestAppContext,
         catalog: Rc<CatalogFixture>,
     ) -> (AnyWindowHandle, Entity<SnippetsController>) {
-        let (handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.), px(300.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| Harness {
-                        owner: cx.new(|cx| {
-                            SnippetsController::new(
-                                SnippetCatalogPort::new(catalog),
-                                None,
-                                None,
-                                window,
-                                cx,
-                            )
-                        }),
-                    })
-                },
-            )
-            .expect("open snippets workspace test window")
-        });
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(300.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| Harness {
+                    owner: cx.new(|cx| {
+                        SnippetsController::new(
+                            SnippetCatalogPort::new(catalog),
+                            None,
+                            None,
+                            window,
+                            cx,
+                        )
+                    }),
+                })
+            },
+        );
         let owner = cx.update(|cx| harness.read(cx).owner.clone());
         (handle, owner)
     }

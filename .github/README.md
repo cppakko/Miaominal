@@ -159,7 +159,7 @@ Portable mode stores sensitive credentials in a local vault. After moving to ano
 
 ## Building from Source
 
-Install the Rust toolchain and obtain the repository source first, then run the following commands from the repository root.
+Install the latest stable Rust toolchain (`rustup update stable`) and obtain the repository source first, then run the following commands from the repository root. Rust 1.98.1 cannot compile the GPUI Kit 1.0 desktop dependencies.
 
 ### macOS Example
 

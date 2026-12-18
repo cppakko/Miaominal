@@ -1508,49 +1508,44 @@ mod tests {
             "miaominal-forward-ui-{}.json",
             uuid::Uuid::new_v4()
         ));
-        let (window_handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.), px(1200.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let controller = cx.new(|cx| {
-                            ForwardingController::new(
-                                ForwardingControllerArgs {
-                                    catalog: CatalogQueryPort::new(Rc::new(catalog.clone())),
-                                    profile_commit: ProfileCommitPort::new(Rc::new(
-                                        catalog.clone(),
-                                    )),
-                                    store: Some(SessionStore::with_path(path.clone())),
-                                    secrets: SecretStore::new_locked_vault(),
-                                    vault_status: LocalVaultStatus::Disabled,
-                                    manager: None,
-                                    runtime: ForwardingRuntimePort::new(runtime.clone()),
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                        controller.update(cx, |controller, cx| {
-                            controller.edit_port_forward_rule(
-                                "alpha".into(),
-                                "rule-a".into(),
-                                window,
-                                cx,
-                            )
-                        });
-                        Harness { controller }
-                    })
-                },
-            )
-            .expect("open forwarding editor test window")
-        });
+        let (window_handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1200.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller = cx.new(|cx| {
+                        ForwardingController::new(
+                            ForwardingControllerArgs {
+                                catalog: CatalogQueryPort::new(Rc::new(catalog.clone())),
+                                profile_commit: ProfileCommitPort::new(Rc::new(catalog.clone())),
+                                store: Some(SessionStore::with_path(path.clone())),
+                                secrets: SecretStore::new_locked_vault(),
+                                vault_status: LocalVaultStatus::Disabled,
+                                manager: None,
+                                runtime: ForwardingRuntimePort::new(runtime.clone()),
+                            },
+                            window,
+                            cx,
+                        )
+                    });
+                    controller.update(cx, |controller, cx| {
+                        controller.edit_port_forward_rule(
+                            "alpha".into(),
+                            "rule-a".into(),
+                            window,
+                            cx,
+                        )
+                    });
+                    Harness { controller }
+                })
+            },
+        );
         let controller = cx.update(|cx| harness.read(cx).controller.clone());
         let (label_id, target_port_id) = cx.update(|cx| {
             let forms = &controller.read(cx).forms;
@@ -1675,41 +1670,36 @@ mod tests {
             "miaominal-forward-prefill-{}.json",
             uuid::Uuid::new_v4()
         ));
-        let (window_handle, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.), px(1200.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let controller = cx.new(|cx| {
-                            ForwardingController::new(
-                                ForwardingControllerArgs {
-                                    catalog: CatalogQueryPort::new(Rc::new(catalog.clone())),
-                                    profile_commit: ProfileCommitPort::new(Rc::new(
-                                        catalog.clone(),
-                                    )),
-                                    store: Some(SessionStore::with_path(path.clone())),
-                                    secrets: SecretStore::new_locked_vault(),
-                                    vault_status: LocalVaultStatus::Disabled,
-                                    manager: None,
-                                    runtime: ForwardingRuntimePort::new(runtime.clone()),
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                        Harness { controller }
-                    })
-                },
-            )
-            .expect("open forwarding prefill test window")
-        });
+        let (window_handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1200.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller = cx.new(|cx| {
+                        ForwardingController::new(
+                            ForwardingControllerArgs {
+                                catalog: CatalogQueryPort::new(Rc::new(catalog.clone())),
+                                profile_commit: ProfileCommitPort::new(Rc::new(catalog.clone())),
+                                store: Some(SessionStore::with_path(path.clone())),
+                                secrets: SecretStore::new_locked_vault(),
+                                vault_status: LocalVaultStatus::Disabled,
+                                manager: None,
+                                runtime: ForwardingRuntimePort::new(runtime.clone()),
+                            },
+                            window,
+                            cx,
+                        )
+                    });
+                    Harness { controller }
+                })
+            },
+        );
         let controller = cx.update(|cx| harness.read(cx).controller.clone());
         let emitted = Rc::new(RefCell::new(Vec::<String>::new()));
         let recorded = emitted.clone();

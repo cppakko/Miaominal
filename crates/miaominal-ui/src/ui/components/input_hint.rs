@@ -26,6 +26,7 @@ enum InputHintLayout {
 
 #[derive(Clone)]
 struct InputHintEntry {
+    input_id: EntityId,
     hint: SharedString,
     layout: InputHintLayout,
 }
@@ -79,7 +80,14 @@ fn register_input_hint_with_layout(
     if hint.is_empty() {
         registry.hints.remove(&id);
     } else {
-        registry.hints.insert(id, InputHintEntry { hint, layout });
+        registry.hints.insert(
+            id,
+            InputHintEntry {
+                input_id: id,
+                hint,
+                layout,
+            },
+        );
     }
 }
 
@@ -195,6 +203,7 @@ fn render_hinted_control(
                     .overflow_hidden()
                     .child(
                         Label::new(hint.hint)
+                            .id(("input-hint", hint.input_id))
                             .input_text_size(size)
                             .when_some(hint_font, |label, family| label.font_family(family))
                             .when_some(text_metrics, |label, (size, height)| {

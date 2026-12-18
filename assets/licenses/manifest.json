@@ -1078,6 +1078,30 @@
       ]
     },
     {
+      "name": "ashpd@0.14.3",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/ashpd/0.14.3/download",
+      "upstream": "https://github.com/bilelmoussaoui/ashpd",
+      "developers": [
+        "Bilal Elmoussaoui <bil.elmoussaoui@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/ashpd/0.14.3/download!/LICENSE",
+          "sha256": "ae26bc7b1bc91fb8648f6a298decbb1a77090a56c9d04e2c23b8365e5f54acb5"
+        }
+      ],
+      "copyrights": [
+        "Copyright (C) 2024-2025 GNOME Foundation"
+      ]
+    },
+    {
       "name": "async-broadcast@0.7.2",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -1326,7 +1350,7 @@
       "copyrights": []
     },
     {
-      "name": "async-process@2.5.0",
+      "name": "async-process@2.6.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
       "targets": [
@@ -1337,7 +1361,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/async-process/2.5.0/download",
+      "source": "https://crates.io/api/v1/crates/async-process/2.6.0/download",
       "upstream": "https://github.com/smol-rs/async-process",
       "developers": [
         "Stjepan Glavina <stjepang@gmail.com>"
@@ -1345,12 +1369,12 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/async-process/2.5.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/async-process/2.6.0/download!/LICENSE-APACHE",
           "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/async-process/2.5.0/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/async-process/2.6.0/download!/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ],
@@ -1413,7 +1437,7 @@
       "copyrights": []
     },
     {
-      "name": "async-task@4.7.1",
+      "name": "async-task@4.8.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
       "targets": [
@@ -1424,7 +1448,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/async-task/4.7.1/download",
+      "source": "https://crates.io/api/v1/crates/async-task/4.8.0/download",
       "upstream": "https://github.com/smol-rs/async-task",
       "developers": [
         "Stjepan Glavina <stjepang@gmail.com>"
@@ -1432,12 +1456,12 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/async-task/4.7.1/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/async-task/4.8.0/download!/LICENSE-APACHE",
           "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/async-task/4.7.1/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/async-task/4.8.0/download!/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ],
@@ -1832,6 +1856,37 @@
       "copyrights": []
     },
     {
+      "name": "base64@0.23.1",
+      "kind": "cargo",
+      "declared_license": "MIT OR Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/base64/0.23.1/download",
+      "upstream": "https://github.com/marshallpierce/rust-base64",
+      "developers": [
+        "Marshall Pierce <marshall@mpierce.org>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/base64/0.23.1/download!/LICENSE-APACHE",
+          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/base64/0.23.1/download!/LICENSE-MIT",
+          "sha256": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "base64ct@1.8.3",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
@@ -1927,28 +1982,28 @@
       ]
     },
     {
-      "name": "bit-set@0.10.0",
+      "name": "bit-set@0.11.1",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/bit-set/0.10.0/download",
-      "upstream": "https://github.com/contain-rs/bit-set",
+      "source": "https://crates.io/api/v1/crates/bit-set/0.11.1/download",
+      "upstream": "https://github.com/contain-rs/bit-vec",
       "developers": [
         "Alexis Beingessner <a.beingessner@gmail.com>"
       ],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/bit-set/0.10.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/bit-set/0.11.1/download!/LICENSE-APACHE",
           "sha256": "af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/bit-set/0.10.0/download!/LICENSE-MIT",
-          "sha256": "6b56ddc7cd80419e5e22e075f2252d720f6cbe17e3e2c17383095ee2712bcffa"
+          "source": "https://crates.io/api/v1/crates/bit-set/0.11.1/download!/LICENSE-MIT",
+          "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
         }
       ],
       "copyrights": [
@@ -1989,6 +2044,35 @@
       ]
     },
     {
+      "name": "bit-vec@0.10.2",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0 OR MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/bit-vec/0.10.2/download",
+      "upstream": "https://github.com/contain-rs/bit-vec",
+      "developers": [
+        "Alexis Beingessner <a.beingessner@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/bit-vec/0.10.2/download!/LICENSE-APACHE",
+          "sha256": "af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/bit-vec/0.10.2/download!/LICENSE-MIT",
+          "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
+        }
+      ],
+      "copyrights": [
+        "Copyright 2012-2023 The Rust Project Developers. See the COPYRIGHT"
+      ]
+    },
+    {
       "name": "bit-vec@0.8.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
@@ -2014,35 +2098,6 @@
         {
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/bit-vec/0.8.0/download!/LICENSE-MIT",
-          "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
-        }
-      ],
-      "copyrights": [
-        "Copyright 2012-2023 The Rust Project Developers. See the COPYRIGHT"
-      ]
-    },
-    {
-      "name": "bit-vec@0.9.1",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0 OR MIT",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
-      ],
-      "source": "https://crates.io/api/v1/crates/bit-vec/0.9.1/download",
-      "upstream": "https://github.com/contain-rs/bit-vec",
-      "developers": [
-        "Alexis Beingessner <a.beingessner@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/bit-vec/0.9.1/download!/LICENSE-APACHE",
-          "sha256": "af975c9737b3bdcdcf7ec3512b3dc936f91cc58a3c9152a8e4b0803f667df6b9"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/bit-vec/0.9.1/download!/LICENSE-MIT",
           "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
         }
       ],
@@ -2493,8 +2548,12 @@
       "kind": "cargo",
       "declared_license": "Zlib OR Apache-2.0 OR MIT",
       "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
         "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
       ],
       "source": "https://crates.io/api/v1/crates/bytemuck_derive/1.10.2/download",
       "upstream": "https://github.com/Lokathor/bytemuck",
@@ -4345,35 +4404,6 @@
       "copyrights": []
     },
     {
-      "name": "dirs-sys@0.4.1",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/dirs-sys/0.4.1/download",
-      "upstream": "https://github.com/dirs-dev/dirs-sys-rs",
-      "developers": [
-        "Simon Ochsenreither <simon@ochsenreither.de>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/dirs-sys/0.4.1/download!/LICENSE-APACHE",
-          "sha256": "2efd6a447c8c5d5f27b34282a9b2bfa999b2c56b450cb25e336553da6eb0d1cd"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/dirs-sys/0.4.1/download!/LICENSE-MIT",
-          "sha256": "6a2e0ade09a7d5f816f11566fee2b151b32235a7fad52b41d49cce96f833c1a9"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "dirs-sys@0.5.0",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -4399,35 +4429,6 @@
         {
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/dirs-sys/0.5.0/download!/LICENSE-MIT",
-          "sha256": "6a2e0ade09a7d5f816f11566fee2b151b32235a7fad52b41d49cce96f833c1a9"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "dirs@5.0.1",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/dirs/5.0.1/download",
-      "upstream": "https://github.com/soc/dirs-rs",
-      "developers": [
-        "Simon Ochsenreither <simon@ochsenreither.de>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/dirs/5.0.1/download!/LICENSE-APACHE",
-          "sha256": "2efd6a447c8c5d5f27b34282a9b2bfa999b2c56b450cb25e336553da6eb0d1cd"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/dirs/5.0.1/download!/LICENSE-MIT",
           "sha256": "6a2e0ade09a7d5f816f11566fee2b151b32235a7fad52b41d49cce96f833c1a9"
         }
       ],
@@ -5931,6 +5932,35 @@
       "copyrights": []
     },
     {
+      "name": "font-types@0.12.7",
+      "kind": "cargo",
+      "declared_license": "MIT OR Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/font-types/0.12.7/download",
+      "upstream": "https://github.com/googlefonts/fontations",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/font-types/0.12.7/download!/LICENSE-APACHE",
+          "sha256": "eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/font-types/0.12.7/download!/LICENSE-MIT",
+          "sha256": "7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "fontconfig-parser@0.5.8",
       "kind": "cargo",
       "declared_license": "MIT",
@@ -5976,6 +6006,37 @@
         {
           "title": "tests/fonts/LICENSE.txt",
           "source": "https://crates.io/api/v1/crates/fontdb/0.23.0/download!/tests/fonts/LICENSE.txt",
+          "sha256": "b84fdd2c3da5db56385cdbb639795e90aa3e035c53bc3591135f18df3331451f"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "fontdb@0.24.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/fontdb/0.24.0/download",
+      "upstream": "https://github.com/RazrFalcon/fontdb",
+      "developers": [
+        "Yevhenii Reizner <razrfalcon@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/fontdb/0.24.0/download!/LICENSE",
+          "sha256": "59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00"
+        },
+        {
+          "title": "tests/fonts/LICENSE.txt",
+          "source": "https://crates.io/api/v1/crates/fontdb/0.24.0/download!/tests/fonts/LICENSE.txt",
           "sha256": "b84fdd2c3da5db56385cdbb639795e90aa3e035c53bc3591135f18df3331451f"
         }
       ],
@@ -6801,33 +6862,6 @@
       "copyrights": []
     },
     {
-      "name": "gif@0.13.3",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/gif/0.13.3/download",
-      "upstream": "https://github.com/image-rs/image-gif",
-      "developers": [
-        "The image-rs Developers"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gif/0.13.3/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/gif/0.13.3/download!/LICENSE-MIT",
-          "sha256": "77257f3d2181236b1aee78920238062ae64efe13c5d858b2db126e79c9e1b14f"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "gif@0.14.2",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -7107,14 +7141,14 @@
       ]
     },
     {
-      "name": "glow@0.17.0",
+      "name": "glow@0.18.0",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0 OR Zlib",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/glow/0.17.0/download",
+      "source": "https://crates.io/api/v1/crates/glow/0.18.0/download",
       "upstream": "https://github.com/grovesNL/glow",
       "developers": [
         "Joshua Groves <josh@joshgroves.com>",
@@ -7123,17 +7157,17 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/glow/0.17.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/glow/0.18.0/download!/LICENSE-APACHE",
           "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/glow/0.17.0/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/glow/0.18.0/download!/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         },
         {
           "title": "LICENSE-ZLIB",
-          "source": "https://crates.io/api/v1/crates/glow/0.17.0/download!/LICENSE-ZLIB",
+          "source": "https://crates.io/api/v1/crates/glow/0.18.0/download!/LICENSE-ZLIB",
           "sha256": "b3ec01ad0869c5c50937bc68780cd0bb44e235ad858dfa54a7a381dced9b115a"
         }
       ],
@@ -7189,7 +7223,7 @@
       "copyrights": []
     },
     {
-      "name": "gpui-base@0.11.0",
+      "name": "gpui-base@1.0.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7200,20 +7234,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-base/0.11.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-base/1.0.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-base/0.11.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-base/1.0.0/download!/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-component-macros@0.11.0",
+      "name": "gpui-component-macros@1.0.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7224,20 +7258,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-component-macros/0.11.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-component-macros/1.0.0/download",
       "upstream": null,
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-component-macros/0.11.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-component-macros/1.0.0/download!/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-component@0.11.0",
+      "name": "gpui-component@1.0.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7248,20 +7282,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-component/0.11.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-component/1.0.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-component/0.11.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-component/1.0.0/download!/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-kit-assets@0.11.0",
+      "name": "gpui-kit-assets@1.0.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7272,25 +7306,25 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-kit-assets/0.11.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-LUCIDE",
-          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/0.11.0/download!/LICENSE-LUCIDE",
+          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download!/LICENSE-LUCIDE",
           "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
         },
         {
           "title": "assets/icons/copyright.svg",
-          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/0.11.0/download!/assets/icons/copyright.svg",
+          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download!/assets/icons/copyright.svg",
           "sha256": "c48dd4821477080b092fcf209b3c45314c0405f0b5830a3f84b02ef02d0a7823"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-kit@0.11.0",
+      "name": "gpui-kit@1.0.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7301,45 +7335,25 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-kit/0.11.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-kit/1.0.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/e97fe438129c5e4ccab504f2e6fafd9a4e396bba/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         },
         {
           "title": "LICENSE-DOCS.md",
-          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/e97fe438129c5e4ccab504f2e6fafd9a4e396bba/LICENSE-DOCS.md",
+          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-DOCS.md",
           "sha256": "8a9ccf144b2d5bf5aae56abdc6e723e17e1ba4de1f5d515b3b644288fd4fc16f"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-apple@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-apple/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-apple/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-collections@0.3.14",
+      "name": "gpui-macros@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7350,20 +7364,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-collections/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui-macros/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-collections/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-macros/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-derive-refineable@0.3.14",
+      "name": "gpui-pre-macros@0.3.16",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7374,20 +7388,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-derive-refineable/0.3.14/download",
+      "source": "https://crates.io/api/v1/crates/gpui-pre-macros/0.3.16/download",
       "upstream": "https://github.com/zed-industries/zed",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-derive-refineable/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-pre-macros/0.3.16/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-http-client@0.3.14",
+      "name": "gpui@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7398,33 +7412,125 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-http-client/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-http-client/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-linux@0.3.14",
+      "name": "gpui_derive_refineable@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_derive_refineable/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_derive_refineable/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_http_client@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_http_client/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_http_client/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_platform@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_platform/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_platform/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_platform_apple@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_platform_apple/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_platform_apple/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_platform_linux@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-linux/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui_platform_linux/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-linux/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_platform_linux/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
@@ -7434,235 +7540,47 @@
       ]
     },
     {
-      "name": "gpui-pre-macos@0.3.14",
+      "name": "gpui_platform_macos@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-macos/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui_platform_macos/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-macos/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_platform_macos/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-macros@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-macros/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-macros/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-platform@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-platform/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-platform/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-refineable@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-refineable/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-refineable/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-scheduler@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-scheduler/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-scheduler/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-shared-string@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-shared-string/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-shared-string/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-sum-tree@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-sum-tree/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-sum-tree/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-util@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-util/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-util/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-wgpu@0.3.14",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
-      ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-wgpu/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-wgpu/0.3.14/download!/LICENSE-APACHE",
-          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "gpui-pre-windows@0.3.14",
+      "name": "gpui_platform_windows@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
         "x86_64-pc-windows-msvc",
         "aarch64-pc-windows-msvc"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-windows/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui_platform_windows/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-windows/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_platform_windows/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-ztracing-macro@0.3.14",
+      "name": "gpui_refineable@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7673,20 +7591,60 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-ztracing-macro/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui_refineable/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-ztracing-macro/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_refineable/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre-ztracing@0.3.14",
+      "name": "gpui_renderer_d3d11@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_renderer_d3d11/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_renderer_d3d11/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_renderer_wgpu@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_renderer_wgpu/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_renderer_wgpu/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_scheduler@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7697,20 +7655,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre-ztracing/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
+      "source": "https://crates.io/api/v1/crates/gpui_scheduler/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre-ztracing/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_scheduler/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-pre@0.3.14",
+      "name": "gpui_shared_string@0.3.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7721,15 +7679,61 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-pre/0.3.14/download",
-      "upstream": "https://github.com/zed-industries/zed",
-      "developers": [
-        "Nathan Sobo <nathan@zed.dev>"
-      ],
+      "source": "https://crates.io/api/v1/crates/gpui_shared_string/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-pre/0.3.14/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_shared_string/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_sum_tree@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_sum_tree/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_sum_tree/0.3.0/download!/LICENSE-APACHE",
+          "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "gpui_util@0.3.0",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/gpui_util/0.3.0/download",
+      "upstream": "https://github.com/zed-industries/gpui",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui_util/0.3.0/download!/LICENSE-APACHE",
           "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
         }
       ],
@@ -7907,6 +7911,30 @@
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/half/2.7.1/download!/LICENSE-MIT",
           "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "harfrust@0.12.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/harfrust/0.12.0/download",
+      "upstream": "https://github.com/harfbuzz/harfrust",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/harfrust/0.12.0/download!/LICENSE",
+          "sha256": "3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2"
         }
       ],
       "copyrights": []
@@ -9132,29 +9160,7 @@
       ]
     },
     {
-      "name": "imagesize@0.13.0",
-      "kind": "cargo",
-      "declared_license": "MIT",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/imagesize/0.13.0/download",
-      "upstream": "https://github.com/Roughsketch/imagesize",
-      "developers": [
-        "Maid Dog <maiddogsrl@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/imagesize/0.13.0/download!/LICENSE",
-          "sha256": "fa0d694967d5c279e70a5c7b7e4b9929e4c1c8c1b8506998e66fc2f1547b200a"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "imagesize@0.14.0",
+      "name": "imagesize@0.15.0",
       "kind": "cargo",
       "declared_license": "MIT",
       "targets": [
@@ -9165,7 +9171,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/imagesize/0.14.0/download",
+      "source": "https://crates.io/api/v1/crates/imagesize/0.15.0/download",
       "upstream": "https://github.com/Roughsketch/imagesize",
       "developers": [
         "Maid Dog <maiddogsrl@gmail.com>"
@@ -9173,7 +9179,7 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/imagesize/0.14.0/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/imagesize/0.15.0/download!/LICENSE",
           "sha256": "fa0d694967d5c279e70a5c7b7e4b9929e4c1c8c1b8506998e66fc2f1547b200a"
         }
       ],
@@ -9209,14 +9215,14 @@
       "copyrights": []
     },
     {
-      "name": "inotify-sys@0.1.5",
+      "name": "inotify-sys@0.1.8",
       "kind": "cargo",
       "declared_license": "ISC",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/inotify-sys/0.1.5/download",
+      "source": "https://crates.io/api/v1/crates/inotify-sys/0.1.8/download",
       "upstream": "https://github.com/hannobraun/inotify-sys",
       "developers": [
         "Hanno Braun <hb@hannobraun.de>"
@@ -9224,27 +9230,27 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/inotify-sys/0.1.5/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/inotify-sys/0.1.8/download!/LICENSE",
           "sha256": "7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "inotify@0.11.2",
+      "name": "inotify@0.11.5",
       "kind": "cargo",
       "declared_license": "ISC",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/inotify/0.11.2/download",
+      "source": "https://crates.io/api/v1/crates/inotify/0.11.5/download",
       "upstream": "https://github.com/hannobraun/inotify-rs",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/inotify/0.11.2/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/inotify/0.11.5/download!/LICENSE",
           "sha256": "7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9"
         }
       ],
@@ -9304,32 +9310,6 @@
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/inout/0.2.2/download!/LICENSE-MIT",
           "sha256": "a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "instant@0.1.13",
-      "kind": "cargo",
-      "declared_license": "BSD-3-Clause",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/instant/0.1.13/download",
-      "upstream": "https://github.com/sebcrozet/instant",
-      "developers": [
-        "sebcrozet <developer@crozet.re>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/instant/0.1.13/download!/LICENSE",
-          "sha256": "cafd574024390a2f68d29f16725abee480a0b8eba39ecd8dc78014182451894f"
         }
       ],
       "copyrights": []
@@ -9534,37 +9514,6 @@
       "copyrights": []
     },
     {
-      "name": "itertools@0.13.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/itertools/0.13.0/download",
-      "upstream": "https://github.com/rust-itertools/itertools",
-      "developers": [
-        "bluss"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/itertools/0.13.0/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/itertools/0.13.0/download!/LICENSE-MIT",
-          "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "itertools@0.14.0",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -9658,6 +9607,33 @@
       "copyrights": []
     },
     {
+      "name": "jiff-tzdb-platform@0.1.3",
+      "kind": "cargo",
+      "declared_license": "Unlicense OR MIT",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc"
+      ],
+      "source": "https://crates.io/api/v1/crates/jiff-tzdb-platform/0.1.3/download",
+      "upstream": "https://github.com/BurntSushi/jiff",
+      "developers": [
+        "Andrew Gallant <jamslam@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "COPYING",
+          "source": "https://crates.io/api/v1/crates/jiff-tzdb-platform/0.1.3/download!/COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/jiff-tzdb-platform/0.1.3/download!/LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "jiff-tzdb-platform@1.0.0",
       "kind": "cargo",
       "declared_license": "Unlicense OR MIT",
@@ -9679,6 +9655,33 @@
         {
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/jiff-tzdb-platform/1.0.0/download!/LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "jiff-tzdb@0.1.10",
+      "kind": "cargo",
+      "declared_license": "Unlicense OR MIT",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc"
+      ],
+      "source": "https://crates.io/api/v1/crates/jiff-tzdb/0.1.10/download",
+      "upstream": "https://github.com/BurntSushi/jiff",
+      "developers": [
+        "Andrew Gallant <jamslam@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "COPYING",
+          "source": "https://crates.io/api/v1/crates/jiff-tzdb/0.1.10/download!/COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/jiff-tzdb/0.1.10/download!/LICENSE-MIT",
           "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
         }
       ],
@@ -9955,42 +9958,6 @@
       "copyrights": []
     },
     {
-      "name": "kurbo@0.11.3",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0 OR MIT",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/kurbo/0.11.3/download",
-      "upstream": "https://github.com/linebender/kurbo",
-      "developers": [
-        "Raph Levien <raph.levien@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/kurbo/0.11.3/download!/LICENSE-APACHE",
-          "sha256": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/kurbo/0.11.3/download!/LICENSE-MIT",
-          "sha256": "23c23145f6eac25c28cdcc03d38506a5712a9a8cffb5bd5301457f6173ea696e"
-        }
-      ],
-      "copyrights": [
-        "Copyright 2018 the Kurbo Authors",
-        "Copyright 2019 the Kurbo Authors",
-        "Copyright 2020 the Kurbo Authors",
-        "Copyright 2021 the Kurbo Authors",
-        "Copyright 2022 the Kurbo Authors",
-        "Copyright 2023 the Kurbo Authors",
-        "Copyright 2024 the Kurbo Authors",
-        "Copyright 2025 the Kurbo Authors"
-      ]
-    },
-    {
       "name": "kurbo@0.13.1",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
@@ -10142,7 +10109,7 @@
       ]
     },
     {
-      "name": "libc@0.2.185",
+      "name": "libc@0.2.191",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
@@ -10153,20 +10120,18 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/libc/0.2.185/download",
+      "source": "https://crates.io/api/v1/crates/libc/0.2.191/download",
       "upstream": "https://github.com/rust-lang/libc",
-      "developers": [
-        "The Rust Project Developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/libc/0.2.185/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/libc/0.2.191/download!/LICENSE-APACHE",
           "sha256": "b30df9a48463d1c99c6a66cdee623b1b0832c3811d58a80b338268d71cea190e"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/libc/0.2.185/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/libc/0.2.191/download!/LICENSE-MIT",
           "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
         }
       ],
@@ -10670,6 +10635,70 @@
       "copyrights": []
     },
     {
+      "name": "macro_rules_attribute-proc_macro@0.2.3",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0 OR MIT OR Zlib",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download",
+      "upstream": "https://github.com/danielhenrymantilla/macro_rules_attribute-rs",
+      "developers": [
+        "Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download!/LICENSE-APACHE",
+          "sha256": "dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download!/LICENSE-MIT",
+          "sha256": "603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137"
+        },
+        {
+          "title": "LICENSE-ZLIB",
+          "source": "https://crates.io/api/v1/crates/macro_rules_attribute-proc_macro/0.2.3/download!/LICENSE-ZLIB",
+          "sha256": "1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "macro_rules_attribute@0.2.3",
+      "kind": "cargo",
+      "declared_license": "Apache-2.0 OR MIT OR Zlib",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download",
+      "upstream": "https://github.com/danielhenrymantilla/macro_rules_attribute-rs",
+      "developers": [
+        "Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download!/LICENSE-APACHE",
+          "sha256": "dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download!/LICENSE-MIT",
+          "sha256": "603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137"
+        },
+        {
+          "title": "LICENSE-ZLIB",
+          "source": "https://crates.io/api/v1/crates/macro_rules_attribute/0.2.3/download!/LICENSE-ZLIB",
+          "sha256": "1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "markdown@1.0.0",
       "kind": "cargo",
       "declared_license": "MIT",
@@ -10802,14 +10831,14 @@
       "copyrights": []
     },
     {
-      "name": "md-5@0.10.6",
+      "name": "md-5@0.11.0",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/md-5/0.10.6/download",
+      "source": "https://crates.io/api/v1/crates/md-5/0.11.0/download",
       "upstream": "https://github.com/RustCrypto/hashes",
       "developers": [
         "RustCrypto Developers"
@@ -10817,13 +10846,13 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/md-5/0.10.6/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/md-5/0.11.0/download!/LICENSE-APACHE",
           "sha256": "6aed14a79871456730ce9c74d0e927e9097e63b4085c4395af363d431ede5c8f"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/md-5/0.10.6/download!/LICENSE-MIT",
-          "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+          "source": "https://crates.io/api/v1/crates/md-5/0.11.0/download!/LICENSE-MIT",
+          "sha256": "831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25"
         }
       ],
       "copyrights": []
@@ -11263,55 +11292,51 @@
       ]
     },
     {
-      "name": "naga-types@30.0.1",
+      "name": "naga-types@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/naga-types/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/naga-types/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/naga-types/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/naga-types/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/naga-types/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/naga-types/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "naga@30.0.1",
+      "name": "naga@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/naga/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/naga/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/naga/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/naga/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/naga/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/naga/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
@@ -11500,7 +11525,7 @@
       "copyrights": []
     },
     {
-      "name": "notify-types@2.1.0",
+      "name": "notify-types@2.3.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
@@ -11511,7 +11536,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/notify-types/2.1.0/download",
+      "source": "https://crates.io/api/v1/crates/notify-types/2.3.1/download",
       "upstream": "https://github.com/notify-rs/notify.git",
       "developers": [
         "Daniel Faust <hessijames@gmail.com>"
@@ -11519,12 +11544,12 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/notify-types/2.1.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/notify-types/2.3.1/download!/LICENSE-APACHE",
           "sha256": "7ebd41b9bcb764647508f32011f0e5502764f6f4b492c303dd71ca304b336b2d"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/notify-types/2.1.0/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/notify-types/2.3.1/download!/LICENSE-MIT",
           "sha256": "b63e167d61ced1d872a588c5ac764b0dda477d62209dc4f6b6bfea5517d0a24c"
         }
       ],
@@ -11553,6 +11578,34 @@
         {
           "title": "LICENSE-CC0",
           "source": "https://crates.io/api/v1/crates/notify/8.2.0/download!/LICENSE-CC0",
+          "sha256": "29f359024dacaa3361dcddf5a9316e8458028ff062b63105a61e04a16566f968"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "notify@9.0.0",
+      "kind": "cargo",
+      "declared_license": "CC0-1.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/notify/9.0.0/download",
+      "upstream": "https://github.com/notify-rs/notify.git",
+      "developers": [
+        "Félix Saparelli <me@passcod.name>",
+        "Daniel Faust <hessijames@gmail.com>",
+        "Aron Heinecke <Ox0p54r36@t-online.de>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE-CC0",
+          "source": "https://crates.io/api/v1/crates/notify/9.0.0/download!/LICENSE-CC0",
           "sha256": "29f359024dacaa3361dcddf5a9316e8458028ff062b63105a61e04a16566f968"
         }
       ],
@@ -12086,6 +12139,26 @@
       "copyrights": []
     },
     {
+      "name": "objc2-core-services@0.3.2",
+      "kind": "cargo",
+      "declared_license": "Zlib OR Apache-2.0 OR MIT",
+      "targets": [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/objc2-core-services/0.3.2/download",
+      "upstream": "https://github.com/madsmtm/objc2",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE.md",
+          "source": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "objc2-core-text@0.3.2",
       "kind": "cargo",
       "declared_license": "Zlib OR Apache-2.0 OR MIT",
@@ -12426,14 +12499,14 @@
       "copyrights": []
     },
     {
-      "name": "oo7@0.6.0",
+      "name": "oo7@0.7.3",
       "kind": "cargo",
       "declared_license": "MIT",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/oo7/0.6.0/download",
+      "source": "https://crates.io/api/v1/crates/oo7/0.7.3/download",
       "upstream": "https://github.com/linux-credentials/oo7",
       "developers": [
         "Bilal Elmoussaoui",
@@ -12443,7 +12516,7 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/oo7/0.6.0/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/oo7/0.7.3/download!/LICENSE",
           "sha256": "fb1def6675e300ebd48f65bbc6f57d874edee332abdb110d01a3a1924b20dc9c"
         }
       ],
@@ -12914,6 +12987,34 @@
       "copyrights": []
     },
     {
+      "name": "pastey@0.2.3",
+      "kind": "cargo",
+      "declared_license": "MIT OR Apache-2.0",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/pastey/0.2.3/download",
+      "upstream": "https://github.com/as1100k/pastey",
+      "developers": [
+        "Aditya Kumar <git@adityais.dev>",
+        "David Tolnay <dtolnay@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/pastey/0.2.3/download!/LICENSE-APACHE",
+          "sha256": "b30df9a48463d1c99c6a66cdee623b1b0832c3811d58a80b338268d71cea190e"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/pastey/0.2.3/download!/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "pathfinder_geometry@0.5.1",
       "kind": "cargo",
       "declared_license": "MIT/Apache-2.0",
@@ -12977,33 +13078,6 @@
       "copyrights": [
         "Copyright © 2019 The Pathfinder Project Developers."
       ]
-    },
-    {
-      "name": "pbkdf2@0.12.2",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
-      ],
-      "source": "https://crates.io/api/v1/crates/pbkdf2/0.12.2/download",
-      "upstream": "https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2",
-      "developers": [
-        "RustCrypto Developers"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/pbkdf2/0.12.2/download!/LICENSE-APACHE",
-          "sha256": "6aed14a79871456730ce9c74d0e927e9097e63b4085c4395af363d431ede5c8f"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/pbkdf2/0.12.2/download!/LICENSE-MIT",
-          "sha256": "8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5"
-        }
-      ],
-      "copyrights": []
     },
     {
       "name": "pbkdf2@0.13.0",
@@ -13474,37 +13548,6 @@
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/pkcs8/0.11.0/download!/LICENSE-MIT",
           "sha256": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "png@0.17.16",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/png/0.17.16/download",
-      "upstream": "https://github.com/image-rs/image-png",
-      "developers": [
-        "The image-rs Developers"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/png/0.17.16/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/png/0.17.16/download!/LICENSE-MIT",
-          "sha256": "eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652"
         }
       ],
       "copyrights": []
@@ -14711,6 +14754,35 @@
       "copyrights": []
     },
     {
+      "name": "read-fonts@0.41.0",
+      "kind": "cargo",
+      "declared_license": "MIT OR Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/read-fonts/0.41.0/download",
+      "upstream": "https://github.com/googlefonts/fontations",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/read-fonts/0.41.0/download!/LICENSE-APACHE",
+          "sha256": "eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/read-fonts/0.41.0/download!/LICENSE-MIT",
+          "sha256": "7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "ref-cast-impl@1.0.25",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -14932,38 +15004,7 @@
       "copyrights": []
     },
     {
-      "name": "resvg@0.45.1",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0 OR MIT",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/resvg/0.45.1/download",
-      "upstream": "https://github.com/linebender/resvg",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/resvg/0.45.1/download!/LICENSE-APACHE",
-          "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/resvg/0.45.1/download!/LICENSE-MIT",
-          "sha256": "f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d"
-        }
-      ],
-      "copyrights": [
-        "Copyright 2017 the Resvg Authors",
-        "Copyright 2018 the Resvg Authors",
-        "Copyright 2019 the Resvg Authors",
-        "Copyright 2020 the Resvg Authors",
-        "Copyright 2023 the Resvg Authors"
-      ]
-    },
-    {
-      "name": "resvg@0.46.0",
+      "name": "resvg@0.49.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
       "targets": [
@@ -14974,18 +15015,18 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/resvg/0.46.0/download",
+      "source": "https://crates.io/api/v1/crates/resvg/0.49.0/download",
       "upstream": "https://github.com/linebender/resvg",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/resvg/0.46.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/resvg/0.49.0/download!/LICENSE-APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/resvg/0.46.0/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/resvg/0.49.0/download!/LICENSE-MIT",
           "sha256": "f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d"
         }
       ],
@@ -15122,8 +15163,6 @@
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
@@ -15849,40 +15888,6 @@
           "title": "LICENSE-MIT",
           "source": "https://crates.io/api/v1/crates/rustversion/1.0.22/download!/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "rustybuzz@0.20.1",
-      "kind": "cargo",
-      "declared_license": "MIT",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/rustybuzz/0.20.1/download",
-      "upstream": "https://github.com/harfbuzz/rustybuzz",
-      "developers": [
-        "Caleb Maclennan <caleb@alerque.com>",
-        "Laurenz Stampfl <laurenz.stampfl@gmail.com>",
-        "Yevhenii Reizner <razrfalcon@gmail.com>",
-        "خالد حسني (Khaled Hosny) <khaled@aliftype.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/rustybuzz/0.20.1/download!/LICENSE",
-          "sha256": "3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2"
-        },
-        {
-          "title": "scripts/ms-use/COPYING",
-          "source": "https://crates.io/api/v1/crates/rustybuzz/0.20.1/download!/scripts/ms-use/COPYING",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
         }
       ],
       "copyrights": []
@@ -17207,6 +17212,35 @@
       "copyrights": []
     },
     {
+      "name": "skrifa@0.44.0",
+      "kind": "cargo",
+      "declared_license": "MIT OR Apache-2.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/skrifa/0.44.0/download",
+      "upstream": "https://github.com/googlefonts/fontations",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/skrifa/0.44.0/download!/LICENSE-APACHE",
+          "sha256": "eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0"
+        },
+        {
+          "title": "LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/skrifa/0.44.0/download!/LICENSE-MIT",
+          "sha256": "7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "slab@0.4.12",
       "kind": "cargo",
       "declared_license": "MIT",
@@ -17353,7 +17387,7 @@
       "copyrights": []
     },
     {
-      "name": "socket2@0.6.3",
+      "name": "socket2@0.6.7",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
@@ -17364,7 +17398,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/socket2/0.6.3/download",
+      "source": "https://crates.io/api/v1/crates/socket2/0.6.7/download",
       "upstream": "https://github.com/rust-lang/socket2",
       "developers": [
         "Alex Crichton <alex@alexcrichton.com>",
@@ -17373,12 +17407,12 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/socket2/0.6.3/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/socket2/0.6.7/download!/LICENSE-APACHE",
           "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/socket2/0.6.3/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/socket2/0.6.7/download!/LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
         }
       ],
@@ -17883,37 +17917,6 @@
       "copyrights": []
     },
     {
-      "name": "svgtypes@0.15.3",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0 OR MIT",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/svgtypes/0.15.3/download",
-      "upstream": "https://github.com/linebender/svgtypes",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/svgtypes/0.15.3/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/svgtypes/0.15.3/download!/LICENSE-MIT",
-          "sha256": "bb7d16c928ad39fd073ae51d636ef8b62ec893ccea4058a0b5829bec76ad1fca"
-        }
-      ],
-      "copyrights": [
-        "Copyright 2018 the SVG Types Authors",
-        "Copyright 2021 the SVG Types Authors",
-        "Copyright 2022 the SVG Types Authors",
-        "Copyright 2023 the SVG Types Authors",
-        "Copyright 2024 the SVG Types Authors"
-      ]
-    },
-    {
       "name": "svgtypes@0.16.1",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
@@ -18204,7 +18207,7 @@
       "copyrights": []
     },
     {
-      "name": "taffy@0.15.1",
+      "name": "taffy@0.16.1",
       "kind": "cargo",
       "declared_license": "MIT",
       "targets": [
@@ -18215,7 +18218,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/taffy/0.15.1/download",
+      "source": "https://crates.io/api/v1/crates/taffy/0.16.1/download",
       "upstream": "https://github.com/DioxusLabs/taffy",
       "developers": [
         "Alice Cecile <alice.i.cecile@gmail.com>",
@@ -18225,7 +18228,7 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a/LICENSE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE",
           "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
         }
       ],
@@ -18542,7 +18545,7 @@
       "copyrights": []
     },
     {
-      "name": "tiny-skia-path@0.11.4",
+      "name": "tiny-skia-path@0.12.0",
       "kind": "cargo",
       "declared_license": "BSD-3-Clause",
       "targets": [
@@ -18553,15 +18556,15 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/tiny-skia-path/0.11.4/download",
-      "upstream": "https://github.com/RazrFalcon/tiny-skia/tree/master/path",
+      "source": "https://crates.io/api/v1/crates/tiny-skia-path/0.12.0/download",
+      "upstream": "https://github.com/linebender/tiny-skia/tree/master/path",
       "developers": [
         "Yevhenii Reizner <razrfalcon@gmail.com>"
       ],
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/tiny-skia-path/0.11.4/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/tiny-skia-path/0.12.0/download!/LICENSE",
           "sha256": "6d41e05f1d54fe726997cb0334ec539f1dff50600b1d5d90462ec2b392770ced"
         }
       ],
@@ -18573,7 +18576,7 @@
       ]
     },
     {
-      "name": "tiny-skia@0.11.4",
+      "name": "tiny-skia@0.12.0",
       "kind": "cargo",
       "declared_license": "BSD-3-Clause",
       "targets": [
@@ -18584,15 +18587,15 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/tiny-skia/0.11.4/download",
-      "upstream": "https://github.com/RazrFalcon/tiny-skia",
+      "source": "https://crates.io/api/v1/crates/tiny-skia/0.12.0/download",
+      "upstream": "https://github.com/linebender/tiny-skia",
       "developers": [
         "Yevhenii Reizner <razrfalcon@gmail.com>"
       ],
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/tiny-skia/0.11.4/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/tiny-skia/0.12.0/download!/LICENSE",
           "sha256": "6d41e05f1d54fe726997cb0334ec539f1dff50600b1d5d90462ec2b392770ced"
         }
       ],
@@ -19578,37 +19581,6 @@
       "copyrights": []
     },
     {
-      "name": "unicode-bidi-mirroring@0.4.0",
-      "kind": "cargo",
-      "declared_license": "MIT/Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download",
-      "upstream": "https://github.com/RazrFalcon/unicode-bidi-mirroring",
-      "developers": [
-        "Yevhenii Reizner <razrfalcon@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download!/LICENSE-MIT",
-          "sha256": "59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "unicode-bidi@0.3.18",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -19647,37 +19619,6 @@
         "Copyright 2017 The Servo Project Developers. See the",
         "Copyright 2023 The Mozilla Foundation. See the"
       ]
-    },
-    {
-      "name": "unicode-ccc@0.4.0",
-      "kind": "cargo",
-      "declared_license": "MIT/Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download",
-      "upstream": "https://github.com/RazrFalcon/unicode-ccc",
-      "developers": [
-        "Yevhenii Reizner <razrfalcon@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download!/LICENSE-MIT",
-          "sha256": "59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00"
-        }
-      ],
-      "copyrights": []
     },
     {
       "name": "unicode-id@0.3.6",
@@ -19781,45 +19722,6 @@
         }
       ],
       "copyrights": []
-    },
-    {
-      "name": "unicode-properties@0.1.3",
-      "kind": "cargo",
-      "declared_license": "MIT/Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/unicode-properties/0.1.3/download",
-      "upstream": "https://github.com/unicode-rs/unicode-properties",
-      "developers": [
-        "Charles Lew <crlf0710@gmail.com>",
-        "Manish Goregaokar <manishsmail@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "COPYRIGHT",
-          "source": "https://crates.io/api/v1/crates/unicode-properties/0.1.3/download!/COPYRIGHT",
-          "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d"
-        },
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/unicode-properties/0.1.3/download!/LICENSE-APACHE",
-          "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/unicode-properties/0.1.3/download!/LICENSE-MIT",
-          "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
-        }
-      ],
-      "copyrights": [
-        "Copyright 2012-2015 The Rust Project Developers. See the COPYRIGHT"
-      ]
     },
     {
       "name": "unicode-script@0.5.8",
@@ -20060,39 +19962,7 @@
       ]
     },
     {
-      "name": "usvg@0.45.1",
-      "kind": "cargo",
-      "declared_license": "Apache-2.0 OR MIT",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/usvg/0.45.1/download",
-      "upstream": "https://github.com/linebender/resvg",
-      "developers": [],
-      "documents": [
-        {
-          "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/usvg/0.45.1/download!/LICENSE-APACHE",
-          "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
-        },
-        {
-          "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/usvg/0.45.1/download!/LICENSE-MIT",
-          "sha256": "f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d"
-        }
-      ],
-      "copyrights": [
-        "Copyright 2018 the Resvg Authors",
-        "Copyright 2019 the Resvg Authors",
-        "Copyright 2021 the Resvg Authors",
-        "Copyright 2022 the Resvg Authors",
-        "Copyright 2023 the Resvg Authors",
-        "Copyright 2024 the Resvg Authors"
-      ]
-    },
-    {
-      "name": "usvg@0.46.0",
+      "name": "usvg@0.49.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0 OR MIT",
       "targets": [
@@ -20103,18 +19973,18 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/usvg/0.46.0/download",
+      "source": "https://crates.io/api/v1/crates/usvg/0.49.0/download",
       "upstream": "https://github.com/linebender/resvg",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/usvg/0.46.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/usvg/0.49.0/download!/LICENSE-APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/usvg/0.46.0/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/usvg/0.49.0/download!/LICENSE-MIT",
           "sha256": "f5d934dc281b44e0003ee461ac740b18b6629a454decd872c774d34e4ee0b21d"
         }
       ],
@@ -20124,7 +19994,8 @@
         "Copyright 2021 the Resvg Authors",
         "Copyright 2022 the Resvg Authors",
         "Copyright 2023 the Resvg Authors",
-        "Copyright 2024 the Resvg Authors"
+        "Copyright 2024 the Resvg Authors",
+        "Copyright 2025 the Resvg Authors"
       ]
     },
     {
@@ -20653,163 +20524,176 @@
       "copyrights": []
     },
     {
-      "name": "wgpu-core-deps-windows-linux-android@30.0.1",
+      "name": "wgpu-core-deps-linux-android-bsd@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/wgpu-core-deps-windows-linux-android/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/wgpu-core-deps-linux-android-bsd/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/wgpu-core-deps-windows-linux-android/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu-core-deps-linux-android-bsd/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/wgpu-core-deps-windows-linux-android/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/wgpu-core-deps-linux-android-bsd/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "wgpu-core@30.0.1",
+      "name": "wgpu-core@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/wgpu-core/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/wgpu-core/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/wgpu-core/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu-core/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/wgpu-core/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/wgpu-core/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "wgpu-hal@30.0.1",
+      "name": "wgpu-hal@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/wgpu-hal/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/wgpu-hal/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/wgpu-hal/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu-hal/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/wgpu-hal/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/wgpu-hal/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "wgpu-naga-bridge@30.0.1",
+      "name": "wgpu-naga-bridge@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/wgpu-naga-bridge/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/wgpu-naga-bridge/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/wgpu-naga-bridge/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu-naga-bridge/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/wgpu-naga-bridge/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/wgpu-naga-bridge/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "wgpu-types@30.0.1",
+      "name": "wgpu-sync@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/wgpu-types/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/wgpu-sync/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/wgpu-types/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu-sync/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/wgpu-types/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/wgpu-sync/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "wgpu@30.0.1",
+      "name": "wgpu-types@31.0.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/wgpu/30.0.1/download",
+      "source": "https://crates.io/api/v1/crates/wgpu-types/31.0.1/download",
       "upstream": "https://github.com/gfx-rs/wgpu",
-      "developers": [
-        "gfx-rs developers"
-      ],
+      "developers": [],
       "documents": [
         {
           "title": "LICENSE.APACHE",
-          "source": "https://crates.io/api/v1/crates/wgpu/30.0.1/download!/LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu-types/31.0.1/download!/LICENSE.APACHE",
           "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
         },
         {
           "title": "LICENSE.MIT",
-          "source": "https://crates.io/api/v1/crates/wgpu/30.0.1/download!/LICENSE.MIT",
-          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+          "source": "https://crates.io/api/v1/crates/wgpu-types/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "wgpu@31.0.1",
+      "kind": "cargo",
+      "declared_license": "MIT OR Apache-2.0",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/wgpu/31.0.1/download",
+      "upstream": "https://github.com/gfx-rs/wgpu",
+      "developers": [],
+      "documents": [
+        {
+          "title": "LICENSE.APACHE",
+          "source": "https://crates.io/api/v1/crates/wgpu/31.0.1/download!/LICENSE.APACHE",
+          "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
+        },
+        {
+          "title": "LICENSE.MIT",
+          "source": "https://crates.io/api/v1/crates/wgpu/31.0.1/download!/LICENSE.MIT",
+          "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
         }
       ],
       "copyrights": []
@@ -20920,33 +20804,6 @@
       "copyrights": []
     },
     {
-      "name": "windows-core@0.58.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-core/0.58.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-core/0.58.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-core/0.58.0/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows-core@0.62.2",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -20997,33 +20854,6 @@
       "copyrights": []
     },
     {
-      "name": "windows-implement@0.58.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-implement/0.58.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-implement/0.58.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-implement/0.58.0/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows-implement@0.60.2",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -21043,33 +20873,6 @@
         {
           "title": "license-mit",
           "source": "https://crates.io/api/v1/crates/windows-implement/0.60.2/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "windows-interface@0.58.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-interface/0.58.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-interface/0.58.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-interface/0.58.0/download!/license-mit",
           "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
         }
       ],
@@ -21207,33 +21010,6 @@
       "copyrights": []
     },
     {
-      "name": "windows-result@0.2.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-result/0.2.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-result/0.2.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-result/0.2.0/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows-result@0.4.1",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -21253,33 +21029,6 @@
         {
           "title": "license-mit",
           "source": "https://crates.io/api/v1/crates/windows-result/0.4.1/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "windows-strings@0.1.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-strings/0.1.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-strings/0.1.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-strings/0.1.0/download!/license-mit",
           "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
         }
       ],
@@ -21311,74 +21060,12 @@
       "copyrights": []
     },
     {
-      "name": "windows-sys@0.48.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-sys/0.48.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-sys/0.48.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-sys/0.48.0/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "windows-sys@0.52.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-sys/0.52.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-sys/0.52.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-sys/0.52.0/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows-sys@0.59.0",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
+        "aarch64-pc-windows-msvc"
       ],
       "source": "https://crates.io/api/v1/crates/windows-sys/0.59.0/download",
       "upstream": "https://github.com/microsoft/windows-rs",
@@ -21456,47 +21143,12 @@
       "copyrights": []
     },
     {
-      "name": "windows-targets@0.48.5",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows-targets/0.48.5/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows-targets/0.48.5/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows-targets/0.48.5/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows-targets@0.52.6",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
         "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
+        "aarch64-pc-windows-msvc"
       ],
       "source": "https://crates.io/api/v1/crates/windows-targets/0.52.6/download",
       "upstream": "https://github.com/microsoft/windows-rs",
@@ -21568,33 +21220,6 @@
       "copyrights": []
     },
     {
-      "name": "windows@0.58.0",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows/0.58.0/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows/0.58.0/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows/0.58.0/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows@0.62.2",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
@@ -21614,32 +21239,6 @@
         {
           "title": "license-mit",
           "source": "https://crates.io/api/v1/crates/windows/0.62.2/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "windows_aarch64_msvc@0.48.5",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows_aarch64_msvc/0.48.5/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows_aarch64_msvc/0.48.5/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows_aarch64_msvc/0.48.5/download!/license-mit",
           "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
         }
       ],
@@ -21696,47 +21295,11 @@
       "copyrights": []
     },
     {
-      "name": "windows_x86_64_msvc@0.48.5",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
-      ],
-      "source": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download",
-      "upstream": "https://github.com/microsoft/windows-rs",
-      "developers": [
-        "Microsoft"
-      ],
-      "documents": [
-        {
-          "title": "license-apache-2.0",
-          "source": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download!/license-apache-2.0",
-          "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
-        },
-        {
-          "title": "license-mit",
-          "source": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download!/license-mit",
-          "sha256": "3d4ada4e04d153d74f5bc4e5e6aebd12ef20077716529c36089dc07f14fd0dcf"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "windows_x86_64_msvc@0.52.6",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin"
+        "x86_64-pc-windows-msvc"
       ],
       "source": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.52.6/download",
       "upstream": "https://github.com/microsoft/windows-rs",
@@ -22015,50 +21578,6 @@
       "copyrights": []
     },
     {
-      "name": "xim-ctext@0.3.0",
-      "kind": "cargo",
-      "declared_license": "MIT",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
-      ],
-      "source": "https://crates.io/api/v1/crates/xim-ctext/0.3.0/download",
-      "upstream": "https://github.com/Riey/xim-rs",
-      "developers": [
-        "Riey <creeper844@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE",
-          "source": "https://raw.githubusercontent.com/Riey/xim-rs/65f77e44524ba487285a63aac4080faf2c05b4ed/LICENSE",
-          "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "xim-parser@0.2.2",
-      "kind": "cargo",
-      "declared_license": "MIT",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
-      ],
-      "source": "https://crates.io/api/v1/crates/xim-parser/0.2.2/download",
-      "upstream": "https://github.com/Riey/xim-rs",
-      "developers": [
-        "Riey <creeper844@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE",
-          "source": "https://raw.githubusercontent.com/Riey/xim-rs/7300de35a111de2df1a694bf70454532a8419685/LICENSE",
-          "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
-        }
-      ],
-      "copyrights": []
-    },
-    {
       "name": "xkbcommon@0.8.0",
       "kind": "cargo",
       "declared_license": "MIT",
@@ -22172,6 +21691,32 @@
           "title": "LICENSE",
           "source": "https://crates.io/api/v1/crates/xmlwriter/0.1.0/download!/LICENSE",
           "sha256": "2cdce1ff4ca8f455ef169691ea493407e23c32ecdea5fd9b3a6fc82be5b49b5a"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "xxhash-rust@0.8.21",
+      "kind": "cargo",
+      "declared_license": "BSL-1.0",
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "source": "https://crates.io/api/v1/crates/xxhash-rust/0.8.21/download",
+      "upstream": "https://github.com/DoumanAsh/xxhash-rust",
+      "developers": [
+        "Douman <douman@gmx.se>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/xxhash-rust/0.8.21/download!/LICENSE",
+          "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
         }
       ],
       "copyrights": []
@@ -22354,14 +21899,14 @@
       "copyrights": []
     },
     {
-      "name": "zbus@5.14.0",
+      "name": "zbus@5.19.0",
       "kind": "cargo",
       "declared_license": "MIT",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/zbus/5.14.0/download",
+      "source": "https://crates.io/api/v1/crates/zbus/5.19.0/download",
       "upstream": "https://github.com/z-galaxy/zbus/",
       "developers": [
         "Zeeshan Ali Khan <zeeshanak@gnome.org>"
@@ -22369,21 +21914,43 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/zbus/5.14.0/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/zbus/5.19.0/download!/LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "zbus_macros@5.14.0",
+      "name": "zbus@6.3.0",
       "kind": "cargo",
       "declared_license": "MIT",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/zbus_macros/5.14.0/download",
+      "source": "https://crates.io/api/v1/crates/zbus/6.3.0/download",
+      "upstream": "https://github.com/z-galaxy/zbus/",
+      "developers": [
+        "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zbus/6.3.0/download!/LICENSE",
+          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "zbus_macros@5.19.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zbus_macros/5.19.0/download",
       "upstream": "https://github.com/z-galaxy/zbus/",
       "developers": [
         "Marc-André Lureau <marcandre.lureau@redhat.com>",
@@ -22392,7 +21959,30 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/zbus_macros/5.14.0/download!/LICENSE",
+          "source": "https://crates.io/api/v1/crates/zbus_macros/5.19.0/download!/LICENSE",
+          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "zbus_macros@6.6.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zbus_macros/6.6.0/download",
+      "upstream": "https://github.com/z-galaxy/zbus/",
+      "developers": [
+        "Marc-André Lureau <marcandre.lureau@redhat.com>",
+        "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zbus_macros/6.6.0/download!/LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
         }
       ],
@@ -22415,6 +22005,29 @@
         {
           "title": "LICENSE",
           "source": "https://crates.io/api/v1/crates/zbus_names/4.3.5/download!/LICENSE",
+          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "zbus_utils@6.2.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zbus_utils/6.2.0/download",
+      "upstream": "https://github.com/z-galaxy/zbus/",
+      "developers": [
+        "Zeeshan Ali Khan <zeeshanak@gnome.org>",
+        "turbocooler <turbocooler@cocaine.ninja>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zbus_utils/6.2.0/download!/LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
         }
       ],
@@ -22465,7 +22078,7 @@
       "copyrights": []
     },
     {
-      "name": "zed-font-kit@0.14.1-zed",
+      "name": "zed-font-kit@0.3.0",
       "kind": "cargo",
       "declared_license": "MIT OR Apache-2.0",
       "targets": [
@@ -22474,7 +22087,7 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/zed-font-kit/0.14.1-zed/download",
+      "source": "https://crates.io/api/v1/crates/zed-font-kit/0.3.0/download",
       "upstream": "https://github.com/servo/font-kit",
       "developers": [
         "Patrick Walton <pcwalton@mimiga.net>"
@@ -22482,12 +22095,12 @@
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/zed-font-kit/0.14.1-zed/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/zed-font-kit/0.3.0/download!/LICENSE-APACHE",
           "sha256": "143368af9701a24ebaf89fe5310ad8116ca71e8e99f17415c0dd893f6a256ae4"
         },
         {
           "title": "LICENSE-MIT",
-          "source": "https://crates.io/api/v1/crates/zed-font-kit/0.14.1-zed/download!/LICENSE-MIT",
+          "source": "https://crates.io/api/v1/crates/zed-font-kit/0.3.0/download!/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ],
@@ -22497,14 +22110,14 @@
       ]
     },
     {
-      "name": "zed-xim@0.4.0-zed",
+      "name": "zed-xim-ctext@0.3.0",
       "kind": "cargo",
       "declared_license": "MIT",
       "targets": [
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/zed-xim/0.4.0-zed/download",
+      "source": "https://crates.io/api/v1/crates/zed-xim-ctext/0.3.0/download",
       "upstream": "https://github.com/Riey/xim-rs",
       "developers": [
         "Riey <creeper844@gmail.com>"
@@ -22512,7 +22125,51 @@
       "documents": [
         {
           "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/zed-xim/0.4.0-zed/download!/LICENSE",
+          "source": "https://raw.githubusercontent.com/Riey/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE",
+          "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "zed-xim-parser@0.3.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zed-xim-parser/0.3.0/download",
+      "upstream": "https://github.com/Riey/xim-rs",
+      "developers": [
+        "Riey <creeper844@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://raw.githubusercontent.com/Riey/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE",
+          "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "zed-xim@0.3.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zed-xim/0.3.0/download",
+      "upstream": "https://github.com/Riey/xim-rs",
+      "developers": [
+        "Riey <creeper844@gmail.com>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zed-xim/0.3.0/download!/LICENSE",
           "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
         }
       ],
@@ -22818,6 +22475,50 @@
       "copyrights": []
     },
     {
+      "name": "zgvariant@2.0.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zgvariant/2.0.0/download",
+      "upstream": "https://github.com/z-galaxy/zgvariant/",
+      "developers": [
+        "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zgvariant/2.0.0/download!/LICENSE",
+          "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660"
+        }
+      ],
+      "copyrights": []
+    },
+    {
+      "name": "zgvariant_derive@2.0.0",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zgvariant_derive/2.0.0/download",
+      "upstream": "https://github.com/z-galaxy/zgvariant/",
+      "developers": [
+        "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zgvariant_derive/2.0.0/download!/LICENSE",
+          "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660"
+        }
+      ],
+      "copyrights": []
+    },
+    {
       "name": "zmij@1.0.21",
       "kind": "cargo",
       "declared_license": "MIT",
@@ -22844,31 +22545,48 @@
       "copyrights": []
     },
     {
-      "name": "zune-core@0.4.12",
+      "name": "zocket@0.2.1",
       "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0 OR Zlib",
+      "declared_license": "MIT",
       "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
       ],
-      "source": "https://crates.io/api/v1/crates/zune-core/0.4.12/download",
-      "upstream": null,
-      "developers": [],
+      "source": "https://crates.io/api/v1/crates/zocket/0.2.1/download",
+      "upstream": "https://github.com/z-galaxy/zocket",
+      "developers": [
+        "Zeeshan Ali Khan <zeenix@gmail.com>"
+      ],
       "documents": [
         {
-          "title": "LICENSE-ZLIB",
-          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE-ZLIB",
-          "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352"
-        },
-        {
-          "title": "LICENSE.md",
-          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE.md",
-          "sha256": "7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b"
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zocket/0.2.1/download!/LICENSE",
+          "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171"
         }
       ],
-      "copyrights": [
-        "Copyright (c) 2023."
-      ]
+      "copyrights": []
+    },
+    {
+      "name": "zruntime@0.2.5",
+      "kind": "cargo",
+      "declared_license": "MIT",
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "source": "https://crates.io/api/v1/crates/zruntime/0.2.5/download",
+      "upstream": "https://github.com/z-galaxy/zruntime",
+      "developers": [
+        "Zeeshan Ali Khan <zeeshanak@gnome.org>"
+      ],
+      "documents": [
+        {
+          "title": "LICENSE",
+          "source": "https://crates.io/api/v1/crates/zruntime/0.2.5/download!/LICENSE",
+          "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e"
+        }
+      ],
+      "copyrights": []
     },
     {
       "name": "zune-core@0.5.1",
@@ -22935,36 +22653,6 @@
       ],
       "copyrights": [
         "Copyright (c) 2023."
-      ]
-    },
-    {
-      "name": "zune-jpeg@0.4.21",
-      "kind": "cargo",
-      "declared_license": "MIT OR Apache-2.0 OR Zlib",
-      "targets": [
-        "x86_64-pc-windows-msvc",
-        "aarch64-pc-windows-msvc"
-      ],
-      "source": "https://crates.io/api/v1/crates/zune-jpeg/0.4.21/download",
-      "upstream": "https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg",
-      "developers": [
-        "caleb <etemesicaleb@gmail.com>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE-ZLIB",
-          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE-ZLIB",
-          "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352"
-        },
-        {
-          "title": "LICENSE.md",
-          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE.md",
-          "sha256": "7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b"
-        }
-      ],
-      "copyrights": [
-        "Copyright (c) 2023.",
-        "Copyright (c) 2025."
       ]
     },
     {
@@ -23046,29 +22734,6 @@
           "title": "LICENSE",
           "source": "https://crates.io/api/v1/crates/zvariant_derive/5.15.1/download!/LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
-        }
-      ],
-      "copyrights": []
-    },
-    {
-      "name": "zvariant_utils@3.5.0",
-      "kind": "cargo",
-      "declared_license": "MIT",
-      "targets": [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu"
-      ],
-      "source": "https://crates.io/api/v1/crates/zvariant_utils/3.5.0/download",
-      "upstream": "https://github.com/z-galaxy/zbus/",
-      "developers": [
-        "Zeeshan Ali Khan <zeeshanak@gnome.org>",
-        "turbocooler <turbocooler@cocaine.ninja>"
-      ],
-      "documents": [
-        {
-          "title": "LICENSE",
-          "source": "https://crates.io/api/v1/crates/zvariant_utils/3.5.0/download!/LICENSE",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ],
       "copyrights": []
@@ -23270,6 +22935,9 @@
     },
     "1c304ccd211bfe9885cd8b4237fa66d823d7c2d064c14db41a5ecf83bc09a6b4": {
       "sha256": "1c304ccd211bfe9885cd8b4237fa66d823d7c2d064c14db41a5ecf83bc09a6b4"
+    },
+    "1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca": {
+      "sha256": "1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca"
     },
     "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c": {
       "sha256": "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c"
@@ -23625,6 +23293,9 @@
     "5efa35ce336ac08bd7a1b54fca03b07b303167d85c209cdbeb8aac4016dfd538": {
       "sha256": "5efa35ce336ac08bd7a1b54fca03b07b303167d85c209cdbeb8aac4016dfd538"
     },
+    "603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137": {
+      "sha256": "603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137"
+    },
     "60a7062291b01ba068f300612cdbdc20382ac1d4934f07bcdd7167c15299f309": {
       "sha256": "60a7062291b01ba068f300612cdbdc20382ac1d4934f07bcdd7167c15299f309"
     },
@@ -23687,9 +23358,6 @@
     },
     "6b46f42002544043dfa132ae2dfd7165e74a6587ec078a07c52c04c41b3b2a0f": {
       "sha256": "6b46f42002544043dfa132ae2dfd7165e74a6587ec078a07c52c04c41b3b2a0f"
-    },
-    "6b56ddc7cd80419e5e22e075f2252d720f6cbe17e3e2c17383095ee2712bcffa": {
-      "sha256": "6b56ddc7cd80419e5e22e075f2252d720f6cbe17e3e2c17383095ee2712bcffa"
     },
     "6b7374c39a57e57fc2c38eb529c4c88340152b10f51dd5ae2d819dfa67f61715": {
       "sha256": "6b7374c39a57e57fc2c38eb529c4c88340152b10f51dd5ae2d819dfa67f61715"
@@ -23772,6 +23440,9 @@
     "7ae853285b1a4f088b47e71f966e0a263f7d362aae50c544cdfd0578dd0517a6": {
       "sha256": "7ae853285b1a4f088b47e71f966e0a263f7d362aae50c544cdfd0578dd0517a6"
     },
+    "7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427": {
+      "sha256": "7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+    },
     "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0": {
       "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
     },
@@ -23795,9 +23466,6 @@
     },
     "7ebd41b9bcb764647508f32011f0e5502764f6f4b492c303dd71ca304b336b2d": {
       "sha256": "7ebd41b9bcb764647508f32011f0e5502764f6f4b492c303dd71ca304b336b2d"
-    },
-    "7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b": {
-      "sha256": "7f3a1f49123d3cdc27e9484ea62d1e64f685ee2b141e1fb2e2627189e7e5466b"
     },
     "7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9": {
       "sha256": "7f78b31de4e7a3e2ac8de40e2b409eda313f03637aa62b8416fbde9bdc5ce4c9"
@@ -23903,6 +23571,9 @@
     },
     "8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5": {
       "sha256": "8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5"
+    },
+    "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660": {
+      "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660"
     },
     "90d7e062634054e6866d3c81e6a2b3058a840e6af733e98e80bdfe1a7dec6912": {
       "sha256": "90d7e062634054e6866d3c81e6a2b3058a840e6af733e98e80bdfe1a7dec6912"
@@ -24018,6 +23689,9 @@
     "ab06c4120a17af4c930cde89c9a9087e2b6e8be08ed21652f32d2cbd7d890dc4": {
       "sha256": "ab06c4120a17af4c930cde89c9a9087e2b6e8be08ed21652f32d2cbd7d890dc4"
     },
+    "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c": {
+      "sha256": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c"
+    },
     "ab796384cae4da5ddd2f8926b18ac6237096a01017b9916ce8027e70825b8e3c": {
       "sha256": "ab796384cae4da5ddd2f8926b18ac6237096a01017b9916ce8027e70825b8e3c"
     },
@@ -24071,6 +23745,9 @@
     },
     "b4bf94a9fceb8846320fda938ee53fc16b506572609da5cf1d2d289a5597a8f8": {
       "sha256": "b4bf94a9fceb8846320fda938ee53fc16b506572609da5cf1d2d289a5597a8f8"
+    },
+    "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171": {
+      "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171"
     },
     "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1": {
       "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
@@ -24177,9 +23854,6 @@
     "ca85c9af47c3e7b15f4fc8cc06156d7290e7a3ced338cdcc3a0bc0e2b7b65233": {
       "sha256": "ca85c9af47c3e7b15f4fc8cc06156d7290e7a3ced338cdcc3a0bc0e2b7b65233"
     },
-    "cafd574024390a2f68d29f16725abee480a0b8eba39ecd8dc78014182451894f": {
-      "sha256": "cafd574024390a2f68d29f16725abee480a0b8eba39ecd8dc78014182451894f"
-    },
     "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f": {
       "sha256": "cb3b46a575dd9b39f881706288addc2e61e94c54658993da30cee083c0bb336f"
     },
@@ -24252,8 +23926,8 @@
     "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d": {
       "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
     },
-    "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21": {
-      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    "dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717": {
+      "sha256": "dafae32f008749e5717bb78dcdc7b785334be078ea621d2ebf112e8d33437717"
     },
     "dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff": {
       "sha256": "dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff"
@@ -24327,6 +24001,12 @@
     "eb69eece7d469c69466506e5819153646d8fb57b0350dadb62ac693f8a765c6b": {
       "sha256": "eb69eece7d469c69466506e5819153646d8fb57b0350dadb62ac693f8a765c6b"
     },
+    "eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0": {
+      "sha256": "eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0"
+    },
+    "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e": {
+      "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e"
+    },
     "ec353d4fecf7963b4c054384557e5dbc3c7a717997eb4a3815b315721a6aa75a": {
       "sha256": "ec353d4fecf7963b4c054384557e5dbc3c7a717997eb4a3815b315721a6aa75a"
     },
@@ -24371,6 +24051,9 @@
     },
     "f421b8e542226295b847c1503204b08051bfd48150c645f065a41b06b60671ad": {
       "sha256": "f421b8e542226295b847c1503204b08051bfd48150c645f065a41b06b60671ad"
+    },
+    "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25": {
+      "sha256": "f427ebe372a8ed2317b681a2ff8ff8a58ba98e64921e7d9428ea36ec7c2cbe25"
     },
     "f428305bbf2e70fbd807af0f3c7ac1b7acfb95311640f451e9d2e48db6d7e96b": {
       "sha256": "f428305bbf2e70fbd807af0f3c7ac1b7acfb95311640f451e9d2e48db6d7e96b"

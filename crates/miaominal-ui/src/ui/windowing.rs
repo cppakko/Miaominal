@@ -8,6 +8,26 @@ use gpui_kit::{
 
 use super::AppView;
 
+#[cfg(test)]
+pub(crate) fn open_test_window<View: gpui_kit::Render + 'static>(
+    options: gpui_kit::WindowOptions,
+    cx: &mut gpui_kit::TestAppContext,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut App) -> Entity<View>,
+) -> (AnyWindowHandle, Entity<View>) {
+    let mut view = None;
+    let build_root = |window: &mut gpui_kit::Window,
+                      cx: &mut gpui_kit::Context<gpui_kit::base::Root>| {
+        let content = build(window, cx);
+        view = Some(content.clone());
+        gpui_kit::base::Root::new(content, window, cx)
+    };
+    let window = match options.window_bounds {
+        Some(bounds) => cx.open_window(bounds.get_bounds().size, build_root),
+        None => cx.add_window(build_root),
+    };
+    (window.into(), view.expect("test window content"))
+}
+
 const DEFAULT_DETACHED_WINDOW_WIDTH: f32 = 1240.0;
 const DEFAULT_DETACHED_WINDOW_HEIGHT: f32 = 800.0;
 const MIN_DETACHED_WINDOW_WIDTH: f32 = 720.0;
@@ -35,8 +55,10 @@ impl DetachedWindowPlacement {
     }
 }
 
-type DetachedWindowOpener =
-    dyn Fn(Option<DetachedWindowPlacement>, &mut App) -> Result<DetachedWindowTarget>;
+type DetachedWindowOpener = dyn Fn(
+    Option<DetachedWindowPlacement>,
+    &mut App,
+) -> gpui_kit::Task<Result<DetachedWindowTarget>>;
 
 pub struct DetachedWindowTarget {
     window: AnyWindowHandle,
@@ -50,6 +72,10 @@ impl DetachedWindowTarget {
 
     pub(crate) fn into_parts(self) -> (AnyWindowHandle, Entity<AppView>) {
         (self.window, self.view)
+    }
+
+    pub(crate) fn window(&self) -> AnyWindowHandle {
+        self.window
     }
 }
 
@@ -150,7 +176,11 @@ pub(crate) fn next_other_live_app_window(
 
 pub fn register_detached_window_opener(
     cx: &mut App,
-    opener: impl Fn(Option<DetachedWindowPlacement>, &mut App) -> Result<DetachedWindowTarget> + 'static,
+    opener: impl Fn(
+        Option<DetachedWindowPlacement>,
+        &mut App,
+    ) -> gpui_kit::Task<Result<DetachedWindowTarget>>
+    + 'static,
 ) {
     cx.set_global(DetachedWindowFactory {
         opener: Rc::new(opener),
@@ -229,12 +259,15 @@ pub(crate) fn compute_detached_window_placement(
 pub(crate) fn open_detached_window(
     placement: Option<DetachedWindowPlacement>,
     cx: &mut App,
-) -> Result<DetachedWindowTarget> {
+) -> Result<gpui_kit::Task<Result<DetachedWindowTarget>>> {
     let opener = cx
         .try_global::<DetachedWindowFactory>()
         .map(|factory| factory.opener.clone())
         .ok_or_else(|| anyhow!("detached window opener is unavailable"))?;
-    let target = opener(placement, cx)?;
+    Ok(opener(placement, cx))
+}
+
+pub(crate) fn register_detached_window(target: &DetachedWindowTarget, cx: &mut App) {
     let registration = DetachedWindowRegistration {
         window: target.window,
         view: target.view.downgrade(),
@@ -248,7 +281,6 @@ pub(crate) fn open_detached_window(
             windows: vec![registration],
         });
     }
-    Ok(target)
 }
 
 pub(crate) fn prepare_detached_windows_for_application_quit(cx: &mut App) {

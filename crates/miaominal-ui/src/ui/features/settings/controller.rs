@@ -685,6 +685,7 @@ pub(in crate::ui) struct SettingsController {
     ssh_bridge_auth_in_flight: HashSet<String>,
     ssh_bridge_notification_main_window: AnyWindowHandle,
     ssh_bridge_notification_state: BridgeSecurityNotificationState,
+    opening_bridge_notification: Option<std::rc::Rc<BridgeSecurityNotificationModel>>,
     ssh_bridge_notification_window: Option<(
         WindowHandle<BridgeSecurityNotificationView>,
         BridgeSecurityNotificationKey,
@@ -1462,6 +1463,7 @@ impl SettingsController {
     }
 
     fn close_bridge_security_notification_window(&mut self, cx: &mut App) {
+        self.opening_bridge_notification = None;
         if let Some((handle, _)) = self.ssh_bridge_notification_window.take() {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         }
@@ -1539,7 +1541,7 @@ impl SettingsController {
         &mut self,
         model: BridgeSecurityNotificationModel,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) {
         let display = self
             .ssh_bridge_notification_main_window
             .update(cx, |_, window, cx| window.display(cx))
@@ -1549,20 +1551,54 @@ impl SettingsController {
         let options = bridge_security_notification_window_options(display.as_deref());
         let controller = cx.weak_entity();
         let view_model = model.clone();
-        let handle = cx.open_window(options, move |_, cx| {
+        let pending = std::rc::Rc::new(model);
+        self.opening_bridge_notification = Some(pending.clone());
+        let opening = cx.open_window(options, move |_, cx| {
             cx.new(|cx| BridgeSecurityNotificationView::new(view_model, controller.clone(), cx))
-        })?;
-        if let Err(error) = handle
-            .update(cx, |_, window, _| {
-                crate::ui::bridge_security_platform::configure_notification_window(window)
-            })
-            .and_then(|result| result)
-        {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
-            return Err(error);
-        }
-        self.ssh_bridge_notification_window = Some((handle, model.key));
-        Ok(())
+        });
+        cx.spawn(async move |owner, cx| {
+            let result = opening.await;
+            let installed = owner.update(cx, |owner, cx| {
+                if !owner
+                    .opening_bridge_notification
+                    .as_ref()
+                    .is_some_and(|current| std::rc::Rc::ptr_eq(current, &pending))
+                {
+                    return false;
+                }
+                owner.opening_bridge_notification = None;
+                owner
+                    .ssh_bridge_notification_state
+                    .mark_presented(pending.key.clone());
+                let error = match &result {
+                    Ok(handle) => match handle
+                        .update(cx, |_, window, _| {
+                            crate::ui::bridge_security_platform::configure_notification_window(
+                                window,
+                            )
+                        })
+                        .and_then(|result| result)
+                    {
+                        Ok(()) => {
+                            owner.ssh_bridge_notification_window =
+                                Some((*handle, pending.key.clone()));
+                            return true;
+                        }
+                        Err(error) => error,
+                    },
+                    Err(error) => anyhow::anyhow!("{error:#}"),
+                };
+                log::warn!("failed to show SSH Bridge notification window: {error:?}");
+                owner.push_bridge_security_in_app_notification(&pending, cx);
+                false
+            });
+            if !matches!(installed, Ok(true))
+                && let Ok(handle) = result
+            {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
     }
 
     fn sync_bridge_security_notification(
@@ -1617,15 +1653,13 @@ impl SettingsController {
             .ssh_bridge_notification_state
             .should_present(&model.key)
         {
+            self.opening_bridge_notification = None;
             return;
         }
 
-        let key = model.key.clone();
-        if let Err(error) = self.open_bridge_security_notification_window(model.clone(), cx) {
-            log::warn!("failed to show SSH Bridge notification window: {error:?}");
-            self.push_bridge_security_in_app_notification(&model, cx);
+        if self.opening_bridge_notification.as_deref() != Some(&model) {
+            self.open_bridge_security_notification_window(model, cx);
         }
-        self.ssh_bridge_notification_state.mark_presented(key);
     }
 
     pub(in crate::ui) fn dismiss_bridge_security_notification(
@@ -1633,6 +1667,7 @@ impl SettingsController {
         key: BridgeSecurityNotificationKey,
         cx: &mut Context<Self>,
     ) {
+        self.opening_bridge_notification = None;
         self.ssh_bridge_notification_window = None;
         self.ssh_bridge_notification_state.dismiss(key);
         cx.notify();
@@ -1644,6 +1679,7 @@ impl SettingsController {
         action: BridgeSecurityNotificationAction,
         cx: &mut Context<Self>,
     ) {
+        self.opening_bridge_notification = None;
         self.ssh_bridge_notification_window = None;
         let activates_main_window = matches!(
             action,
@@ -2034,6 +2070,7 @@ impl SettingsController {
             ssh_bridge_notification_main_window,
             ssh_bridge_notification_state: BridgeSecurityNotificationState::default(),
             ssh_bridge_notification_window: None,
+            opening_bridge_notification: None,
             pending_ssh_bridge_policy_downgrade: None,
             ssh_bridge_settings_instance_generation: Cell::new(0),
             settings_destination: Cell::new(None),

@@ -502,6 +502,7 @@ impl AppView {
                 workspace_forms,
                 shell_state: ShellState::default(),
                 tab_drag_ghost: None,
+                opening_drag_ghost: None,
                 topbar_drop_geometry: Default::default(),
                 topbar_drop_slots: Vec::new(),
                 external_tab_drop: None,

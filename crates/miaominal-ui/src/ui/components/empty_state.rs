@@ -620,25 +620,22 @@ mod tests {
         for base_font in [14.0, 18.0, 22.0] {
             for (width, body_height) in [(800.0, 600.0), (332.0, 233.0)] {
                 let scale = base_font / 14.0;
-                let (handle, _) = cx.update(|cx| {
-                    gpui_kit::open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                                Default::default(),
-                                size(px(width * scale), px((88.0 + body_height) * scale)),
-                            ))),
-                            ..Default::default()
-                        },
-                        cx,
-                        |_, cx| {
-                            cx.new(|_| EmptyPageHarness {
-                                base_font,
-                                compact: false,
-                            })
-                        },
-                    )
-                    .expect("open empty page geometry window")
-                });
+                let (handle, _) = crate::ui::windowing::open_test_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(width * scale), px((88.0 + body_height) * scale)),
+                        ))),
+                        ..Default::default()
+                    },
+                    cx,
+                    |_, cx| {
+                        cx.new(|_| EmptyPageHarness {
+                            base_font,
+                            compact: false,
+                        })
+                    },
+                );
                 cx.update_window(handle, |_, window, cx| {
                     for display_scale in [1.0, 1.25, 1.5, 2.0] {
                         window.set_scale_factor(display_scale);
@@ -690,25 +687,22 @@ mod tests {
     #[gpui_kit::test]
     fn oversized_empty_page_keeps_its_first_and_last_content_reachable(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(332.0), px(260.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| EmptyPageHarness {
-                        base_font: 22.0,
-                        compact: false,
-                    })
-                },
-            )
-            .expect("open oversized empty-page window")
-        });
+        let (handle, _) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(332.0), px(260.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|_| EmptyPageHarness {
+                    base_font: 22.0,
+                    compact: false,
+                })
+            },
+        );
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let body = window.find("empty-body").bounds();
@@ -738,25 +732,22 @@ mod tests {
     fn compact_and_page_empty_states_keep_their_local_center(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         for compact in [true, false] {
-            let (handle, _) = cx.update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            Default::default(),
-                            size(px(332.0), px(if compact { 208.0 } else { 420.0 })),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| {
-                        cx.new(|_| EmptyPageHarness {
-                            base_font: 14.0,
-                            compact,
-                        })
-                    },
-                )
-                .expect("open local empty state window")
-            });
+            let (handle, _) = crate::ui::windowing::open_test_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(332.0), px(if compact { 208.0 } else { 420.0 })),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|_| EmptyPageHarness {
+                        base_font: 14.0,
+                        compact,
+                    })
+                },
+            );
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 let body = window.find("empty-body").bounds();
@@ -799,24 +790,21 @@ mod tests {
         cx.update(gpui_kit::init);
         let clicks = Rc::new(Cell::new(0));
         let clicks_for_view = clicks.clone();
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        Default::default(),
-                        size(px(480.0), px(360.0)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| ExpressiveActionHarness {
-                        clicks: clicks_for_view,
-                    })
-                },
-            )
-            .expect("open expressive empty state window")
-        });
+        let (handle, _) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.0), px(360.0)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|_| ExpressiveActionHarness {
+                    clicks: clicks_for_view,
+                })
+            },
+        );
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("empty-state-content").visible());
