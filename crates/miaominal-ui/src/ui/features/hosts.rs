@@ -3154,9 +3154,12 @@ mod tests {
                     |_, _, _| {},
                     |_, _, _| {},
                     |_, _, _| {},
-                    window.viewport_size().width.as_f32(),
-                    0.0,
-                    20.0,
+                    crate::ui::components::CatalogLayout::new(
+                        window.viewport_size().width.as_f32() - 48.0,
+                        0.0,
+                        0.0,
+                    ),
+                    24.0,
                     cx,
                 ))
         }
@@ -3861,9 +3864,12 @@ mod tests {
                                     }
                                 });
                             },
-                            window.viewport_size().width.as_f32(),
-                            0.0,
-                            20.0,
+                            crate::ui::components::CatalogLayout::new(
+                                window.viewport_size().width.as_f32() - 48.0,
+                                0.0,
+                                0.0,
+                            ),
+                            24.0,
                             cx,
                         ),
                     ))

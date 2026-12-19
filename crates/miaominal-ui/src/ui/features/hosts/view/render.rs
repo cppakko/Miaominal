@@ -2,9 +2,8 @@ use super::components::host_card;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::button::Button;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
-use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
-use crate::ui::components::{CardColumns, lazy_card_collection, view_mode_switcher};
+use crate::ui::components::{CatalogLayout, lazy_card_collection, view_mode_switcher};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::hosts::HostsController;
 use crate::ui::i18n;
@@ -159,17 +158,13 @@ fn build_host_context_menu(
         )
 }
 
-fn collection_columns(width: f32, quick: bool) -> u16 {
-    if quick {
-        if width > 920.0 {
-            4
-        } else if width > 520.0 {
-            2
-        } else {
-            1
-        }
+fn quick_columns(width: f32) -> u16 {
+    if width > 920.0 {
+        4
+    } else if width > 520.0 {
+        2
     } else {
-        crate::ui::components::card_grid_columns(width)
+        1
     }
 }
 
@@ -283,8 +278,7 @@ impl HostsController {
         on_edit: impl Fn(String, &mut Window, &mut App) + 'static,
         on_open_sftp: impl Fn(String, &mut Window, &mut App) + 'static,
         on_add_port_forwarding: impl Fn(String, &mut Window, &mut App) + 'static,
-        available_width: f32,
-        editor_visibility: f32,
+        layout: CatalogLayout,
         inset: f32,
         cx: &App,
     ) -> gpui_kit::AnyElement {
@@ -301,6 +295,7 @@ impl HostsController {
                 .test_support()
                 .into_any_element();
         }
+        let editor_visibility = layout.visibility;
         let HostCollections {
             remote_count,
             groups,
@@ -321,22 +316,6 @@ impl HostsController {
         let has_quick = !quick.is_empty();
         let is_list = catalog.hosts_view_mode == ProfileViewMode::List;
         let editing_profile_id = self.editing_profile_id();
-        let full_width = available_width - inset * 2.0 - 8.0;
-        let drawer_width =
-            EDITOR_DRAWER_WIDTH / (f32::from(miaominal_settings::scaled_font_size(14.0)) / 14.0);
-        let width = (full_width - drawer_width * editor_visibility)
-            .clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
-        let columns = |quick| {
-            let wide = full_width.clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
-            let narrow = (full_width - drawer_width).clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
-            CardColumns::between(
-                collection_columns(wide, quick),
-                collection_columns(narrow, quick),
-                wide,
-                narrow,
-                editor_visibility,
-            )
-        };
         let render_collection = |items: Vec<usize>, quick: bool, prefix: &'static str| {
             let controller = controller.clone();
             let actions = actions.clone();
@@ -355,7 +334,13 @@ impl HostsController {
                 } else {
                     catalog.hosts_view_mode
                 },
-                columns(quick).with_collapsing_prefix(if quick { recent_count } else { 0 }),
+                if quick {
+                    layout
+                        .columns_for(quick_columns)
+                        .with_collapsing_prefix(recent_count)
+                } else {
+                    layout.columns()
+                },
                 ShellMetrics::CARD_GAP,
                 items,
                 move |index, cx| {
@@ -504,7 +489,7 @@ impl HostsController {
                 })
             }
         });
-        let compact = width < 420.0;
+        let compact = layout.width < 420.0;
         let heading = div()
             .w_full()
             .min_h(space(40.0))
@@ -596,7 +581,7 @@ impl HostsController {
             .bg(colors.canvas)
             .pt(space(8.0))
             .when(remote_count > 0, |page| {
-                page.child(div().px(space(inset + 4.0)).child(controls))
+                page.child(div().px(space(inset)).child(controls))
             })
             .child(
                 div()
@@ -607,7 +592,7 @@ impl HostsController {
                     .child(
                         div().size_full().overflow_y_scrollbar().child(
                             div()
-                                .px(space(inset + 4.0))
+                                .px(space(inset))
                                 .pt(space(8.0))
                                 .when(empty_library, |body| body.h_full())
                                 .child(content),
@@ -681,13 +666,10 @@ fn section_heading(text: String) -> impl IntoElement {
 mod tests {
     use super::*;
     #[test]
-    fn grid_respects_card_minimum_and_quick_breakpoints() {
-        assert_eq!(collection_columns(1066.0, false), 3);
-        assert_eq!(collection_columns(720.0, false), 2);
-        assert_eq!(collection_columns(250.0, false), 1);
-        assert_eq!(collection_columns(921.0, true), 4);
-        assert_eq!(collection_columns(920.0, true), 2);
-        assert_eq!(collection_columns(520.0, true), 1);
+    fn quick_connections_keep_their_own_breakpoints() {
+        assert_eq!(quick_columns(921.0), 4);
+        assert_eq!(quick_columns(920.0), 2);
+        assert_eq!(quick_columns(520.0), 1);
     }
 
     #[test]

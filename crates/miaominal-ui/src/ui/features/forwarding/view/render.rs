@@ -6,12 +6,12 @@ use crate::ui::components::catalog_card::{
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+use crate::ui::components::{CatalogLayout, animated_card_collection};
 use crate::ui::components::{
     EditorFooterActionTone, SectionCard, SegmentedSwitch, TextInputSurface, badge,
     dock_action_button, editor_footer_actions, editor_footer_button, list_item_card, md3_select,
     md3_spinner, md3_switch, page_section_title, surface_text_input_stack, view_mode_switcher,
 };
-use crate::ui::components::{animated_card_collection, card_grid_columns};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
@@ -676,7 +676,7 @@ impl ForwardingController {
         &self,
         controller: Entity<Self>,
         actions: ForwardRuleActions,
-        available_width: f32,
+        layout: CatalogLayout,
     ) -> gpui_kit::AnyElement {
         let profiles = self.profiles();
         let rules_with_profiles: Vec<_> = profiles
@@ -740,7 +740,7 @@ impl ForwardingController {
         let rules = animated_card_collection(
             "forwarding-grid",
             self.view_mode.get(),
-            card_grid_columns(available_width),
+            layout.columns(),
             8.0,
             rules,
         );
@@ -759,7 +759,7 @@ impl ForwardingController {
     pub(in crate::ui) fn render_forward_page(
         &self,
         controller: Entity<Self>,
-        available_width: f32,
+        layout: CatalogLayout,
         _cx: &App,
     ) -> gpui_kit::AnyElement {
         let actions = ForwardRuleActions::new(controller.clone());
@@ -835,9 +835,7 @@ impl ForwardingController {
                                         .pt_5()
                                         .pb(space(112.0))
                                         .child(self.render_port_forward_saved_rules(
-                                            controller,
-                                            actions,
-                                            available_width,
+                                            controller, actions, layout,
                                         )),
                                 ),
                             ),

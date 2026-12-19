@@ -8,6 +8,7 @@ use crate::ui::components::group_accent::group_accent_palette;
 use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::components::tokens::color_with_alpha;
+use crate::ui::components::{CatalogLayout, animated_card_collection};
 use crate::ui::components::{
     EditorFooterActionTone, SectionCard, editor_footer_button, md3_select,
 };
@@ -16,7 +17,6 @@ use crate::ui::components::{
     list_item_card, page_section_title, surface_text_editor_stack, surface_text_input,
     surface_text_input_stack, view_mode_switcher,
 };
-use crate::ui::components::{animated_card_collection, card_grid, card_grid_columns};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::snippets::SnippetsController;
 use crate::ui::i18n;
@@ -196,7 +196,7 @@ impl SnippetsController {
         &self,
         controller: Entity<Self>,
         on_open_existing: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
-        available_width: f32,
+        layout: CatalogLayout,
         cx: &App,
     ) -> gpui_kit::AnyElement {
         let catalog_view = self.catalog_view();
@@ -293,28 +293,42 @@ impl SnippetsController {
                         .text_size(miaominal_settings::FontSize::Input.scaled())
                         .child(page_section_title(i18n::string("snippets.page.packages")))
                         .child(
-                            card_grid(available_width)
-                                .id("snippet-packages-grid")
-                                .test_support()
-                                .children(package_summaries.into_iter().map(|(package, count)| {
-                                    let package_name = package.clone();
-                                    let is_selected =
-                                        selected_package_filter.is_some_and(|selected| {
-                                            selected.eq_ignore_ascii_case(package_name.as_str())
-                                        });
-                                    snippet_package_card(package, count, is_selected, {
-                                        let controller = controller.clone();
-                                        move |_, cx| {
-                                            let package_name = package_name.clone();
-                                            controller.update(cx, |controller, cx| {
-                                                controller.toggle_snippets_package_filter(
-                                                    package_name.clone(),
-                                                    cx,
-                                                );
+                            layout.grid(
+                                "snippet-packages-grid",
+                                package_summaries
+                                    .into_iter()
+                                    .map(|(package, count)| {
+                                        let selected =
+                                            selected_package_filter.is_some_and(|filter| {
+                                                filter.eq_ignore_ascii_case(&package)
                                             });
-                                        }
+                                        (
+                                            SharedString::from(package.clone()),
+                                            (package, count, selected),
+                                        )
                                     })
-                                })),
+                                    .collect(),
+                                {
+                                    let controller = controller.clone();
+                                    move |(package, count, selected), _| {
+                                        let controller = controller.clone();
+                                        snippet_package_card(
+                                            package.clone(),
+                                            count,
+                                            selected,
+                                            move |_, cx| {
+                                                controller.update(cx, |controller, cx| {
+                                                    controller.toggle_snippets_package_filter(
+                                                        package.clone(),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                        .into_any_element()
+                                    }
+                                },
+                            ),
                         ),
                 )
             })
@@ -362,7 +376,7 @@ impl SnippetsController {
                         animated_card_collection(
                             "snippets-grid",
                             catalog_view.snippets_view_mode,
-                            card_grid_columns(available_width),
+                            layout.columns(),
                             8.0,
                             visible_snippets
                                 .into_iter()

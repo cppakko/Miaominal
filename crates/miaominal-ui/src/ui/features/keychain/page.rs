@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::components::card_grid;
+use crate::ui::components::CatalogLayout;
 use crate::ui::components::catalog_card::{
     catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
     catalog_card_surface, catalog_card_title,
@@ -157,7 +157,7 @@ impl KeychainController {
     pub(in crate::ui) fn render_keychain_page(
         &self,
         entity: Entity<Self>,
-        available_width: f32,
+        layout: CatalogLayout,
         _cx: &App,
     ) -> gpui_kit::AnyElement {
         let keychain_page_view = self.page_view;
@@ -168,22 +168,6 @@ impl KeychainController {
         let show_managed_keys = keychain_page_view == KeychainPageView::ManagedKeys;
         let show_agent_identities = keychain_page_view == KeychainPageView::AgentIdentities;
 
-        let mut visible_managed_keys: Vec<_> = self.managed_keys.iter().collect();
-        visible_managed_keys.sort_by(|left, right| {
-            left.name
-                .to_ascii_lowercase()
-                .cmp(&right.name.to_ascii_lowercase())
-                .then_with(|| left.id.cmp(&right.id))
-        });
-
-        let mut visible_agent_identities: Vec<_> = self.agent_identities.iter().collect();
-        visible_agent_identities.sort_by(|left, right| {
-            left.label
-                .to_ascii_lowercase()
-                .cmp(&right.label.to_ascii_lowercase())
-                .then_with(|| left.serialized.cmp(&right.serialized))
-        });
-
         let header = v_flex()
             .w_full()
             .gap_6()
@@ -192,9 +176,10 @@ impl KeychainController {
                 h_flex().w_full().justify_center().child(
                     SegmentedSwitch::new("keychain-view-tabs")
                         .selected_index(selected_keychain_page_view_index)
-                        .width(332.0_f32.min(
-                            miaominal_settings::scaled_font_size(available_width.max(1.0)).as_f32(),
-                        ))
+                        .width(
+                            332.0_f32
+                                .min(miaominal_settings::scaled_font_size(layout.width).as_f32()),
+                        )
                         .height(34.0)
                         .padding(2.0)
                         .item(i18n::string("keychain.page.managed_keys"))
@@ -214,7 +199,7 @@ impl KeychainController {
                 ),
             );
 
-        if show_managed_keys && visible_managed_keys.is_empty() {
+        if show_managed_keys && self.managed_keys.is_empty() {
             return v_flex()
                 .size_full()
                 .min_h_0()
@@ -237,7 +222,7 @@ impl KeychainController {
                 )
                 .into_any_element();
         }
-        if show_agent_identities && visible_agent_identities.is_empty() {
+        if show_agent_identities && self.agent_identities.is_empty() {
             return v_flex()
                 .size_full()
                 .min_h_0()
@@ -283,14 +268,27 @@ impl KeychainController {
                                     "keychain.page.managed_keys",
                                 ))),
                         )
-                        .child(
-                            card_grid(available_width)
-                                .id("keychain-managed-grid")
-                                .test_support()
-                                .children(visible_managed_keys.into_iter().map(|key| {
-                                    managed_key_card(key, entity.clone()).into_any_element()
-                                })),
-                        ),
+                        .child({
+                            let mut items =
+                                self.managed_keys.iter().enumerate().collect::<Vec<_>>();
+                            items.sort_by_cached_key(|(_, item)| {
+                                (item.name.to_ascii_lowercase(), &item.id)
+                            });
+                            let controller = entity.clone();
+                            layout.grid(
+                                "keychain-managed-grid",
+                                items
+                                    .into_iter()
+                                    .map(|(index, item)| {
+                                        (SharedString::from(item.id.clone()), index)
+                                    })
+                                    .collect(),
+                                move |index, cx| {
+                                    let item = &controller.read(cx).managed_keys[index];
+                                    managed_key_card(item, controller.clone()).into_any_element()
+                                },
+                            )
+                        }),
                 )
             })
             .when(show_agent_identities, |this| {
@@ -308,14 +306,27 @@ impl KeychainController {
                                     "keychain.page.agent_identities",
                                 ))),
                         )
-                        .child(
-                            card_grid(available_width)
-                                .id("keychain-agent-grid")
-                                .test_support()
-                                .children(visible_agent_identities.into_iter().map(|identity| {
-                                    agent_identity_card(identity).into_any_element()
-                                })),
-                        ),
+                        .child({
+                            let mut items =
+                                self.agent_identities.iter().enumerate().collect::<Vec<_>>();
+                            items.sort_by_cached_key(|(_, item)| {
+                                (item.label.to_ascii_lowercase(), &item.serialized)
+                            });
+                            let controller = entity.clone();
+                            layout.grid(
+                                "keychain-agent-grid",
+                                items
+                                    .into_iter()
+                                    .map(|(index, item)| {
+                                        (SharedString::from(item.serialized.clone()), index)
+                                    })
+                                    .collect(),
+                                move |index, cx| {
+                                    let item = &controller.read(cx).agent_identities[index];
+                                    agent_identity_card(item).into_any_element()
+                                },
+                            )
+                        }),
                 )
             });
 

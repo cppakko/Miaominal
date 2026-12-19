@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
@@ -521,14 +522,17 @@ impl AppView {
             self.page_editor_sidebar_for_view(PrimaryViewKind::Sidebar(section), cx)
                 .map_or(0.0, |_| 1.0)
         });
-        // Keep the catalog grid in step with the drawer. Reserving the full
-        // width as soon as the editor opens makes cards reflow before the
-        // drawer has visibly expanded.
-        let drawer_width = EDITOR_DRAWER_WIDTH * editor_sidebar_visibility / reference_scale;
-        let catalog_width = f32::from(window.viewport_size().width) / reference_scale
-            - ShellMetrics::MANAGEMENT_CHROME_WIDTH
-            - drawer_width
-            - ShellMetrics::CATALOG_INSET * 2.0;
+        let viewport = f32::from(window.viewport_size().width) / reference_scale;
+        let inset = if section == SidebarSection::Hosts {
+            ShellMetrics::management_inset(viewport) + 4.0
+        } else {
+            ShellMetrics::CATALOG_INSET
+        };
+        let layout = CatalogLayout::new(
+            viewport - ShellMetrics::MANAGEMENT_CHROME_WIDTH - inset * 2.0,
+            EDITOR_DRAWER_WIDTH / reference_scale,
+            editor_sidebar_visibility,
+        );
         match section {
             SidebarSection::Hosts => {
                 let controller = self.controllers.hosts.clone();
@@ -566,13 +570,8 @@ impl AppView {
                             }
                         });
                     },
-                    f32::from(window.bounds().size.width) / reference_scale
-                        - ShellMetrics::MANAGEMENT_CHROME_WIDTH,
-                    editor_sidebar_visibility,
-                    ShellMetrics::management_inset(
-                        f32::from(window.viewport_size().width)
-                            / (f32::from(window.rem_size()) / 14.0),
-                    ),
+                    layout,
+                    inset,
                     cx,
                 )
             }
@@ -580,19 +579,19 @@ impl AppView {
                 let controller = self.controllers.keychain.clone();
                 controller
                     .read(cx)
-                    .render_keychain_page(controller.clone(), catalog_width, cx)
+                    .render_keychain_page(controller.clone(), layout, cx)
             }
             SidebarSection::PortForwarding => {
                 let controller = self.controllers.forwarding.clone();
                 controller
                     .read(cx)
-                    .render_forward_page(controller.clone(), catalog_width, cx)
+                    .render_forward_page(controller.clone(), layout, cx)
             }
             SidebarSection::KnownHosts => {
                 let controller = self.controllers.trusted_hosts.clone();
                 controller
                     .read(cx)
-                    .render_trusted_page(controller.clone(), catalog_width, cx)
+                    .render_trusted_page(controller.clone(), layout, cx)
             }
             SidebarSection::Settings => {
                 let settings = self.controllers.settings.clone();
@@ -610,7 +609,7 @@ impl AppView {
                             controller.open_existing_snippet_editor(&index, window, cx);
                         });
                     },
-                    catalog_width,
+                    layout,
                     cx,
                 )
             }

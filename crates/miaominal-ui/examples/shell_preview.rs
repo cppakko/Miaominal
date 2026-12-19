@@ -221,7 +221,10 @@ fn main() {
                 enabled: false,
             });
     }
-    if matches!(scenario.as_str(), "adaptive-cards" | "view-modes") {
+    if matches!(
+        scenario.as_str(),
+        "adaptive-cards" | "drawer-cards" | "view-modes"
+    ) {
         for index in 0..7 {
             profiles[0]
                 .port_forwarding_rules
@@ -368,7 +371,7 @@ fn main() {
         .unwrap(),
     )
     .unwrap();
-    let adaptive_trust_ids = if scenario == "adaptive-cards" {
+    let adaptive_trust_ids = if matches!(scenario.as_str(), "adaptive-cards" | "drawer-cards") {
         miaominal_storage::known_hosts_store::KnownHostsStore::with_path(data.join("known_hosts"))
             .list()
             .unwrap()
@@ -853,7 +856,8 @@ fn main() {
                     }
                     println!("PASS: all three view switchers animate the indicator and real card geometry, reverse continuously, honor reduced motion, support pointer/Enter/Space and retain their own mode");
                 }
-                if scenario == "adaptive-cards" {
+                if matches!(scenario.as_str(), "adaptive-cards" | "drawer-cards") {
+                    cx.update(|cx| cx.set_reduce_motion(false));
                     for (page, grid, cards, editor_trigger, editor_close) in [
                         ("sidebar-keychain", "keychain-managed-grid", (0..7).map(|i| format!("managed-key-card-card-{i}")).collect::<Vec<_>>(), "keychain-create-fab".to_owned(), "keychain-editor-footer-cancel".to_owned()),
                         ("sidebar-forwarding", "forwarding-grid", (0..7).map(|i| format!("forward-rule-card-preview-0-card-{i}")).collect(), "forward-rule-card-preview-0-card-0".to_owned(), "forwarding-editor-cancel".to_owned()),
@@ -865,7 +869,9 @@ fn main() {
                             cx.background_executor().timer(Duration::from_millis(30)).await;
                             cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
                         }
-                        for viewport_width in [width, 960.0, 1242.0, 1440.0, 1920.0] {
+                        let widths = [width, 960.0, 1242.0, 1440.0, 1920.0];
+                        let widths = if scenario == "adaptive-cards" { widths.as_slice() } else { &[] };
+                        for &viewport_width in widths {
                             cx.update(|cx| { handle.update(cx, |_, window, _| window.resize(size(px(viewport_width), px(height)))).unwrap(); });
                             cx.background_executor().timer(Duration::from_millis(100)).await;
                             cx.update(|cx| {
@@ -879,6 +885,16 @@ fn main() {
                         // At the reference viewport, exercise the actual drawer command.
                         cx.update(|cx| { handle.update(cx, |_, window, _| window.resize(size(px(1242.0), px(height)))).unwrap(); });
                         cx.background_executor().timer(Duration::from_millis(100)).await;
+                        let offset = |window: &gpui_kit::Window| {
+                            let top = window.find(grid).bounds().top();
+                            let last = window.find(gpui_kit::SharedString::from(cards.last().unwrap().clone())).bounds();
+                            last.top() - top
+                        };
+                        let start = cx.update(|cx| { handle.update(cx, |_, window, cx| {
+                            window.render_frame(cx);
+                            assert_catalog_grid(window, grid, &cards);
+                            offset(window)
+                        }).unwrap() });
                         cx.update(|cx| { handle.update(cx, |_, window, cx| {
                             window.render_frame(cx);
                             if page == "sidebar-snippets" {
@@ -888,29 +904,49 @@ fn main() {
                             }
                             window.click(gpui_kit::SharedString::from(editor_trigger.clone()), cx);
                         }).unwrap(); });
-                        for _ in 0..12 {
+                        let mut path = vec![start];
+                        for _ in 0..14 {
                             cx.background_executor().timer(Duration::from_millis(30)).await;
-                            cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
+                            let y = cx.update(|cx| { handle.update(cx, |_, window, cx| {
+                                window.render_frame(cx);
+                                offset(window)
+                            }).unwrap() });
+                            path.push(y);
+                        }
+                        let end = *path.last().unwrap();
+                        if end > start {
+                            assert!(path.iter().any(|&y| y > start && y < end),
+                                "{grid} must interpolate rows while the drawer opens: {path:?}");
+                            assert!(path.windows(2).all(|pair| pair[0] <= pair[1]),
+                                "{grid} must not recoil: {path:?}");
                         }
                         cx.update(|cx| { handle.update(cx, |_, window, _| {
                             assert_catalog_grid(window, grid, &cards);
-                            window.render_to_image().unwrap().save(output.with_file_name(format!("{page}-drawer.png"))).unwrap();
+                            if scenario == "adaptive-cards" {
+                                window.render_to_image().unwrap().save(output.with_file_name(format!("{page}-drawer.png"))).unwrap();
+                            }
                         }).unwrap(); });
                         // The bottom navigation is intentionally hidden while an editor
                         // drawer is open. Close it before navigating to the next page.
                         cx.update(|cx| { handle.update(cx, |_, window, cx| {
-                            if page == "sidebar-known-hosts" {
-                                window.press("escape", cx);
-                            } else {
-                                window.click(gpui_kit::SharedString::from(editor_close.clone()), cx);
-                            }
+                            window.click(gpui_kit::SharedString::from(editor_close.clone()), cx);
                         }).unwrap(); });
-                        for _ in 0..12 {
+                        let mut closing = vec![end];
+                        for _ in 0..14 {
                             cx.background_executor().timer(Duration::from_millis(30)).await;
-                            cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
+                            let y = cx.update(|cx| { handle.update(cx, |_, window, cx| {
+                                window.render_frame(cx);
+                                offset(window)
+                            }).unwrap() });
+                            closing.push(y);
+                        }
+                        assert_eq!(closing.last(), Some(&start), "failed to restore {grid}");
+                        if end > start {
+                            assert!(closing.iter().any(|&y| y > start && y < end),
+                                "{grid} must interpolate rows while the drawer closes: {closing:?}");
                         }
                     }
-                    println!("PASS: all catalog grids keep equal bounded tracks at 800/960/1242/1440/1920 and with editor drawers");
+                    println!("PASS: catalog grids maintain bounded tracks and animate into and out of editor drawers");
                 }
                 if scenario == "global-search" {
                     for page in ["sidebar-hosts", "sidebar-keychain", "sidebar-forwarding", "sidebar-snippets", "sidebar-known-hosts"] {

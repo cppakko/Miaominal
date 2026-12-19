@@ -1,6 +1,6 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::render_basic_dialog;
-use crate::ui::components::card_grid;
 use crate::ui::components::catalog_card::{
     card_feedback, catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
     catalog_card_surface, catalog_card_title,
@@ -426,6 +426,7 @@ fn trusted_detail_panel(
             .into_any_element(),
         div()
             .id("known-host-sidebar-close")
+            .test_support()
             .child(icon_button(
                 AppIcon::Close,
                 EDITOR_FOOTER_ACTION_HEIGHT,
@@ -593,7 +594,7 @@ impl TrustedHostsController {
     pub(in crate::ui) fn render_trusted_page(
         &self,
         controller: Entity<Self>,
-        available_width: f32,
+        layout: CatalogLayout,
         cx: &App,
     ) -> gpui_kit::AnyElement {
         let entries = self.known_hosts_entries().clone();
@@ -612,9 +613,8 @@ impl TrustedHostsController {
 
         let filter = self.filter;
         let filtered: Vec<_> = views
-            .iter()
+            .into_iter()
             .filter(|view| trusted_host_matches_filter(view, filter))
-            .cloned()
             .collect();
         let roles = miaominal_settings::current_theme().material.roles;
         let warning = miaominal_settings::current_theme()
@@ -740,16 +740,36 @@ impl TrustedHostsController {
                                     .overflow_y_scrollbar()
                                     .child(
                                         div().px(space(ShellMetrics::CATALOG_INSET)).child(
-                                            card_grid(available_width)
-                                                .id("trusted-hosts-grid")
-                                                .test_support()
+                                            div()
+                                                .w_full()
                                                 .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                                 .mx_auto()
                                                 .pb(space(112.0))
-                                                .children(filtered.into_iter().map(|view| {
-                                                    trusted_host_card(controller.clone(), view)
-                                                        .into_any_element()
-                                                })),
+                                                .child(
+                                                    layout.grid(
+                                                        "trusted-hosts-grid",
+                                                        filtered
+                                                            .into_iter()
+                                                            .map(|view| {
+                                                                let entry = &view.entry;
+                                                                let id = format!(
+                                                                    "{}-{}-{}",
+                                                                    entry.host,
+                                                                    entry.port,
+                                                                    entry.fingerprint
+                                                                );
+                                                                (SharedString::from(id), view)
+                                                            })
+                                                            .collect(),
+                                                        move |view, _| {
+                                                            trusted_host_card(
+                                                                controller.clone(),
+                                                                view,
+                                                            )
+                                                            .into_any_element()
+                                                        },
+                                                    ),
+                                                ),
                                         ),
                                     )
                                     .into_any_element()

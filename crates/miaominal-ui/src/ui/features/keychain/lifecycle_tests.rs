@@ -105,7 +105,11 @@ impl Render for EmptyPageGeometryHarness {
             .overflow_hidden()
             .child(self.controller.read(cx).render_keychain_page(
                 self.controller.clone(),
-                window.viewport_size().width.as_f32(),
+                crate::ui::components::CatalogLayout::new(
+                    window.viewport_size().width.as_f32(),
+                    0.0,
+                    0.0,
+                ),
                 cx,
             ))
     }

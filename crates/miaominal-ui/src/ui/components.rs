@@ -55,7 +55,7 @@ mod text_input;
 mod view_mode_motion;
 
 pub(crate) use badge::{badge, compact_badge};
-pub(in crate::ui) use card_grid::{card_grid, card_grid_columns};
+pub(in crate::ui) use card_grid::CatalogLayout;
 pub(crate) use card_surface::card_surface;
 pub(crate) use dialog::{
     BasicDialogActionTone, BasicDialogHeaderAlignment, BasicDialogIcon, basic_dialog_action_button,
