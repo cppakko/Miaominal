@@ -6014,6 +6014,8 @@ dependencies = [
  "gpui-kit",
  "gtk",
  "image",
+ "keyring",
+ "keyring-core",
  "libc",
  "log",
  "miaominal-agent",

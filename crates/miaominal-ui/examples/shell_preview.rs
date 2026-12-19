@@ -79,6 +79,10 @@ fn assert_catalog_grid(window: &gpui_kit::Window, grid_id: &str, card_ids: &[Str
 }
 
 fn main() {
+    // Initialize keyring's one-time platform selection before installing the
+    // in-memory store. The preview must never read or write desktop secrets.
+    let _ = keyring::Entry::new("miaominal-preview", "preview");
+    keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
     let args: Vec<_> = std::env::args().collect();
     // With no arguments, open an isolated visible fixture for native window
     // interaction checks. It still never reads the user's connection catalog.
@@ -344,7 +348,7 @@ fn main() {
         profiles.clear();
     } else if scenario == "local" {
         profiles.retain(SessionProfile::is_local);
-    } else if scenario == "many" {
+    } else if matches!(scenario.as_str(), "many" | "profile-motion-many") {
         for index in 8..68 {
             let mut profile = profiles[index % 6].clone();
             profile.id = format!("preview-{index}");
@@ -474,6 +478,9 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(700))
                     .await;
+                if matches!(scenario.as_str(), "profile-motion" | "profile-motion-many") {
+                    verify_profile_motion(handle, cx).await;
+                }
                 if scenario == "notification-center" {
                     const TRIGGER: &str = "notification-center-trigger-button";
                     for key in [None, Some("enter"), Some("space")] {
@@ -1144,6 +1151,102 @@ fn main() {
             })
             .detach();
         });
+}
+
+/// Compare profile-motion with profile-motion-many on the same build and
+/// viewport. Time forced frames only, excluding menu clicks and PNG readback.
+/// Frame costs are diagnostics, geometry and interaction are the assertions.
+async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {
+    let initial = cx.update(|cx| {
+        cx.set_reduce_motion(false);
+        handle
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("hosts-collection-scroll").bounds().size.width
+            })
+            .unwrap()
+    });
+    let mut expanded = None;
+    for action in ["open", "close", "reopen"] {
+        let opening = action != "close";
+        if opening {
+            handle
+                .update(cx, |_, window, cx| {
+                    window.click("quick-host-preview-0:more", cx);
+                })
+                .unwrap();
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+        }
+        handle
+            .update(cx, |_, window, cx| {
+                if opening {
+                    window.render_frame(cx);
+                    // Edit the existing profile without opening a connection.
+                    window.within("items").click(1usize, cx);
+                } else {
+                    window.click("host-editor-cancel", cx);
+                }
+            })
+            .unwrap();
+
+        let mut previous = if opening { initial } else { expanded.unwrap() };
+        let mut samples = Vec::new();
+        let mut settled = false;
+        for _ in 0..48 {
+            let (width, elapsed, complete) = handle
+                .update(cx, |_, window, cx| {
+                    let start = std::time::Instant::now();
+                    window.render_frame(cx);
+                    let elapsed = start.elapsed();
+                    let width = window.find("hosts-collection-scroll").bounds().size.width;
+                    let complete = if opening {
+                        window.try_find("host-editor-save").is_some()
+                            && window.try_find("hosts-create-fab").is_none()
+                    } else {
+                        window.try_find("host-editor-save").is_none()
+                    };
+                    (width, elapsed, complete)
+                })
+                .unwrap();
+            if opening {
+                assert!(
+                    width <= previous,
+                    "{action} jumped from {previous} to {width}"
+                );
+            } else {
+                assert!(
+                    width >= previous,
+                    "{action} jumped from {previous} to {width}"
+                );
+            }
+            // The dock can disappear one frame before the final width.
+            settled = complete && previous == width && samples.len() > 2;
+            if settled {
+                break;
+            }
+            previous = width;
+            samples.push(elapsed);
+            cx.background_executor()
+                .timer(Duration::from_millis(8))
+                .await;
+        }
+        assert!(settled, "profile {action} never settled");
+        if opening {
+            assert!(previous < initial);
+            assert_eq!(*expanded.get_or_insert(previous), previous);
+        } else {
+            assert_eq!(previous, initial);
+        }
+        let (first, rest) = samples.split_first_mut().unwrap();
+        rest.sort_unstable();
+        println!(
+            "profile {action} first {first:.2?}, median {:.2?}, max {:.2?}, width {previous}",
+            rest[rest.len() / 2],
+            rest.last().unwrap()
+        );
+    }
 }
 
 /// Exercise the production shell with real pointer dispatch and overflowing tabs.
