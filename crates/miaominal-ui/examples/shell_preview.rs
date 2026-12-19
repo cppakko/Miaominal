@@ -1270,7 +1270,14 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
                     let start = std::time::Instant::now();
                     window.render_frame(cx);
                     let elapsed = start.elapsed();
-                    let width = window.find("hosts-collection-scroll").bounds().size.width;
+                    let catalog = window.find("hosts-collection-scroll").bounds();
+                    let width = catalog.size.width;
+                    if let Some(dock) = window.try_find("bottom-navigation-dock") {
+                        assert!(
+                            dock.bounds().right() <= catalog.right(),
+                            "the dock covered editor actions during {action}"
+                        );
+                    }
                     let complete = if opening {
                         window.try_find("host-editor-save").is_some()
                             && window.try_find("hosts-create-fab").is_none()
@@ -1298,7 +1305,7 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
                     "{action} jumped from {previous} to {width}"
                 );
             }
-            // The dock can disappear one frame before the final width.
+            // The dock fades out early. Wait for the catalog to stop moving.
             settled = complete && previous == width && samples.len() > 2;
             if settled {
                 break;

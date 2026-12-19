@@ -67,6 +67,8 @@ const PRIMARY_VIEW_GUTTER: f32 = 8.0;
 const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(33);
 const NAVIGATION_HIDDEN_OFFSET: f32 = 8.0;
 const NAVIGATION_INTERACTION_THRESHOLD: f32 = 0.05;
+/// The first 40% of drawer travel takes about 110ms on the eased timeline.
+const NAVIGATION_FADE_TRAVEL: f32 = 0.4;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -835,10 +837,10 @@ impl AppView {
             page_editor_sidebar,
             primary_surface,
         } = render_state;
-        let _roles = miaominal_settings::current_theme().material.roles;
-        let navigation_visibility = page_editor_sidebar
-            .map_or(1.0, |sidebar| 1.0 - sidebar.visibility)
-            .clamp(0.0, 1.0);
+        // Keep the fading dock and its hitboxes on the catalog side of the
+        // moving edge. Both the offset and opacity retrace on a reversal.
+        let drawer_progress = page_editor_sidebar.map_or(0.0, |sidebar| sidebar.visibility);
+        let navigation_visibility = (1.0 - drawer_progress / NAVIGATION_FADE_TRAVEL).max(0.0);
 
         div()
             .flex_1()
@@ -877,11 +879,11 @@ impl AppView {
                         && !primary_surface.has_active_sftp_tab)
                         .then(|| self.bottom_navigation_action(view, cx))
                         .flatten();
-                    this.child(self.render_bottom_navigation(
-                        navigation_visibility,
-                        primary_action,
-                        cx,
-                    ))
+                    this.child(
+                        self.render_bottom_navigation(navigation_visibility, primary_action, cx)
+                            .right(px(EDITOR_DRAWER_WIDTH * drawer_progress))
+                            .overflow_hidden(),
+                    )
                 },
             )
             .into_any_element()
@@ -892,7 +894,7 @@ impl AppView {
         visibility: f32,
         primary_action: Option<layout::sidebar::DockAction>,
         cx: &App,
-    ) -> AnyElement {
+    ) -> gpui_kit::Div {
         let visibility = visibility.clamp(0.0, 1.0);
         let hidden_offset = (1.0 - visibility) * NAVIGATION_HIDDEN_OFFSET;
 
@@ -909,7 +911,6 @@ impl AppView {
                 primary_action,
                 cx,
             ))
-            .into_any_element()
     }
 
     pub(in crate::ui::shell) fn page_editor_sidebar_for_view(

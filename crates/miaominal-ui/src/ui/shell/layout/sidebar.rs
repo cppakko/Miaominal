@@ -4,7 +4,7 @@ use crate::ui::components::button::ButtonCustomVariant;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use gpui_kit::base::motion::TransitionState;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::{Pixels, RenderOnce, SpringConfig, SpringState, ease_in_out};
+use gpui_kit::{Pixels, RenderOnce, SpringConfig, SpringState, TestSupportExt as _, ease_in_out};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -214,6 +214,7 @@ pub(in crate::ui::shell) fn render_sidebar(
         .child(
             h_flex()
                 .id("bottom-navigation-dock")
+                .test_support()
                 .occlude()
                 .max_w_full()
                 .min_w_0()
