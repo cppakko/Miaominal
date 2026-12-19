@@ -23,6 +23,17 @@ impl CatalogLayout {
         }
     }
 
+    /// Follow the drawer only when its two resting layouts straddle the breakpoint.
+    pub(in crate::ui) fn compact_progress(self, breakpoint: f32) -> f32 {
+        if self.wide < breakpoint {
+            1.0
+        } else if self.narrow >= breakpoint {
+            0.0
+        } else {
+            self.visibility
+        }
+    }
+
     pub(in crate::ui) fn columns_for(self, count: impl Fn(f32) -> u16) -> CardColumns {
         CardColumns::between(
             count(self.wide),

@@ -91,8 +91,9 @@ impl RenderOnce for ViewModeSwitcher {
             let pixels = f32::from(space(value).to_pixels(window.rem_size()));
             (pixels * device_scale - 0.5).ceil() / device_scale
         };
+        let inset = ShellMetrics::VIEW_MODE_INSET;
         let indicator_left =
-            snap(4.0) + progress * (snap(ShellMetrics::VIEW_MODE_ITEM_WIDTH) + snap(4.0));
+            snap(inset) + progress * (snap(ShellMetrics::VIEW_MODE_ITEM_WIDTH) + snap(inset));
         h_flex()
             .id(id)
             .role(Role::Group)
@@ -100,8 +101,8 @@ impl RenderOnce for ViewModeSwitcher {
             .test_support()
             .relative()
             .flex_shrink_0()
-            .gap(space(4.0))
-            .p(space(4.0))
+            .gap(space(inset))
+            .p(space(inset))
             .rounded_full()
             .bg(colors.card)
             .child(
@@ -109,7 +110,7 @@ impl RenderOnce for ViewModeSwitcher {
                     .id(SharedString::from(format!("{id}-indicator")))
                     .test_support()
                     .absolute()
-                    .top(space(4.0))
+                    .top(space(inset))
                     .left(px(indicator_left))
                     .w(space(ShellMetrics::VIEW_MODE_ITEM_WIDTH))
                     .h(space(ShellMetrics::VIEW_MODE_ITEM_HEIGHT))

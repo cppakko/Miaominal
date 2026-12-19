@@ -489,41 +489,14 @@ impl HostsController {
                 })
             }
         });
-        let compact = layout.width < 420.0;
-        let heading = div()
-            .w_full()
-            .min_h(space(40.0))
-            .flex()
-            .gap(space(12.0))
-            .when(compact, |row| row.flex_col().items_start())
-            .when(!compact, |row| row.items_center().justify_between())
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .max_w_full()
-                    .gap(space(12.0))
-                    .child(section_heading(
-                        selected
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| i18n::string("hosts.home.collection")),
-                    ))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(space(12.0))
-                            .line_height(space(ShellTypography::SUPPORTING_LINE_HEIGHT))
-                            .px(space(8.0))
-                            .py(space(4.0))
-                            .rounded(space(8.0))
-                            .bg(colors.navigation)
-                            .text_color(colors.muted)
-                            .child(i18n::string_args(
-                                "hosts.home.count",
-                                &[("count", &visible.len().to_string())],
-                            )),
-                    ),
-            )
-            .child(view_toggle);
+        let heading = library_heading(
+            layout,
+            selected
+                .map(str::to_owned)
+                .unwrap_or_else(|| i18n::string("hosts.home.collection")),
+            visible.len(),
+            view_toggle,
+        );
         let empty_library = visible.is_empty();
         let library = if empty_library {
             let empty = if remote_count == 0 {
@@ -651,6 +624,68 @@ fn hosts_page_collections<'a>(
     result
 }
 
+fn library_heading(
+    layout: CatalogLayout,
+    title: String,
+    count: usize,
+    view_toggle: impl IntoElement,
+) -> gpui_kit::Div {
+    const GAP: f32 = 12.0;
+    const TITLE_HEIGHT: f32 = ShellTypography::SUPPORTING_LINE_HEIGHT + 8.0;
+    const CONTROL_HEIGHT: f32 =
+        ShellMetrics::VIEW_MODE_ITEM_HEIGHT + 2.0 * ShellMetrics::VIEW_MODE_INSET;
+    const CONTROL_WIDTH: f32 =
+        2.0 * ShellMetrics::VIEW_MODE_ITEM_WIDTH + 3.0 * ShellMetrics::VIEW_MODE_INSET;
+    let colors = ShellColors::current();
+    let compact = layout.compact_progress(420.0);
+    // Make room below the title before sliding across it. Both legs retrace
+    // the same path if the drawer reverses, even for long, truncated groups.
+    let drop = 1.0 - (1.0 - compact).powi(3);
+    let slide = ((compact - 0.45) / 0.55).clamp(0.0, 1.0);
+
+    div()
+        .relative()
+        .w_full()
+        .h(space(CONTROL_HEIGHT + (TITLE_HEIGHT + GAP) * drop))
+        .child(
+            h_flex()
+                .w_full()
+                .h(space(
+                    CONTROL_HEIGHT + (TITLE_HEIGHT - CONTROL_HEIGHT) * drop,
+                ))
+                .pr(space((CONTROL_WIDTH + GAP) * (1.0 - slide)))
+                .gap(space(GAP))
+                .child(section_heading(title))
+                .child(
+                    div()
+                        .id("hosts-library-count")
+                        .test_support()
+                        .flex_shrink_0()
+                        .text_size(space(12.0))
+                        .line_height(space(ShellTypography::SUPPORTING_LINE_HEIGHT))
+                        .px(space(8.0))
+                        .py(space(4.0))
+                        .rounded(space(8.0))
+                        .bg(colors.navigation)
+                        .text_color(colors.muted)
+                        .child(i18n::string_args(
+                            "hosts.home.count",
+                            &[("count", &count.to_string())],
+                        )),
+                ),
+        )
+        .child(
+            h_flex()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .child(div().flex_grow(1.0 - slide))
+                .child(view_toggle)
+                .child(div().flex_grow(slide)),
+        )
+}
+
 fn section_heading(text: String) -> impl IntoElement {
     div()
         .min_w_0()
@@ -665,6 +700,75 @@ fn section_heading(text: String) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn drawer_wraps_the_view_switcher_without_crossing_long_group_titles(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            AppContext as _, Context, Render, component::Root, px, test::TestWindowExt as _,
+        };
+        use std::cell::Cell;
+
+        struct Heading(Rc<Cell<(f32, f32, f32)>>);
+        impl Render for Heading {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (font, width, progress) = self.0.get();
+                window.set_rem_size(px(font));
+                let layout = CatalogLayout::new(width, 468.0 * 14.0 / font, progress);
+                div().w(space(layout.width)).child(library_heading(
+                    layout,
+                    "Long host group ".repeat(10),
+                    12345,
+                    view_mode_switcher("toggle", ProfileViewMode::Grid, |_, _, _| {}),
+                ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let config = Rc::new(Cell::new((14.0, 724.0, 0.0)));
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Heading(config.clone()));
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            for (font, width, scale, wraps) in [
+                (14.0, 724.0, 2.0, true),
+                (17.0, 560.0, 1.25, true),
+                (14.0, 888.0, 1.0, false),
+            ] {
+                window.set_scale_factor(scale);
+                let mut path = Vec::new();
+                for step in (0..=40).chain((0..40).rev()) {
+                    config.set((font, width, step as f32 / 40.0));
+                    window.render_frame(cx);
+                    let toggle = window.find("toggle").bounds();
+                    let count = window.find("hosts-library-count").bounds();
+                    assert!(
+                        count.right() <= toggle.left() || count.bottom() <= toggle.top(),
+                        "{step}: {count:?} {toggle:?}"
+                    );
+                    if step < path.len() {
+                        assert_eq!(toggle.origin, path[step]);
+                    } else {
+                        path.push(toggle.origin);
+                    }
+                }
+                for pair in path.windows(2) {
+                    let delta = pair[0] - pair[1];
+                    assert!(delta.x >= px(0.0) && delta.x <= px(40.0), "{pair:?}");
+                    assert!(delta.y <= px(0.0) && delta.y >= px(-5.0), "{pair:?}");
+                }
+                if wraps {
+                    assert_eq!(path.last().unwrap().x, px(0.0));
+                    assert!(path.last().unwrap().y > px(30.0));
+                } else {
+                    assert_eq!(path.last().unwrap().y, px(0.0));
+                }
+            }
+        });
+    }
+
     #[test]
     fn quick_connections_keep_their_own_breakpoints() {
         assert_eq!(quick_columns(921.0), 4);

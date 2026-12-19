@@ -121,6 +121,7 @@ impl ShellMetrics {
     pub const MANAGEMENT_CHROME_WIDTH: f32 = 28.0;
     pub const FOOTER_HEIGHT: f32 = 44.0;
     pub const TOOL_SIZE: f32 = 32.0;
+    pub const VIEW_MODE_INSET: f32 = 4.0;
     pub const VIEW_MODE_ITEM_WIDTH: f32 = 44.0;
     pub const VIEW_MODE_ITEM_HEIGHT: f32 = 32.0;
     pub const VIEW_MODE_ICON_SIZE: f32 = 20.0;
