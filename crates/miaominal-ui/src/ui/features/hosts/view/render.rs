@@ -4,7 +4,7 @@ use crate::ui::components::button::Button;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
-use crate::ui::components::{CardColumns, animated_card_collection, view_mode_switcher};
+use crate::ui::components::{CardColumns, lazy_card_collection, view_mode_switcher};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::hosts::HostsController;
 use crate::ui::i18n;
@@ -301,31 +301,23 @@ impl HostsController {
                 .test_support()
                 .into_any_element();
         }
-        let remote: Vec<_> = profiles
-            .iter()
-            .filter(|profile| !profile.is_local())
-            .collect();
+        let HostCollections {
+            remote_count,
+            groups,
+            quick,
+            visible,
+            favorites,
+        } = hosts_page_collections(
+            &profiles,
+            catalog.hosts_group_filter.as_deref(),
+            miaominal_settings::current_settings().recent_connections_count as usize,
+            self.editor_state().host_editor_open,
+        );
         let selected = catalog
             .hosts_group_filter
             .as_deref()
-            .filter(|_| !remote.is_empty());
-        let (recent, local, visible, favorites) = hosts_page_collections(
-            &profiles,
-            selected,
-            miaominal_settings::current_settings().recent_connections_count as usize,
-        );
-        let quick_items = hosts_quick_connect_profiles(
-            recent,
-            local,
-            selected,
-            self.editor_state().host_editor_open,
-        );
-        let mut groups = BTreeMap::<String, usize>::new();
-        for profile in &remote {
-            if !profile.group.trim().is_empty() {
-                *groups.entry(profile.group.trim().to_owned()).or_default() += 1;
-            }
-        }
+            .filter(|_| remote_count > 0);
+        let has_quick = !quick.is_empty();
         let is_list = catalog.hosts_view_mode == ProfileViewMode::List;
         let editing_profile_id = self.editing_profile_id();
         let full_width = available_width - inset * 2.0 - 8.0;
@@ -344,22 +336,18 @@ impl HostsController {
                 editor_visibility,
             )
         };
-        let render_collection = |items: &[&SessionProfile], quick: bool, prefix| {
-            let children = items.iter().map(|profile| {
-                (
-                    SharedString::from(format!("{prefix}-{}-layout", profile.id)),
-                    profile_item(
-                        controller.clone(),
-                        actions.clone(),
-                        profile,
-                        is_list && !quick,
-                        editing_profile_id.as_deref() == Some(profile.id.as_str()),
-                        prefix,
-                        cx,
-                    ),
-                )
-            });
-            animated_card_collection(
+        let render_collection = |items: Vec<usize>, quick: bool, prefix: &'static str| {
+            let controller = controller.clone();
+            let actions = actions.clone();
+            let editing = editing_profile_id.clone();
+            let items = items
+                .into_iter()
+                .map(|index| {
+                    let id = &profiles[index].id;
+                    (SharedString::from(format!("{prefix}-{id}-layout")), index)
+                })
+                .collect();
+            lazy_card_collection(
                 prefix,
                 if quick {
                     ProfileViewMode::Grid
@@ -368,7 +356,24 @@ impl HostsController {
                 },
                 columns(quick),
                 ShellMetrics::CARD_GAP,
-                children.collect(),
+                items,
+                move |index, cx| {
+                    // These indices live for a single layout pass. Commands
+                    // still resolve by profile ID after the frame is drawn.
+                    let profiles = controller.read(cx).profiles();
+                    let Some(profile) = profiles.get(index) else {
+                        return div().into_any_element();
+                    };
+                    profile_item(
+                        controller.clone(),
+                        actions.clone(),
+                        profile,
+                        is_list && !quick,
+                        editing.as_deref() == Some(profile.id.as_str()),
+                        prefix,
+                        cx,
+                    )
+                },
             )
             .into_any_element()
         };
@@ -432,15 +437,15 @@ impl HostsController {
             .child(filter(
                 String::new(),
                 i18n::string("hosts.home.all"),
-                remote.len(),
+                remote_count,
                 selected.is_none(),
             ))
             .children(groups.into_iter().map(|(name, count)| {
                 filter(
-                    name.clone(),
-                    name.clone(),
+                    name.to_owned(),
+                    name.to_owned(),
                     count,
-                    selected == Some(name.as_str()),
+                    selected == Some(name),
                 )
             }));
         let mut content = v_flex()
@@ -455,13 +460,13 @@ impl HostsController {
                     .pb(space(ShellMetrics::NAV_CONTENT_SAFE_AREA))
             })
             .when(!visible.is_empty(), |content| content.pb(space(112.0)));
-        if !quick_items.is_empty() {
+        if has_quick {
             content = content.child(
                 v_flex()
                     .gap(space(12.0))
                     .child(section_heading(i18n::string("hosts.home.quick")))
                     .child(div().py(space(4.0)).child(render_collection(
-                        &quick_items,
+                        quick,
                         true,
                         "quick-host",
                     ))),
@@ -472,7 +477,7 @@ impl HostsController {
                 v_flex()
                     .gap(space(12.0))
                     .child(section_heading(i18n::string("hosts.page.favorites")))
-                    .child(render_collection(&favorites, false, "favorite-host")),
+                    .child(render_collection(favorites, false, "favorite-host")),
             );
         }
         let view_toggle = view_mode_switcher("hosts-view-mode", catalog.hosts_view_mode, {
@@ -518,8 +523,9 @@ impl HostsController {
                     ),
             )
             .child(view_toggle);
-        let library = if visible.is_empty() {
-            let empty = if remote.is_empty() {
+        let empty_library = visible.is_empty();
+        let library = if empty_library {
+            let empty = if remote_count == 0 {
                 EmptyState::new(AppIcon::Computer, i18n::string("hosts.home.empty"))
                     .description(i18n::string("hosts.home.empty_copy"))
             } else {
@@ -540,7 +546,7 @@ impl HostsController {
                     ))
             };
             empty
-                .size(if quick_items.is_empty() {
+                .size(if !has_quick {
                     EmptyStateSize::Page
                 } else {
                     EmptyStateSize::Panel
@@ -553,15 +559,15 @@ impl HostsController {
                 .min_h_0()
                 .into_any_element()
         } else {
-            render_collection(&visible, false, "library-host").into_any_element()
+            render_collection(visible, false, "library-host").into_any_element()
         };
         content = content.child(
             v_flex()
                 .id("hosts-library")
                 .test_support()
                 .gap(space(12.0))
-                .when(visible.is_empty(), |section| section.flex_1().min_h_0())
-                .when(!visible.is_empty(), |section| {
+                .when(empty_library, |section| section.flex_1().min_h_0())
+                .when(!empty_library, |section| {
                     section.child(heading.flex_shrink_0())
                 })
                 .child(library),
@@ -573,7 +579,7 @@ impl HostsController {
             .flex_col()
             .bg(colors.canvas)
             .pt(space(8.0))
-            .when(!remote.is_empty(), |page| {
+            .when(remote_count > 0, |page| {
                 page.child(div().px(space(inset + 4.0)).child(controls))
             })
             .child(
@@ -587,7 +593,7 @@ impl HostsController {
                             div()
                                 .px(space(inset + 4.0))
                                 .pt(space(8.0))
-                                .when(visible.is_empty(), |body| body.h_full())
+                                .when(empty_library, |body| body.h_full())
                                 .child(content),
                         ),
                     ),
@@ -596,56 +602,50 @@ impl HostsController {
     }
 }
 
+#[derive(Default)]
+struct HostCollections<'a> {
+    remote_count: usize,
+    groups: BTreeMap<&'a str, usize>,
+    quick: Vec<usize>,
+    visible: Vec<usize>,
+    favorites: Vec<usize>,
+}
+
 fn hosts_page_collections<'a>(
     profiles: &'a [SessionProfile],
     selected_group: Option<&str>,
     recent_limit: usize,
-) -> (
-    Vec<&'a SessionProfile>,
-    Vec<&'a SessionProfile>,
-    Vec<&'a SessionProfile>,
-    Vec<&'a SessionProfile>,
-) {
-    let remote: Vec<_> = profiles
-        .iter()
-        .filter(|profile| !profile.is_local())
-        .collect();
-    let local: Vec<_> = profiles
-        .iter()
-        .filter(|profile| profile.is_local())
-        .collect();
-    let visible: Vec<_> = remote
-        .iter()
-        .copied()
-        .filter(|profile| selected_group.is_none_or(|group| profile.group.trim() == group))
-        .collect();
-    let favorites: Vec<_> = visible
-        .iter()
-        .copied()
-        .filter(|profile| profile.is_favorite)
-        .collect();
-    let mut recent: Vec<_> = remote
-        .iter()
-        .copied()
-        .filter(|profile| profile.last_connected_at.is_some())
-        .collect();
-    recent.sort_by_key(|profile| std::cmp::Reverse(profile.last_connected_at));
-    recent.truncate(recent_limit);
-    recent.extend(local.iter().copied());
-    (recent, local, visible, favorites)
-}
-
-fn hosts_quick_connect_profiles<'a>(
-    recent: Vec<&'a SessionProfile>,
-    local: Vec<&'a SessionProfile>,
-    selected_group: Option<&str>,
     host_editor_open: bool,
-) -> Vec<&'a SessionProfile> {
-    if selected_group.is_none() && !host_editor_open {
-        recent
-    } else {
-        local
+) -> HostCollections<'a> {
+    let mut result = HostCollections::default();
+    let mut local = Vec::new();
+    let show_recent = selected_group.is_none() && !host_editor_open && recent_limit > 0;
+    for (index, profile) in profiles.iter().enumerate() {
+        if profile.is_local() {
+            local.push(index);
+            continue;
+        }
+        result.remote_count += 1;
+        let group = profile.group.trim();
+        if !group.is_empty() {
+            *result.groups.entry(group).or_default() += 1;
+        }
+        if show_recent && profile.last_connected_at.is_some() {
+            result.quick.push(index);
+        }
+        if selected_group.is_none_or(|selected| group == selected) {
+            result.visible.push(index);
+            if profile.is_favorite {
+                result.favorites.push(index);
+            }
+        }
     }
+    result
+        .quick
+        .sort_by_key(|&index| std::cmp::Reverse(profiles[index].last_connected_at));
+    result.quick.truncate(recent_limit);
+    result.quick.extend(local);
+    result
 }
 
 fn section_heading(text: String) -> impl IntoElement {
@@ -680,25 +680,29 @@ mod tests {
         let local = SessionProfile::blank_local("local-shell", 2);
         let profiles = vec![prod, local];
 
-        let (recent, local_only, visible, _) = hosts_page_collections(&profiles, Some("Other"), 4);
-        assert!(visible.is_empty());
-        let with_filter = hosts_quick_connect_profiles(recent, local_only, Some("Other"), false);
-        assert_eq!(
-            with_filter
-                .iter()
-                .map(|p| p.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["local-shell"]
-        );
+        let filtered = hosts_page_collections(&profiles, Some("Other"), 4, false);
+        assert!(filtered.visible.is_empty());
+        assert_eq!(filtered.quick, vec![1]);
+        assert_eq!(filtered.remote_count, 1);
+        assert_eq!(filtered.groups["Prod"], 1);
 
-        let (recent, local_only, _, _) = hosts_page_collections(&profiles, None, 4);
-        let with_editor = hosts_quick_connect_profiles(recent, local_only, None, true);
-        assert_eq!(
-            with_editor
-                .iter()
-                .map(|p| p.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["local-shell"]
-        );
+        let editor = hosts_page_collections(&profiles, None, 4, true);
+        assert_eq!(editor.quick, vec![1]);
+        assert_eq!(editor.visible, vec![0]);
+    }
+
+    #[test]
+    fn recent_limit_keeps_stable_ties_and_does_not_count_local_terminals() {
+        let mut profiles = vec![SessionProfile::blank_local("local", 0)];
+        for (index, time) in [1, 3, 3, 2].into_iter().enumerate() {
+            let mut host = SessionProfile::blank(&format!("host-{index}"), 1);
+            host.last_connected_at = Some(time);
+            host.is_favorite = index == 3;
+            profiles.push(host);
+        }
+        let page = hosts_page_collections(&profiles, None, 2, false);
+        assert_eq!(page.quick, vec![2, 3, 0]);
+        assert_eq!(page.visible, vec![1, 2, 3, 4]);
+        assert_eq!(page.favorites, vec![4]);
     }
 }

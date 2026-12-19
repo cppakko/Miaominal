@@ -478,6 +478,15 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(700))
                     .await;
+                if scenario == "many" {
+                    handle.update(cx, |_, window, cx| {
+                        window.render_frame(cx);
+                        let viewport = window.find("hosts-collection-scroll").bounds();
+                        let last = window.find("library-host-preview-67:connect").bounds();
+                        assert!(last.top() >= viewport.top() && last.bottom() <= viewport.bottom());
+                        assert!(window.try_find("library-host-preview-12:connect").is_none());
+                    }).unwrap();
+                }
                 if matches!(scenario.as_str(), "profile-motion" | "profile-motion-many") {
                     verify_profile_motion(handle, cx).await;
                 }
