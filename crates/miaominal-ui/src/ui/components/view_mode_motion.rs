@@ -40,6 +40,7 @@ pub(in crate::ui) struct CardColumns {
     to: usize,
     progress: f32,
     horizontal: f32,
+    collapsing_prefix: usize,
 }
 
 impl From<u16> for CardColumns {
@@ -66,18 +67,36 @@ impl CardColumns {
             to: to.max(1) as usize,
             progress,
             horizontal,
+            collapsing_prefix: 0,
         }
     }
 
-    fn interpolate(self, t: f32, value: impl Fn(usize) -> f32) -> f32 {
-        if t >= 1.0 {
-            return value(self.to);
+    /// The compact grid can omit leading shortcuts. Keep the original keys
+    /// for the remaining cards while they move into their new slots.
+    pub(in crate::ui) fn with_collapsing_prefix(mut self, count: usize) -> Self {
+        self.collapsing_prefix = count;
+        self
+    }
+
+    fn opacity(self, index: usize) -> f32 {
+        if index < self.collapsing_prefix {
+            // Fade the departing cards early, before their neighbours pass over them.
+            (1.0 - self.progress * 5.0).max(0.0)
+        } else {
+            1.0
         }
-        let start = value(self.from);
-        if t <= 0.0 || self.from == self.to {
+    }
+
+    fn interpolate(self, index: usize, t: f32, value: impl Fn(usize, usize) -> f32) -> f32 {
+        let target = index.saturating_sub(self.collapsing_prefix);
+        if t >= 1.0 {
+            return value(self.to, target);
+        }
+        let start = value(self.from, index);
+        if t <= 0.0 || (self.from == self.to && target == index) {
             return start;
         }
-        start + (value(self.to) - start) * t
+        start + (value(self.to, target) - start) * t
     }
 }
 
@@ -149,16 +168,18 @@ impl CardLayout {
         let height = |rows: usize, gap: f32| {
             rows as f32 * self.card_height + rows.saturating_sub(1) as f32 * gap
         };
-        let grid = self.columns.interpolate(self.columns.progress, |n| {
-            height(count.div_ceil(n), self.grid_gap)
-        });
+        let grid = self
+            .columns
+            .interpolate(count, self.columns.progress, |n, count| {
+                height(count.div_ceil(n), self.grid_gap)
+            });
         grid + (height(count, self.list_gap) - grid) * self.progress
     }
 
     fn top(&self, index: usize) -> f32 {
         let grid = self
             .columns
-            .interpolate(self.columns.progress, |n| (index / n) as f32)
+            .interpolate(index, self.columns.progress, |n, i| (i / n) as f32)
             * (self.card_height + self.grid_gap);
         let list = index as f32 * (self.card_height + self.list_gap);
         grid + (list - grid) * self.progress
@@ -172,10 +193,10 @@ impl CardLayout {
         };
         let left = self
             .columns
-            .interpolate(self.columns.horizontal, |n| edge(n, index % n));
+            .interpolate(index, self.columns.horizontal, |n, i| edge(n, i % n));
         let right = self
             .columns
-            .interpolate(self.columns.horizontal, |n| edge(n, index % n + 1))
+            .interpolate(index, self.columns.horizontal, |n, i| edge(n, i % n + 1))
             - self.grid_gap;
         (
             left * (1.0 - self.progress),
@@ -207,6 +228,10 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
         let count = self.items.len();
         let mut visible = Vec::new();
         for (index, (id, data)) in self.items.into_iter().enumerate() {
+            let opacity = layout.columns.opacity(index);
+            if opacity == 0.0 {
+                continue;
+            }
             let y = layout.top(index);
             // Keep small groups intact. Preserve both Tab entry points and
             // the focused card's neighbours even after a long wheel scroll.
@@ -224,6 +249,7 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
             let mut item = div()
                 .id(id.clone())
                 .test_support()
+                .opacity(opacity)
                 .w(width)
                 .h(height)
                 .min_w_0()
@@ -297,19 +323,50 @@ mod tests {
 
     #[test]
     fn drawer_moves_cards_and_collection_height_together() {
-        let row = |n: usize| (3 / n) as f32;
-        let height = |n: usize| 7usize.div_ceil(n) as f32;
         for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let columns = CardColumns::between(4, 2, 1188.0, 720.0, progress);
             let span = 1200.0 - 468.0 * progress;
-            let first_edge = columns.interpolate(columns.horizontal, |n| span / n as f32);
+            let first_edge = columns.interpolate(0, columns.horizontal, |n, _| span / n as f32);
             assert!((first_edge - (300.0 + 66.0 * progress)).abs() < 0.001);
-            assert_eq!(columns.interpolate(columns.progress, row), progress);
             assert_eq!(
-                columns.interpolate(columns.progress, height),
+                columns.interpolate(3, columns.progress, |n, i| (i / n) as f32),
+                progress
+            );
+            assert_eq!(
+                columns.interpolate(7, columns.progress, |n, count| count.div_ceil(n) as f32),
                 2.0 + 2.0 * progress
             );
         }
+    }
+
+    #[test]
+    fn retiring_shortcuts_move_local_cards_and_collapse_empty_rows_on_the_same_timeline() {
+        let layout = |progress: f32, prefix| CardLayout {
+            columns: CardColumns::between(2, 1, 800.0, 332.0, progress)
+                .with_collapsing_prefix(prefix),
+            progress: 0.0,
+            device_scale: 2.0,
+            card_height: 88.0,
+            grid_gap: 12.0,
+            list_gap: 12.0,
+        };
+        for p in [0.0, 0.1, 0.5, 0.9, 1.0, 0.5, 0.0] {
+            let grid = layout(p, 3);
+            let width = 800.0 - p * 468.0;
+            let (left, right) = grid.horizontal_bounds(3, width);
+            assert!((left - 406.0 * (1.0 - p)).abs() < 0.5);
+            assert!((right - width).abs() < 0.5);
+            assert!((grid.top(3) - (100.0 - 100.0 * p)).abs() < 0.001);
+            assert_eq!(grid.columns.opacity(3), 1.0);
+            assert!((grid.height(4) - (188.0 - 100.0 * p)).abs() < 0.001);
+            assert!((grid.height(3) - (188.0 - 188.0 * p)).abs() < 0.001);
+        }
+        assert_eq!(layout(0.0, 2).columns.opacity(1), 1.0);
+        assert_eq!(layout(0.1, 2).columns.opacity(1), 0.5);
+        assert_eq!(layout(0.2, 2).columns.opacity(1), 0.0);
+        // Moving items within a single row must work even at equal column counts.
+        let columns = CardColumns::between(4, 4, 1260.0, 1000.0, 0.5).with_collapsing_prefix(2);
+        assert_eq!(columns.interpolate(2, 0.5, |_, i| i as f32), 1.0);
     }
 
     struct ScrollHarness {

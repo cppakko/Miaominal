@@ -305,13 +305,14 @@ impl HostsController {
             remote_count,
             groups,
             quick,
+            recent_count,
             visible,
             favorites,
         } = hosts_page_collections(
             &profiles,
             catalog.hosts_group_filter.as_deref(),
             miaominal_settings::current_settings().recent_connections_count as usize,
-            self.editor_state().host_editor_open,
+            editor_visibility >= 1.0,
         );
         let selected = catalog
             .hosts_group_filter
@@ -354,7 +355,7 @@ impl HostsController {
                 } else {
                     catalog.hosts_view_mode
                 },
-                columns(quick),
+                columns(quick).with_collapsing_prefix(if quick { recent_count } else { 0 }),
                 ShellMetrics::CARD_GAP,
                 items,
                 move |index, cx| {
@@ -452,7 +453,6 @@ impl HostsController {
             .w_full()
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .gap(space(24.0))
             .when(visible.is_empty(), |content| {
                 content
                     .h_full()
@@ -461,20 +461,36 @@ impl HostsController {
             })
             .when(!visible.is_empty(), |content| content.pb(space(112.0)));
         if has_quick {
+            // If there are no local terminals, the heading and section margins
+            // must leave with the last row instead of vanishing on the next frame.
+            let keep_heading = quick.len() > recent_count;
+            let fraction = if keep_heading {
+                1.0
+            } else {
+                1.0 - editor_visibility
+            };
             content = content.child(
                 v_flex()
-                    .gap(space(12.0))
-                    .child(section_heading(i18n::string("hosts.home.quick")))
-                    .child(div().py(space(4.0)).child(render_collection(
-                        quick,
-                        true,
-                        "quick-host",
-                    ))),
+                    .flex_shrink_0()
+                    .mb(space(24.0 * fraction))
+                    .pb(space(4.0 * fraction))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h(space(
+                                (ShellTypography::TITLE_LINE_HEIGHT + 16.0) * fraction,
+                            ))
+                            .overflow_hidden()
+                            .opacity(fraction)
+                            .child(section_heading(i18n::string("hosts.home.quick"))),
+                    )
+                    .child(render_collection(quick, true, "quick-host")),
             );
         }
         if !favorites.is_empty() {
             content = content.child(
                 v_flex()
+                    .mb(space(24.0))
                     .gap(space(12.0))
                     .child(section_heading(i18n::string("hosts.page.favorites")))
                     .child(render_collection(favorites, false, "favorite-host")),
@@ -607,6 +623,7 @@ struct HostCollections<'a> {
     remote_count: usize,
     groups: BTreeMap<&'a str, usize>,
     quick: Vec<usize>,
+    recent_count: usize,
     visible: Vec<usize>,
     favorites: Vec<usize>,
 }
@@ -644,6 +661,7 @@ fn hosts_page_collections<'a>(
         .quick
         .sort_by_key(|&index| std::cmp::Reverse(profiles[index].last_connected_at));
     result.quick.truncate(recent_limit);
+    result.recent_count = result.quick.len();
     result.quick.extend(local);
     result
 }
@@ -702,6 +720,7 @@ mod tests {
         }
         let page = hosts_page_collections(&profiles, None, 2, false);
         assert_eq!(page.quick, vec![2, 3, 0]);
+        assert_eq!(page.recent_count, 2);
         assert_eq!(page.visible, vec![1, 2, 3, 4]);
         assert_eq!(page.favorites, vec![4]);
     }

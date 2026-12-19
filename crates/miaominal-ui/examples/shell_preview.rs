@@ -346,6 +346,8 @@ fn main() {
     }
     if scenario == "empty" {
         profiles.clear();
+    } else if scenario == "profile-motion-remote" {
+        profiles.retain(|profile| !profile.is_local());
     } else if scenario == "local" {
         profiles.retain(SessionProfile::is_local);
     } else if matches!(scenario.as_str(), "many" | "profile-motion-many") {
@@ -487,7 +489,7 @@ fn main() {
                         assert!(window.try_find("library-host-preview-12:connect").is_none());
                     }).unwrap();
                 }
-                if matches!(scenario.as_str(), "profile-motion" | "profile-motion-many") {
+                if matches!(scenario.as_str(), "profile-motion" | "profile-motion-many" | "profile-motion-remote") {
                     verify_profile_motion(handle, cx).await;
                 }
                 if scenario == "notification-center" {
@@ -1166,16 +1168,24 @@ fn main() {
 /// viewport. Time forced frames only, excluding menu clicks and PNG readback.
 /// Frame costs are diagnostics, geometry and interaction are the assertions.
 async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {
-    let initial = cx.update(|cx| {
+    let (initial, anchor, initial_position) = cx.update(|cx| {
         cx.set_reduce_motion(false);
         handle
             .update(cx, |_, window, cx| {
                 window.render_frame(cx);
-                window.find("hosts-collection-scroll").bounds().size.width
+                // When the last shortcut disappears the following section moves up.
+                let anchor = if window.try_find("quick-host-preview-local-layout").is_some() {
+                    "quick-host-preview-local-layout"
+                } else {
+                    "favorite-host-preview-0-layout"
+                };
+                let width = window.find("hosts-collection-scroll").bounds().size.width;
+                (width, anchor, window.find(anchor).bounds().origin)
             })
             .unwrap()
     });
     let mut expanded = None;
+    let mut position = initial_position;
     for action in ["open", "close", "reopen"] {
         let opening = action != "close";
         if opening {
@@ -1202,9 +1212,10 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
 
         let mut previous = if opening { initial } else { expanded.unwrap() };
         let mut samples = Vec::new();
+        let mut path = vec![position];
         let mut settled = false;
         for _ in 0..48 {
-            let (width, elapsed, complete) = handle
+            let (width, origin, elapsed, complete) = handle
                 .update(cx, |_, window, cx| {
                     let start = std::time::Instant::now();
                     window.render_frame(cx);
@@ -1216,9 +1227,16 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
                     } else {
                         window.try_find("host-editor-save").is_none()
                     };
-                    (width, elapsed, complete)
+                    (
+                        width,
+                        window.find(anchor).bounds().origin,
+                        elapsed,
+                        complete,
+                    )
                 })
                 .unwrap();
+            path.push(origin);
+            position = origin;
             if opening {
                 assert!(
                     width <= previous,
@@ -1242,11 +1260,23 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
                 .await;
         }
         assert!(settled, "profile {action} never settled");
+        // A cold first frame must not teleport a card or an entire section.
+        let travel = position - path[0];
+        for pair in path.windows(2) {
+            let step = pair[1] - pair[0];
+            for (distance, delta) in [(travel.x, step.x), (travel.y, step.y)] {
+                assert!(
+                    f32::from(delta).abs() <= f32::from(distance).abs() * 0.3 + 2.0,
+                    "{anchor} jumped during {action}: {path:?}"
+                );
+            }
+        }
         if opening {
             assert!(previous < initial);
             assert_eq!(*expanded.get_or_insert(previous), previous);
         } else {
             assert_eq!(previous, initial);
+            assert_eq!(position, initial_position);
         }
         let (first, rest) = samples.split_first_mut().unwrap();
         rest.sort_unstable();
