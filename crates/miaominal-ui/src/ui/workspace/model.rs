@@ -1,10 +1,7 @@
 use super::panes::{
     PaneSplitAnimation, PaneSplitDragState, PaneTabDropTarget, PaneZoomAnimation, ParkedPane,
 };
-use super::presentation::{
-    PrimaryViewKind, PrimaryViewTransition, TopbarActiveTabTransition, TopbarTabEnterTransition,
-    TopbarTabExitTransition, TopbarTabSnapshot,
-};
+use super::presentation::{PrimaryViewKind, PrimaryViewTransition, TopbarMotion};
 use crate::ui::contracts::navigation::SidebarSection;
 pub(crate) use crate::ui::contracts::workspace::{
     PaneId, SplitAxis, SplitDirection, TabId, TabKindTag, TabPlacement,
@@ -182,11 +179,7 @@ pub(crate) struct WorkspaceModel {
     pub(crate) tabs: TabRegistry,
     pub(crate) active_topbar_tab: Option<TabId>,
     pub(crate) topbar_tab_scroll_handle: ScrollHandle,
-    pub(crate) topbar_previous_visible_tabs: Vec<TopbarTabSnapshot>,
-    pub(crate) topbar_entering_tabs: Vec<TopbarTabEnterTransition>,
-    pub(crate) topbar_exiting_tabs: Vec<TopbarTabExitTransition>,
-    pub(crate) topbar_active_transition: Option<TopbarActiveTabTransition>,
-    pub(crate) topbar_visible_active_tab_id: Option<TabId>,
+    pub(crate) topbar_motion: TopbarMotion,
     pub(crate) next_tab_id: TabId,
     use_global_tab_ids: bool,
     pub(crate) workspace: TabWorkspaceState,
@@ -436,11 +429,7 @@ impl WorkspaceModel {
             tabs: TabRegistry::from_tabs([initial_tab]),
             active_topbar_tab,
             topbar_tab_scroll_handle: gpui_kit::ScrollHandle::new(),
-            topbar_previous_visible_tabs: Vec::new(),
-            topbar_entering_tabs: Vec::new(),
-            topbar_exiting_tabs: Vec::new(),
-            topbar_active_transition: None,
-            topbar_visible_active_tab_id: None,
+            topbar_motion: TopbarMotion::default(),
             next_tab_id,
             use_global_tab_ids: false,
             workspace,

@@ -44,34 +44,6 @@ fn local_shell_file_name(shell: &str) -> String {
         .to_string()
 }
 
-#[derive(Clone)]
-pub(in crate::ui::shell) struct VisibleTopbarTab {
-    tab_index: usize,
-    snapshot: TopbarTabSnapshot,
-}
-
-#[derive(Clone)]
-pub(in crate::ui::shell) struct ExitingTopbarTabRenderState {
-    snapshot: TopbarTabSnapshot,
-    visibility: f32,
-    active_strength: f32,
-}
-
-fn topbar_transition_raw_progress(started_at: Instant, duration: Duration) -> f32 {
-    let duration_seconds = duration.as_secs_f32();
-    if duration_seconds <= f32::EPSILON {
-        return 1.0;
-    }
-
-    let elapsed = Instant::now().saturating_duration_since(started_at);
-    (elapsed.as_secs_f32() / duration_seconds).clamp(0.0, 1.0)
-}
-
-fn topbar_transition_progress(started_at: Instant, duration: Duration) -> f32 {
-    let progress = topbar_transition_raw_progress(started_at, duration);
-    progress * progress * (3.0 - 2.0 * progress)
-}
-
 fn blend_rgb(from: u32, to: u32, progress: f32) -> u32 {
     let progress = progress.clamp(0.0, 1.0);
     let mix = |from: u32, to: u32| -> u32 {
@@ -623,26 +595,9 @@ pub(in crate::ui::shell) trait ChromeAppViewExt: Sized {
         &self,
         current_active_tab_id: Option<TabId>,
         cx: &App,
-    ) -> Vec<VisibleTopbarTab>;
-
-    fn sync_topbar_tab_animation_state(
-        &mut self,
-        visible_tabs: &[VisibleTopbarTab],
-        current_active_tab_id: Option<TabId>,
-        window: &mut Window,
-        reduce_motion: bool,
-    );
+    ) -> Vec<TopbarTabSnapshot>;
 
     fn seed_topbar_tab_enter_visibility(&mut self, tab_id: TabId, from_visibility: f32);
-
-    fn topbar_tab_visibility(&self, tab_id: TabId) -> f32;
-
-    fn topbar_active_strength(&self, tab_id: TabId, current_active_tab_id: Option<TabId>) -> f32;
-
-    fn topbar_exiting_tabs_render_state(
-        &self,
-        current_active_tab_id: Option<TabId>,
-    ) -> Vec<ExitingTopbarTabRenderState>;
 
     fn render_top_bar(
         &mut self,
@@ -667,14 +622,13 @@ impl ChromeAppViewExt for AppView {
         &self,
         current_active_tab_id: Option<TabId>,
         cx: &App,
-    ) -> Vec<VisibleTopbarTab> {
+    ) -> Vec<TopbarTabSnapshot> {
         self.workspace
             .tabs
             .iter()
             .enumerate()
             .filter(|(_, tab)| tab.is_top_level())
-            .enumerate()
-            .map(|(visible_index, (tab_index, tab))| {
+            .map(|(tab_index, tab)| {
                 let session = self.session_tab(tab.id, cx);
                 let has_activity = session
                     .as_ref()
@@ -688,208 +642,19 @@ impl ChromeAppViewExt for AppView {
                     TabKindTag::Telnet => TopbarTabVisualKind::Telnet,
                 };
 
-                VisibleTopbarTab {
+                TopbarTabSnapshot {
+                    tab_id: tab.id,
                     tab_index,
-                    snapshot: TopbarTabSnapshot {
-                        tab_id: tab.id,
-                        visible_index,
-                        title: tab.title.clone(),
-                        kind,
-                        status_color: tab_status_indicator_color(
-                            &tab,
-                            session.as_ref(),
-                            has_activity,
-                        ),
-                    },
+                    title: tab.title.clone(),
+                    kind,
+                    status_color: tab_status_indicator_color(&tab, session.as_ref(), has_activity),
                 }
             })
             .collect()
     }
 
-    fn sync_topbar_tab_animation_state(
-        &mut self,
-        visible_tabs: &[VisibleTopbarTab],
-        current_active_tab_id: Option<TabId>,
-        window: &mut Window,
-        reduce_motion: bool,
-    ) {
-        let now = Instant::now();
-        let duration = support::CONTAINER_TRANSITION_DURATION;
-        if reduce_motion {
-            self.workspace.topbar_entering_tabs.clear();
-            self.workspace.topbar_exiting_tabs.clear();
-            self.workspace.topbar_active_transition = None;
-            self.workspace.topbar_visible_active_tab_id = current_active_tab_id;
-            self.workspace.topbar_previous_visible_tabs = visible_tabs
-                .iter()
-                .map(|tab| tab.snapshot.clone())
-                .collect();
-            return;
-        }
-        let current_tab_ids: Vec<_> = visible_tabs.iter().map(|tab| tab.snapshot.tab_id).collect();
-
-        for tab in visible_tabs {
-            if !self
-                .workspace
-                .topbar_previous_visible_tabs
-                .iter()
-                .any(|previous| previous.tab_id == tab.snapshot.tab_id)
-                && !self
-                    .workspace
-                    .topbar_entering_tabs
-                    .iter()
-                    .any(|transition| transition.tab_id == tab.snapshot.tab_id)
-            {
-                self.workspace
-                    .topbar_entering_tabs
-                    .push(TopbarTabEnterTransition {
-                        tab_id: tab.snapshot.tab_id,
-                        from_visibility: 0.0,
-                        started_at: now,
-                        duration,
-                    });
-            }
-        }
-
-        for previous in &self.workspace.topbar_previous_visible_tabs {
-            if !current_tab_ids.contains(&previous.tab_id)
-                && !self
-                    .workspace
-                    .topbar_exiting_tabs
-                    .iter()
-                    .any(|transition| transition.snapshot.tab_id == previous.tab_id)
-            {
-                self.workspace
-                    .topbar_exiting_tabs
-                    .push(TopbarTabExitTransition {
-                        snapshot: previous.clone(),
-                        started_at: now,
-                        duration,
-                    });
-            }
-        }
-
-        self.workspace.topbar_previous_visible_tabs = visible_tabs
-            .iter()
-            .map(|tab| tab.snapshot.clone())
-            .collect();
-
-        self.workspace.topbar_entering_tabs.retain(|transition| {
-            current_tab_ids.contains(&transition.tab_id)
-                && topbar_transition_raw_progress(transition.started_at, transition.duration) < 1.0
-        });
-        self.workspace.topbar_exiting_tabs.retain(|transition| {
-            topbar_transition_raw_progress(transition.started_at, transition.duration) < 1.0
-        });
-
-        if self.workspace.topbar_visible_active_tab_id != current_active_tab_id {
-            let started_at = self
-                .workspace
-                .topbar_active_transition
-                .as_ref()
-                .filter(|previous| previous.from_tab_id == current_active_tab_id)
-                .map_or(now, |previous| {
-                    crate::ui::components::animation::reversed_start(
-                        previous.started_at,
-                        previous.duration,
-                        now,
-                    )
-                });
-            self.workspace.topbar_active_transition = Some(TopbarActiveTabTransition {
-                from_tab_id: self.workspace.topbar_visible_active_tab_id,
-                to_tab_id: current_active_tab_id,
-                started_at,
-                duration,
-            });
-            self.workspace.topbar_visible_active_tab_id = current_active_tab_id;
-        }
-
-        if let Some(transition) = self.workspace.topbar_active_transition
-            && topbar_transition_raw_progress(transition.started_at, transition.duration) >= 1.0
-        {
-            self.workspace.topbar_active_transition = None;
-        }
-
-        if !self.workspace.topbar_entering_tabs.is_empty()
-            || !self.workspace.topbar_exiting_tabs.is_empty()
-            || self.workspace.topbar_active_transition.is_some()
-        {
-            window.request_animation_frame();
-        }
-    }
-
     fn seed_topbar_tab_enter_visibility(&mut self, tab_id: TabId, from_visibility: f32) {
-        let from = from_visibility.clamp(0.0, 1.0);
-        self.workspace
-            .topbar_entering_tabs
-            .retain(|transition| transition.tab_id != tab_id);
-        let duration = if from >= 0.999 {
-            Duration::ZERO
-        } else {
-            support::CONTAINER_TRANSITION_DURATION.mul_f32((1.0 - from).clamp(0.15, 1.0))
-        };
-        self.workspace
-            .topbar_entering_tabs
-            .push(TopbarTabEnterTransition {
-                tab_id,
-                from_visibility: from,
-                started_at: Instant::now(),
-                duration,
-            });
-    }
-
-    fn topbar_tab_visibility(&self, tab_id: TabId) -> f32 {
-        self.workspace
-            .topbar_entering_tabs
-            .iter()
-            .find(|transition| transition.tab_id == tab_id)
-            .map(|transition| {
-                let progress =
-                    topbar_transition_progress(transition.started_at, transition.duration);
-                (transition.from_visibility + (1.0 - transition.from_visibility) * progress)
-                    .clamp(0.0, 1.0)
-            })
-            .unwrap_or(1.0)
-    }
-
-    fn topbar_active_strength(&self, tab_id: TabId, current_active_tab_id: Option<TabId>) -> f32 {
-        let Some(transition) = self.workspace.topbar_active_transition else {
-            return if current_active_tab_id == Some(tab_id) {
-                1.0
-            } else {
-                0.0
-            };
-        };
-
-        let progress = topbar_transition_progress(transition.started_at, transition.duration);
-        if transition.from_tab_id == Some(tab_id) && transition.to_tab_id == Some(tab_id) {
-            1.0
-        } else if transition.from_tab_id == Some(tab_id) {
-            1.0 - progress
-        } else if transition.to_tab_id == Some(tab_id) {
-            progress
-        } else if current_active_tab_id == Some(tab_id) {
-            1.0
-        } else {
-            0.0
-        }
-    }
-
-    fn topbar_exiting_tabs_render_state(
-        &self,
-        current_active_tab_id: Option<TabId>,
-    ) -> Vec<ExitingTopbarTabRenderState> {
-        self.workspace
-            .topbar_exiting_tabs
-            .iter()
-            .map(|transition| ExitingTopbarTabRenderState {
-                snapshot: transition.snapshot.clone(),
-                visibility: 1.0
-                    - topbar_transition_progress(transition.started_at, transition.duration),
-                active_strength: self
-                    .topbar_active_strength(transition.snapshot.tab_id, current_active_tab_id),
-            })
-            .collect()
+        self.workspace.topbar_motion.seed(tab_id, from_visibility);
     }
 
     fn render_top_bar(
@@ -914,15 +679,17 @@ impl ChromeAppViewExt for AppView {
         prune_closed_topbar_drop_slots(&mut self.shell.topbar_drop_slots, now);
         let active = self.workspace.active_topbar_tab;
         let tabs = self.collect_visible_topbar_tabs(active, cx);
-        let active_changed = self.workspace.topbar_visible_active_tab_id != active;
-        let tab_layout_animating = !self.workspace.topbar_entering_tabs.is_empty()
-            || !self.workspace.topbar_exiting_tabs.is_empty();
-        self.sync_topbar_tab_animation_state(&tabs, active, window, cx.reduce_motion());
-        if self
-            .shell
-            .topbar_drop_slots
-            .iter()
-            .any(|slot| slot.is_animating(now))
+        let active_changed = self.workspace.topbar_motion.active != active;
+        let motion = &mut self.workspace.topbar_motion;
+        let was_animating = motion.layout_animating();
+        motion.sync(tabs, active, now, cx.reduce_motion());
+        let should_scroll_to_active = active_changed || was_animating || motion.layout_animating();
+        if motion.animating()
+            || self
+                .shell
+                .topbar_drop_slots
+                .iter()
+                .any(|slot| slot.is_animating(now))
         {
             window.request_animation_frame();
         }
@@ -935,15 +702,14 @@ impl ChromeAppViewExt for AppView {
                 (visibility > 0.001).then_some((slot.insertion_index, visibility))
             })
             .collect();
-        let should_scroll_to_active = active_changed
-            || tab_layout_animating
-            || !self.workspace.topbar_entering_tabs.is_empty()
-            || !self.workspace.topbar_exiting_tabs.is_empty();
-        let exiting_tabs = self.topbar_exiting_tabs_render_state(active);
-        self.shell
-            .topbar_tab_focus
-            .retain(|id, _| tabs.iter().any(|tab| tab.snapshot.tab_id == *id));
-        for tab in &tabs {
+        let tabs = &self.workspace.topbar_motion.tabs;
+        self.shell.topbar_tab_focus.retain(|id, _| {
+            self.workspace
+                .tabs
+                .get(*id)
+                .is_some_and(|tab| tab.is_top_level())
+        });
+        for tab in tabs.iter().filter(|tab| tab.live()) {
             self.shell
                 .topbar_tab_focus
                 .entry(tab.snapshot.tab_id)
@@ -968,8 +734,7 @@ impl ChromeAppViewExt for AppView {
         let tab_footprint = tab_width + TOPBAR_TAB_STRIP_GAP;
         let animated_tab_count = tabs
             .iter()
-            .map(|tab| self.topbar_tab_visibility(tab.snapshot.tab_id))
-            .chain(exiting_tabs.iter().map(|exiting| exiting.visibility))
+            .map(TopbarTab::visibility)
             .chain(drop_slots.iter().map(|(_, visibility)| *visibility))
             .sum::<f32>();
         let content_width = animated_tab_count * tab_footprint + 4.0;
@@ -981,22 +746,102 @@ impl ChromeAppViewExt for AppView {
         let tabs_fit = content_width <= available_strip_width;
         let strip_width = content_width.min(available_strip_width);
         let rename_height = miaominal_settings::scaled_line_height(24.0);
-        let tab_elements = tabs
+        let roles = miaominal_settings::current_theme().material.roles;
+        let mut tab_elements = tabs
             .iter()
             .map(|visible| {
                 let snapshot = &visible.snapshot;
                 let tab_id = snapshot.tab_id;
                 let is_active = active == Some(tab_id);
-                let tab_focus = self.shell.topbar_tab_focus[&tab_id].clone();
-                let visibility = self.topbar_tab_visibility(tab_id);
-                let strength = self.topbar_active_strength(tab_id, active);
-                let roles = miaominal_settings::current_theme().material.roles;
+                let visibility = visible.visibility();
+                let strength = visible.strength;
                 let tab_background: gpui_kit::Hsla = rgb(blend_rgb(
                     roles.surface_container_high,
                     roles.surface,
                     strength,
                 ))
                 .into();
+                let foreground = rgb(blend_rgb(
+                    roles.on_surface_variant,
+                    roles.on_surface,
+                    strength,
+                ));
+                let icon_color = rgb(blend_rgb(roles.on_surface_variant, roles.primary, strength));
+                let label = h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .gap_2()
+                    .text_color(foreground)
+                    .when_some(snapshot.status_color, |row, color| {
+                        row.child(status_indicator(color, 6.0))
+                    })
+                    .child(
+                        Icon::new(topbar_tab_icon(snapshot.kind).unwrap_or(AppIcon::Computer))
+                            .size(space(16.0))
+                            .text_color(icon_color),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(space(ShellTypography::BODY_SIZE))
+                            .line_height(space(ShellTypography::BODY_LINE_HEIGHT))
+                            .font_weight(gpui_kit::FontWeight::NORMAL)
+                            .child(snapshot.title.clone()),
+                    );
+                let content = h_flex()
+                    .size_full()
+                    .overflow_hidden()
+                    .px(space(8.0))
+                    .pl(space(16.0))
+                    .gap(space(8.0));
+                let corner = |left: bool| {
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .size(space(8.0))
+                        .bg(tab_background)
+                        .when(left, |element| element.left(space(-8.0)))
+                        .when(!left, |element| element.right(space(-8.0)))
+                        .child(
+                            div()
+                                .size_full()
+                                .bg(colors.chrome)
+                                .when(left, |element| element.rounded_br(space(8.0)))
+                                .when(!left, |element| element.rounded_bl(space(8.0))),
+                        )
+                };
+                let frame = div()
+                    .relative()
+                    .w(space(tab_width * visibility))
+                    .mr(space(-TOPBAR_TAB_STRIP_GAP * (1.0 - visibility)))
+                    .h(space(ShellMetrics::TAB_HEIGHT))
+                    .flex_shrink_0()
+                    .rounded_t(space(16.0))
+                    .bg(tab_background)
+                    .opacity(visibility)
+                    .when(strength > 0.01, |element| {
+                        element.child(corner(true)).child(corner(false))
+                    });
+                if !visible.live() {
+                    // Preserve the label and close glyph without retaining interactive controls.
+                    return frame
+                        .child(
+                            content.child(label).child(
+                                h_flex()
+                                    .size(space(28.0))
+                                    .flex_none()
+                                    .justify_center()
+                                    .text_color(colors.muted)
+                                    .child(Icon::new(AppIcon::Close).size(space(20.0))),
+                            ),
+                        )
+                        .into_any_element();
+                }
+                let tab_focus = self.shell.topbar_tab_focus[&tab_id].clone();
                 let is_renaming = self.workspace.renaming_tab == Some(tab_id);
                 let activate = entity.clone();
                 let close = entity.clone();
@@ -1015,7 +860,7 @@ impl ChromeAppViewExt for AppView {
                 let supports_sftp = snapshot_supports_sftp(snapshot.kind);
                 let payload = DraggedTab {
                     source_tab_id: tab_id,
-                    source_index: visible.tab_index,
+                    source_index: snapshot.tab_index,
                     source_pane_id: self.active_pane_id(),
                     is_active,
                     title: snapshot.title.clone(),
@@ -1032,13 +877,8 @@ impl ChromeAppViewExt for AppView {
                 } else {
                     Button::new(SharedString::from(format!("top-tab-label-{tab_id}")))
                         .custom(
-                            gpui_kit::component::button::ButtonCustomVariant::new(cx).foreground(
-                                if is_active {
-                                    colors.foreground
-                                } else {
-                                    colors.muted
-                                },
-                            ),
+                            gpui_kit::component::button::ButtonCustomVariant::new(cx)
+                                .foreground(foreground.into()),
                         )
                         .tab_stop(false)
                         .accessibility_label(snapshot.title.clone())
@@ -1046,29 +886,7 @@ impl ChromeAppViewExt for AppView {
                         .min_w_0()
                         .h_full()
                         .px_0()
-                        .text_color(if is_active {
-                            colors.foreground
-                        } else {
-                            colors.muted
-                        })
-                        .when_some(snapshot.status_color, |button, color| {
-                            button.child(status_indicator(color, 6.0))
-                        })
-                        .child(
-                            Icon::new(topbar_tab_icon(snapshot.kind).unwrap_or(AppIcon::Computer))
-                                .size(space(16.0))
-                                .when(is_active, |icon| icon.text_color(colors.primary)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(space(ShellTypography::BODY_SIZE))
-                                .line_height(space(ShellTypography::BODY_LINE_HEIGHT))
-                                .font_weight(gpui_kit::FontWeight::NORMAL)
-                                .child(snapshot.title.clone()),
-                        )
+                        .child(label)
                         .on_click(move |_, window, cx| {
                             activate.update(cx, |this, cx| {
                                 this.handle_topbar_action(
@@ -1080,23 +898,7 @@ impl ChromeAppViewExt for AppView {
                         })
                         .into_any_element()
                 };
-                let corner = |left: bool| {
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .size(space(8.0))
-                        .bg(tab_background)
-                        .when(left, |element| element.left(space(-8.0)))
-                        .when(!left, |element| element.right(space(-8.0)))
-                        .child(
-                            div()
-                                .size_full()
-                                .bg(colors.chrome)
-                                .when(left, |element| element.rounded_br(space(8.0)))
-                                .when(!left, |element| element.rounded_bl(space(8.0))),
-                        )
-                };
-                div()
+                frame
                     .id(SharedString::from(format!("top-tab-{tab_id}")))
                     .test_support()
                     .occlude()
@@ -1114,25 +916,13 @@ impl ChromeAppViewExt for AppView {
                     .track_focus(&tab_focus)
                     .tab_stop(is_active)
                     .focus(move |style| style.border_1().border_color(colors.primary))
-                    .relative()
-                    .w(space(tab_width * visibility))
-                    .mr(space(-TOPBAR_TAB_STRIP_GAP * (1.0 - visibility)))
-                    .opacity(if is_armed_for_detach {
-                        visibility * 0.45
-                    } else {
-                        visibility
+                    .when(is_armed_for_detach, |element| {
+                        element.opacity(visibility * 0.45)
                     })
-                    .h(space(ShellMetrics::TAB_HEIGHT))
-                    .flex_shrink_0()
-                    .rounded_t(space(16.0))
-                    .bg(tab_background)
                     .when(!is_active, |element| {
                         element
                             .hover(|style| style.bg(colors.hover))
                             .active(|style| style.bg(colors.selected))
-                    })
-                    .when(strength > 0.01 && visibility > 0.35, |element| {
-                        element.child(corner(true)).child(corner(false))
                     })
                     .on_key_down(move |event, window, cx| {
                         if is_renaming
@@ -1236,27 +1026,20 @@ impl ChromeAppViewExt for AppView {
                         )
                     })
                     .child(
-                        h_flex()
-                            .size_full()
-                            .overflow_hidden()
-                            .px(space(8.0))
-                            .pl(space(16.0))
-                            .gap(space(8.0))
-                            .child(title)
-                            .child(
-                                Button::new(SharedString::from(format!("close-tab-{tab_id}")))
-                                    .ghost()
-                                    .accessibility_label(i18n::string("chrome.menu.close_tab"))
-                                    .tab_stop(is_active)
-                                    .child(Icon::new(AppIcon::Close).size(space(20.0)))
-                                    .size(space(28.0))
-                                    .rounded_full()
-                                    .text_color(colors.muted)
-                                    .on_click(move |_, window, cx| {
-                                        close_topbar_tab(&close, tab_id, window, cx);
-                                        cx.stop_propagation();
-                                    }),
-                            ),
+                        content.child(title).child(
+                            Button::new(SharedString::from(format!("close-tab-{tab_id}")))
+                                .ghost()
+                                .accessibility_label(i18n::string("chrome.menu.close_tab"))
+                                .tab_stop(is_active)
+                                .child(Icon::new(AppIcon::Close).size(space(20.0)))
+                                .size(space(28.0))
+                                .rounded_full()
+                                .text_color(colors.muted)
+                                .on_click(move |_, window, cx| {
+                                    close_topbar_tab(&close, tab_id, window, cx);
+                                    cx.stop_propagation();
+                                }),
+                        ),
                     )
                     .child(
                         gpui_kit::canvas(
@@ -1271,51 +1054,16 @@ impl ChromeAppViewExt for AppView {
                         .absolute()
                         .inset_0(),
                     )
+                    .into_any_element()
             })
             .collect::<Vec<_>>();
-        let mut tab_elements = tab_elements
-            .into_iter()
-            .map(IntoElement::into_any_element)
-            .collect::<Vec<_>>();
-        // Mirrors `tab_elements` so the scroll target index accounts for the
-        // exiting placeholders inserted between live tabs.
         let mut element_tab_ids = tabs
             .iter()
-            .map(|tab| Some(tab.snapshot.tab_id))
+            .map(|tab| tab.live().then_some(tab.snapshot.tab_id))
             .collect::<Vec<_>>();
-        for exiting in exiting_tabs {
-            let index = exiting.snapshot.visible_index.min(tab_elements.len());
-            let roles = miaominal_settings::current_theme().material.roles;
-            element_tab_ids.insert(index, None);
-            tab_elements.insert(
-                index,
-                div()
-                    .w(space(tab_width * exiting.visibility))
-                    .mr(space(-TOPBAR_TAB_STRIP_GAP * (1.0 - exiting.visibility)))
-                    .h(space(ShellMetrics::TAB_HEIGHT))
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .opacity(exiting.visibility)
-                    .rounded_t(space(16.0))
-                    .bg(rgb(blend_rgb(
-                        roles.surface_container_high,
-                        roles.surface,
-                        exiting.active_strength,
-                    )))
-                    .child(
-                        div()
-                            .px(space(16.0))
-                            .py(space(12.0))
-                            .truncate()
-                            .child(exiting.snapshot.title),
-                    )
-                    .into_any_element(),
-            );
-        }
         drop_slots.sort_by(|a, b| b.0.cmp(&a.0));
         for (insertion_index, visibility) in drop_slots {
             let index = insertion_index.min(tab_elements.len());
-            let roles = miaominal_settings::current_theme().material.roles;
             element_tab_ids.insert(index, None);
             tab_elements.insert(
                 index,
