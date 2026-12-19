@@ -929,7 +929,11 @@ fn main() {
                         // The bottom navigation is intentionally hidden while an editor
                         // drawer is open. Close it before navigating to the next page.
                         cx.update(|cx| { handle.update(cx, |_, window, cx| {
-                            window.click(gpui_kit::SharedString::from(editor_close.clone()), cx);
+                            if scenario == "drawer-cards" && page == "sidebar-known-hosts" {
+                                window.press("escape", cx);
+                            } else {
+                                window.click(gpui_kit::SharedString::from(editor_close.clone()), cx);
+                            }
                         }).unwrap(); });
                         let mut closing = vec![end];
                         for _ in 0..14 {

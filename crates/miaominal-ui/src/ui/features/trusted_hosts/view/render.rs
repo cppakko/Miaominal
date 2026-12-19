@@ -242,11 +242,12 @@ fn trusted_host_card(
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, {
             let controller = controller.clone();
-            move |_, _, cx| {
+            move |_, window, cx| {
                 let host = select_host.clone();
                 let fingerprint = select_fingerprint.clone();
                 controller.update(cx, |controller, cx| {
                     controller.select_trusted_known_host(host, port, fingerprint, cx);
+                    controller.focus_details(window, cx);
                 });
             }
         })
@@ -280,6 +281,7 @@ fn trusted_detail_panel(
     let remove_host = view.entry.host.clone();
     let port = view.entry.port;
     let close_footer_controller = controller.clone();
+    let escape_controller = controller.clone();
 
     let mut linked_profiles = v_flex().gap_2();
     if view.linked_profiles.is_empty() {
@@ -445,7 +447,22 @@ fn trusted_detail_panel(
 
     div()
         .id("known-hosts-detail-sidebar")
+        .test_support()
         .track_focus(&focus)
+        .on_key_down(move |event, _, cx| {
+            if event.keystroke.key == "escape"
+                && event.keystroke.modifiers == Default::default()
+                && escape_controller
+                    .read(cx)
+                    .pending_known_host_delete()
+                    .is_none()
+            {
+                escape_controller.update(cx, |controller, cx| {
+                    controller.close_trusted_known_host_sidebar(cx);
+                });
+                cx.stop_propagation();
+            }
+        })
         .w(px(EDITOR_DRAWER_WIDTH))
         .min_w(px(360.0))
         .h_full()
