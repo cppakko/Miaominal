@@ -1309,7 +1309,7 @@ mod tests {
         controller: Entity<ForwardingController>,
     }
     impl Render for Harness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let save_controller = self.controller.clone();
             div()
                 .size_full()
@@ -1320,6 +1320,7 @@ mod tests {
                             controller.save_port_forward_rule(false, window, cx)
                         })
                     },
+                    window,
                     cx,
                 ))
         }

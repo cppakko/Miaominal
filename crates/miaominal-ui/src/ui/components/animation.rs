@@ -24,6 +24,27 @@ const PAGE_CONTAINER_ENTER_OFFSET: f32 = 10.0;
 const BOTTOM_POPUP_ENTER_OFFSET: f32 = 32.0;
 const DIALOG_ENTER_OFFSET: f32 = 6.0;
 
+/// The controller can discard its selection immediately when an editor closes.
+/// Retain only the display mode or item identifiers until the last frame of
+/// the mounted drawer. A new open always replaces an interrupted exit.
+pub(in crate::ui) fn drawer_presentation<T: Clone + 'static>(
+    id: &'static str,
+    open: bool,
+    current: T,
+    window: &mut Window,
+) -> T {
+    window.with_global_id(id.into(), |id, window| {
+        window.with_element_state(id, |previous: Option<T>, _| {
+            let value = if open {
+                current
+            } else {
+                previous.unwrap_or(current)
+            };
+            (value.clone(), value)
+        })
+    })
+}
+
 pub(in crate::ui) fn indicator_motion(cx: &App) -> Transition {
     Transition::new(CONTAINER_TRANSITION_DURATION)
         .easing(cx.theme().motion_tokens().easing_move.clone())
@@ -127,6 +148,53 @@ impl VisibilityMotion {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn exiting_drawer_keeps_only_the_last_mounted_selection(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{
+            AppContext as _, Context, Render, component::Root, test::TestWindowExt as _,
+        };
+        use std::{cell::Cell, rc::Rc};
+        struct Harness {
+            // None means the drawer has left the tree. A false flag is a
+            // closed controller whose drawer is still moving out of view.
+            model: Rc<Cell<Option<(bool, usize)>>>,
+            displayed: Rc<Cell<usize>>,
+        }
+        impl Render for Harness {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                if let Some((open, selection)) = self.model.get() {
+                    self.displayed
+                        .set(drawer_presentation("selection", open, selection, window));
+                }
+                div()
+            }
+        }
+        cx.update(gpui_kit::init);
+        let model = Rc::new(Cell::new(None));
+        let displayed = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Harness {
+                model: model.clone(),
+                displayed: displayed.clone(),
+            });
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            for (state, expected) in [
+                (Some((true, 1)), 1),
+                (Some((false, 0)), 1),
+                (Some((true, 2)), 2),
+                (Some((false, 0)), 2),
+                (None, 2),
+                (Some((false, 0)), 0),
+            ] {
+                model.set(state);
+                window.render_frame(cx);
+                assert_eq!(displayed.get(), expected);
+            }
+        });
+    }
 
     #[test]
     fn interrupted_visibility_uses_painted_position_and_only_remaining_time() {

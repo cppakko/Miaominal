@@ -1,4 +1,5 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::animation::render_rounded_prompt_overlay;
 use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
@@ -43,6 +44,7 @@ impl HostsController {
         on_test_connection: impl Fn(&mut Window, &mut App) + 'static,
         on_save: impl Fn(&mut Window, &mut App) + 'static,
         on_toggle_password: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
         cx: &App,
     ) -> impl IntoElement {
         let material = miaominal_settings::current_theme().material;
@@ -50,7 +52,13 @@ impl HostsController {
         let host_editor = self.host_editor_forms_state().borrow();
         let profiles = self.profiles();
         let auth_method = host_editor.editing_auth_method;
-        let host_editor_is_new = self.editor_state().host_editor_is_new;
+        let state = self.editor_state();
+        let host_editor_is_new = drawer_presentation(
+            "host-editor-mode",
+            state.host_editor_open,
+            state.host_editor_is_new,
+            window,
+        );
         let connection_test_in_progress = connection_test.in_progress;
         let scroll_handle = self.host_editor_scroll_handle();
 

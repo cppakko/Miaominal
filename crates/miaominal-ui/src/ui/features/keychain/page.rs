@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::components::CatalogLayout;
+use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{
     catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
     catalog_card_surface, catalog_card_title,
@@ -382,6 +383,7 @@ impl KeychainController {
     pub(in crate::ui) fn render_keychain_editor_sidebar(
         &self,
         entity: Entity<Self>,
+        window: &mut gpui_kit::Window,
         cx: &App,
     ) -> impl IntoElement {
         let material = miaominal_settings::current_theme().material;
@@ -394,9 +396,16 @@ impl KeychainController {
         let generation_in_progress = self.generation_in_progress;
         let import_available = store_available && !generation_in_progress;
         let forms = &self.forms;
-        let is_deploy_mode = self.editor_mode == KeychainEditorMode::Deploy;
+        let (mode, key_id) = drawer_presentation(
+            "keychain-editor-mode",
+            self.editor_open,
+            (self.editor_mode, self.deploy_key_id.clone()),
+            window,
+        );
+        let is_deploy_mode = mode == KeychainEditorMode::Deploy;
         let deploy_in_progress = self.deploy_in_progress;
-        let selected_deploy_key = self.keychain_selected_deploy_key();
+        let selected_deploy_key =
+            key_id.and_then(|id| self.managed_keys.iter().find(|key| key.id == id));
         let deployable_profile_count = self
             .catalog
             .profiles()

@@ -1,4 +1,5 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{
     card_feedback, catalog_card_content, catalog_card_icon, catalog_card_subtitle,
     catalog_card_surface, catalog_card_title,
@@ -251,34 +252,19 @@ impl ForwardingController {
     fn render_port_forward_rule_composer(
         &self,
         controller: Entity<Self>,
+        profiles: &[SessionProfile],
         selected_profile: Option<&SessionProfile>,
+        kind: PortForwardKind,
+        is_editing_rule: bool,
         cx: &App,
     ) -> gpui_kit::AnyElement {
         let forms = self.forms.clone();
-        let editor_state = self.editor_state();
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let text_muted = crate::ui::theme::palette_tone_rgb(
             material.palettes.neutral_variant,
             if material.dark { 65 } else { 50 },
         );
-        let profiles = self.profiles();
-        let editing_rule = editor_state
-            .port_forward_editor_profile_id
-            .as_deref()
-            .zip(editor_state.port_forward_editor_rule_id.as_deref())
-            .and_then(|(profile_id, rule_id)| {
-                profiles
-                    .iter()
-                    .find(|profile| profile.id == profile_id)
-                    .and_then(|profile| {
-                        profile
-                            .port_forwarding_rules
-                            .iter()
-                            .find(|rule| rule.id == rule_id)
-                    })
-            });
-        let is_editing_rule = editing_rule.is_some();
         let profile_badge = selected_profile
             .map(|profile| format!("{} rules", profile.port_forwarding_rules.len()));
         let online_badge = selected_profile.map(|profile| {
@@ -288,12 +274,12 @@ impl ForwardingController {
                     .online_session_count_for_profile(&profile.id, cx)
             )
         });
-        let forward_kind_selected_index = match editor_state.port_forward_kind {
+        let forward_kind_selected_index = match kind {
             PortForwardKind::Local => 0,
             PortForwardKind::Remote => 1,
             PortForwardKind::Dynamic => 2,
         };
-        let is_dynamic = editor_state.port_forward_kind == PortForwardKind::Dynamic;
+        let is_dynamic = kind == PortForwardKind::Dynamic;
         let (
             top_title,
             top_host_input,
@@ -302,7 +288,7 @@ impl ForwardingController {
             _bottom_copy,
             bottom_host_input,
             bottom_port_input,
-        ) = match editor_state.port_forward_kind {
+        ) = match kind {
             PortForwardKind::Local => (
                 i18n::string("forwarding.editor.listen_locally"),
                 forms.listen_host_input.clone(),
@@ -448,10 +434,7 @@ impl ForwardingController {
                                                 .justify_center()
                                                 .text_color(rgb(roles.on_surface_variant))
                                                 .child(
-                                                    Icon::new(route_direction_icon(
-                                                        editor_state.port_forward_kind,
-                                                    ))
-                                                    .small(),
+                                                    Icon::new(route_direction_icon(kind)).small(),
                                                 ),
                                         )
                                         .child(
@@ -512,10 +495,17 @@ impl ForwardingController {
         &self,
         controller: Entity<Self>,
         on_save: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
         cx: &App,
     ) -> impl IntoElement {
         let roles = miaominal_settings::current_theme().material.roles;
-        let editor_state = self.editor_state();
+        let state = self.editor_state();
+        let editor_state = drawer_presentation(
+            "forward-editor-selection",
+            state.port_forward_editor_open,
+            state,
+            window,
+        );
         let profiles = self.profiles();
         let selected_rule_label = editor_state
             .port_forward_editor_profile_id
@@ -662,7 +652,10 @@ impl ForwardingController {
                             .child(v_flex().w_full().px_4().pb_4().gap_3().child(
                                 self.render_port_forward_rule_composer(
                                     controller.clone(),
+                                    &profiles,
                                     selected_profile,
+                                    editor_state.port_forward_kind,
+                                    is_editing_rule,
                                     cx,
                                 ),
                             ))

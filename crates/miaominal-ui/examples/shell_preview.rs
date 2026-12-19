@@ -890,10 +890,10 @@ fn main() {
                             let last = window.find(gpui_kit::SharedString::from(cards.last().unwrap().clone())).bounds();
                             last.top() - top
                         };
-                        let start = cx.update(|cx| { handle.update(cx, |_, window, cx| {
+                        let (start, wide) = cx.update(|cx| { handle.update(cx, |_, window, cx| {
                             window.render_frame(cx);
                             assert_catalog_grid(window, grid, &cards);
-                            offset(window)
+                            (offset(window), window.find(grid).bounds().size.width)
                         }).unwrap() });
                         cx.update(|cx| { handle.update(cx, |_, window, cx| {
                             window.render_frame(cx);
@@ -935,11 +935,21 @@ fn main() {
                                 window.click(gpui_kit::SharedString::from(editor_close.clone()), cx);
                             }
                         }).unwrap(); });
+                        let detail = match page {
+                            "sidebar-forwarding" => "forwarding-editor-delete",
+                            "sidebar-snippets" => "snippets-editor-delete",
+                            "sidebar-known-hosts" => "known-hosts-detail-sidebar",
+                            _ => "keychain-editor-footer-cancel",
+                        };
                         let mut closing = vec![end];
                         for _ in 0..14 {
                             cx.background_executor().timer(Duration::from_millis(30)).await;
                             let y = cx.update(|cx| { handle.update(cx, |_, window, cx| {
                                 window.render_frame(cx);
+                                if window.find(grid).bounds().size.width < wide {
+                                    assert!(window.try_find(detail).is_some(),
+                                        "{page} changed the editor presentation before the drawer closed");
+                                }
                                 offset(window)
                             }).unwrap() });
                             closing.push(y);

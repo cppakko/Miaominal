@@ -1,4 +1,5 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{
     card_feedback, catalog_card_content, catalog_card_icon, catalog_card_subtitle,
     catalog_card_surface, catalog_card_title,
@@ -453,15 +454,17 @@ impl SnippetsController {
         &self,
         controller: Entity<Self>,
         on_save: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
         cx: &App,
     ) -> impl IntoElement {
         let roles = miaominal_settings::current_theme().material.roles;
-        let snippets = self.snippets().clone();
-        let is_editing = self
-            .selected_snippet()
-            .and_then(|index| snippets.get(index))
-            .is_some();
-        let available_packages = Self::collect_available_snippet_packages(&snippets);
+        let is_editing = drawer_presentation(
+            "snippet-editor-mode",
+            self.editor_open(),
+            self.selected_snippet().is_some(),
+            window,
+        );
+        let available_packages = Self::collect_available_snippet_packages(&self.snippets.borrow());
         let forms = self.snippets_forms();
         let editor_title = if is_editing {
             i18n::string("snippets.editor.edit_title")

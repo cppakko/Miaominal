@@ -1,5 +1,6 @@
 use crate::ui::assets::AppIcon;
 use crate::ui::components::CatalogLayout;
+use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::animation::render_basic_dialog;
 use crate::ui::components::catalog_card::{
     card_feedback, catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
@@ -820,14 +821,21 @@ impl TrustedHostsController {
     pub(in crate::ui) fn render_trusted_known_host_sidebar(
         &self,
         controller: Entity<Self>,
+        window: &mut gpui_kit::Window,
     ) -> impl IntoElement {
         let entries = self.known_hosts_entries().clone();
         let profiles = self.catalog.profiles();
         let views = derive_trusted_known_hosts(&entries, &profiles);
         let path = self.store.path().display().to_string();
 
-        let selected_known_host = self.selected_known_host();
-        selected_trusted_host(&views, selected_known_host.as_ref())
+        let selected = self.selected_known_host();
+        let selected = drawer_presentation(
+            "known-host-details-selection",
+            selected.is_some(),
+            selected,
+            window,
+        );
+        selected_trusted_host(&views, selected.as_ref())
             .map(|view| {
                 trusted_detail_panel(controller, view, path, self.details_focus.clone())
                     .into_any_element()

@@ -163,11 +163,10 @@ impl Render for AppView {
                 )
             };
         let shell_body = if primary_view_transition.animating {
-            self.render_primary_view_transition(primary_view_transition, entity.clone(), window, cx)
+            self.render_primary_view_transition(primary_view_transition, window, cx)
         } else {
             self.render_primary_view_shell(
                 desired_primary_view,
-                entity.clone(),
                 page_editor_sidebar,
                 PrimarySurfaceRenderState {
                     has_active_session,
@@ -694,7 +693,6 @@ impl AppView {
     fn render_primary_view_shell(
         &mut self,
         view: PrimaryViewKind,
-        entity: Entity<Self>,
         page_editor_sidebar: Option<PageEditorSidebarRenderState>,
         current_surface: PrimarySurfaceRenderState,
         window: &mut Window,
@@ -708,7 +706,7 @@ impl AppView {
             cx,
         );
         self.render_shell_body(
-            entity,
+            window,
             primary_panel,
             ShellBodyRenderState {
                 view,
@@ -827,7 +825,7 @@ impl AppView {
 
     fn render_shell_body(
         &mut self,
-        entity: Entity<Self>,
+        window: &mut Window,
         primary_panel: AnyElement,
         render_state: ShellBodyRenderState,
         cx: &mut Context<Self>,
@@ -868,7 +866,7 @@ impl AppView {
                     .bg(ShellColors::current().canvas)
                     .child(self.render_primary_surface_layer(primary_panel, primary_surface))
                     .when_some(page_editor_sidebar, |this, sidebar| {
-                        this.child(self.render_page_editor_sidebar(sidebar, entity.clone(), cx))
+                        this.child(self.render_page_editor_sidebar(sidebar, window, cx))
                     }),
             )
             .when(
@@ -995,7 +993,6 @@ impl AppView {
         &mut self,
         view: PrimaryViewKind,
         sidebar: Option<PageEditorSidebarKind>,
-        entity: Entity<Self>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1015,7 +1012,7 @@ impl AppView {
                         kind,
                         visibility: 1.0,
                     },
-                    entity,
+                    window,
                     cx,
                 ))
             })
@@ -1025,7 +1022,6 @@ impl AppView {
     fn render_primary_view_transition(
         &mut self,
         transition: PrimaryViewTransitionRenderState,
-        entity: Entity<Self>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1059,20 +1055,10 @@ impl AppView {
             .visible_page_editor_sidebar
             .filter(|kind| page_editor_sidebar_matches_view(*kind, transition.from))
             .or_else(|| self.page_editor_sidebar_for_view(transition.from, cx));
-        let incoming_surface = self.render_primary_transition_surface(
-            transition.to,
-            incoming_sidebar,
-            entity.clone(),
-            window,
-            cx,
-        );
-        let outgoing_surface = self.render_primary_transition_surface(
-            transition.from,
-            outgoing_sidebar,
-            entity.clone(),
-            window,
-            cx,
-        );
+        let incoming_surface =
+            self.render_primary_transition_surface(transition.to, incoming_sidebar, window, cx);
+        let outgoing_surface =
+            self.render_primary_transition_surface(transition.from, outgoing_sidebar, window, cx);
         let management = from_uses_sidebar && to_uses_sidebar;
         let incoming_opacity = if management {
             1.0
@@ -1185,7 +1171,7 @@ impl AppView {
     fn render_page_editor_sidebar_content(
         &self,
         kind: PageEditorSidebarKind,
-        _entity: Entity<Self>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match kind {
@@ -1226,6 +1212,7 @@ impl AppView {
                                 controller.toggle_host_password_visibility(window, cx);
                             });
                         },
+                        window,
                         cx,
                     )
                     .into_any_element()
@@ -1246,6 +1233,7 @@ impl AppView {
                                 controller.save_port_forward_rule(unlock_required, window, cx);
                             });
                         },
+                        window,
                         cx,
                     )
                     .into_any_element()
@@ -1262,6 +1250,7 @@ impl AppView {
                                 controller.request_save_snippet(window, cx);
                             });
                         },
+                        window,
                         cx,
                     )
                     .into_any_element()
@@ -1270,13 +1259,13 @@ impl AppView {
                 .controllers
                 .keychain
                 .read(cx)
-                .render_keychain_editor_sidebar(self.controllers.keychain.clone(), cx)
+                .render_keychain_editor_sidebar(self.controllers.keychain.clone(), window, cx)
                 .into_any_element(),
             PageEditorSidebarKind::KnownHosts => {
                 let controller = self.controllers.trusted_hosts.clone();
                 controller
                     .read(cx)
-                    .render_trusted_known_host_sidebar(controller.clone())
+                    .render_trusted_known_host_sidebar(controller.clone(), window)
                     .into_any_element()
             }
         }
@@ -1285,11 +1274,19 @@ impl AppView {
     fn render_page_editor_sidebar(
         &self,
         sidebar: PageEditorSidebarRenderState,
-        entity: Entity<Self>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let exiting = self
+            .shell
+            .shell_state
+            .page_editor_sidebar_transition
+            .is_some_and(|transition| {
+                transition.kind == sidebar.kind
+                    && transition.phase == PageEditorSidebarTransitionPhase::Exiting
+            });
         let visible_width = EDITOR_DRAWER_WIDTH * sidebar.visibility;
-        let content = self.render_page_editor_sidebar_content(sidebar.kind, entity, cx);
+        let content = self.render_page_editor_sidebar_content(sidebar.kind, window, cx);
 
         div()
             .relative()
@@ -1310,6 +1307,13 @@ impl AppView {
                     .opacity(sidebar.visibility)
                     .child(content),
             )
+            // The old controls can still be visible after their draft was
+            // cleared. Suppress clicks and keystrokes until they unmount.
+            .when(exiting, |drawer| {
+                drawer
+                    .capture_key_down(|_, _, cx| cx.stop_propagation())
+                    .child(div().absolute().inset_0().occlude())
+            })
             .into_any_element()
     }
 
