@@ -1,8 +1,6 @@
 use super::super::workspace::PaneLayout;
 use super::super::*;
-use super::workspace_side_panel::{
-    WorkspaceSidePanelDock, render_workspace_side_panel, workspace_side_panel_render_state,
-};
+use super::workspace_side_panel::{WorkspaceSidePanelDock, render_workspace_side_panel};
 use gpui_kit::component::ElementExt as _;
 use std::{cell::RefCell, rc::Rc};
 
@@ -152,44 +150,8 @@ pub(in crate::ui::shell) fn render_workspace_surface(
 
     let session_index = app.active_terminal_session_index(cx);
     let session_tab_id = session_index.and_then(|index| app.workspace.tabs.id_at(index));
-    // Telnet tabs keep the agent: it types commands into the terminal itself.
-    let is_local_terminal_tab = session_tab_id
-        .and_then(|tab_id| app.workspace.tabs.get(tab_id))
-        .is_some_and(|tab| tab.is_local_terminal());
-
-    let session_panel = app.controllers.session.read(cx);
-    let desired_side_panel_visible = session_panel.side_panel_open() && session_index.is_some();
-    let (mut side_panel_visible, mut side_panel_transition) =
-        session_panel.side_panel_transition_state();
-    let show_side_panel = workspace_side_panel_render_state(
-        desired_side_panel_visible,
-        &mut side_panel_visible,
-        &mut side_panel_transition,
-        window,
-        cx.reduce_motion(),
-    );
-    session_panel.set_side_panel_transition_state(side_panel_visible, side_panel_transition);
-
-    let (desired_agent_panel_visible, mut agent_panel_visible, mut agent_panel_transition) = {
-        let agent_controller = app.controllers.agent.read(cx);
-        let (visible, transition) = agent_controller.panel_transition_state();
-        (
-            agent_controller.panel_open() && session_index.is_some() && !is_local_terminal_tab,
-            visible,
-            transition,
-        )
-    };
-    let show_agent_panel = workspace_side_panel_render_state(
-        desired_agent_panel_visible,
-        &mut agent_panel_visible,
-        &mut agent_panel_transition,
-        window,
-        cx.reduce_motion(),
-    );
-    app.controllers
-        .agent
-        .read(cx)
-        .set_panel_transition_state(agent_panel_visible, agent_panel_transition);
+    let show_side_panel = app.controllers.session.read(cx).side_panel_visibility();
+    let show_agent_panel = app.controllers.agent.read(cx).panel_visibility();
     let agent_panel_width = crate::ui::features::agent::clamp_session_agent_panel_width(
         app.controllers.agent.read(cx).panel_width(),
     );

@@ -5,7 +5,7 @@ use super::session_agent_tool_ui::*;
 use super::session_agent_tools::*;
 use super::session_agent_utils::*;
 use crate::ui::components::icon_button_with_tooltip;
-use crate::ui::features::agent::conversation_view::SessionAgentMessageView;
+use crate::ui::features::agent::conversation_view::{DisclosureFrame, SessionAgentMessageView};
 use crate::ui::i18n;
 use gpui_kit::component::ElementExt as _;
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -13,7 +13,35 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::{AnimationExt as _, Role};
 
 const SESSION_AGENT_MESSAGE_ENTER_OFFSET: f32 = 8.0;
-const SESSION_AGENT_TOOL_BODY_REVEAL_MAX_HEIGHT_REM: f32 = 45.0;
+
+fn reveal_message_body(frame: DisclosureFrame, expanded: bool, body: AnyElement) -> AnyElement {
+    // The inner row keeps its natural height as text streams or wraps. Only
+    // the wrapper clips the content, so measurement works even at zero height.
+    let visibility = frame.visibility;
+    let height = frame.height;
+    v_flex()
+        .w_full()
+        .flex_none()
+        .min_h_0()
+        .overflow_hidden()
+        .when(visibility < 1.0, |wrapper| {
+            wrapper.h(height.get() * visibility).opacity(visibility)
+        })
+        .when(!expanded, |wrapper| {
+            wrapper
+                .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
+        })
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .flex_none()
+                .on_prepaint(move |bounds, _, _| height.set(bounds.size.height))
+                .child(body),
+        )
+        .into_any_element()
+}
 
 fn session_agent_text_selectable(terminal_originated_selection_drag_active: bool) -> bool {
     !terminal_originated_selection_drag_active
@@ -467,6 +495,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
             message,
             message_view,
             entity,
+            window,
             cx,
         )
         .into_any_element();
@@ -709,6 +738,15 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
         .as_ref()
         .is_some_and(|t| t.elapsed_ms.is_none());
     let toggle_controller = entity.clone();
+    let frame = message_view.update(cx, |view, cx| {
+        view.disclosure_frame(expanded, window, cx.reduce_motion())
+    });
+    let show_body = expanded || frame.visibility > 0.0;
+    let markdown_state = if !expanded && show_body {
+        message_view.read(cx).markdown_state()
+    } else {
+        markdown_state
+    };
     let toggle_message_view = message_view;
 
     render_session_agent_message_with_enter_motion(
@@ -720,7 +758,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
             .overflow_x_hidden()
             .child(
                 v_flex()
-                    .gap_1()
+                    .gap(gpui_kit::rems(0.25 * frame.visibility))
                     .pl_3()
                     .child(
                         h_flex()
@@ -770,8 +808,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
                                 this.child(format!("~{token_count} tok"))
                             }),
                     )
-                    .when(expanded, |this| {
-                        this.child(render_session_agent_markdown(
+                    .when(show_body, |this| {
+                        let body = render_session_agent_markdown(
                             terminal_originated_selection_drag_active,
                             SharedString::from(format!("session-agent-message-{index}-thinking")),
                             message,
@@ -780,7 +818,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
                             entity.clone(),
                             window,
                             cx,
-                        ))
+                        );
+                        this.child(reveal_message_body(frame, expanded, body))
                     }),
             ),
         message.motion.enter_key,
@@ -1233,6 +1272,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
     message: &SessionAgentMessage,
     message_view: Entity<SessionAgentMessageView>,
     entity: Entity<AgentController>,
+    window: &mut Window,
     cx: &mut Context<AgentController>,
 ) -> gpui_kit::AnyElement {
     let material = miaominal_settings::current_theme().material;
@@ -1250,6 +1290,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
         SessionAgentToolStatus::WaitingForConfirmation
     );
     let expanded = tool_call.expanded;
+    let frame = message_view.update(cx, |view, cx| {
+        view.disclosure_frame(expanded, window, cx.reduce_motion())
+    });
+    let summary_visibility = 1.0 - frame.visibility;
     let is_run_shell = tool_call.name == "run_shell";
     let is_ask_user = tool_call.name == "ask_user";
     let tool_id = tool_call.id.clone();
@@ -1296,8 +1340,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .when(!expanded, |this| this.py_2())
-                    .when(expanded, |this| this.pt_2())
+                    .pt_2()
+                    .pb(gpui_kit::rems(0.5 * summary_visibility))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
@@ -1330,11 +1374,19 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                                     .child(session_agent_tool_title(&tool_call.name)),
                             )
                             .when_some(
-                                (!expanded)
+                                (summary_visibility > 0.0)
                                     .then(|| tool_call_summary_line(tool_call))
                                     .flatten(),
                                 |this, summary| {
-                                    this.child(render_tool_summary_line(summary, tool_colors))
+                                    this.child(
+                                        div()
+                                            .w_full()
+                                            .overflow_hidden()
+                                            .h(miaominal_settings::scaled_line_height(18.0)
+                                                * summary_visibility)
+                                            .opacity(summary_visibility)
+                                            .child(render_tool_summary_line(summary, tool_colors)),
+                                    )
                                 },
                             ),
                     )
@@ -1364,27 +1416,14 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                             )),
                     ),
             )
-            .when(expanded, |this| {
+            .when(expanded || frame.visibility > 0.0, |this| {
                 let body = if is_run_shell {
                     render_run_shell_tool_body(tool_call, tool_colors)
                 } else {
                     render_structured_tool_body(tool_call, tool_colors, patch_diff)
                 };
 
-                this.child(div().w_full().overflow_hidden().child(body).with_animation(
-                    SharedString::from(format!("session-agent-tool-body-reveal-{}", tool_call.id)),
-                    container_transition_animation(),
-                    |element, delta| {
-                        // Limit only during the reveal. A permanent outer cap
-                        // can clip the second block at larger interface sizes;
-                        // command and result viewports own their own limits.
-                        element.when(delta < 1.0, |element| {
-                            element.max_h(gpui_kit::rems(
-                                delta * SESSION_AGENT_TOOL_BODY_REVEAL_MAX_HEIGHT_REM,
-                            ))
-                        })
-                    },
-                ))
+                this.child(reveal_message_body(frame, expanded, body))
             })
             .when(needs_confirmation && expanded, |this| {
                 if is_ask_user {
@@ -1455,8 +1494,138 @@ mod tests {
     use super::*;
     use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{Role, TestAppContext};
+    use gpui_kit::{Role, TestAppContext, TestSupportExt as _};
     use std::{cell::Cell, rc::Rc};
+
+    struct DisclosureFixture {
+        progress: f32,
+        content_height: f32,
+        height: Rc<Cell<Pixels>>,
+    }
+
+    impl Render for DisclosureFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = DisclosureFrame {
+                visibility: self.progress,
+                height: self.height.clone(),
+            };
+            div()
+                .size_full()
+                .child(v_flex().id("disclosure").test_support().w(px(282.0)).child(
+                    reveal_message_body(
+                        frame,
+                        true,
+                        div().h(px(self.content_height)).into_any_element(),
+                    ),
+                ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn disclosure_clips_to_measured_height_and_tracks_growing_output(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut fixture = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| DisclosureFixture {
+                progress: 0.0,
+                content_height: 80.0,
+                height: Rc::default(),
+            });
+            fixture = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let fixture = fixture.unwrap();
+        cx.update(|window, cx| {
+            for (progress, content, expected) in [
+                (0.0, 80.0, 0.0),
+                (0.5, 80.0, 40.0),
+                (1.0, 800.0, 800.0),
+                (0.5, 800.0, 400.0),
+                (0.25, 800.0, 200.0),
+                (1.0, 800.0, 800.0),
+            ] {
+                fixture.update(cx, |view, cx| {
+                    view.progress = progress;
+                    view.content_height = content;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(window.find("disclosure").bounds().size.height, px(expected));
+                assert_eq!(fixture.read(cx).height.get(), px(content));
+            }
+        });
+    }
+
+    struct DisclosureList {
+        row: Entity<SessionAgentMessageView>,
+        list: gpui_kit::ListState,
+        expanded: bool,
+    }
+
+    impl Render for DisclosureList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = self.row.clone();
+            let expanded = self.expanded;
+            gpui_kit::list(self.list.clone(), move |_, window, cx| {
+                let frame = row.update(cx, |message, cx| {
+                    message.disclosure_frame(expanded, window, cx.reduce_motion())
+                });
+                v_flex()
+                    .w_full()
+                    .child(div().h(px(24.0)))
+                    .when(expanded || frame.visibility > 0.0, |this| {
+                        this.child(reveal_message_body(
+                            frame,
+                            expanded,
+                            div()
+                                .id("list-detail")
+                                .test_support()
+                                .h(px(80.0))
+                                .into_any_element(),
+                        ))
+                    })
+                    .into_any_element()
+            })
+            .size_full()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn virtual_row_keeps_detail_during_exit_and_removes_it_with_reduced_motion(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let mut fixture = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| DisclosureList {
+                row: cx.new(|cx| {
+                    SessionAgentMessageView::new(
+                        SessionAgentMessage::thinking_from_history("fixture"),
+                        cx,
+                    )
+                }),
+                list: gpui_kit::ListState::new(1, gpui_kit::ListAlignment::Top, px(0.0)),
+                expanded: true,
+            });
+            fixture = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let fixture = fixture.unwrap();
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(false);
+            window.render_frame(cx);
+            assert!(window.try_find("list-detail").is_some());
+            fixture.update(cx, |view, cx| {
+                view.expanded = false;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("list-detail").is_some());
+            cx.set_reduce_motion(true);
+            window.render_frame(cx);
+            assert!(window.try_find("list-detail").is_none());
+        });
+    }
 
     struct ApprovalButtonsFixture {
         approved: Rc<Cell<usize>>,

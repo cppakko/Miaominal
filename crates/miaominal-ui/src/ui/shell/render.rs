@@ -109,6 +109,23 @@ impl Render for AppView {
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
         let primary_view_animating = primary_view_transition.animating;
+        // A page transition can render two workspaces. Sample both docks
+        // once against the active tab, never against a temporary parked pane.
+        let now = Instant::now();
+        let (has_terminal, show_agent) = self.workspace_panel_targets(cx);
+        let reduce_motion = cx.reduce_motion() || (!has_terminal && !primary_view_animating);
+        let side_animating =
+            self.controllers
+                .session
+                .read(cx)
+                .advance_side_panel(has_terminal, now, reduce_motion);
+        let agent_animating = self.controllers.agent.update(cx, |controller, cx| {
+            controller.set_surface_active(show_agent, cx);
+            controller.advance_panel(now, reduce_motion, cx)
+        });
+        if side_animating || agent_animating {
+            window.request_animation_frame();
+        }
         let interface_scale = f32::from(window.rem_size()) / 14.0;
         let management_inset = ShellMetrics::management_inset(
             f32::from(window.viewport_size().width) / interface_scale,

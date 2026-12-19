@@ -1,7 +1,7 @@
 //! Window overlay policy and opaque owner-rendered snapshots.
 //!
 //! Features capture private prompt data in callbacks. The window Root owns
-//! layering, focus trapping/restoration and the exit clock.
+//! layering, focus trapping/restoration and the shared entry/exit clock.
 
 use gpui_kit::{AnyElement, App, FocusHandle, Window};
 use std::{collections::HashMap, fmt, rc::Rc};
@@ -78,6 +78,17 @@ impl OverlaySnapshot {
     }
     pub(in crate::ui) fn is_escape_dismissible(&self) -> bool {
         self.escape_dismissible
+    }
+
+    pub(in crate::ui) fn render_at_visibility(
+        &self,
+        visibility: f32,
+        viewport_height: f32,
+        cx: &App,
+    ) -> AnyElement {
+        // The component API interprets None as autonomous entry. Supply a
+        // concrete offset even when fully shown so entry cannot replay.
+        self.render(Some(1.0 - visibility), viewport_height, cx)
     }
 
     pub(in crate::ui) fn render(

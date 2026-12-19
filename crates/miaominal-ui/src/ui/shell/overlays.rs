@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::animation::VisibilityMotion;
 use crate::ui::contracts::overlay::OverlaySnapshot;
 use gpui_kit::WeakFocusHandle;
 use gpui_kit::component::FocusTrapElement as _;
@@ -8,6 +9,7 @@ struct FocusedOverlay {
     focus: FocusHandle,
     restore: Option<WeakFocusHandle>,
     scope: OverlayScope,
+    motion: VisibilityMotion,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,7 +20,7 @@ struct OverlayScope {
 }
 struct ExitingOverlay {
     snapshot: OverlaySnapshot,
-    started_at: Instant,
+    motion: VisibilityMotion,
 }
 
 #[derive(Default)]
@@ -28,19 +30,30 @@ pub(super) struct WindowOverlayState {
     trigger: Option<WeakFocusHandle>,
 }
 impl WindowOverlayState {
-    pub(super) fn handle_plain_key(&self, key: &str, window: &mut Window, cx: &mut App) -> bool {
+    pub(super) fn handle_plain_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let Some(snapshot) = self.top() else {
             return false;
         };
         match key {
             "escape" => {
                 if snapshot.is_escape_dismissible() {
+                    // Focus is synchronized before the owner's queued dismissal.
+                    // Capture the last painted position now. If the prompt stays
+                    // open, sync cancels the provisional exit in the same update.
+                    self.begin_exit(snapshot.clone());
                     snapshot.dismiss(window, cx);
                 }
                 true
             }
             "enter" => {
-                snapshot.submit(window, cx);
+                if snapshot.submit(window, cx) {
+                    self.begin_exit(snapshot);
+                }
                 true
             }
             _ => false,
@@ -74,8 +87,11 @@ impl WindowOverlayState {
                 .flatten()
         });
         for snapshot in snapshots {
-            self.exiting
-                .retain(|surface| surface.snapshot.stable_key() != snapshot.stable_key());
+            let reopening = self
+                .exiting
+                .iter()
+                .position(|surface| surface.snapshot.stable_key() == snapshot.stable_key())
+                .map(|index| self.exiting.remove(index).motion);
             if let Some(index) = previous.iter().position(|surface| {
                 surface.snapshot.stable_key() == snapshot.stable_key()
                     && surface.snapshot.revision() == snapshot.revision()
@@ -88,13 +104,13 @@ impl WindowOverlayState {
                 }
                 self.active.push(surface);
             } else {
-                let replacement_restore = previous
-                    .iter()
-                    .find(|surface| {
-                        surface.snapshot.stable_key() == snapshot.stable_key()
-                            && surface.scope == scope
-                    })
-                    .and_then(|surface| surface.restore.clone());
+                let replacement = previous.iter().find(|surface| {
+                    surface.snapshot.stable_key() == snapshot.stable_key() && surface.scope == scope
+                });
+                // Reuse only presentation state. The new revision owns its form and focus.
+                let motion = reopening
+                    .or_else(|| replacement.map(|surface| surface.motion))
+                    .unwrap_or_default();
                 let focus = snapshot
                     .keyboard_focus()
                     .cloned()
@@ -102,7 +118,9 @@ impl WindowOverlayState {
                 self.active.push(FocusedOverlay {
                     snapshot,
                     focus,
-                    restore: replacement_restore
+                    motion,
+                    restore: replacement
+                        .and_then(|surface| surface.restore.clone())
                         .or_else(|| self.trigger.clone())
                         .or_else(|| Some(fallback.downgrade())),
                     scope,
@@ -133,32 +151,33 @@ impl WindowOverlayState {
         }
     }
     fn begin_exit(&mut self, snapshot: OverlaySnapshot) {
+        let Some(surface) = self.active.iter().find(|surface| {
+            surface.snapshot.stable_key() == snapshot.stable_key()
+                && surface.snapshot.revision() == snapshot.revision()
+        }) else {
+            return;
+        };
         self.exiting
-            .retain(|surface| surface.snapshot.stable_key() != snapshot.stable_key());
+            .retain(|exit| exit.snapshot.stable_key() != snapshot.stable_key());
         self.exiting.push(ExitingOverlay {
             snapshot,
-            started_at: Instant::now(),
+            motion: surface.motion,
         });
     }
+
     fn render(&mut self, height: f32, window: &mut Window, cx: &App) -> AnyElement {
         let now = Instant::now();
-        let duration = crate::ui::components::animation::OVERLAY_ENTER_DURATION;
-        self.exiting.retain(|surface| {
-            !cx.reduce_motion() && now.saturating_duration_since(surface.started_at) < duration
-        });
-        if !self.exiting.is_empty() {
-            window.request_animation_frame();
-        }
-        let exiting = self
-            .exiting
-            .iter()
-            .map(|surface| {
-                let progress = crate::ui::components::animation::transition_progress(
-                    surface.started_at,
-                    duration,
-                    now,
-                    cx.reduce_motion(),
-                );
+        let reduce_motion = cx.reduce_motion();
+        let mut exiting = Vec::new();
+        self.exiting.retain_mut(|surface| {
+            let visibility =
+                surface
+                    .motion
+                    .sample(false, OVERLAY_ENTER_DURATION, now, reduce_motion);
+            if !surface.motion.is_animating() {
+                return false;
+            }
+            exiting.push(
                 // Exiting presentation keeps its captured forms; it cannot act on them.
                 div()
                     .absolute()
@@ -168,18 +187,29 @@ impl WindowOverlayState {
                     .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
                     .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
                     .on_scroll(|_, _, cx| cx.stop_propagation())
-                    .child(surface.snapshot.render(Some(progress), height, cx))
-                    .into_any_element()
-            })
-            .collect::<Vec<_>>();
+                    .child(
+                        surface
+                            .snapshot
+                            .render_at_visibility(visibility, height, cx),
+                    ),
+            );
+            true
+        });
         let mut layer = div().absolute().inset_0().size_full().children(exiting);
-        for (index, surface) in self.active.iter().enumerate() {
-            let content = div()
-                .absolute()
-                .inset_0()
-                .size_full()
-                .child(surface.snapshot.render(None, height, cx));
-            if index + 1 == self.active.len() {
+        let mut animating = !self.exiting.is_empty();
+        let active_count = self.active.len();
+        for (index, surface) in self.active.iter_mut().enumerate() {
+            let visibility =
+                surface
+                    .motion
+                    .sample(true, OVERLAY_ENTER_DURATION, now, reduce_motion);
+            animating |= surface.motion.is_animating();
+            let content = div().absolute().inset_0().size_full().child(
+                surface
+                    .snapshot
+                    .render_at_visibility(visibility, height, cx),
+            );
+            if index + 1 == active_count {
                 layer = layer.child(content.focus_trap(
                     SharedString::from(format!(
                         "overlay:{}:{}",
@@ -195,6 +225,9 @@ impl WindowOverlayState {
                         .capture_any_mouse_up(|_, _, cx| cx.stop_propagation()),
                 );
             }
+        }
+        if animating {
+            window.request_animation_frame();
         }
         layer.into_any_element()
     }
@@ -307,13 +340,18 @@ impl AppView {
         );
     }
 
-    pub(super) fn sync_agent_surface_lifecycle(&mut self, cx: &mut Context<Self>) {
-        let active = self
+    pub(super) fn workspace_panel_targets(&self, cx: &App) -> (bool, bool) {
+        let terminal = self
             .active_terminal_session_index(cx)
-            .and_then(|index| self.workspace.tabs.id_at(index))
-            .and_then(|id| self.workspace.tabs.get(id))
-            .is_some_and(|tab| !tab.is_local_terminal())
+            .and_then(|index| self.workspace.tabs.at(index));
+        let has_terminal = terminal.is_some();
+        let show_agent = terminal.is_some_and(|tab| !tab.is_local_terminal())
             && self.controllers.agent.read(cx).panel_open();
+        (has_terminal, show_agent)
+    }
+
+    pub(super) fn sync_agent_surface_lifecycle(&mut self, cx: &mut Context<Self>) {
+        let (_, active) = self.workspace_panel_targets(cx);
         self.controllers.agent.update(cx, |controller, cx| {
             controller.set_surface_active(active, cx);
         });

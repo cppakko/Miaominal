@@ -46,16 +46,94 @@ pub(in crate::ui) fn transition_progress(
     reduce_motion: bool,
 ) -> f32 {
     let elapsed = now.saturating_duration_since(started_at);
-    if reduce_motion || elapsed >= duration {
+    if reduce_motion {
+        return 1.0;
+    }
+    smoothstep(elapsed, duration)
+}
+
+fn smoothstep(elapsed: Duration, duration: Duration) -> f32 {
+    if elapsed >= duration {
         return 1.0;
     }
     let progress = elapsed.as_secs_f32() / duration.as_secs_f32();
     progress * progress * (3.0 - 2.0 * progress)
 }
 
+/// A reversible timeline shared by the two directions of a visibility change.
+/// Direction changes preserve the last painted position, even on a slow frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::ui) struct VisibilityMotion {
+    position: Duration,
+    last_frame: Option<(Instant, bool)>,
+}
+
+impl VisibilityMotion {
+    pub(in crate::ui) fn settled(visible: bool, duration: Duration) -> Self {
+        Self {
+            position: if visible { duration } else { Duration::ZERO },
+            last_frame: None,
+        }
+    }
+
+    pub(in crate::ui) fn is_animating(self) -> bool {
+        self.last_frame.is_some()
+    }
+
+    pub(in crate::ui) fn visibility(self, duration: Duration) -> Option<f32> {
+        (!self.position.is_zero() || self.is_animating())
+            .then(|| smoothstep(self.position, duration))
+    }
+
+    pub(in crate::ui) fn sample(
+        &mut self,
+        visible: bool,
+        duration: Duration,
+        now: Instant,
+        reduce_motion: bool,
+    ) -> f32 {
+        if reduce_motion || duration.is_zero() {
+            *self = Self::settled(visible, duration);
+            return if visible { 1.0 } else { 0.0 };
+        }
+        if let Some((previous, direction)) = self.last_frame
+            && direction == visible
+        {
+            let delta = now.saturating_duration_since(previous);
+            self.position = if visible {
+                self.position.saturating_add(delta).min(duration)
+            } else {
+                self.position.saturating_sub(delta)
+            };
+        }
+        let target = if visible { duration } else { Duration::ZERO };
+        self.last_frame = (self.position != target).then_some((now, visible));
+        smoothstep(self.position, duration)
+    }
+}
+
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[test]
+    fn interrupted_visibility_uses_painted_position_and_only_remaining_time() {
+        let mut motion = VisibilityMotion::default();
+        let start = Instant::now();
+        let d = OVERLAY_ENTER_DURATION;
+        let mut frame = |visible, tick| motion.sample(visible, d, start + d / 4 * tick, false);
+        assert_eq!(frame(true, 0), 0.0);
+        assert_eq!(frame(true, 2), 0.5);
+        assert_eq!(frame(false, 3), 0.5);
+        assert_eq!(frame(false, 4), 0.15625);
+        assert_eq!(frame(true, 5), 0.15625);
+        assert_eq!(frame(true, 8), 1.0);
+        assert!(!motion.is_animating());
+        assert_eq!(motion.sample(false, d, start + d * 3, true), 0.0);
+        assert!(!motion.is_animating());
+        assert_eq!(motion.sample(true, Duration::ZERO, start, false), 1.0);
+        assert!(!motion.is_animating());
+    }
 
     #[test]
     fn reversing_preserves_position_and_remaining_travel_time() {
@@ -435,17 +513,4 @@ impl TerminalSearchAnimation {
             window.request_animation_frame();
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) enum WorkspaceSidePanelTransitionPhase {
-    Entering,
-    Exiting,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(in crate::ui) struct WorkspaceSidePanelTransition {
-    pub(in crate::ui) phase: WorkspaceSidePanelTransitionPhase,
-    pub(in crate::ui) started_at: Instant,
-    pub(in crate::ui) duration: Duration,
 }

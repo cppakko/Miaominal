@@ -157,9 +157,6 @@ pub(in crate::ui::shell) struct PageEditorSidebarTransition {
     pub(in crate::ui::shell) duration: Duration,
 }
 
-use crate::ui::components::animation::{
-    WorkspaceSidePanelTransition, WorkspaceSidePanelTransitionPhase,
-};
 use crate::ui::components::selection::ManagedKeySelectItem;
 use crate::ui::contracts::security::{LocalVaultPassphrasePopupMode, LocalVaultStatus};
 use trusted_hosts::TrustedHostsController;

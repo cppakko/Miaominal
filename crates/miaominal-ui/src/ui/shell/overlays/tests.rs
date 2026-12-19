@@ -559,3 +559,59 @@ fn decision_without_an_input_traps_tab_and_rejects_background_pointer_focus(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn reopening_reverses_the_exit_but_replaces_the_form_and_ignores_stale_dismissals(
+    cx: &mut TestAppContext,
+) {
+    use super::{OVERLAY_ENTER_DURATION, VisibilityMotion};
+    use std::time::Instant;
+    let (handle, view) = fixture(cx);
+    cx.update_window(handle, |_, window, cx| {
+        cx.set_reduce_motion(false);
+        window.render_frame(cx);
+        window.click("open-lower", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |this, cx| {
+            let old = this.overlays.top().unwrap();
+            let duration = OVERLAY_ENTER_DURATION;
+            let now = Instant::now();
+            let mut motion = VisibilityMotion::default();
+            motion.sample(true, duration, now - duration / 2, false);
+            motion.sample(true, duration, now, false);
+            this.overlays.active[0].motion = motion;
+            assert!(this.overlays.handle_plain_key("escape", window, cx));
+            this.sync(window, cx);
+            assert!(this.overlays.active.is_empty());
+            let closing = &mut this.overlays.exiting[0].motion;
+            assert_eq!(closing.sample(false, duration, now, false), 0.5);
+            assert_eq!(
+                closing.sample(false, duration, now + duration / 4, false),
+                0.15625
+            );
+            this.owner
+                .update(cx, |owner, cx| owner.open("lower", true, window, cx));
+            this.sync(window, cx);
+            let reopened = &mut this.overlays.active[0];
+            assert_ne!(reopened.snapshot.revision(), old.revision());
+            assert_eq!(
+                reopened
+                    .motion
+                    .sample(true, duration, now + duration / 2, false),
+                0.15625
+            );
+            this.overlays.begin_exit(old);
+            assert!(this.overlays.exiting.is_empty());
+        });
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("lower-input").focused(), Some(true));
+        assert!(view.read(cx).overlays.exiting.is_empty());
+    })
+    .unwrap();
+}

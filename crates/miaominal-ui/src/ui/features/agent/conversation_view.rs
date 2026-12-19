@@ -7,7 +7,9 @@
 //! they project the Agent feature's retained conversation state.
 
 use super::{SessionAgentMessage, SessionAgentMessageRole, SessionAgentToolStatus};
-use crate::ui::components::animation::LIST_ENTER_DURATION;
+use crate::ui::components::animation::{
+    CONTAINER_TRANSITION_DURATION, LIST_ENTER_DURATION, VisibilityMotion,
+};
 use crate::ui::{components::md3_spinner, i18n};
 use gpui_kit::component::{
     diff::{DiffFile, DiffState},
@@ -24,8 +26,10 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div, list, px, rgb,
 };
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -125,6 +129,17 @@ impl SessionAgentEnterMotionState {
     }
 }
 
+/// Kept by message identity, so recycling a list row cannot replay an expansion.
+struct MessageDisclosure {
+    motion: VisibilityMotion,
+    height: Rc<Cell<Pixels>>,
+}
+
+pub(super) struct DisclosureFrame {
+    pub(super) visibility: f32,
+    pub(super) height: Rc<Cell<Pixels>>,
+}
+
 /// Persistent UI projection for one [`SessionAgentMessage`].
 ///
 /// The owner prepares Markdown when it creates a visible conversation projection or
@@ -136,6 +151,7 @@ pub(in crate::ui) struct SessionAgentMessageView {
     message: SessionAgentMessage,
     focus_handle: FocusHandle,
     enter_motion: SessionAgentEnterMotionState,
+    disclosure: Option<MessageDisclosure>,
     markdown_state: Option<Entity<TextViewState>>,
     patch_source: Option<String>,
     patch_diff: Option<Entity<DiffState>>,
@@ -164,6 +180,7 @@ impl SessionAgentMessageView {
             message,
             focus_handle: cx.focus_handle(),
             enter_motion,
+            disclosure: None,
             markdown_state: None,
             patch_source: None,
             patch_diff: None,
@@ -204,6 +221,30 @@ impl SessionAgentMessageView {
             thinking: self.message.thinking.clone(),
             motion: Default::default(),
             attachments: self.message.attachments.clone(),
+        }
+    }
+
+    pub(super) fn disclosure_frame(
+        &mut self,
+        expanded: bool,
+        window: &Window,
+        reduce_motion: bool,
+    ) -> DisclosureFrame {
+        let duration = CONTAINER_TRANSITION_DURATION;
+        let disclosure = self.disclosure.get_or_insert_with(|| MessageDisclosure {
+            motion: VisibilityMotion::settled(expanded, duration),
+            height: Rc::default(),
+        });
+        let visibility =
+            disclosure
+                .motion
+                .sample(expanded, duration, Instant::now(), reduce_motion);
+        if disclosure.motion.is_animating() {
+            window.request_animation_frame();
+        }
+        DisclosureFrame {
+            visibility,
+            height: disclosure.height.clone(),
         }
     }
 

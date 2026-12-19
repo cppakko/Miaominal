@@ -27,7 +27,9 @@ use miaominal_storage::known_hosts_store::KnownHostsStore;
 use miaominal_terminal::TerminalState;
 use tokio::runtime::Handle as TokioHandle;
 
-use crate::ui::components::animation::{TerminalSearchAnimation, WorkspaceSidePanelTransition};
+use crate::ui::components::animation::{
+    OVERLAY_ENTER_DURATION, TerminalSearchAnimation, VisibilityMotion,
+};
 use crate::ui::components::forms::{new_input_state, set_input_placeholder, set_input_value};
 use crate::ui::contracts::commands::AppCommand;
 use crate::ui::contracts::security::LocalVaultStatus;
@@ -382,8 +384,7 @@ struct SessionControllerServices {
 struct SessionPanelState {
     open: bool,
     view: SessionSidePanelView,
-    visible: bool,
-    transition: Option<WorkspaceSidePanelTransition>,
+    motion: VisibilityMotion,
 }
 
 fn dedicated_port_forward_rules(
@@ -1237,21 +1238,25 @@ impl SessionController {
         self.panel.borrow_mut().view = view;
     }
 
-    pub(in crate::ui) fn side_panel_transition_state(
+    pub(in crate::ui) fn advance_side_panel(
         &self,
-    ) -> (bool, Option<WorkspaceSidePanelTransition>) {
-        let panel = self.panel.borrow();
-        (panel.visible, panel.transition)
+        has_terminal: bool,
+        now: std::time::Instant,
+        reduce_motion: bool,
+    ) -> bool {
+        let mut panel = self.panel.borrow_mut();
+        let visible = panel.open && has_terminal;
+        panel
+            .motion
+            .sample(visible, OVERLAY_ENTER_DURATION, now, reduce_motion);
+        panel.motion.is_animating()
     }
 
-    pub(in crate::ui) fn set_side_panel_transition_state(
-        &self,
-        visible: bool,
-        transition: Option<WorkspaceSidePanelTransition>,
-    ) {
-        let mut panel = self.panel.borrow_mut();
-        panel.visible = visible;
-        panel.transition = transition;
+    pub(in crate::ui) fn side_panel_visibility(&self) -> Option<f32> {
+        self.panel
+            .borrow()
+            .motion
+            .visibility(OVERLAY_ENTER_DURATION)
     }
 
     pub(in crate::ui) fn take_workspace_ui_for_transfer(
@@ -1264,8 +1269,7 @@ impl SessionController {
             let state = (panel.open, panel.view);
             panel.open = false;
             panel.view = SessionSidePanelView::default();
-            panel.visible = false;
-            panel.transition = None;
+            panel.motion = VisibilityMotion::default();
             state
         };
 
@@ -1341,8 +1345,7 @@ impl SessionController {
             let mut panel = self.panel.borrow_mut();
             panel.open = side_panel_open;
             panel.view = side_panel_view;
-            panel.visible = side_panel_open;
-            panel.transition = None;
+            panel.motion = VisibilityMotion::settled(side_panel_open, OVERLAY_ENTER_DURATION);
         }
 
         let terminal_search_input = {
@@ -2285,6 +2288,30 @@ mod tests {
     use crate::ui::contracts::CatalogReader;
     use futures::FutureExt as _;
     use miaominal_ssh::SessionEvent;
+
+    #[test]
+    fn side_panel_reverses_at_the_last_visible_width_and_settles_off_workspace() {
+        let controller = SessionController::new_for_test();
+        let start = std::time::Instant::now();
+        let tick = OVERLAY_ENTER_DURATION / 4;
+        controller.set_side_panel_open(true);
+        assert!(controller.advance_side_panel(true, start, false));
+        assert!(controller.advance_side_panel(true, start + tick * 2, false));
+        assert_eq!(controller.side_panel_visibility(), Some(0.5));
+        controller.toggle_side_panel();
+        assert!(controller.advance_side_panel(true, start + tick * 3, false));
+        assert_eq!(controller.side_panel_visibility(), Some(0.5));
+        assert!(controller.advance_side_panel(true, start + tick * 4, false));
+        assert_eq!(controller.side_panel_visibility(), Some(0.15625));
+        controller.toggle_side_panel();
+        assert!(controller.advance_side_panel(true, start + tick * 5, false));
+        assert_eq!(controller.side_panel_visibility(), Some(0.15625));
+        assert!(!controller.advance_side_panel(false, start + tick * 6, true));
+        assert_eq!(controller.side_panel_visibility(), None);
+        assert!(controller.side_panel_open());
+        assert!(!controller.advance_side_panel(true, start + tick * 7, true));
+        assert_eq!(controller.side_panel_visibility(), Some(1.0));
+    }
 
     pub(super) fn session_payload(profile_id: &str) -> SessionTabState {
         SessionTabState {

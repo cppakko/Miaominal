@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::animation::{OVERLAY_ENTER_DURATION, VisibilityMotion};
 use crate::ui::contracts::catalog::CatalogQueryPort;
 #[path = "dialogs.rs"]
 mod dialogs;
@@ -108,8 +109,7 @@ pub(in crate::ui) struct SessionAgentTargetCandidate {
 
 struct AgentPanelLayoutState {
     open: bool,
-    visible: bool,
-    transition: Option<WorkspaceSidePanelTransition>,
+    motion: VisibilityMotion,
     width: f32,
     drag: Option<SessionAgentPanelDragState>,
     auto_scroll: Option<SessionAgentAutoScrollState>,
@@ -196,8 +196,7 @@ pub(in crate::ui) struct AgentController {
     attachment_picker_revision: u64,
     attachment_picker_task: Option<gpui_kit::Task<()>>,
     surface_active: bool,
-    surface_revision: u64,
-    surface_release_task: Option<gpui_kit::Task<()>>,
+    surface_release_pending: bool,
     _subscriptions: Vec<Subscription>,
     overlay_revisions: OverlayRevisionState,
 }
@@ -412,8 +411,7 @@ impl AgentController {
             history_scroll_handle: VirtualListScrollHandle::new(),
             panel_layout: RefCell::new(AgentPanelLayoutState {
                 open: false,
-                visible: false,
-                transition: None,
+                motion: VisibilityMotion::default(),
                 width: AGENT_PANEL_DEFAULT_WIDTH,
                 drag: None,
                 auto_scroll: None,
@@ -429,8 +427,7 @@ impl AgentController {
             attachment_picker_revision: 0,
             attachment_picker_task: None,
             surface_active: true,
-            surface_revision: 0,
-            surface_release_task: None,
+            surface_release_pending: false,
             overlay_revisions: OverlayRevisionState::default(),
             _subscriptions: subscriptions,
         };
@@ -473,45 +470,42 @@ impl AgentController {
             return;
         }
         self.surface_active = active;
-        self.surface_revision = self.surface_revision.wrapping_add(1);
-        self.surface_release_task = None;
+        self.surface_release_pending = !active;
         if active {
             self.ensure_conversation_view(cx);
-            return;
+        } else {
+            self.finish_text_drag(cx);
         }
-
-        self.finish_text_drag(cx);
-        let revision = self.surface_revision;
-        self.surface_release_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::ui::components::animation::CONTAINER_TRANSITION_DURATION)
-                .await;
-            let _ = this.update(cx, |owner, cx| {
-                if owner.surface_revision != revision || owner.surface_active {
-                    return;
-                }
-                owner.surface_release_task = None;
-                owner.release_conversation_view(cx);
-                cx.notify();
-            });
-        }));
     }
 
-    pub(in crate::ui) fn panel_transition_state(
-        &self,
-    ) -> (bool, Option<WorkspaceSidePanelTransition>) {
-        let layout = self.panel_layout.borrow();
-        (layout.visible, layout.transition)
+    pub(in crate::ui) fn advance_panel(
+        &mut self,
+        now: std::time::Instant,
+        reduce_motion: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let motion = &mut self.panel_layout.get_mut().motion;
+        motion.sample(
+            self.surface_active,
+            OVERLAY_ENTER_DURATION,
+            now,
+            reduce_motion,
+        );
+        let animating = motion.is_animating();
+        // A timer can fire while the outgoing panel is still painting, causing
+        // the virtual list to be recreated for a single frame.
+        if !animating && self.surface_release_pending {
+            self.surface_release_pending = false;
+            self.release_conversation_view(cx);
+        }
+        animating
     }
 
-    pub(in crate::ui) fn set_panel_transition_state(
-        &self,
-        visible: bool,
-        transition: Option<WorkspaceSidePanelTransition>,
-    ) {
-        let mut layout = self.panel_layout.borrow_mut();
-        layout.visible = visible;
-        layout.transition = transition;
+    pub(in crate::ui) fn panel_visibility(&self) -> Option<f32> {
+        self.panel_layout
+            .borrow()
+            .motion
+            .visibility(OVERLAY_ENTER_DURATION)
     }
 
     pub(in crate::ui) fn set_panel_width(&self, width: f32) {

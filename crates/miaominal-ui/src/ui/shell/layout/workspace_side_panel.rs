@@ -1,4 +1,3 @@
-use crate::ui::components::animation::{reversed_start, transition_progress};
 use crate::ui::shell::SessionSidePanelView;
 use crate::ui::{
     components::{SegmentedSwitch, editor_button},
@@ -14,47 +13,6 @@ const WORKSPACE_SIDE_PANEL_SLIDE_OFFSET: f32 = 28.0;
 pub(in crate::ui::shell::layout) enum WorkspaceSidePanelDock {
     Left,
     Right,
-}
-
-pub(in crate::ui::shell::layout) fn workspace_side_panel_render_state(
-    desired_visible: bool,
-    visible: &mut bool,
-    transition: &mut Option<WorkspaceSidePanelTransition>,
-    window: &mut Window,
-    reduce_motion: bool,
-) -> Option<f32> {
-    let now = std::time::Instant::now();
-    let duration = OVERLAY_ENTER_DURATION;
-    if transition.is_some() || desired_visible != *visible {
-        let phase = if desired_visible {
-            WorkspaceSidePanelTransitionPhase::Entering
-        } else {
-            WorkspaceSidePanelTransitionPhase::Exiting
-        };
-        let started_at = match *transition {
-            Some(current) if current.phase == phase => current.started_at,
-            Some(current) => reversed_start(current.started_at, current.duration, now),
-            None => now,
-        };
-        let progress = transition_progress(started_at, duration, now, reduce_motion);
-        if progress < 1.0 {
-            *visible = true;
-            *transition = Some(WorkspaceSidePanelTransition {
-                phase,
-                started_at,
-                duration,
-            });
-            window.request_animation_frame();
-            return Some(if desired_visible {
-                progress
-            } else {
-                1.0 - progress
-            });
-        }
-    }
-    *transition = None;
-    *visible = desired_visible;
-    desired_visible.then_some(1.0)
 }
 
 pub(in crate::ui::shell::layout) fn render_workspace_side_panel(
