@@ -6,7 +6,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Div, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    AnyElement, App, AvailableSpace, Div, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement, Role, SharedString, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px, rgb,
 };
 
@@ -208,6 +209,7 @@ pub(crate) fn surface_text_editor(
     height: f32,
     surface: TextInputSurface,
 ) -> Div {
+    let input = input.clone();
     div()
         .w_full()
         .h(px(height))
@@ -215,12 +217,42 @@ pub(crate) fn surface_text_editor(
         .bg(rgb(surface.background()))
         .overflow_hidden()
         .child(
-            HintedEditor::new(input)
-                .size_full()
-                .appearance(false)
-                .p_3()
-                .outer_padding(px(12.0))
-                .container_h_full(),
+            canvas(
+                move |bounds, window, cx| {
+                    // The first code editor loads the syntax definitions. Keep
+                    // the field's height and Tab position without doing that
+                    // work for a field below the fold. Only test the vertical
+                    // clip so a horizontal reveal never mounts it mid-slide.
+                    let focus = input.focus_handle(cx);
+                    let visible = window.content_mask().bounds.size.height > px(0.0);
+                    let mut element = if visible || focus.contains_focused(window, cx) {
+                        HintedEditor::new(&input)
+                            .size_full()
+                            .appearance(false)
+                            .p_3()
+                            .outer_padding(px(12.0))
+                            .container_h_full()
+                            .into_any_element()
+                    } else {
+                        // The base frame participates in the scroll owner's
+                        // keyboard reveal protocol even before the first edit.
+                        gpui_kit::base::InputBase::new(("input", input.entity_id()))
+                            .track_focus(&focus)
+                            .role(Role::MultilineTextInput)
+                            .size_full()
+                            .into_any_element()
+                    };
+                    element.prepaint_as_root(
+                        bounds.origin,
+                        bounds.size.map(AvailableSpace::Definite),
+                        window,
+                        cx,
+                    );
+                    element
+                },
+                |_, mut element, window, cx| element.paint(window, cx),
+            )
+            .size_full(),
         )
 }
 
@@ -236,4 +268,112 @@ pub(crate) fn surface_text_editor_stack(
         required,
         surface_text_editor(&input, height, surface),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::components::button::Button;
+    use gpui_kit::{
+        AppContext as _, Context, Render, ScrollDelta, ScrollHandle,
+        StatefulInteractiveElement as _, TestAppContext, TestSupportExt as _,
+        component::{Root, scroll::ScrollableElement as _},
+        point,
+        test::TestWindowExt as _,
+    };
+
+    struct EditorForm(Entity<EditorState>, ScrollHandle);
+
+    impl Render for EditorForm {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .relative()
+                .w(px(400.0))
+                .h(px(200.0))
+                .child(
+                    div()
+                        .id("form-scroll")
+                        .size_full()
+                        .track_scroll(&self.1)
+                        .overflow_y_scroll()
+                        .test_support()
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .child(Button::new("before").label("Before"))
+                                .child(div().h(px(300.0)))
+                                .child(surface_text_editor(&self.0, 116.0, TextInputSurface::Low))
+                                .child(Button::new("after").label("After")),
+                        ),
+                )
+                .vertical_scrollbar(&self.1)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn clipped_editor_skips_layout_but_remains_a_tab_stop_and_keeps_its_draft(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let mut state = None;
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let editor = cx.new(|cx| EditorState::new(window, cx).language("bash").folding(false));
+            state = Some(editor.clone());
+            let view = cx.new(|_| EditorForm(editor, scroll.clone()));
+            Root::new(view, window, cx)
+        });
+        let state = state.unwrap();
+        let field = ("input", state.entity_id());
+        cx.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            assert!(!window.find(field).visible());
+            assert!(state.read(cx).prepaint_caret_geometry().is_none());
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("before").focused(), Some(true));
+            window.press("tab", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(state.focus_handle(cx).is_focused(window));
+            assert!(window.find(field).visible(), "Tab must reveal the editor");
+            window.input("echo hello", cx);
+            assert_eq!(state.read(cx).value().as_ref(), "echo hello");
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("after").focused(), Some(true));
+            scroll.set_offset(Default::default());
+            window.render_frame(cx);
+            assert!(!window.find(field).visible());
+            window.press("shift-tab", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(state.focus_handle(cx).is_focused(window));
+            assert!(
+                window.find(field).visible(),
+                "Shift+Tab must reveal the editor"
+            );
+            window.focus_prev(cx);
+            scroll.set_offset(Default::default());
+            window.render_frame(cx);
+            window.scroll(
+                "form-scroll",
+                ScrollDelta::Pixels(point(px(0.0), px(-800.0))),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(window.find(field).visible());
+            window.click(field, cx);
+            assert!(state.focus_handle(cx).is_focused(window));
+            scroll.set_offset(Default::default());
+            window.render_frame(cx);
+            assert!(state.focus_handle(cx).is_focused(window));
+            assert_eq!(state.read(cx).value().as_ref(), "echo hello");
+        });
+    }
 }
