@@ -1,4 +1,3 @@
-use super::shell_tokens::ShellMetrics;
 use crate::ui::contracts::navigation::ProfileViewMode;
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::ActiveTheme as _;
@@ -31,74 +30,10 @@ pub(super) fn view_mode_progress(
     )
 }
 
-/// Interpolate the two complete grids on the drawer's timeline. Recomputing
-/// the column count at each intermediate width would move a card a full row
-/// in a single frame, sometimes more than once during the same reveal.
-#[derive(Clone, Copy)]
-pub(in crate::ui) struct CardColumns {
-    from: usize,
-    to: usize,
-    progress: f32,
-    horizontal: f32,
-    collapsing_prefix: usize,
-}
-
-impl From<u16> for CardColumns {
-    fn from(count: u16) -> Self {
-        Self::between(count, count, 0.0, 0.0, 0.0)
-    }
-}
-
-impl CardColumns {
-    pub(in crate::ui) fn between(
-        from: u16,
-        to: u16,
-        full_width: f32,
-        narrow_width: f32,
-        progress: f32,
-    ) -> Self {
-        // Edges are fractions of an already shrinking span. Weight them by
-        // their endpoint spans so a widening card never overshoots and recoils.
-        let full = full_width + ShellMetrics::CARD_GAP;
-        let narrow = narrow_width + ShellMetrics::CARD_GAP;
-        let horizontal = progress * narrow / ((1.0 - progress) * full + progress * narrow);
-        Self {
-            from: from.max(1) as usize,
-            to: to.max(1) as usize,
-            progress,
-            horizontal,
-            collapsing_prefix: 0,
-        }
-    }
-
-    /// The compact grid can omit leading shortcuts. Keep the original keys
-    /// for the remaining cards while they move into their new slots.
-    pub(in crate::ui) fn with_collapsing_prefix(mut self, count: usize) -> Self {
-        self.collapsing_prefix = count;
-        self
-    }
-
-    fn opacity(self, index: usize) -> f32 {
-        if index < self.collapsing_prefix {
-            // Fade the departing cards early, before their neighbours pass over them.
-            (1.0 - self.progress * 5.0).max(0.0)
-        } else {
-            1.0
-        }
-    }
-
-    fn interpolate(self, index: usize, t: f32, value: impl Fn(usize, usize) -> f32) -> f32 {
-        let target = index.saturating_sub(self.collapsing_prefix);
-        if t >= 1.0 {
-            return value(self.to, target);
-        }
-        let start = value(self.from, index);
-        if t <= 0.0 || (self.from == self.to && target == index) {
-            return start;
-        }
-        start + (value(self.to, target) - start) * t
-    }
-}
+#[path = "view_mode_motion/layout.rs"]
+mod layout;
+pub(in crate::ui) use layout::CardColumns;
+use layout::CardLayout;
 
 pub(in crate::ui) fn animated_card_collection(
     id: &'static str,
@@ -140,71 +75,6 @@ struct AnimatedCardCollection<T: 'static, F: Fn(T, &App) -> AnyElement + 'static
     render_item: F,
 }
 
-struct CardLayout {
-    columns: CardColumns,
-    progress: f32,
-    device_scale: f32,
-    card_height: f32,
-    grid_gap: f32,
-    list_gap: f32,
-}
-
-impl CardLayout {
-    fn new(columns: CardColumns, progress: f32, list_gap: f32, window: &Window) -> Self {
-        let scale = f32::from(window.rem_size()) / 14.0;
-        let device_scale = window.scale_factor();
-        let snap = |value: f32| (value * scale * device_scale - 0.5).ceil() / device_scale;
-        Self {
-            columns,
-            progress,
-            device_scale,
-            card_height: snap(ShellMetrics::CARD_HEIGHT),
-            grid_gap: snap(ShellMetrics::CARD_GAP),
-            list_gap: snap(list_gap),
-        }
-    }
-
-    fn height(&self, count: usize) -> f32 {
-        let height = |rows: usize, gap: f32| {
-            rows as f32 * self.card_height + rows.saturating_sub(1) as f32 * gap
-        };
-        let grid = self
-            .columns
-            .interpolate(count, self.columns.progress, |n, count| {
-                height(count.div_ceil(n), self.grid_gap)
-            });
-        grid + (height(count, self.list_gap) - grid) * self.progress
-    }
-
-    fn top(&self, index: usize) -> f32 {
-        let grid = self
-            .columns
-            .interpolate(index, self.columns.progress, |n, i| (i / n) as f32)
-            * (self.card_height + self.grid_gap);
-        let list = index as f32 * (self.card_height + self.list_gap);
-        grid + (list - grid) * self.progress
-    }
-
-    fn horizontal_bounds(&self, index: usize, width: f32) -> (f32, f32) {
-        // Snap shared grid edges before subtracting a gap, just like GPUI.
-        let edge = |n: usize, col: usize| {
-            let x = col as f32 * (width + self.grid_gap) / n as f32;
-            (x * self.device_scale - 0.5).ceil() / self.device_scale
-        };
-        let left = self
-            .columns
-            .interpolate(index, self.columns.horizontal, |n, i| edge(n, i % n));
-        let right = self
-            .columns
-            .interpolate(index, self.columns.horizontal, |n, i| edge(n, i % n + 1))
-            - self.grid_gap;
-        (
-            left * (1.0 - self.progress),
-            right + (width - right) * self.progress,
-        )
-    }
-}
-
 #[derive(Default)]
 struct FocusedCard(Option<SharedString>);
 
@@ -218,7 +88,7 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let clip = window.content_mask().bounds;
-        let overscan = layout.card_height + layout.grid_gap.max(layout.list_gap);
+        let overscan = layout.overscan();
         let top = f32::from(clip.top() - bounds.top()) - overscan;
         let bottom = f32::from(clip.bottom() - bounds.top()) + overscan;
         let focused = focus
@@ -228,8 +98,8 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
         let count = self.items.len();
         let mut visible = Vec::new();
         for (index, (id, data)) in self.items.into_iter().enumerate() {
-            let opacity = layout.columns.opacity(index);
-            if opacity == 0.0 {
+            let opacity = layout.opacity(index);
+            if opacity == 0.0 && layout.retires(index) {
                 continue;
             }
             let y = layout.top(index);
@@ -244,7 +114,7 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
                 continue;
             }
             let (left, right) = layout.horizontal_bounds(index, bounds.size.width.into());
-            let width = px(right - left);
+            let width = px((right - left).max(1.0));
             let height = px(layout.card_height);
             let mut item = div()
                 .id(id.clone())
@@ -255,8 +125,11 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
                 .min_w_0()
                 .child((self.render_item)(data, cx))
                 .into_any_element();
-            if item
-                .prepaint_as_root(
+            // A wrapping card still owns its keyboard focus at zero opacity.
+            // An empty clip removes its hitboxes while the pointer can see through it.
+            let mask = (opacity == 0.0).then(Default::default);
+            let focused_child = window.with_content_mask(mask, |window| {
+                item.prepaint_as_root(
                     bounds.origin + point(px(left), px(y)),
                     size(
                         AvailableSpace::Definite(width),
@@ -265,8 +138,8 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
                     window,
                     cx,
                 )
-                .is_some()
-            {
+            });
+            if focused_child.is_some() {
                 focus.0 = Some(id);
             }
             visible.push(item);
@@ -280,14 +153,21 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> RenderOnce
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let progress = view_mode_progress(self.id, self.mode, window, cx);
-        let layout = CardLayout::new(self.columns, progress, self.list_gap, window);
+        let layout = CardLayout::new(
+            self.columns,
+            self.items.len(),
+            progress,
+            self.list_gap,
+            f32::from(window.rem_size()) / 14.0,
+            window.scale_factor(),
+        );
         div()
             .id(self.id)
             .test_support()
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            .h(px(layout.height(self.items.len())))
+            .h(px(layout.height()))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -313,7 +193,7 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> RenderOnce
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::components::button::Button;
+    use crate::ui::components::{button::Button, shell_tokens::ShellMetrics};
     use gpui_kit::{
         AppContext as _, Context, Render, ScrollDelta, TestAppContext,
         component::{Root, scroll::ScrollableElement as _},
@@ -321,52 +201,72 @@ mod tests {
     };
     use std::{cell::Cell, rc::Rc};
 
-    #[test]
-    fn drawer_moves_cards_and_collection_height_together() {
-        for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let columns = CardColumns::between(4, 2, 1188.0, 720.0, progress);
-            let span = 1200.0 - 468.0 * progress;
-            let first_edge = columns.interpolate(0, columns.horizontal, |n, _| span / n as f32);
-            assert!((first_edge - (300.0 + 66.0 * progress)).abs() < 0.001);
-            assert_eq!(
-                columns.interpolate(3, columns.progress, |n, i| (i / n) as f32),
-                progress
-            );
-            assert_eq!(
-                columns.interpolate(7, columns.progress, |n, count| count.div_ceil(n) as f32),
-                2.0 + 2.0 * progress
-            );
+    #[gpui_kit::test]
+    fn wrapping_card_keeps_focus_and_does_not_capture_clicks_while_hidden(cx: &mut TestAppContext) {
+        struct WrapHarness {
+            progress: Rc<Cell<f32>>,
+            clicked: Rc<Cell<Option<usize>>>,
         }
-    }
 
-    #[test]
-    fn retiring_shortcuts_move_local_cards_and_collapse_empty_rows_on_the_same_timeline() {
-        let layout = |progress: f32, prefix| CardLayout {
-            columns: CardColumns::between(2, 1, 800.0, 332.0, progress)
-                .with_collapsing_prefix(prefix),
-            progress: 0.0,
-            device_scale: 2.0,
-            card_height: 88.0,
-            grid_gap: 12.0,
-            list_gap: 12.0,
-        };
-        for p in [0.0, 0.1, 0.5, 0.9, 1.0, 0.5, 0.0] {
-            let grid = layout(p, 3);
-            let width = 800.0 - p * 468.0;
-            let (left, right) = grid.horizontal_bounds(3, width);
-            assert!((left - 406.0 * (1.0 - p)).abs() < 0.5);
-            assert!((right - width).abs() < 0.5);
-            assert!((grid.top(3) - (100.0 - 100.0 * p)).abs() < 0.001);
-            assert_eq!(grid.columns.opacity(3), 1.0);
-            assert!((grid.height(4) - (188.0 - 100.0 * p)).abs() < 0.001);
-            assert!((grid.height(3) - (188.0 - 188.0 * p)).abs() < 0.001);
+        impl Render for WrapHarness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let p = self.progress.get();
+                let clicked = self.clicked.clone();
+                div().w(px(1020.0 - p * 468.0)).child(lazy_card_collection(
+                    "wrapping",
+                    ProfileViewMode::Grid,
+                    CardColumns::between(3, 2, 1020.0, 552.0, p),
+                    12.0,
+                    (0..6).map(|i| (format!("card-{i}").into(), i)).collect(),
+                    move |i, _| {
+                        let clicked = clicked.clone();
+                        Button::new(SharedString::from(format!("button-{i}")))
+                            .w_full()
+                            .h_full()
+                            .on_click(move |_, _, _| clicked.set(Some(i)))
+                            .into_any_element()
+                    },
+                ))
+            }
         }
-        assert_eq!(layout(0.0, 2).columns.opacity(1), 1.0);
-        assert_eq!(layout(0.1, 2).columns.opacity(1), 0.5);
-        assert_eq!(layout(0.2, 2).columns.opacity(1), 0.0);
-        // Moving items within a single row must work even at equal column counts.
-        let columns = CardColumns::between(4, 4, 1260.0, 1000.0, 0.5).with_collapsing_prefix(2);
-        assert_eq!(columns.interpolate(2, 0.5, |_, i| i as f32), 1.0);
+
+        cx.update(gpui_kit::init);
+        let progress = Rc::new(Cell::new(0.0));
+        let clicked = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| WrapHarness {
+                progress: progress.clone(),
+                clicked: clicked.clone(),
+            });
+            Root::new(view, window, cx)
+        });
+        let center = cx.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            for _ in 0..3 {
+                window.focus_next(cx);
+                window.render_frame(cx);
+            }
+            for p in [0.25, 0.48, 0.68, 1.0, 0.48] {
+                progress.set(p);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("button-2").focused(),
+                    Some(true),
+                    "progress {p}"
+                );
+            }
+            window.find("button-2").bounds().center()
+        });
+        cx.simulate_click(center, Default::default());
+        cx.run_until_parked();
+        assert_ne!(clicked.get(), Some(2));
+        cx.update(|window, cx| {
+            progress.set(1.0);
+            window.render_frame(cx);
+            window.click("button-2", cx);
+        });
+        assert_eq!(clicked.get(), Some(2));
     }
 
     struct ScrollHarness {
