@@ -320,6 +320,22 @@ mod tests {
     }
 
     #[test]
+    fn local_transfer_names_preserve_native_filenames_and_recognize_windows_paths() {
+        for (path, expected) in [
+            ("/tmp/archive.zip", "archive.zip"),
+            (r"C:\work\folder\", "folder"),
+            (r"\\server\share\reports\data.csv", "data.csv"),
+            #[cfg(unix)]
+            (r"/tmp/report\2026.csv", r"report\2026.csv"),
+        ] {
+            assert_eq!(
+                local_transfer_name(Path::new(path)).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
     fn transfer_route_and_name_flip_source_destination_for_downloads() {
         let transfer = SftpTransferRow {
             transfer_id: TransferId(2),
@@ -1326,16 +1342,28 @@ fn sftp_transfer_child_status_label(status: &SftpTransferChildStatus) -> String 
     })
 }
 
+fn local_transfer_name(path: &Path) -> Option<String> {
+    // On Unix, a backslash is part of the filename unless the path has a Windows root.
+    #[cfg(not(windows))]
+    if let Some(text) = path.to_str()
+        && (matches!(text.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+            || text.starts_with(r"\\"))
+    {
+        return text
+            .trim_end_matches(['/', '\\'])
+            .rsplit_once(['/', '\\'])
+            .map(|(_, name)| name.to_owned());
+    }
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 fn sftp_transfer_display_name(transfer: &SftpTransferRow) -> String {
     let remote_name = Path::new(&transfer.destination)
         .file_name()
         .filter(|name| !name.is_empty())
         .map(|name| name.to_string_lossy().into_owned());
-    let local_name = transfer
-        .source
-        .file_name()
-        .filter(|name| !name.is_empty())
-        .map(|name| name.to_string_lossy().into_owned());
+    let local_name = local_transfer_name(&transfer.source);
 
     match transfer.direction {
         TransferDirection::Upload => local_name.or(remote_name),

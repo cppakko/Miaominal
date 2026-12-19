@@ -3413,7 +3413,7 @@ mod tests {
             .into_owned();
         cx.update_window(window_handle, |_, window, cx| {
             window.click(name_id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input("本地草稿x", cx);
             window.press("backspace", cx);
             assert_eq!(window.find(name_id).value(), Some("本地草稿"));
@@ -3515,7 +3515,7 @@ mod tests {
             window.click(host_id, cx);
             window.input("switch.lan", cx);
             window.click(name_id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input("Core switch", cx);
             let draft = controller
                 .read(cx)

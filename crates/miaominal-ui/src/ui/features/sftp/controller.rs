@@ -2304,13 +2304,10 @@ impl SftpController {
                 i18n::string_args("errors.sftp.local_read.entry", &[("path", &directory_path)])
             })?;
             let entry_path = entry.path();
-            let (metadata, is_symlink) = match entry.metadata() {
-                Ok(metadata) => (metadata, false),
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
                 Err(meta_error) => match std::fs::symlink_metadata(&entry_path) {
-                    Ok(symlink_meta) => {
-                        let is_symlink = symlink_meta.file_type().is_symlink();
-                        (symlink_meta, is_symlink)
-                    }
+                    Ok(metadata) => metadata,
                     Err(symlink_error) => {
                         log::debug!(
                             "skipping unreadable local entry {}: metadata={meta_error:?}, symlink_metadata={symlink_error:?}",
@@ -2320,6 +2317,7 @@ impl SftpController {
                     }
                 },
             };
+            let is_symlink = metadata.file_type().is_symlink();
             entries.push(LocalSftpEntry {
                 filename: entry.file_name().to_string_lossy().into_owned(),
                 is_directory: !is_symlink && metadata.is_dir(),
@@ -6261,6 +6259,29 @@ mod tests {
             &paths,
             &watch_path
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_local_entries_distinguishes_symlinks_from_their_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"ok").unwrap();
+        std::os::unix::fs::symlink(&file, dir.path().join("link")).unwrap();
+
+        let entries = SftpController::read_local_entries(dir.path()).unwrap();
+        let file = entries
+            .iter()
+            .find(|entry| entry.filename == "file")
+            .unwrap();
+        let link = entries
+            .iter()
+            .find(|entry| entry.filename == "link")
+            .unwrap();
+        assert!(!file.is_symlink);
+        assert_eq!(file.size, Some(2));
+        assert!(link.is_symlink);
+        assert_eq!(link.size, None);
     }
 
     #[cfg(unix)]

@@ -1558,7 +1558,7 @@ mod tests {
         cx.update_window(window_handle, |_, window, cx| {
             window.render_frame(cx);
             window.click(target_port_id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input("bad-port", cx);
             window.click(save_id.clone(), cx);
         })
@@ -1569,10 +1569,10 @@ mod tests {
         assert!(cx.update(|cx| controller.read(cx).editor_open()));
         cx.update_window(window_handle, |_, window, cx| {
             window.click(target_port_id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input("5432", cx);
             window.click(label_id, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input("数据库隧道x", cx);
             window.press("backspace", cx);
             assert_eq!(window.find(label_id).value(), Some("数据库隧道"));
