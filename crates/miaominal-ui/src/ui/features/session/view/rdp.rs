@@ -2,6 +2,7 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
     BasicDialogConfig, render_basic_dialog, render_basic_dialog_with_config,
 };
+use crate::ui::components::button::Button;
 use crate::ui::components::overlay_target::OverlayTarget;
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
@@ -14,7 +15,6 @@ use crate::ui::i18n;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     Disableable,
-    button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
     radio::{Radio, RadioGroup},

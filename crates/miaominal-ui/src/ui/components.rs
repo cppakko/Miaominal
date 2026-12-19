@@ -1,4 +1,5 @@
 pub(crate) mod animation;
+pub(in crate::ui) mod button;
 pub(crate) mod host_key_prompt;
 pub(in crate::ui) mod shell_tokens;
 pub(crate) mod system_file_icons;
@@ -90,7 +91,7 @@ pub(crate) use text_input::{
     surface_text_editor, surface_text_editor_stack, surface_text_input,
     surface_text_input_action_stack, surface_text_input_stack,
 };
-pub(in crate::ui) use view_mode_motion::animated_card_collection;
+pub(in crate::ui) use view_mode_motion::{CardColumns, animated_card_collection};
 
 pub(crate) mod forms;
 pub(crate) mod progress_panel;

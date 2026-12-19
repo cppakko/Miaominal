@@ -3146,6 +3146,7 @@ mod tests {
                     |_, _, _| {},
                     |_, _, _| {},
                     window.viewport_size().width.as_f32(),
+                    0.0,
                     20.0,
                     cx,
                 ))
@@ -3852,6 +3853,7 @@ mod tests {
                                 });
                             },
                             window.viewport_size().width.as_f32(),
+                            0.0,
                             20.0,
                             cx,
                         ),

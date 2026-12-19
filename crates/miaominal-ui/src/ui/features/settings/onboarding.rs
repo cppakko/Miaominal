@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::button::ButtonCustomVariant;
 use crate::ui::components::empty_state::{EmptyStateTone, m3_tonal_emblem};
 use crate::ui::components::shell_tokens::{ShellColors, space};
 use crate::ui::components::tokens::color_with_alpha;
@@ -12,7 +13,6 @@ use gpui_kit::base::motion::{
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Size;
-use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::stepper::{Stepper, StepperItem};
 use gpui_kit::{Div, ElementId, Rgba, TestSupportExt as _, rems};

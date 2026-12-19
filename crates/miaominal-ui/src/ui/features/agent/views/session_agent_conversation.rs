@@ -943,7 +943,7 @@ fn render_session_agent_text_action_button(
     cx: &App,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
-    use gpui_kit::component::button::ButtonCustomVariant;
+    use crate::ui::components::button::ButtonCustomVariant;
 
     let primary = kind == AgentActionButtonKind::Primary;
     let full_width = kind == AgentActionButtonKind::Choice;

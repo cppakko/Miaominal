@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::ui::components::button::HoverFill;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
 use crate::ui::components::{footer_tool_button, topbar_drag_surface};
 use crate::ui::contracts::session::SessionTabSnapshot;
@@ -451,40 +452,47 @@ fn window_control_button(
     let colors = ShellColors::current();
     let is_windows = cfg!(target_os = "windows");
 
-    div()
-        .id(SharedString::from(id))
-        .group(id)
-        .w(space(40.0))
-        .h(space(32.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(colors.muted)
-        .cursor_default()
-        .active(|this| this.opacity(0.85))
-        .occlude()
-        .when(is_windows, |this| this.window_control_area(control_area))
-        .when(!is_windows, |this| {
-            this.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
-            .on_mouse_up(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
-        })
-        // Keep the native hit target wider than the circular visual surface.
-        .child(
+    HoverFill {
+        id: id.into(),
+        from: colors.chip,
+        to: colors.hover,
+        build: move |fill: gpui_kit::Hsla| {
             div()
-                .size(space(32.0))
+                .id(SharedString::from(id))
+                .w(space(40.0))
+                .h(space(32.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
-                .bg(colors.chip)
-                .group_hover(id, move |style| style.bg(colors.hover))
-                .child(Icon::from(icon).size(space(16.0))),
-        )
-        .on_click(move |_, window, cx| on_click(window, cx))
+                .text_color(colors.muted)
+                .cursor_default()
+                .active(|this| this.opacity(0.85))
+                .occlude()
+                .when(is_windows, |this| this.window_control_area(control_area))
+                .when(!is_windows, |this| {
+                    this.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                })
+                // Keep the native hit target wider than the circular visual surface.
+                .child(
+                    div()
+                        .size(space(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(fill)
+                        .child(Icon::from(icon).size(space(16.0))),
+                )
+                .hover(|style| style)
+                .on_click(move |_, window, cx| on_click(window, cx))
+                .into_any_element()
+        },
+    }
 }
 
 fn maximize_window_control_button(window: &Window) -> impl IntoElement {
@@ -877,7 +885,7 @@ impl ChromeAppViewExt for AppView {
                 } else {
                     Button::new(SharedString::from(format!("top-tab-label-{tab_id}")))
                         .custom(
-                            gpui_kit::component::button::ButtonCustomVariant::new(cx)
+                            crate::ui::components::button::ButtonCustomVariant::new(cx)
                                 .foreground(foreground.into()),
                         )
                         .tab_stop(false)
@@ -898,8 +906,9 @@ impl ChromeAppViewExt for AppView {
                         })
                         .into_any_element()
                 };
-                frame
-                    .id(SharedString::from(format!("top-tab-{tab_id}")))
+                let id = SharedString::from(format!("top-tab-{tab_id}"));
+                let tab = frame
+                    .id(id.clone())
                     .test_support()
                     .occlude()
                     // Tabs occlude the native caption hitbox. Forward wheel input
@@ -921,7 +930,7 @@ impl ChromeAppViewExt for AppView {
                     })
                     .when(!is_active, |element| {
                         element
-                            .hover(|style| style.bg(colors.hover))
+                            .hover(|style| style)
                             .active(|style| style.bg(colors.selected))
                     })
                     .on_key_down(move |event, window, cx| {
@@ -1053,8 +1062,18 @@ impl ChromeAppViewExt for AppView {
                         )
                         .absolute()
                         .inset_0(),
-                    )
-                    .into_any_element()
+                    );
+                HoverFill {
+                    id: id.into(),
+                    from: tab_background,
+                    to: if is_active {
+                        tab_background
+                    } else {
+                        colors.hover
+                    },
+                    build: move |fill: gpui_kit::Hsla| tab.bg(fill).into_any_element(),
+                }
+                .into_any_element()
             })
             .collect::<Vec<_>>();
         let mut element_tab_ids = tabs

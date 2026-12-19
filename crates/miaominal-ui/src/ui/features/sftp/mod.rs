@@ -1,4 +1,5 @@
 //! Sftp feature: retained state, views and workflow under one owner.
+use crate::ui::components::button::Button;
 
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::render_basic_dialog_with_config;
@@ -20,9 +21,7 @@ use crate::ui::contracts::workspace::TabId;
 use crate::ui::i18n;
 use crate::ui::utils::{format_byte_size, format_local_timestamp, truncate_with_ellipsis};
 use gpui_kit::component::{
-    Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    Icon, IconName, Sizable as _, h_flex,
     input::InputState,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement,

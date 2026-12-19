@@ -96,10 +96,22 @@ impl VisibilityMotion {
             *self = Self::settled(visible, duration);
             return if visible { 1.0 } else { 0.0 };
         }
+        self.sample_bounded(visible, duration, now, duration)
+    }
+
+    /// Limit travel per frame when mounting a heavy subtree so cold layout
+    /// cannot consume the first half of a reveal.
+    pub(in crate::ui) fn sample_bounded(
+        &mut self,
+        visible: bool,
+        duration: Duration,
+        now: Instant,
+        max_step: Duration,
+    ) -> f32 {
         if let Some((previous, direction)) = self.last_frame
             && direction == visible
         {
-            let delta = now.saturating_duration_since(previous);
+            let delta = now.saturating_duration_since(previous).min(max_step);
             self.position = if visible {
                 self.position.saturating_add(delta).min(duration)
             } else {
@@ -132,6 +144,20 @@ mod motion_tests {
         assert_eq!(motion.sample(false, d, start + d * 3, true), 0.0);
         assert!(!motion.is_animating());
         assert_eq!(motion.sample(true, Duration::ZERO, start, false), 1.0);
+        assert!(!motion.is_animating());
+    }
+
+    #[test]
+    fn slow_mount_does_not_skip_the_reveal_or_jump_on_reversal() {
+        let mut motion = VisibilityMotion::default();
+        let start = Instant::now();
+        let d = EDITOR_SIDEBAR_TRANSITION_DURATION;
+        let step = d / 8;
+        let mut sample = |open, t| motion.sample_bounded(open, d, start + t, step);
+        assert_eq!(sample(true, Duration::ZERO), 0.0);
+        assert_eq!(sample(true, d / 2), smoothstep(step, d));
+        assert_eq!(sample(false, d), smoothstep(step, d));
+        assert_eq!(sample(false, d + step), 0.0);
         assert!(!motion.is_animating());
     }
 

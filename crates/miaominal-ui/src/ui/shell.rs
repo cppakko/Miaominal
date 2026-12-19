@@ -1,11 +1,10 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::Button;
 use gpui_kit::component::Icon;
 #[cfg(test)]
 use gpui_kit::component::Root;
 use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    Sizable as _, h_flex,
     input::{InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     v_flex,
@@ -153,8 +152,7 @@ pub(in crate::ui::shell) enum PageEditorSidebarTransitionPhase {
 pub(in crate::ui::shell) struct PageEditorSidebarTransition {
     pub(in crate::ui::shell) kind: PageEditorSidebarKind,
     pub(in crate::ui::shell) phase: PageEditorSidebarTransitionPhase,
-    pub(in crate::ui::shell) started_at: Instant,
-    pub(in crate::ui::shell) duration: Duration,
+    pub(in crate::ui::shell) motion: crate::ui::components::animation::VisibilityMotion,
 }
 
 use crate::ui::components::selection::ManagedKeySelectItem;

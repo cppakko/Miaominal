@@ -1,9 +1,9 @@
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::TerminalSearchAnimation;
+use crate::ui::components::button::Button;
 use crate::ui::components::{SearchInputStyle, icon_button, search_filter_input};
 use crate::ui::features::session::SessionController;
 use crate::ui::i18n;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::{Entity, FocusHandle, IntoElement, Styled, Window, div, prelude::*, px, rgb};
 

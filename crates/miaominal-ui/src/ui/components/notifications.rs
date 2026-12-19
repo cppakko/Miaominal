@@ -1,4 +1,5 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::Button;
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
     BasicDialogActionTone, badge, basic_dialog_action_button, compact_badge, footer_tool_button,
@@ -6,12 +7,9 @@ use crate::ui::components::{
 };
 use crate::ui::i18n;
 use crate::ui::utils::format_local_timestamp;
-use gpui_kit::component::{
-    Icon, IconName, button::ButtonVariants as _, h_flex, scroll::ScrollableElement, v_flex,
-};
+use gpui_kit::component::{Icon, IconName, h_flex, scroll::ScrollableElement, v_flex};
 use gpui_kit::component::{
     Selectable, WindowExt as _,
-    button::Button,
     notification::Notification,
     popover::{Popover, PopoverState},
 };

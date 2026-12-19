@@ -1,18 +1,16 @@
 use super::components::host_card;
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::Button;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
+use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
-use crate::ui::components::{animated_card_collection, view_mode_switcher};
+use crate::ui::components::{CardColumns, animated_card_collection, view_mode_switcher};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::hosts::HostsController;
 use crate::ui::i18n;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{
-    Icon, Selectable,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, TestSupportExt as _, Window, div};
 use miaominal_core::profile::SessionProfile;
@@ -286,6 +284,7 @@ impl HostsController {
         on_open_sftp: impl Fn(String, &mut Window, &mut App) + 'static,
         on_add_port_forwarding: impl Fn(String, &mut Window, &mut App) + 'static,
         available_width: f32,
+        editor_visibility: f32,
         inset: f32,
         cx: &App,
     ) -> gpui_kit::AnyElement {
@@ -329,8 +328,22 @@ impl HostsController {
         }
         let is_list = catalog.hosts_view_mode == ProfileViewMode::List;
         let editing_profile_id = self.editing_profile_id();
-        let width =
-            (available_width - inset * 2.0 - 8.0).clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
+        let full_width = available_width - inset * 2.0 - 8.0;
+        let drawer_width =
+            EDITOR_DRAWER_WIDTH / (f32::from(miaominal_settings::scaled_font_size(14.0)) / 14.0);
+        let width = (full_width - drawer_width * editor_visibility)
+            .clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
+        let columns = |quick| {
+            let wide = full_width.clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
+            let narrow = (full_width - drawer_width).clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
+            CardColumns::between(
+                collection_columns(wide, quick),
+                collection_columns(narrow, quick),
+                wide,
+                narrow,
+                editor_visibility,
+            )
+        };
         let render_collection = |items: &[&SessionProfile], quick: bool, prefix| {
             let children = items.iter().map(|profile| {
                 (
@@ -346,23 +359,18 @@ impl HostsController {
                     ),
                 )
             });
-            if !quick {
-                return animated_card_collection(
-                    prefix,
-                    catalog.hosts_view_mode,
-                    collection_columns(width, false),
-                    ShellMetrics::CARD_GAP,
-                    children.collect(),
-                )
-                .into_any_element();
-            }
-            div()
-                .w_full()
-                .grid()
-                .grid_cols(collection_columns(width, true))
-                .gap(space(12.0))
-                .children(children.map(|(_, child)| child))
-                .into_any_element()
+            animated_card_collection(
+                prefix,
+                if quick {
+                    ProfileViewMode::Grid
+                } else {
+                    catalog.hosts_view_mode
+                },
+                columns(quick),
+                ShellMetrics::CARD_GAP,
+                children.collect(),
+            )
+            .into_any_element()
         };
         let filter = |name: String, label: String, count: usize, active: bool| {
             let controller = controller.clone();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::components::animation::{reversed_start, transition_progress};
+use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
@@ -63,16 +63,9 @@ struct ShellBodyRenderState {
 }
 
 const PRIMARY_VIEW_GUTTER: f32 = 8.0;
-const EDITOR_SIDEBAR_CONTENT_DELAY: f32 = 0.08;
+const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(33);
 const NAVIGATION_HIDDEN_OFFSET: f32 = 8.0;
 const NAVIGATION_INTERACTION_THRESHOLD: f32 = 0.05;
-
-fn page_editor_sidebar_content_visibility(layout_visibility: f32) -> f32 {
-    let progress = ((layout_visibility - EDITOR_SIDEBAR_CONTENT_DELAY)
-        / (1.0 - EDITOR_SIDEBAR_CONTENT_DELAY))
-        .clamp(0.0, 1.0);
-    progress * progress * (3.0 - 2.0 * progress)
-}
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -573,10 +566,9 @@ impl AppView {
                             }
                         });
                     },
-                    (f32::from(window.bounds().size.width) / (f32::from(window.rem_size()) / 14.0)
-                        - ShellMetrics::MANAGEMENT_CHROME_WIDTH
-                        - drawer_width)
-                        .max(1.0),
+                    f32::from(window.bounds().size.width) / reference_scale
+                        - ShellMetrics::MANAGEMENT_CHROME_WIDTH,
+                    editor_sidebar_visibility,
                     ShellMetrics::management_inset(
                         f32::from(window.viewport_size().width)
                             / (f32::from(window.rem_size()) / 14.0),
@@ -808,29 +800,21 @@ impl AppView {
             if !reduce_motion && (current.is_some() || desired != state.visible_page_editor_sidebar)
             {
                 let duration = super::support::EDITOR_SIDEBAR_TRANSITION_DURATION;
-                let started_at = match current {
-                    Some(active) if active.phase == phase => active.started_at,
-                    Some(active) => reversed_start(active.started_at, active.duration, now),
-                    None => now,
-                };
-                let progress = transition_progress(started_at, duration, now, reduce_motion);
-                if progress < 1.0 {
+                let mut motion = current.map_or_else(
+                    || VisibilityMotion::settled(desired.is_none(), duration),
+                    |active| active.motion,
+                );
+                let visibility =
+                    motion.sample_bounded(desired.is_some(), duration, now, EDITOR_FRAME_LIMIT);
+                if motion.is_animating() {
                     state.visible_page_editor_sidebar = Some(kind);
                     state.page_editor_sidebar_transition = Some(PageEditorSidebarTransition {
                         kind,
                         phase,
-                        started_at,
-                        duration,
+                        motion,
                     });
                     window.request_animation_frame();
-                    return Some(PageEditorSidebarRenderState {
-                        kind,
-                        visibility: if desired.is_some() {
-                            progress
-                        } else {
-                            1.0 - progress
-                        },
-                    });
+                    return Some(PageEditorSidebarRenderState { kind, visibility });
                 }
             }
         }
@@ -1306,8 +1290,6 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visible_width = EDITOR_DRAWER_WIDTH * sidebar.visibility;
-        let content_visibility = page_editor_sidebar_content_visibility(sidebar.visibility);
-        let slide_offset = 18.0 * (1.0 - content_visibility);
         let content = self.render_page_editor_sidebar_content(sidebar.kind, entity, cx);
 
         div()
@@ -1321,9 +1303,12 @@ impl AppView {
                 div()
                     .absolute()
                     .top(px(0.0))
-                    .right(px(-slide_offset))
-                    .bottom(px(0.0))
-                    .opacity(content_visibility)
+                    // Pin the fixed-width editor to the moving edge. Its left
+                    // side enters first, with no second easing or layout pass.
+                    .left_0()
+                    .w(px(EDITOR_DRAWER_WIDTH))
+                    .bottom_0()
+                    .opacity(sidebar.visibility)
                     .child(content),
             )
             .into_any_element()
@@ -1428,8 +1413,7 @@ mod tests {
         PageEditorSidebarTransition {
             kind,
             phase,
-            started_at: Instant::now(),
-            duration: Duration::ZERO,
+            motion: VisibilityMotion::default(),
         }
     }
 

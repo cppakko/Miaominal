@@ -1,5 +1,6 @@
 //! Search owns matching, input, selection and focus; Shell supplies sanitized data.
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::Button;
 use crate::ui::components::{
     HintedInput,
     forms::{new_input_state, set_input_value},
@@ -12,7 +13,6 @@ use crate::ui::i18n;
 use gpui_kit::base::IndexPath;
 use gpui_kit::component::{
     FocusTrapElement as _, Icon, IconName,
-    button::{Button, ButtonVariants as _},
     command::{Command, CommandEntry, CommandGroup, CommandItem, CommandState},
     input::{InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenu},

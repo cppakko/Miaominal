@@ -1,4 +1,5 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::Button;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::group_accent::group_accent_palette;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
@@ -11,7 +12,6 @@ use crate::ui::contracts::session::SessionTerminalPort;
 use crate::ui::features::snippets::SnippetsController;
 use crate::ui::i18n;
 use crate::ui::utils::truncate_with_ellipsis;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;

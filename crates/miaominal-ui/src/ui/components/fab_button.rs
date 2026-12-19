@@ -1,10 +1,7 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
-use gpui_kit::component::{
-    Icon, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    h_flex,
-};
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
     App, ElementId, FontWeight, InteractiveElement, ParentElement, SharedString, Styled, Window,
 };

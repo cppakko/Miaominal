@@ -1,8 +1,9 @@
 use super::super::*;
 use crate::ui::components::animation::CONTAINER_TRANSITION_DURATION;
+use crate::ui::components::button::ButtonCustomVariant;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use gpui_kit::base::motion::TransitionState;
-use gpui_kit::component::{button::ButtonCustomVariant, scroll::ScrollableElement as _};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{Pixels, RenderOnce, SpringConfig, SpringState, ease_in_out};
 use std::cell::RefCell;
 use std::rc::Rc;

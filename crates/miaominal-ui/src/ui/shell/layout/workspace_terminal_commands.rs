@@ -1,10 +1,10 @@
 use super::super::*;
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::space;
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::features::session::TerminalInputHost as _;
 use crate::ui::i18n;
-use gpui_kit::component::button::{Button, ButtonCustomVariant};
 use gpui_kit::component::{Disableable as _, Icon, h_flex};
 use gpui_kit::{FontWeight, Hsla};
 use miaominal_terminal::{CommandBlockStatus, TerminalCommandBlockContent, TerminalCommandMarker};

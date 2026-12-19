@@ -1,4 +1,5 @@
 //! Agent feature: retained state, views and workflow under one owner.
+use crate::ui::components::button::Button;
 use crate::ui::components::overlay_target::OverlayTarget;
 
 use crate::ui::assets::AppIcon;
@@ -27,9 +28,7 @@ use crate::ui::contracts::session::{
 use crate::ui::contracts::workspace::TabId;
 use crate::ui::utils::{format_local_timestamp, truncate_with_ellipsis};
 use gpui_kit::component::{
-    Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    Icon, Sizable as _, h_flex,
     menu::{ContextMenuExt as _, PopupMenuItem},
     scroll::ScrollableElement,
     v_flex,

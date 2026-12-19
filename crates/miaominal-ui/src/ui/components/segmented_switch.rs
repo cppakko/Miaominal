@@ -1,10 +1,7 @@
 use super::animation::indicator_motion;
+use crate::ui::components::button::{Button, ButtonCustomVariant};
 use gpui_kit::base::motion::transition;
-use gpui_kit::component::{
-    Disableable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    h_flex,
-};
+use gpui_kit::component::{Disableable as _, h_flex};
 use gpui_kit::{
     App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement as _,
     RenderOnce, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px, rgb,

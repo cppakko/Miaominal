@@ -1,14 +1,11 @@
+use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::catalog_card::{
     catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon_content,
     catalog_card_title,
 };
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::i18n;
-use gpui_kit::component::{
-    Icon, IconName, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    h_flex,
-};
+use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*};
 use miaominal_core::profile::SessionProfile;
 

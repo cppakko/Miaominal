@@ -1,5 +1,5 @@
 use crate::ui::assets::AppIcon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use crate::ui::components::button::Button;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::{

@@ -1,8 +1,6 @@
+use crate::ui::components::button::Button;
 use gpui_kit::component::Disableable;
-use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::{App, IntoElement, SharedString, Styled, Window, px, rgb};
 
 use super::editor_footer_actions::EDITOR_FOOTER_ACTION_HEIGHT;

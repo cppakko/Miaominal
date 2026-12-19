@@ -1,13 +1,8 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, space};
 use crate::ui::components::tokens::color_with_alpha;
-use gpui_kit::component::{
-    Icon,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
-};
+use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{
     AnyElement, App, Background, Bounds, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, PathBuilder, Pixels, Point, SharedString, Styled as _,
