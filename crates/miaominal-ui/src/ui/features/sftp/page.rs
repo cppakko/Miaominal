@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::button::HoverSurface;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::i18n;
@@ -1089,20 +1090,26 @@ fn remote_path_favorites_panel(
     let roles = miaominal_settings::current_theme().material.roles;
     let empty = favorites.is_empty();
 
+    let hover: gpui_kit::Hsla = color_with_alpha(roles.surface_container_high, 0x90).into();
     let mut rows = v_flex().w_full().gap_1();
     for path in favorites {
         let row_controller = controller.clone();
         let remove_controller = controller.clone();
         let row_path = path.clone();
         let remove_path = path.clone();
+        let row = HoverSurface::new(
+            h_flex().id(SharedString::from(format!(
+                "sftp-remote-favorite-row-{tab_id}-{path}"
+            ))),
+            hover.opacity(0.0),
+            hover,
+        );
         rows = rows.child(
-            h_flex()
-                .w_full()
+            row.w_full()
                 .min_w(px(0.0))
                 .items_center()
                 .gap_1()
                 .rounded_md()
-                .hover(|this| this.bg(color_with_alpha(roles.surface_container_high, 0x90)))
                 .child(
                     div()
                         .id(SharedString::from(format!(

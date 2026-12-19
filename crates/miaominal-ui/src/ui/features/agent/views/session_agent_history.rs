@@ -1,6 +1,7 @@
 use super::super::*;
 use super::session_agent_composer;
 use super::session_agent_utils::format_relative_chat_time;
+use crate::ui::components::button::HoverSurface;
 use crate::ui::components::icon_button_with_tooltip;
 use crate::ui::i18n;
 use gpui_kit::AnimationExt as _;
@@ -196,32 +197,28 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                                 None
                                             };
 
-                                            h_flex()
-                                                .id(SharedString::from(format!(
+                                            let (idle, hover) = if is_current {
+                                                (roles.secondary_container, roles.secondary_container)
+                                            } else {
+                                                (roles.surface_container_high, roles.surface_container_highest)
+                                            };
+                                            HoverSurface::new(
+                                                h_flex().id(SharedString::from(format!(
                                                     "chat-session-row-{}",
                                                     session.id
-                                                )))
+                                                ))),
+                                                rgb(idle).into(),
+                                                rgb(hover).into(),
+                                            )
                                                 .w_full()
                                                 .min_h(px(58.0))
                                                 .items_center()
                                                 .gap_2()
                                                 .rounded(px(8.0))
-                                                .bg(rgb(if is_current {
-                                                    roles.secondary_container
-                                                } else {
-                                                    roles.surface_container_high
-                                                }))
                                                 .pl_2()
                                                 .pr(px(20.0))
                                                 .py_2()
                                                 .cursor_pointer()
-                                                .hover(move |this| {
-                                                    this.bg(rgb(if is_current {
-                                                        roles.secondary_container
-                                                    } else {
-                                                        roles.surface_container_highest
-                                                    }))
-                                                })
                                                 .on_click(move |_click, _window, cx| {
                                                     let entity = open_entity.clone();
                                                     let session_id = session_id.clone();

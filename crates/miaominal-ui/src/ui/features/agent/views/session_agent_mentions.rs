@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::ui::components::button::HoverSurface;
 use crate::ui::i18n;
 use gpui_kit::AnimationExt as _;
 
@@ -60,23 +61,25 @@ pub(in crate::ui::features::agent) fn render_session_agent_at_mention_menu(
             let id_name = candidate.name.clone();
             let click_controller = controller.clone();
             let is_selected = selected_index == Some(ix);
-            h_flex()
-                .id(SharedString::from(format!(
+            let row = HoverSurface::new(
+                h_flex().id(SharedString::from(format!(
                     "agent-at-mention-row-{id_name}"
-                )))
-                .w_full()
+                ))),
+                rgb(if is_selected {
+                    roles.secondary_container
+                } else {
+                    roles.surface_container_low
+                })
+                .into(),
+                rgb(roles.secondary_container).into(),
+            );
+            row.w_full()
                 .items_center()
                 .gap_2()
                 .px_2()
                 .py_1()
                 .rounded(px(6.0))
-                .bg(rgb(if is_selected {
-                    roles.secondary_container
-                } else {
-                    roles.surface_container_low
-                }))
                 .cursor_pointer()
-                .hover(move |this| this.bg(rgb(roles.secondary_container)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();
                 })
