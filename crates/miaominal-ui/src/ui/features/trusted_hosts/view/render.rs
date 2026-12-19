@@ -239,7 +239,6 @@ fn trusted_host_card(
         });
 
     card_feedback(catalog_card_surface().id(item_id), None)
-        .test_support()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, {
             let controller = controller.clone();

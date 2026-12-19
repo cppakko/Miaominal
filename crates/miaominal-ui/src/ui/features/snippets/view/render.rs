@@ -74,7 +74,6 @@ fn snippet_package_card(
         catalog_card_surface().id(item_id),
         is_selected.then(|| rgb(palette.accent_container).into()),
     )
-    .test_support()
     .cursor_pointer()
     .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
         on_click(window, cx);
@@ -126,7 +125,6 @@ fn snippet_command_card(
         catalog_card_surface().id(item_id),
         editing.then(|| ShellColors::current().selected),
     )
-    .test_support()
     .cursor_pointer()
     .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
         on_click(window, cx);
@@ -189,7 +187,6 @@ fn snippet_list_row(
         .id(item_id),
         editing.then(|| ShellColors::current().selected),
     )
-    .test_support()
 }
 
 impl SnippetsController {

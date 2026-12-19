@@ -1,6 +1,6 @@
 //! Search owns matching, input, selection and focus; Shell supplies sanitized data.
 use crate::ui::assets::AppIcon;
-use crate::ui::components::button::Button;
+use crate::ui::components::button::{Button, HoverSurface};
 use crate::ui::components::{
     HintedInput,
     forms::{new_input_state, set_input_value},
@@ -240,7 +240,6 @@ fn render_search_input_region(
     let owner_for_open = owner.clone();
     let region = div()
         .id("search-input-region")
-        .test_support()
         .capture_any_mouse_down(move |event, window, cx| {
             if event.button == MouseButton::Left {
                 owner_for_open
@@ -262,12 +261,6 @@ fn render_search_input_region(
         .flex()
         .items_center()
         .gap(space(12.0))
-        .when(!open, |region| {
-            region
-                .rounded_full()
-                .bg(colors.card)
-                .hover(|style| style.bg(colors.hover))
-        })
         .child(
             Icon::new(IconName::Search)
                 .size(space(24.0))
@@ -301,7 +294,11 @@ fn render_search_input_region(
             )
         });
 
-    region.into_any_element()
+    if open {
+        region.test_support().into_any_element()
+    } else {
+        HoverSurface::new(region.rounded_full(), colors.card, colors.hover).into_any_element()
+    }
 }
 
 impl SearchView {

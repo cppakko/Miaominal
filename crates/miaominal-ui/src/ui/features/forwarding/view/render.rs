@@ -16,7 +16,6 @@ use crate::ui::components::{
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
-use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -125,7 +124,6 @@ fn render_forward_rule_card(
         catalog_card_surface().id(item_id),
         editing.then(|| ShellColors::current().selected),
     )
-    .test_support()
     .cursor_pointer()
     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
         let controller = click_controller.clone();
@@ -230,7 +228,6 @@ fn render_forward_rule_list_row(
         .id(item_id),
         editing.then(|| ShellColors::current().selected),
     )
-    .test_support()
     .cursor_pointer()
     .context_menu(move |menu, _window, _cx| {
         build_forward_rule_context_menu(

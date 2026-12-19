@@ -1,6 +1,7 @@
 //! Shared building blocks for catalog cards (hosts, keychain, snippets,
 //! port forwarding, trust center) so every page uses the same geometry,
 //! typography and chip style.
+use super::button::HoverSurface;
 use super::icon_tile::{IconTileTone, icon_tile};
 use super::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
 use crate::ui::assets::AppIcon;
@@ -147,12 +148,14 @@ mod tests {
 pub(in crate::ui) fn card_feedback(
     card: gpui_kit::Stateful<Div>,
     selected: Option<Hsla>,
-) -> gpui_kit::Stateful<Div> {
+) -> HoverSurface {
     let colors = ShellColors::current();
     let (hover, pressed) = card_state_layers(selected);
-    card.bg(selected.unwrap_or(colors.card))
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed))
+    HoverSurface::new(
+        card.active(move |style| style.bg(pressed)),
+        selected.unwrap_or(colors.card),
+        hover,
+    )
 }
 
 pub(in crate::ui) fn card_state_layers(selected: Option<Hsla>) -> (Hsla, Hsla) {

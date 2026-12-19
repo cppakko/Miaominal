@@ -11,9 +11,10 @@ use gpui_kit::component::{
     menu::DropdownMenu,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Element, ElementId, GlobalElementId, HitboxBehavior,
+    AnyElement, App, Bounds, ClickEvent, Div, Element, ElementId, GlobalElementId, HitboxBehavior,
     HitboxId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
-    ParentElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    ParentElement, Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, TestSupportExt as _, Window,
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -27,7 +28,7 @@ struct HoverState {
 // same bounds without adding a layout node or replacing any event handlers.
 // The native hover style already invalidates the view on pointer changes.
 struct HoverTarget {
-    button: AnyElement,
+    control: AnyElement,
     hitbox: Rc<Cell<Option<HitboxId>>>,
     hovered: bool,
 }
@@ -49,7 +50,7 @@ impl Element for HoverTarget {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.button.request_layout(window, cx), ())
+        (self.control.request_layout(window, cx), ())
     }
     fn prepaint(
         &mut self,
@@ -60,7 +61,7 @@ impl Element for HoverTarget {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.button.prepaint(window, cx);
+        self.control.prepaint(window, cx);
         // Above the button's own occluding surface, below subsequent overlays.
         self.hitbox.set(Some(
             window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
@@ -76,7 +77,7 @@ impl Element for HoverTarget {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.button.paint(window, cx);
+        self.control.paint(window, cx);
         // A moving button may pass under a stationary pointer during layout.
         if self.hitbox.get().is_some_and(|id| id.is_hovered(window)) != self.hovered {
             window.request_animation_frame();
@@ -312,7 +313,7 @@ fn hover_target(
                 window.request_animation_frame();
             }
             let target = HoverTarget {
-                button: build(t),
+                control: build(t),
                 hitbox: state.hitbox.clone(),
                 hovered,
             };
@@ -327,6 +328,55 @@ impl RenderOnce for Button {
         let keyboard = window.last_input_was_keyboard();
         hover_target(self.id.clone(), enabled, window, cx, |t| {
             self.styled_button(t, keyboard, cx).into_any_element()
+        })
+    }
+}
+
+/// Interactive divs share the button timeline without adding an outer box.
+/// Keep handlers, pressed styling and test observation on the actual surface.
+#[derive(IntoElement)]
+pub(in crate::ui) struct HoverSurface {
+    inner: Stateful<Div>,
+    from: Hsla,
+    to: Hsla,
+}
+
+impl HoverSurface {
+    pub(in crate::ui) fn new(inner: Stateful<Div>, from: Hsla, to: Hsla) -> Self {
+        Self { inner, from, to }
+    }
+}
+
+impl Styled for HoverSurface {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.inner.style()
+    }
+}
+
+impl ParentElement for HoverSurface {
+    fn extend(&mut self, children: impl IntoIterator<Item = AnyElement>) {
+        self.inner.extend(children);
+    }
+}
+
+impl InteractiveElement for HoverSurface {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.inner.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for HoverSurface {}
+
+impl RenderOnce for HoverSurface {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = Element::id(&self.inner).expect("a stateful div carries its element ID");
+        hover_target(id, self.from != self.to, window, cx, |progress| {
+            self.inner
+                .bg(mix(self.from, self.to, progress))
+                // Register GPUI's native invalidation on pointer entry and exit.
+                .hover(|style| style)
+                .test_support()
+                .into_any_element()
         })
     }
 }
@@ -434,6 +484,79 @@ mod tests {
         let half = mix(from, to, 0.5);
         assert_eq!(half.a, 0.04);
         assert!((half.h - to.h).abs() < 0.001);
+    }
+
+    #[gpui_kit::test]
+    fn hover_surface_preserves_painted_colors_press_and_pointer_dispatch(cx: &mut TestAppContext) {
+        use gpui_kit::{Background, MouseButton, blue};
+        struct SurfaceProbe(Rc<Cell<usize>>);
+        impl Render for SurfaceProbe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicks = self.0.clone();
+                div()
+                    .p_4()
+                    .child(
+                        HoverSurface::new(
+                            div()
+                                .id("surface")
+                                .size(px(64.0))
+                                .active(|style| style.bg(blue())),
+                            red(),
+                            green(),
+                        )
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+                        .child("Card"),
+                    )
+                    .child(div().id("outside").test_support().size(px(30.0)))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| SurfaceProbe(clicks.clone()));
+            Root::new(view, window, cx)
+        });
+        let painted = |window: &Window, color: Hsla| {
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == Background::from(color))
+        };
+        let center = cx.update(|window, cx| {
+            cx.set_reduce_motion(false);
+            window.render_frame(cx);
+            window.hover("outside", cx);
+            window.render_frame(cx);
+            assert!(painted(window, red()));
+            window.hover("surface", cx);
+            assert!(
+                painted(window, red()),
+                "entry starts at the previously painted color"
+            );
+            cx.set_reduce_motion(true);
+            window.render_frame(cx);
+            assert!(painted(window, green()));
+            window.find("surface").bounds().center()
+        });
+        cx.simulate_mouse_down(center, MouseButton::Left, Default::default());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                painted(window, blue()),
+                "press must override the hover color"
+            );
+        });
+        cx.simulate_mouse_up(center, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(clicks.get(), 1);
+            assert!(painted(window, green()));
+            window.hover("outside", cx);
+            window.render_frame(cx);
+            assert!(painted(window, red()));
+        });
     }
 
     struct Probe {
