@@ -47,8 +47,8 @@ impl HostsController {
     ) -> impl IntoElement {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
-        let host_editor = self.host_editor_forms();
-        let available_groups = self.available_groups();
+        let host_editor = self.host_editor_forms_state().borrow();
+        let profiles = self.profiles();
         let auth_method = host_editor.editing_auth_method;
         let host_editor_is_new = self.editor_state().host_editor_is_new;
         let connection_test_in_progress = connection_test.in_progress;
@@ -58,21 +58,18 @@ impl HostsController {
         let title = i18n::string(kind_layout.title_key(host_editor_is_new));
         let show_delete = !host_editor_is_new && self.selected_profile().is_some();
 
-        let current_profile_id = self.current_host_editor_profile_id().unwrap_or_default();
-        let proxy_jump_chain_profiles = self.proxy_jump_chain_profiles();
-        let available_proxy_jump_candidates =
-            self.available_proxy_jump_candidates(&current_profile_id);
-        let has_proxy_jump_candidates = !available_proxy_jump_candidates.is_empty();
-        let selected_proxy_jump_step = host_editor
-            .selected_proxy_jump_hop
-            .filter(|index| *index < proxy_jump_chain_profiles.len())
-            .unwrap_or(proxy_jump_chain_profiles.len());
-        let target_name = host_editor.name_input.read(cx).value().trim().to_string();
-        let target_step_title = if target_name.is_empty() {
-            SharedString::from(i18n::string("hosts.editor.proxy_jump.target"))
-        } else {
-            SharedString::from(target_name.clone())
-        };
+        let has_groups = kind_layout.shows_group()
+            && profiles
+                .iter()
+                .any(|profile| !profile.group.trim().is_empty());
+        let has_proxy_jump_candidates = kind_layout.shows_proxy_jump()
+            && Self::proxy_jump_candidates(
+                &profiles,
+                &self.current_host_editor_profile_id().unwrap_or_default(),
+                &host_editor.proxy_jump_profile_ids,
+            )
+            .next()
+            .is_some();
 
         let auth_method_selected_index = match auth_method {
             AuthMethod::Password => 0,
@@ -197,28 +194,48 @@ impl HostsController {
                 }
             });
 
-        let mut proxy_jump_items = Vec::new();
-        for (index, profile) in proxy_jump_chain_profiles.iter().enumerate() {
-            let profile_label = if profile.name.trim().is_empty() {
-                profile.summary()
+        let proxy_jump_stepper = || {
+            let mut items = Vec::with_capacity(host_editor.proxy_jump_profile_ids.len() + 1);
+            for id in &host_editor.proxy_jump_profile_ids {
+                let Some(profile) = profiles.iter().find(|profile| profile.id == *id) else {
+                    continue;
+                };
+                let label = if profile.name.trim().is_empty() {
+                    profile.summary()
+                } else {
+                    profile.name.clone()
+                };
+                let hop = (items.len() + 1).to_string();
+                items.push(proxy_jump_stepper_item(
+                    IconName::Building2,
+                    truncate_with_ellipsis(&label, 24),
+                    SharedString::from(i18n::string_args(
+                        "hosts.editor.proxy_jump.hop",
+                        &[("index", &hop)],
+                    )),
+                ));
+            }
+            let target = i18n::string("hosts.editor.proxy_jump.target");
+            let name = host_editor.name_input.read(cx).value();
+            let title = if name.trim().is_empty() {
+                &target
             } else {
-                profile.name.clone()
+                name.trim()
             };
-            let hop = (index + 1).to_string();
-            proxy_jump_items.push(proxy_jump_stepper_item(
-                IconName::Building2,
-                truncate_with_ellipsis(&profile_label, 24),
-                SharedString::from(i18n::string_args(
-                    "hosts.editor.proxy_jump.hop",
-                    &[("index", &hop)],
-                )),
+            let selected = host_editor
+                .selected_proxy_jump_hop
+                .unwrap_or(items.len())
+                .min(items.len());
+            items.push(proxy_jump_stepper_item(
+                IconName::CircleCheck,
+                truncate_with_ellipsis(title, 24),
+                target,
             ));
-        }
-        proxy_jump_items.push(proxy_jump_stepper_item(
-            IconName::CircleCheck,
-            truncate_with_ellipsis(target_step_title.as_ref(), 24),
-            SharedString::from(i18n::string("hosts.editor.proxy_jump.target")),
-        ));
+            Stepper::new("proxy-jump-stepper")
+                .vertical()
+                .selected_index(selected)
+                .items(items)
+        };
 
         let can_remove_environment_variable = host_editor.environment_variable_rows.len() > 1;
         let mut environment_variables = v_flex().w_full().gap_3().items_center();
@@ -311,14 +328,14 @@ impl HostsController {
                                             .border_0()
                                             .bg(rgb(roles.surface_container_low))
                                             .cleanable(true)
-                                            .placeholder(if available_groups.is_empty() {
+                                            .placeholder(if !has_groups {
                                                 i18n::string(
                                                     "hosts.editor.group.no_existing_groups",
                                                 )
                                             } else {
                                                 i18n::string("hosts.editor.group.select_existing")
                                             })
-                                            .disabled(available_groups.is_empty()),
+                                            .disabled(!has_groups),
                                     )
                                     .child(icon_button(
                                         AppIcon::Plus,
@@ -368,99 +385,103 @@ impl HostsController {
         } else {
             AuthMethod::Password
         };
-        let credentials_section = SectionCard::new(
-            AppIcon::Key,
-            i18n::string("hosts.editor.sections.credentials"),
-            v_flex()
-                .gap_3()
-                .child(surface_text_input_stack(
-                    i18n::string("hosts.editor.fields.username"),
-                    host_editor.username_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                ))
-                .when(kind_layout.shows_auth_method(), |this| {
-                    this.child(
-                        v_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(miaominal_settings::FontSize::Body.scaled())
-                                    .text_color(rgb(roles.on_surface_variant))
-                                    .child(i18n::string("hosts.editor.fields.identity_source")),
-                            )
-                            .child(auth_method_tabs),
-                    )
-                })
-                .when(kind_layout.is_telnet(), |this| {
-                    this.child(
-                        div()
-                            .text_size(miaominal_settings::FontSize::Body.scaled())
-                            .text_color(rgb(roles.on_surface_variant))
-                            .child(i18n::string("hosts.editor.telnet.auto_login_hint")),
-                    )
-                })
-                .when(credential_auth_method == AuthMethod::Password, |this| {
-                    this.child(surface_secret_text_input_stack(
-                        i18n::string("hosts.editor.fields.password"),
-                        host_editor.password_input.clone(),
-                        crate::ui::components::SecretTextInputStackOptions {
-                            surface: TextInputSurface::Low,
-                            size: Size::Large,
-                            required: false,
-                            disabled: false,
-                            trailing: None,
-                            reveal_icon: self.host_password_reveal_icon(),
-                        },
-                        on_toggle_password,
+        let credentials_section = || {
+            SectionCard::new(
+                AppIcon::Key,
+                i18n::string("hosts.editor.sections.credentials"),
+                v_flex()
+                    .gap_3()
+                    .child(surface_text_input_stack(
+                        i18n::string("hosts.editor.fields.username"),
+                        host_editor.username_input.clone(),
+                        TextInputSurface::Low,
+                        false,
                     ))
-                })
-                .when(
-                    credential_auth_method == AuthMethod::ManagedKey
-                        || credential_auth_method == AuthMethod::KeyFile,
-                    |this| {
+                    .when(kind_layout.shows_auth_method(), |this| {
                         this.child(
                             v_flex()
-                                .w_full()
                                 .gap_2()
                                 .child(
                                     div()
                                         .text_size(miaominal_settings::FontSize::Body.scaled())
                                         .text_color(rgb(roles.on_surface_variant))
-                                        .child(i18n::string("hosts.editor.fields.managed_key_id")),
+                                        .child(i18n::string("hosts.editor.fields.identity_source")),
                                 )
-                                .child(
-                                    md3_select(&host_editor.managed_key_select)
-                                        .large()
-                                        .w_full()
-                                        .rounded(px(14.0))
-                                        .border_0()
-                                        .bg(rgb(roles.surface_container_low))
-                                        .cleanable(true)
-                                        .placeholder(i18n::string(
-                                            "placeholders.host_editor.managed_key_id",
-                                        )),
-                                ),
+                                .child(auth_method_tabs),
                         )
-                    },
-                )
-                .when(credential_auth_method == AuthMethod::Agent, |this| {
-                    this.child(surface_text_input_stack(
-                        i18n::string("hosts.editor.fields.agent_identity"),
-                        host_editor.agent_identity_input.clone(),
-                        TextInputSurface::Low,
-                        false,
-                    ))
-                })
-                .when(credential_auth_method != AuthMethod::Password, |this| {
-                    this.child(surface_text_input_stack(
-                        i18n::string("hosts.editor.fields.certificate"),
-                        host_editor.certificate_input.clone(),
-                        TextInputSurface::Low,
-                        false,
-                    ))
-                }),
-        );
+                    })
+                    .when(kind_layout.is_telnet(), |this| {
+                        this.child(
+                            div()
+                                .text_size(miaominal_settings::FontSize::Body.scaled())
+                                .text_color(rgb(roles.on_surface_variant))
+                                .child(i18n::string("hosts.editor.telnet.auto_login_hint")),
+                        )
+                    })
+                    .when(credential_auth_method == AuthMethod::Password, |this| {
+                        this.child(surface_secret_text_input_stack(
+                            i18n::string("hosts.editor.fields.password"),
+                            host_editor.password_input.clone(),
+                            crate::ui::components::SecretTextInputStackOptions {
+                                surface: TextInputSurface::Low,
+                                size: Size::Large,
+                                required: false,
+                                disabled: false,
+                                trailing: None,
+                                reveal_icon: self.host_password_reveal_icon(),
+                            },
+                            on_toggle_password,
+                        ))
+                    })
+                    .when(
+                        credential_auth_method == AuthMethod::ManagedKey
+                            || credential_auth_method == AuthMethod::KeyFile,
+                        |this| {
+                            this.child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(miaominal_settings::FontSize::Body.scaled())
+                                            .text_color(rgb(roles.on_surface_variant))
+                                            .child(i18n::string(
+                                                "hosts.editor.fields.managed_key_id",
+                                            )),
+                                    )
+                                    .child(
+                                        md3_select(&host_editor.managed_key_select)
+                                            .large()
+                                            .w_full()
+                                            .rounded(px(14.0))
+                                            .border_0()
+                                            .bg(rgb(roles.surface_container_low))
+                                            .cleanable(true)
+                                            .placeholder(i18n::string(
+                                                "placeholders.host_editor.managed_key_id",
+                                            )),
+                                    ),
+                            )
+                        },
+                    )
+                    .when(credential_auth_method == AuthMethod::Agent, |this| {
+                        this.child(surface_text_input_stack(
+                            i18n::string("hosts.editor.fields.agent_identity"),
+                            host_editor.agent_identity_input.clone(),
+                            TextInputSurface::Low,
+                            false,
+                        ))
+                    })
+                    .when(credential_auth_method != AuthMethod::Password, |this| {
+                        this.child(surface_text_input_stack(
+                            i18n::string("hosts.editor.fields.certificate"),
+                            host_editor.certificate_input.clone(),
+                            TextInputSurface::Low,
+                            false,
+                        ))
+                    }),
+            )
+        };
 
         let advanced_section = SectionCard::new(
             AppIcon::Settings,
@@ -549,8 +570,7 @@ impl HostsController {
                                         .child(i18n::string("hosts.editor.proxy_jump.add_jump_host")),
                                 )
                                 .when(
-                                    proxy_jump_chain_profiles.len() == self.profiles().len()
-                                        || !has_proxy_jump_candidates,
+                                    !has_proxy_jump_candidates,
                                     |this| {
                                         this.child(editor_static_field(
                                             i18n::string("hosts.editor.proxy_jump.available_hosts"),
@@ -582,10 +602,7 @@ impl HostsController {
                                                                 .cleanable(true)
                                                                 .placeholder(i18n::string(
                                                                     "hosts.editor.proxy_jump.search_saved_hosts",
-                                                                ))
-                                                                .disabled(
-                                                                    !has_proxy_jump_candidates,
-                                                                ),
+                                                                )),
                                                         ),
                                                 ),
                                         )
@@ -603,10 +620,7 @@ impl HostsController {
                                         .w_full()
                                         .gap_3()
                                         .child(
-                                            Stepper::new("proxy-jump-stepper")
-                                                .vertical()
-                                                .selected_index(selected_proxy_jump_step)
-                                                .items(proxy_jump_items)
+                                            proxy_jump_stepper()
                                                 .on_click({
                                                     let controller = controller.clone();
                                                     move |step, _, cx| {
@@ -793,57 +807,59 @@ impl HostsController {
             }
         };
 
-        let terminal_section = SectionCard::new(
-            AppIcon::Computer,
-            i18n::string("hosts.editor.sections.terminal"),
-            v_flex()
-                .gap_3()
-                .child(surface_text_input_action_stack(
-                    i18n::string("hosts.editor.fields.local_shell"),
-                    host_editor.local_shell_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                    icon_button(
-                        AppIcon::Folder,
-                        30.0,
-                        10.0,
-                        None,
-                        None,
-                        Some(roles.outline_variant),
-                        on_pick_local_shell,
-                    )
-                    .into_any_element(),
-                ))
-                .child(surface_text_input_stack(
-                    i18n::string("hosts.editor.fields.local_shell_args"),
-                    host_editor.local_shell_args_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                ))
-                .child(surface_text_input_action_stack(
-                    i18n::string("hosts.editor.fields.working_directory"),
-                    host_editor.local_working_directory_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                    icon_button(
-                        AppIcon::Folder,
-                        30.0,
-                        10.0,
-                        None,
-                        None,
-                        Some(roles.outline_variant),
-                        on_pick_local_working_directory,
-                    )
-                    .into_any_element(),
-                ))
-                .child(surface_text_editor_stack(
-                    i18n::string("hosts.editor.fields.startup_command"),
-                    host_editor.startup_command_input.clone(),
-                    116.0,
-                    TextInputSurface::Low,
-                    false,
-                )),
-        );
+        let terminal_section = || {
+            SectionCard::new(
+                AppIcon::Computer,
+                i18n::string("hosts.editor.sections.terminal"),
+                v_flex()
+                    .gap_3()
+                    .child(surface_text_input_action_stack(
+                        i18n::string("hosts.editor.fields.local_shell"),
+                        host_editor.local_shell_input.clone(),
+                        TextInputSurface::Low,
+                        false,
+                        icon_button(
+                            AppIcon::Folder,
+                            30.0,
+                            10.0,
+                            None,
+                            None,
+                            Some(roles.outline_variant),
+                            on_pick_local_shell,
+                        )
+                        .into_any_element(),
+                    ))
+                    .child(surface_text_input_stack(
+                        i18n::string("hosts.editor.fields.local_shell_args"),
+                        host_editor.local_shell_args_input.clone(),
+                        TextInputSurface::Low,
+                        false,
+                    ))
+                    .child(surface_text_input_action_stack(
+                        i18n::string("hosts.editor.fields.working_directory"),
+                        host_editor.local_working_directory_input.clone(),
+                        TextInputSurface::Low,
+                        false,
+                        icon_button(
+                            AppIcon::Folder,
+                            30.0,
+                            10.0,
+                            None,
+                            None,
+                            Some(roles.outline_variant),
+                            on_pick_local_working_directory,
+                        )
+                        .into_any_element(),
+                    ))
+                    .child(surface_text_editor_stack(
+                        i18n::string("hosts.editor.fields.startup_command"),
+                        host_editor.startup_command_input.clone(),
+                        116.0,
+                        TextInputSurface::Low,
+                        false,
+                    )),
+            )
+        };
 
         let mut footer_actions = Vec::new();
         if kind_layout.shows_test_connection() {
@@ -978,10 +994,10 @@ impl HostsController {
                                             .child(kind_section)
                                             .child(general_section)
                                             .when(kind_layout.shows_credentials(), |this| {
-                                                this.child(credentials_section)
+                                                this.child(credentials_section())
                                             })
                                             .when(kind_layout.shows_terminal_section(), |this| {
-                                                this.child(terminal_section)
+                                                this.child(terminal_section())
                                             })
                                             .child(advanced_section),
                                     ),

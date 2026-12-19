@@ -757,35 +757,33 @@ impl HostsController {
         self.editor_profile_id.borrow().clone()
     }
 
-    pub(in crate::ui) fn available_proxy_jump_candidates(
-        &self,
-        target_profile_id: &str,
-    ) -> Vec<SessionProfile> {
-        let forms = self.host_editor_forms();
-        let chained_ids: HashSet<&str> = forms
-            .proxy_jump_profile_ids
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let mut candidates = self
-            .profiles
-            .borrow()
-            .iter()
-            .filter(|profile| {
-                // Only SSH hosts can carry a ProxyJump hop.
-                profile.is_ssh()
-                    && profile.id != target_profile_id
-                    && !chained_ids.contains(profile.id.as_str())
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        candidates.sort_by(|left, right| {
-            left.name
-                .to_ascii_lowercase()
-                .cmp(&right.name.to_ascii_lowercase())
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        candidates
+    // Drawing the editor only needs to know whether one option exists.
+    // Build and sort labels when refreshing the actual select instead.
+    fn proxy_jump_candidates<'a>(
+        profiles: &'a [SessionProfile],
+        target_id: &'a str,
+        hops: &'a [String],
+    ) -> impl Iterator<Item = &'a SessionProfile> {
+        let chained: HashSet<_> = hops.iter().map(String::as_str).collect();
+        profiles.iter().filter(move |profile| {
+            profile.is_ssh() && profile.id != target_id && !chained.contains(profile.id.as_str())
+        })
+    }
+
+    fn proxy_jump_options(&self) -> SearchableVec<ProfileSelectItem> {
+        let target_id = self.current_host_editor_profile_id().unwrap_or_default();
+        let profiles = self.profiles();
+        let forms = self.host_editor_forms_state().borrow();
+        let mut candidates =
+            Self::proxy_jump_candidates(&profiles, &target_id, &forms.proxy_jump_profile_ids)
+                .collect::<Vec<_>>();
+        candidates.sort_by_cached_key(|profile| (profile.name.to_ascii_lowercase(), &profile.id));
+        SearchableVec::new(
+            candidates
+                .into_iter()
+                .map(ProfileSelectItem::new)
+                .collect::<Vec<_>>(),
+        )
     }
 
     pub(in crate::ui) fn collect_available_groups(profiles: &[SessionProfile]) -> Vec<String> {
@@ -803,20 +801,6 @@ impl HostsController {
 
     pub(in crate::ui) fn available_groups(&self) -> Vec<String> {
         Self::collect_available_groups(&self.profiles.borrow())
-    }
-
-    pub(in crate::ui) fn proxy_jump_chain_profiles(&self) -> Vec<SessionProfile> {
-        let profile_ids = self.host_editor_forms().proxy_jump_profile_ids;
-        let profiles = self.profiles.borrow();
-        profile_ids
-            .iter()
-            .filter_map(|profile_id| {
-                profiles
-                    .iter()
-                    .find(|profile| profile.id == *profile_id)
-                    .cloned()
-            })
-            .collect()
     }
 
     pub(in crate::ui) fn set_auth_method(&self, auth_method: AuthMethod, cx: &mut Context<Self>) {
@@ -1470,15 +1454,13 @@ impl HostsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target_profile_id = self.current_host_editor_profile_id().unwrap_or_default();
-        let options = SearchableVec::new(
-            self.available_proxy_jump_candidates(&target_profile_id)
-                .iter()
-                .map(ProfileSelectItem::new)
-                .collect::<Vec<_>>(),
-        );
+        let options = self.proxy_jump_options();
         let selected_profile_id = selected_profile_id.map(str::to_string);
-        let proxy_jump_select = self.host_editor_forms().proxy_jump_select;
+        let proxy_jump_select = self
+            .host_editor_forms_state()
+            .borrow()
+            .proxy_jump_select
+            .clone();
 
         proxy_jump_select.update(cx, |select, cx| {
             select.set_items(options, window, cx);
@@ -2492,14 +2474,12 @@ impl HostsController {
     }
 
     fn sync_proxy_jump_candidate_select_in_active_window(&self, cx: &mut Context<Self>) {
-        let target_profile_id = self.current_host_editor_profile_id().unwrap_or_default();
-        let options = SearchableVec::new(
-            self.available_proxy_jump_candidates(&target_profile_id)
-                .iter()
-                .map(ProfileSelectItem::new)
-                .collect::<Vec<_>>(),
-        );
-        let select = self.host_editor_forms().proxy_jump_select;
+        let options = self.proxy_jump_options();
+        let select = self
+            .host_editor_forms_state()
+            .borrow()
+            .proxy_jump_select
+            .clone();
         if let Some(window_handle) = Some(self.window_handle)
             && let Err(error) = window_handle.update(cx, move |_, window, cx| {
                 select.update(cx, |select, cx| {
@@ -3034,6 +3014,35 @@ mod tests {
     use gpui_kit::{Render, TestAppContext, WindowBounds, WindowOptions, point, px, size};
     use miaominal_secrets::CredentialStore;
     use miaominal_secrets::credential_backend::CredentialBackend;
+
+    #[test]
+    fn proxy_jump_options_exclude_current_host_existing_hops_and_non_ssh_profiles() {
+        let profiles = [
+            ProfileKind::Ssh,
+            ProfileKind::Ssh,
+            ProfileKind::Telnet,
+            ProfileKind::Rdp,
+            ProfileKind::Local,
+            ProfileKind::Ssh,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            let mut profile = SessionProfile::blank(index.to_string(), index);
+            profile.kind = kind;
+            profile
+        })
+        .collect::<Vec<_>>();
+        let hops = ["1".to_owned()];
+        let mut candidates = HostsController::proxy_jump_candidates(&profiles, "0", &hops);
+        assert_eq!(candidates.next().unwrap().id, "5");
+        assert!(candidates.next().is_none());
+        assert!(
+            HostsController::proxy_jump_candidates(&profiles[..5], "0", &hops)
+                .next()
+                .is_none()
+        );
+    }
 
     struct EmptyCredentials;
     impl CredentialBackend for EmptyCredentials {
