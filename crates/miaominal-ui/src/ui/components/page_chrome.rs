@@ -10,10 +10,42 @@ use gpui_kit::component::{
     h_flex,
 };
 use gpui_kit::{
-    App, Div, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div, px, rgb,
+    App, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled, TestSupportExt as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+    rgb,
 };
 use std::rc::Rc;
+
+pub(in crate::ui) fn topbar_drag_surface() -> Stateful<Div> {
+    div()
+        .id("topbar-window-drag")
+        // The complete empty titlebar surface, including padding and tab gaps,
+        // is native chrome. Interactive children occlude this hitbox.
+        .window_control_area(WindowControlArea::Drag)
+        // Windows forwards non-client presses through GPUI before DefWindowProc.
+        // Stopping them here prevents the native move/zoom loop; start_window_move
+        // is a no-op on Windows. Let the OS handle its caption events instead.
+        .when(!cfg!(target_os = "windows"), |element| {
+            element
+                .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
+                    if event.click_count == 1 {
+                        window.start_window_move();
+                    }
+                    cx.stop_propagation();
+                })
+                .on_mouse_up(MouseButton::Left, |event: &MouseUpEvent, window, cx| {
+                    if event.click_count == 2 {
+                        if cfg!(target_os = "macos") {
+                            window.titlebar_double_click();
+                        } else {
+                            window.zoom_window();
+                        }
+                    }
+                    cx.stop_propagation();
+                })
+        })
+}
 
 pub(crate) fn page_section_title(title: impl Into<SharedString>) -> impl IntoElement {
     let roles = miaominal_settings::current_theme().material.roles;

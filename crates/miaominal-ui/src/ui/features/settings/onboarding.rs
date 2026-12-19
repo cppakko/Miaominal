@@ -3,7 +3,7 @@ use crate::ui::components::empty_state::{EmptyStateTone, m3_tonal_emblem};
 use crate::ui::components::shell_tokens::{ShellColors, space};
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
-    FontFamilyPickerState, SegmentedSwitch, font_family_picker, md3_switch,
+    FontFamilyPickerState, SegmentedSwitch, font_family_picker, md3_switch, topbar_drag_surface,
 };
 use crate::ui::i18n;
 use gpui_kit::base::motion::{
@@ -387,7 +387,10 @@ fn resolve_onboarding_step_render_state(
 fn render_onboarding_title_bar(portable: bool, window: &Window) -> AnyElement {
     let roles = miaominal_settings::current_theme().material.roles;
 
-    h_flex()
+    topbar_drag_surface()
+        .test_support()
+        .flex()
+        .flex_row()
         .relative()
         .h(px(ONBOARDING_TITLE_BAR_HEIGHT))
         .w_full()
@@ -395,35 +398,6 @@ fn render_onboarding_title_bar(portable: bool, window: &Window) -> AnyElement {
         .items_center()
         .px_4()
         .bg(rgb(roles.surface_container))
-        .when(
-            cfg!(any(target_os = "linux", target_os = "freebsd")),
-            |this| {
-                this.on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
-                    if event.click_count == 1 {
-                        window.start_window_move();
-                    }
-                    cx.stop_propagation();
-                })
-            },
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(0.0))
-                .right(px(0.0))
-                .bottom(px(0.0))
-                .left(px(0.0))
-                .window_control_area(WindowControlArea::Drag)
-                .on_mouse_up(MouseButton::Left, |event: &MouseUpEvent, window, _| {
-                    if event.click_count == 2 {
-                        if cfg!(target_os = "macos") {
-                            window.titlebar_double_click();
-                        } else {
-                            window.zoom_window();
-                        }
-                    }
-                }),
-        )
         .when(show_onboarding_macos_traffic_light_space(window), |this| {
             this.child(onboarding_window_controls(window))
         })
@@ -434,7 +408,6 @@ fn render_onboarding_title_bar(portable: bool, window: &Window) -> AnyElement {
                 .min_w(px(0.0))
                 .gap_3()
                 .items_center()
-                .child(Icon::new(AppIcon::Miaominal).size(px(30.0)))
                 .child(
                     div()
                         .text_size(miaominal_settings::FontSize::Title.scaled())
@@ -2847,6 +2820,10 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             cx.set_reduce_motion(true);
+            let drag_bounds = window.find("topbar-window-drag").bounds();
+            assert_eq!(drag_bounds.origin, Default::default());
+            assert_eq!(drag_bounds.size.width, window.viewport_size().width);
+            assert_eq!(drag_bounds.size.height, px(ONBOARDING_TITLE_BAR_HEIGHT));
             assert!(window.find("onboarding-stepper-bar").visible());
             assert!(window.try_find("onboarding-rail").is_none());
             assert!(window.find("onboarding-footer").visible());

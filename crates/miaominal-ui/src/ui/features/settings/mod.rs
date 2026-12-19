@@ -47,8 +47,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, Focusable, FontWeight, InteractiveElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, Render, SharedString, Styled, WeakEntity, Window,
-    WindowControlArea, div, px, rgb,
+    MouseButton, Render, SharedString, Styled, WeakEntity, Window, WindowControlArea, div, px, rgb,
 };
 use miaominal_settings::{AiProviderKind, WebSearchProviderKind};
 use miaominal_sync::SyncStatus;

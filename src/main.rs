@@ -75,7 +75,7 @@ fn app_window_options_with_placement(
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         window_decorations: Some(WindowDecorations::Client),
         #[cfg(target_os = "macos")]
-        is_movable: false,
+        app_owns_titlebar_drag: true,
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         app_id: Some(DESKTOP_APP_ID.to_string()),
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
