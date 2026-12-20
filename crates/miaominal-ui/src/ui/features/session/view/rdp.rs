@@ -2,7 +2,8 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
     BasicDialogConfig, render_basic_dialog, render_basic_dialog_with_config,
 };
-use crate::ui::components::button::Button;
+use crate::ui::components::animation::{SHORT_FEEDBACK_DURATION, indicator_motion};
+use crate::ui::components::button::{Button, mix};
 use crate::ui::components::overlay_target::OverlayTarget;
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
@@ -13,6 +14,7 @@ use crate::ui::contracts::overlay::OverlaySnapshot;
 use crate::ui::features::session::{RdpAction, SessionController};
 use crate::ui::i18n;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::{
     Disableable,
     checkbox::Checkbox,
@@ -22,7 +24,101 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{AnyElement, Entity, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui_kit::{App, Hsla, IntoElement, RenderOnce, StatefulInteractiveElement, Window};
 use miaominal_services::{RdpConnectionMode, RdpRuntimeState, RdpSessionSnapshot};
+
+#[derive(IntoElement)]
+struct ConnectionModes {
+    options: [(&'static str, String, String); 2],
+    selected: usize,
+    mode_target: OverlayTarget<SessionController>,
+}
+
+impl RenderOnce for ConnectionModes {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            options,
+            selected,
+            mode_target,
+        } = self;
+        let roles = miaominal_settings::current_theme().material.roles;
+        RadioGroup::vertical("rdp-mode")
+            .selected_index(Some(selected))
+            .children(
+                options
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (id, headline, supporting))| {
+                        let checked = index == selected;
+                        let hover = window.use_keyed_state(id, cx, |_, _| false);
+                        let hovered = *hover.read(cx);
+                        let hover_t = transition(
+                            (id, "hover"),
+                            if hovered { 1.0_f32 } else { 0.0 },
+                            Transition::new(SHORT_FEEDBACK_DURATION),
+                            window,
+                            cx,
+                        );
+                        let checked_t = transition(
+                            (id, "checked"),
+                            if checked { 1.0_f32 } else { 0.0 },
+                            indicator_motion(cx),
+                            window,
+                            cx,
+                        );
+                        let mut tint: Hsla = rgb(roles.on_surface).into();
+                        tint.a = 0.08 * hover_t;
+                        let selected_fill = rgb(roles.secondary_container).into();
+                        Radio::new(id)
+                            .on_hover(move |over, _, cx| {
+                                hover.update(cx, |state, cx| {
+                                    *state = *over;
+                                    cx.notify();
+                                })
+                            })
+                            .bg(mix(tint, selected_fill, checked_t))
+                            .border_color(mix(
+                                rgb(roles.outline_variant).into(),
+                                selected_fill,
+                                checked_t,
+                            ))
+                            .label(headline)
+                            .w_full()
+                            .px_4()
+                            .py_3()
+                            .rounded(px(OPTION_RADIUS))
+                            .border_1()
+                            .text_size(miaominal_settings::FontSize::Title.scaled())
+                            .text_color(rgb(if checked {
+                                roles.on_secondary_container
+                            } else {
+                                roles.on_surface
+                            }))
+                            .child(supporting_text(
+                                supporting,
+                                if checked {
+                                    roles.on_secondary_container
+                                } else {
+                                    roles.on_surface_variant
+                                },
+                            ))
+                    }),
+            )
+            .on_change(move |index, _, cx| {
+                mode_target.update(cx, |owner, cx| {
+                    owner.set_rdp_launch(
+                        Some(if *index == 0 {
+                            RdpConnectionMode::SshTunnel
+                        } else {
+                            RdpConnectionMode::Direct
+                        }),
+                        None,
+                        cx,
+                    )
+                });
+            })
+    }
+}
 
 pub(in crate::ui::features::session) fn launch_overlay(
     entity: Entity<SessionController>,
@@ -71,59 +167,11 @@ pub(in crate::ui::features::session) fn launch_overlay(
                     ),
                 ),
             ];
-            // Connection mode: one exclusive choice whose consequences need a sentence each,
-            // so a radio list with supporting text rather than a segmented button.
-            let mode = RadioGroup::vertical("rdp-mode")
-                .selected_index(Some(selected))
-                .children(options.into_iter().enumerate().map(
-                    |(index, (id, headline, supporting))| {
-                        let checked = index == selected;
-                        Radio::new(id)
-                            .label(headline)
-                            .w_full()
-                            .px_4()
-                            .py_3()
-                            .rounded(px(OPTION_RADIUS))
-                            .border_1()
-                            .text_size(miaominal_settings::FontSize::Title.scaled())
-                            .text_color(rgb(if checked {
-                                roles.on_secondary_container
-                            } else {
-                                roles.on_surface
-                            }))
-                            .map(|row| {
-                                if checked {
-                                    row.bg(rgb(roles.secondary_container))
-                                        .border_color(rgb(roles.secondary_container))
-                                } else {
-                                    row.border_color(rgb(roles.outline_variant)).hover(|row| {
-                                        row.bg(color_with_alpha(roles.on_surface, 0x14))
-                                    })
-                                }
-                            })
-                            .child(supporting_text(
-                                supporting,
-                                if checked {
-                                    roles.on_secondary_container
-                                } else {
-                                    roles.on_surface_variant
-                                },
-                            ))
-                    },
-                ))
-                .on_change(move |index, _, cx| {
-                    mode_target.update(cx, |owner, cx| {
-                        owner.set_rdp_launch(
-                            Some(if *index == 0 {
-                                RdpConnectionMode::SshTunnel
-                            } else {
-                                RdpConnectionMode::Direct
-                            }),
-                            None,
-                            cx,
-                        )
-                    });
-                });
+            let mode = ConnectionModes {
+                options,
+                selected,
+                mode_target,
+            };
             // Reusing the password is an independent choice that applies on Connect, so a
             // checkbox (a switch would imply an immediate effect). When it cannot apply it is
             // disabled and the reason replaces its supporting text.

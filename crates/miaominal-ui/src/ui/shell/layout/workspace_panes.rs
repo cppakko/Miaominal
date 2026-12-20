@@ -1,3 +1,4 @@
+use crate::ui::components::button::HoverSurface;
 use crate::ui::features::session::TerminalInputHost as _;
 use crate::ui::i18n;
 use gpui_kit::StatefulInteractiveElement;
@@ -684,7 +685,9 @@ impl WorkspacePanesAppViewExt for AppView {
                     drag.axis == axis && drag.child_index == child_index && drag.path == parent_path
                 });
 
-        let mut bar = div().id(bar_id).flex_shrink_0().occlude();
+        let mut bar = HoverSurface::resize_handle(div().id(bar_id), is_dragging)
+            .flex_shrink_0()
+            .occlude();
         bar = match axis {
             SplitAxis::Horizontal => bar.w(px(gap)).h_full().cursor_col_resize(),
             SplitAxis::Vertical => bar.h(px(gap)).w_full().cursor_row_resize(),
@@ -741,16 +744,6 @@ impl WorkspacePanesAppViewExt for AppView {
                 cx.notify();
             }),
         )
-        .hover(move |this| {
-            if is_dragging {
-                this
-            } else {
-                match axis {
-                    SplitAxis::Horizontal => this.cursor_col_resize(),
-                    SplitAxis::Vertical => this.cursor_row_resize(),
-                }
-            }
-        })
         .on_drag(marker, |m, _offset, _window, cx| cx.new(|_| m.clone()))
         .on_drag_move::<PaneSplitDragMarker>(cx.listener(
             move |this, event: &gpui_kit::DragMoveEvent<PaneSplitDragMarker>, _window, cx| {

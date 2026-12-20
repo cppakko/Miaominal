@@ -1,6 +1,7 @@
 use super::super::workspace::PaneLayout;
 use super::super::*;
 use super::workspace_side_panel::{WorkspaceSidePanelDock, render_workspace_side_panel};
+use crate::ui::components::button::HoverSurface;
 use gpui_kit::component::ElementExt as _;
 use std::{cell::RefCell, rc::Rc};
 
@@ -21,10 +22,7 @@ fn render_session_sftp_progress_resize_handle(
     container_height: Rc<RefCell<Pixels>>,
     cx: &mut Context<AppView>,
 ) -> gpui_kit::AnyElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    div()
-        .id("session-sftp-progress-resize-handle")
+    HoverSurface::resize_handle(div().id("session-sftp-progress-resize-handle"), is_dragging)
         .size_full()
         .cursor_row_resize()
         .occlude()
@@ -54,13 +52,6 @@ fn render_session_sftp_progress_resize_handle(
                 cx.notify();
             }),
         )
-        .hover(move |this| {
-            if is_dragging {
-                this.bg(color_with_alpha(roles.primary, 0x22))
-            } else {
-                this.cursor_row_resize()
-            }
-        })
         .on_drag(
             SessionSftpProgressResizeMarker,
             |marker, _offset, _window, cx| cx.new(|_| *marker),

@@ -85,7 +85,7 @@ impl Element for HoverTarget {
     }
 }
 
-fn mix(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+pub(in crate::ui) fn mix(from: Hsla, to: Hsla, progress: f32) -> Hsla {
     if progress <= 0.0 || from == to {
         from
     } else if progress >= 1.0 {
@@ -342,6 +342,17 @@ pub(in crate::ui) struct HoverSurface {
 }
 
 impl HoverSurface {
+    pub(in crate::ui) fn resize_handle(inner: Stateful<Div>, dragging: bool) -> Self {
+        let primary = miaominal_settings::current_theme().material.roles.primary;
+        let tint: Hsla = gpui_kit::rgb(primary).into();
+        if dragging {
+            let active = tint.opacity(0.13);
+            Self::new(inner, active, active)
+        } else {
+            Self::new(inner, tint.opacity(0.0), tint.opacity(0.08))
+        }
+    }
+
     pub(in crate::ui) fn new(inner: Stateful<Div>, from: Hsla, to: Hsla) -> Self {
         Self { inner, from, to }
     }
@@ -484,6 +495,17 @@ mod tests {
         let half = mix(from, to, 0.5);
         assert_eq!(half.a, 0.04);
         assert!((half.h - to.h).abs() < 0.001);
+    }
+
+    #[gpui_kit::test]
+    fn resize_handle_keeps_drag_feedback_outside_the_hit_area(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let idle = HoverSurface::resize_handle(div().id("resize"), false);
+        let drag = HoverSurface::resize_handle(div().id("resize"), true);
+        assert_eq!(idle.from.a, 0.0);
+        assert!(idle.to.a > idle.from.a);
+        assert!(drag.from.a > idle.to.a);
+        assert_eq!(drag.from, drag.to);
     }
 
     #[gpui_kit::test]

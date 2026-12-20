@@ -2,6 +2,7 @@ use super::super::*;
 use super::session_agent_composer;
 use super::session_agent_conversation;
 use super::session_agent_history;
+use crate::ui::components::button::HoverSurface;
 use crate::ui::components::icon_button_with_tooltip;
 use crate::ui::i18n;
 use gpui_kit::AnimationExt as _;
@@ -45,8 +46,7 @@ fn render_session_agent_resize_handle(
     controller: Entity<AgentController>,
     is_dragging: bool,
 ) -> gpui_kit::AnyElement {
-    div()
-        .id("session-agent-sidebar-resize-handle")
+    HoverSurface::resize_handle(div().id("session-agent-sidebar-resize-handle"), is_dragging)
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
@@ -54,15 +54,6 @@ fn render_session_agent_resize_handle(
         .w(px(SESSION_AGENT_PANEL_RESIZE_HANDLE_WIDTH))
         .cursor_col_resize()
         .occlude()
-        .child(
-            div()
-                .absolute()
-                .left(px(3.0))
-                .top(px(12.0))
-                .bottom(px(12.0))
-                .w(px(1.0))
-                .rounded(px(999.0)),
-        )
         .on_mouse_down(
             MouseButton::Left,
             move |event: &MouseDownEvent, _window, cx| {
@@ -78,13 +69,6 @@ fn render_session_agent_resize_handle(
                 cx.stop_propagation();
             },
         )
-        .hover(move |this| {
-            if is_dragging {
-                this
-            } else {
-                this.cursor_col_resize()
-            }
-        })
         .on_drag(
             SessionAgentPanelResizeMarker,
             |marker, _offset, _window, cx| cx.new(|_| *marker),

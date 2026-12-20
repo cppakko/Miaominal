@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::components::button::HoverSurface;
+use crate::ui::components::button::{HoverFill, HoverSurface};
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::i18n;
@@ -877,61 +877,62 @@ fn sftp_split_bar(
 
     let roles = miaominal_settings::current_theme().material.roles;
     let marker = SftpSplitDragMarker { divider };
-    let mut bar = div().id(bar_id.clone()).flex_shrink_0().occlude();
-    bar = match divider {
-        // The browser panels sit directly under the active top tab, whose
-        // canvas-colored surface flows down into them. A chrome-colored gap
-        // here would cut a notch into the tab when the divider moves below
-        // it, so the two panels share one continuous canvas surface and the
-        // handle is drawn as an inset hairline instead.
-        SftpSplitDivider::BrowserPanels => bar
-            .w(px(SFTP_SPLIT_GAP))
-            .h_full()
-            .relative()
-            .bg(ShellColors::current().canvas)
-            .cursor_col_resize()
-            .group(bar_id.clone())
-            .child(
-                div()
-                    .absolute()
-                    .top(px(SFTP_BROWSER_SPLIT_LINE_INSET))
-                    .bottom(px(SFTP_BROWSER_SPLIT_LINE_INSET))
-                    .left(px((SFTP_SPLIT_GAP - SFTP_BROWSER_SPLIT_LINE_WIDTH) / 2.0))
-                    .w(px(SFTP_BROWSER_SPLIT_LINE_WIDTH))
-                    .rounded(px(SFTP_BROWSER_SPLIT_LINE_WIDTH))
-                    .bg(if is_dragging {
-                        rgb(roles.primary)
-                    } else {
-                        rgb(roles.outline_variant)
-                    })
-                    .group_hover(bar_id, move |style| style.bg(rgb(roles.primary))),
-            ),
-        SftpSplitDivider::ProgressCenter => bar.h(px(SFTP_SPLIT_GAP)).w_full().cursor_row_resize(),
-    };
+    let bar = div()
+        .id(bar_id.clone())
+        .flex_shrink_0()
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, _window, cx| {
+                let pointer = match divider {
+                    SftpSplitDivider::BrowserPanels => f32::from(event.position.x),
+                    SftpSplitDivider::ProgressCenter => f32::from(event.position.y),
+                };
+                controller.update(cx, |controller, cx| {
+                    controller.start_sftp_split_drag(tab_id, divider, pointer, cx);
+                });
+            },
+        )
+        .on_drag(marker, |m, _offset, _window, cx| cx.new(|_| m.clone()));
 
-    bar.on_mouse_down(
-        MouseButton::Left,
-        move |event: &MouseDownEvent, _window, cx| {
-            let pointer = match divider {
-                SftpSplitDivider::BrowserPanels => f32::from(event.position.x),
-                SftpSplitDivider::ProgressCenter => f32::from(event.position.y),
-            };
-            controller.update(cx, |controller, cx| {
-                controller.start_sftp_split_drag(tab_id, divider, pointer, cx);
-            });
-        },
-    )
-    .hover(move |this| match divider {
-        SftpSplitDivider::BrowserPanels => this.cursor_col_resize(),
-        SftpSplitDivider::ProgressCenter if is_dragging => {
-            this.bg(color_with_alpha(roles.primary, 0x22))
+    match divider {
+        // Keep the canvas continuous under the active tab. Only tint the inset line.
+        SftpSplitDivider::BrowserPanels => HoverFill {
+            id: bar_id.into(),
+            from: rgb(if is_dragging {
+                roles.primary
+            } else {
+                roles.outline_variant
+            })
+            .into(),
+            to: rgb(roles.primary).into(),
+            build: move |fill: gpui_kit::Hsla| {
+                bar.w(px(SFTP_SPLIT_GAP))
+                    .h_full()
+                    .relative()
+                    .bg(ShellColors::current().canvas)
+                    .cursor_col_resize()
+                    .hover(|style| style)
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(SFTP_BROWSER_SPLIT_LINE_INSET))
+                            .bottom(px(SFTP_BROWSER_SPLIT_LINE_INSET))
+                            .left(px((SFTP_SPLIT_GAP - SFTP_BROWSER_SPLIT_LINE_WIDTH) / 2.0))
+                            .w(px(SFTP_BROWSER_SPLIT_LINE_WIDTH))
+                            .rounded(px(SFTP_BROWSER_SPLIT_LINE_WIDTH))
+                            .bg(fill),
+                    )
+                    .into_any_element()
+            },
         }
-        SftpSplitDivider::ProgressCenter => this
+        .into_any_element(),
+        SftpSplitDivider::ProgressCenter => HoverSurface::resize_handle(bar, is_dragging)
+            .h(px(SFTP_SPLIT_GAP))
+            .w_full()
             .cursor_row_resize()
-            .bg(color_with_alpha(roles.primary, 0x14)),
-    })
-    .on_drag(marker, |m, _offset, _window, cx| cx.new(|_| m.clone()))
-    .into_any_element()
+            .into_any_element(),
+    }
 }
 
 /// Which vertical edge of a browser panel is fused with its neighbour across
