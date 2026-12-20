@@ -15,7 +15,8 @@ use miaominal_core::known_host::KnownHostEntry;
 #[cfg(test)]
 use miaominal_core::profile::SessionProfile;
 use miaominal_storage::known_hosts_store::KnownHostsStore;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
+use std::rc::Rc;
 
 #[path = "trusted_hosts/view/mod.rs"]
 mod view;
@@ -38,11 +39,13 @@ pub(in crate::ui) enum TrustedHostFilter {
 
 pub(in crate::ui) struct TrustedHostsController {
     store: KnownHostsStore,
+    on_removed: Rc<dyn Fn(&mut gpui_kit::App)>,
     catalog: CatalogQueryPort,
     known_hosts_entries: RefCell<Vec<KnownHostEntry>>,
     filter: TrustedHostFilter,
     selected: RefCell<Option<(String, u16, String)>>,
     details_focus: FocusHandle,
+    deleting: Cell<bool>,
     pending_delete: RefCell<Option<PendingKnownHostDeleteState>>,
     overlay_revisions: RefCell<OverlayRevisionState>,
 }
@@ -54,16 +57,18 @@ impl TrustedHostsController {
         store: KnownHostsStore,
         entries: Vec<KnownHostEntry>,
         catalog: CatalogQueryPort,
-        _window: &mut Window,
+        on_removed: impl Fn(&mut gpui_kit::App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             store,
+            on_removed: Rc::new(on_removed),
             catalog,
             known_hosts_entries: RefCell::new(entries),
             filter: TrustedHostFilter::All,
             selected: RefCell::new(None),
             details_focus: cx.focus_handle(),
+            deleting: Cell::new(false),
             pending_delete: RefCell::new(None),
             overlay_revisions: RefCell::default(),
         }
@@ -86,19 +91,7 @@ impl TrustedHostsController {
     }
 
     pub(in crate::ui) fn refresh_known_hosts_with_feedback(&self, cx: &mut Context<Self>) {
-        match self.store.list() {
-            Ok(entries) => {
-                if *self.known_hosts_entries.borrow() != entries {
-                    self.replace_known_hosts_entries(entries.clone());
-                    cx.emit(AppCommand::KnownHostsChanged);
-                }
-                cx.emit(AppCommand::Feedback(i18n::string(
-                    "trusted.messages.refreshed",
-                )));
-            }
-            Err(error) => log::warn!("failed to refresh known_hosts list: {error:?}"),
-        }
-        cx.notify();
+        cx.emit(AppCommand::RefreshKnownHosts);
     }
 
     pub(in crate::ui) fn select_trusted_known_host(
@@ -162,6 +155,9 @@ impl TrustedHostsController {
         port: u16,
         cx: &mut Context<Self>,
     ) {
+        if self.deleting.get() {
+            return;
+        }
         if !self
             .known_hosts_entries
             .borrow()
@@ -184,8 +180,37 @@ impl TrustedHostsController {
         let Some(pending) = self.pending_known_host_delete() else {
             return;
         };
+        if self.deleting.replace(true) {
+            return;
+        }
+        let store = self.store.clone();
+        let on_removed = self.on_removed.clone();
+        let remove = cx.background_executor().spawn(async move {
+            let result = store.remove(&pending.host, pending.port);
+            (pending, result)
+        });
+        cx.spawn(async move |this, cx| {
+            let (pending, result) = remove.await;
+            // The originating window may have closed while the write was in flight.
+            if result.is_ok() {
+                cx.update(|cx| on_removed(cx));
+            }
+            let _ = this.update(cx, |controller, cx| {
+                controller.finish_known_host_removal(pending, result, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish_known_host_removal(
+        &self,
+        pending: PendingKnownHostDeleteState,
+        result: anyhow::Result<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        self.deleting.set(false);
         let snapshot = self.known_host_delete_overlay(cx.entity());
-        let result = self.store.remove(&pending.host, pending.port);
         let message = match result {
             Ok(removed) => {
                 self.take_pending_known_host_delete();
@@ -200,12 +225,11 @@ impl TrustedHostsController {
                     self.set_selected_known_host(None);
                     cx.emit(AppCommand::SidebarEditorStateChanged(None));
                 }
-                // The successful store operation is authoritative even if a subsequent read fails.
-                let mut entries = self.known_hosts_entries.borrow().clone();
-                entries.retain(|entry| entry.host != pending.host || entry.port != pending.port);
-                let entries = self.store.list().unwrap_or(entries);
-                self.replace_known_hosts_entries(entries.clone());
-                cx.emit(AppCommand::KnownHostsChanged);
+                // Apply only the deletion locally. The application reloads the shared
+                // list once for all windows, including concurrent additions.
+                self.known_hosts_entries
+                    .borrow_mut()
+                    .retain(|entry| entry.host != pending.host || entry.port != pending.port);
                 let port = pending.port.to_string();
                 i18n::string_args(
                     if removed {
@@ -226,6 +250,9 @@ impl TrustedHostsController {
     }
 
     pub(in crate::ui) fn cancel_trusted_known_host_removal(&self, cx: &mut Context<Self>) {
+        if self.deleting.get() {
+            return;
+        }
         let snapshot = self.known_host_delete_overlay(cx.entity());
         if self.take_pending_known_host_delete().is_some()
             && let Some(snapshot) = snapshot
@@ -293,10 +320,11 @@ impl TrustedHostsController {
             OverlaySnapshot::new(
                 format!("trusted-hosts:delete:{}:{}", prompt.host, prompt.port),
                 revision,
-                move |progress, _, _| {
+                move |progress, _, cx| {
                     Self::render_trusted_known_host_delete_prompt(
                         render_controller.clone(),
                         &prompt,
+                        render_controller.read(cx).deleting.get(),
                         revision,
                         progress,
                     )
@@ -329,7 +357,6 @@ mod tests {
     use gpui_kit::{
         Bounds, Render, TestAppContext, TestSupportExt as _, WindowBounds, WindowOptions, px, size,
     };
-    use std::rc::Rc;
 
     struct EmptyCatalog;
     impl CatalogReader for EmptyCatalog {
@@ -346,7 +373,7 @@ mod tests {
 
     struct Harness {
         controller: Entity<TrustedHostsController>,
-        commits: Vec<Vec<KnownHostEntry>>,
+        refresh_requests: usize,
         _subscription: Subscription,
     }
     impl Render for Harness {
@@ -397,14 +424,14 @@ mod tests {
                 ..Default::default()
             },
             cx,
-            move |window, cx| {
+            move |_, cx| {
                 cx.new(|cx| EmptyPageGeometryHarness {
                     controller: cx.new(|cx| {
                         let mut controller = TrustedHostsController::new(
                             store,
                             entries,
                             CatalogQueryPort::new(Rc::new(EmptyCatalog)),
-                            window,
+                            |_| {},
                             cx,
                         );
                         controller.set_trusted_host_filter(filter, cx);
@@ -498,6 +525,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn confirmed_removal_refreshes_shared_hosts_after_window_controller_drops(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("known_hosts");
+        std::fs::write(&path, "example.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n").unwrap();
+        let store = KnownHostsStore::with_path(path);
+        let refreshed = Rc::new(Cell::new(false));
+        let observed = refreshed.clone();
+        cx.update(|cx| {
+            let controller = cx.new(|cx| {
+                TrustedHostsController::new(
+                    store.clone(),
+                    store.list().unwrap(),
+                    CatalogQueryPort::new(Rc::new(EmptyCatalog)),
+                    move |_| observed.set(true),
+                    cx,
+                )
+            });
+            controller.update(cx, |controller, cx| {
+                controller.request_trusted_known_host_removal("example.test".into(), 22, cx);
+                controller.confirm_trusted_known_host_removal(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(refreshed.get());
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
     fn deletion_failure_retains_target_and_snapshot_adoption_does_not_publish(
         cx: &mut TestAppContext,
     ) {
@@ -514,28 +572,29 @@ mod tests {
         let store = KnownHostsStore::with_path(path.clone());
         let entries = store.list().unwrap();
         assert_eq!(entries.len(), 2);
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let removals = Rc::new(Cell::new(0));
+        let observed = removals.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| {
             let controller = cx.new(|cx| {
                 TrustedHostsController::new(
                     KnownHostsStore::with_path(std::env::temp_dir()),
                     entries.clone(),
                     CatalogQueryPort::new(Rc::new(EmptyCatalog)),
-                    window,
+                    move |_| observed.set(observed.get() + 1),
                     cx,
                 )
             });
             let subscription = cx.subscribe(
                 &controller,
-                |this: &mut Harness, controller, event: &AppCommand, cx| {
-                    if let AppCommand::KnownHostsChanged = event {
-                        this.commits
-                            .push(controller.read(cx).known_hosts_entries().clone());
+                |this: &mut Harness, _, event: &AppCommand, _| {
+                    if let AppCommand::RefreshKnownHosts = event {
+                        this.refresh_requests += 1;
                     }
                 },
             );
             Harness {
                 controller,
-                commits: vec![],
+                refresh_requests: 0,
                 _subscription: subscription,
             }
         });
@@ -554,6 +613,13 @@ mod tests {
                     cx,
                 );
                 controller.confirm_trusted_known_host_removal(cx);
+                assert!(controller.deleting.get());
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            controller.update(cx, |controller, cx| {
+                assert!(!controller.deleting.get());
                 assert!(controller.pending_known_host_delete().is_some());
                 assert!(controller.selected_known_host().is_some());
                 assert_eq!(*controller.known_hosts_entries.borrow(), entries);
@@ -565,11 +631,22 @@ mod tests {
                 cx.notify();
             })
         });
-        assert!(view.read_with(cx, |view, _| view.commits.is_empty()));
+        assert_eq!(removals.get(), 0);
+        assert_eq!(view.read_with(cx, |view, _| view.refresh_requests), 1);
         cx.update(|_, cx| {
             controller.update(cx, |controller, cx| {
                 controller.store = store.clone();
                 controller.confirm_trusted_known_host_removal(cx);
+                controller.confirm_trusted_known_host_removal(cx);
+                controller.cancel_trusted_known_host_removal(cx);
+                assert!(controller.pending_known_host_delete().is_some());
+                assert_eq!(controller.known_hosts_entries.borrow().len(), 2);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            controller.update(cx, |controller, _| {
+                assert!(!controller.deleting.get());
                 assert!(controller.pending_known_host_delete().is_none());
                 assert!(controller.selected_known_host().is_none());
                 assert_eq!(
@@ -578,10 +655,7 @@ mod tests {
                 );
             })
         });
-        assert_eq!(
-            view.read_with(cx, |view, _| view.commits.clone()),
-            vec![entries[1..].to_vec()]
-        );
+        assert_eq!(removals.get(), 1);
         assert_eq!(store.list().unwrap(), entries[1..]);
         cx.update(|_, cx| {
             controller.update(cx, |controller, cx| {
@@ -590,7 +664,8 @@ mod tests {
                 cx.notify();
             })
         });
-        assert_eq!(view.read_with(cx, |view, _| view.commits.len()), 1);
+        assert_eq!(view.read_with(cx, |view, _| view.refresh_requests), 2);
+        assert_eq!(removals.get(), 1);
         std::fs::remove_file(path).unwrap();
     }
 }

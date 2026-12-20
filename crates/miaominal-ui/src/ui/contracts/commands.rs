@@ -28,6 +28,7 @@ pub(in crate::ui) enum AppCommand {
     ImportProfilesRequested(miaominal_core::profile::ImportSourceKind),
     Feedback(String),
     KnownHostsChanged,
+    RefreshKnownHosts,
     OverlayDismissed(OverlaySnapshot),
     VaultUnlockRequested(Option<DeferredAppCommand>),
     CredentialsChanged,

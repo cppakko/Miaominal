@@ -109,7 +109,11 @@ impl ControllerSet {
                 session.known_hosts.clone(),
                 known_hosts_entries,
                 catalog,
-                window,
+                |cx| {
+                    crate::ui::application::application_state(cx).update(cx, |app, cx| {
+                        app.refresh_known_hosts(cx, |_| {});
+                    });
+                },
                 cx,
             )
         });

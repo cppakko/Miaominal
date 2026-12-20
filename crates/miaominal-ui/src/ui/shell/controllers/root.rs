@@ -1070,8 +1070,20 @@ impl AppView {
 
     fn handle_app_command(&mut self, command: &AppCommand, cx: &mut Context<Self>) {
         match command {
-            AppCommand::KnownHostsChanged => {
-                application_state(cx).update(cx, |app, cx| app.refresh_known_hosts(cx));
+            AppCommand::KnownHostsChanged | AppCommand::RefreshKnownHosts => {
+                let requester =
+                    matches!(command, AppCommand::RefreshKnownHosts).then(|| cx.weak_entity());
+                application_state(cx).update(cx, |app, cx| {
+                    app.refresh_known_hosts(cx, move |cx| {
+                        if let Some(requester) = requester {
+                            let _ = requester.update(cx, |view, cx| {
+                                view.shell.status_message =
+                                    i18n::string("trusted.messages.refreshed");
+                                cx.notify();
+                            });
+                        }
+                    })
+                });
             }
             AppCommand::Feedback(message) => self.shell.status_message = message.clone(),
             AppCommand::TabStatusChanged { tab_id, status } => {

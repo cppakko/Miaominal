@@ -416,13 +416,20 @@ impl ApplicationState {
         cx.notify();
     }
 
-    pub(crate) fn refresh_known_hosts(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_known_hosts(
+        &mut self,
+        cx: &mut Context<Self>,
+        on_success: impl FnOnce(&mut App) + 'static,
+    ) {
         // A newer read or an application reload cancels publication of stale entries.
         let store = self.services.known_hosts.clone();
         let read = cx.background_executor().spawn(async move { store.list() });
         self.known_hosts_refresh = Some(cx.spawn(async move |this, cx| match read.await {
             Ok(entries) => {
-                let _ = this.update(cx, |app, cx| app.publish_known_hosts(entries, cx));
+                let _ = this.update(cx, |app, cx| {
+                    app.publish_known_hosts(entries, cx);
+                    on_success(cx);
+                });
             }
             Err(error) => log::warn!("failed to refresh trusted hosts: {error:?}"),
         }));

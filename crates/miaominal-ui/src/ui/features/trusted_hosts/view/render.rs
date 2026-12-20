@@ -20,7 +20,7 @@ use crate::ui::features::trusted_hosts::{
 use crate::ui::i18n;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, MouseButton, SharedString, div, px, rgb};
 use miaominal_core::known_host::KnownHostEntry;
@@ -542,6 +542,7 @@ impl TrustedHostsController {
     pub(in crate::ui::features::trusted_hosts) fn render_trusted_known_host_delete_prompt(
         controller: Entity<Self>,
         prompt: &PendingKnownHostDeleteState,
+        deleting: bool,
         revision: u64,
         exit_progress: Option<f32>,
     ) -> gpui_kit::AnyElement {
@@ -565,6 +566,7 @@ impl TrustedHostsController {
                     i18n::string("dialogs.known_host_delete.cancel"),
                     BasicDialogActionTone::Default,
                 )
+                .disabled(deleting)
                 .on_click(move |_, _, cx| {
                     controller_cancel.update(cx, |controller, cx| {
                         if controller
@@ -584,6 +586,7 @@ impl TrustedHostsController {
                     i18n::string("dialogs.known_host_delete.confirm"),
                     BasicDialogActionTone::Destructive,
                 )
+                .disabled(deleting)
                 .on_click(move |_, _, cx| {
                     controller_confirm.update(cx, |controller, cx| {
                         if controller
