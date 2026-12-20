@@ -1034,22 +1034,9 @@ impl AppView {
             }
             AppCommand::SessionEventApplied { tab_id, outcome } => {
                 if let Some((profile_id, connected_at)) = outcome.connected_profile.clone() {
-                    let service = crate::ui::application::profile_service(cx);
-                    let result = crate::ui::application::profile_commit_port(cx).commit(
-                        cx,
-                        move |mut latest| {
-                            if let Some(profile) =
-                                latest.iter_mut().find(|profile| profile.id == profile_id)
-                            {
-                                profile.last_connected_at = Some(connected_at);
-                                service.persist_sessions(&latest)?;
-                            }
-                            Ok(latest)
-                        },
-                    );
-                    if let Err(error) = result {
-                        log::warn!("failed to persist connection metadata: {error:?}");
-                    }
+                    application_state(cx).update(cx, |app, cx| {
+                        app.record_connection(profile_id, connected_at, cx);
+                    });
                 }
                 self.handle_session_event_outcome(*tab_id, outcome.clone(), window, cx)
             }
@@ -1084,13 +1071,7 @@ impl AppView {
     fn handle_app_command(&mut self, command: &AppCommand, cx: &mut Context<Self>) {
         match command {
             AppCommand::KnownHostsChanged => {
-                let application = application_state(cx);
-                match application.read(cx).snapshot().services.known_hosts.list() {
-                    Ok(entries) => application.update(cx, |application, cx| {
-                        application.publish_known_hosts(entries, cx);
-                    }),
-                    Err(error) => log::warn!("failed to refresh trusted hosts: {error:?}"),
-                }
+                application_state(cx).update(cx, |app, cx| app.refresh_known_hosts(cx));
             }
             AppCommand::Feedback(message) => self.shell.status_message = message.clone(),
             AppCommand::TabStatusChanged { tab_id, status } => {

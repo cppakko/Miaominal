@@ -1458,10 +1458,8 @@ impl SessionController {
     }
 
     fn publish_authenticated_known_hosts(&self, cx: &mut Context<Self>) {
-        match self.services.known_hosts.list() {
-            Ok(_) => cx.emit(AppCommand::KnownHostsChanged),
-            Err(error) => log::warn!("failed to read authenticated known hosts: {error:?}"),
-        }
+        // The application reads the authoritative list when it receives this event.
+        cx.emit(AppCommand::KnownHostsChanged);
     }
 
     pub(in crate::ui) fn submit_keyboard_interactive(

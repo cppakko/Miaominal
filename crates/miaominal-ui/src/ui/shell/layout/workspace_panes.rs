@@ -189,7 +189,7 @@ pub(in crate::ui::shell) trait WorkspacePanesAppViewExt: Sized {
         &mut self,
         pane_id: super::super::panes::PaneId,
         embedded_in_split: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement;
 
@@ -782,7 +782,7 @@ impl WorkspacePanesAppViewExt for AppView {
         &mut self,
         pane_id: super::super::panes::PaneId,
         embedded_in_split: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let material = miaominal_settings::current_theme().material;
@@ -810,6 +810,7 @@ impl WorkspacePanesAppViewExt for AppView {
                 controller.render_session_placeholder(
                     &tab.session_descriptor(),
                     !embedded_in_split,
+                    window,
                     cx,
                 )
             })
@@ -1034,6 +1035,7 @@ impl WorkspacePanesAppViewExt for AppView {
                     controller.render_session_placeholder(
                         &tab.session_descriptor(),
                         !embedded_in_split,
+                        window,
                         cx,
                     )
                 });

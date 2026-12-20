@@ -144,6 +144,7 @@ pub(crate) struct ApplicationState {
     catalog: Rc<ConnectionCatalog>,
     selected_profile: Option<usize>,
     known_hosts_entries: Vec<KnownHostEntry>,
+    known_hosts_refresh: Option<gpui_kit::Task<()>>,
     snippets: Vec<SnippetRecord>,
     managed_keys: Vec<ManagedKeyRecord>,
     chat_service: Option<Rc<ChatService>>,
@@ -297,6 +298,7 @@ impl ApplicationState {
             catalog: Rc::new(ConnectionCatalog::new(sessions, proxies)),
             selected_profile,
             known_hosts_entries,
+            known_hosts_refresh: None,
             snippets,
             managed_keys,
             chat_service,
@@ -412,6 +414,46 @@ impl ApplicationState {
         self.refresh_connection_catalog_services();
         self.generations.catalogs = next_generation(self.generations.catalogs);
         cx.notify();
+    }
+
+    pub(crate) fn refresh_known_hosts(&mut self, cx: &mut Context<Self>) {
+        // A newer read or an application reload cancels publication of stale entries.
+        let store = self.services.known_hosts.clone();
+        let read = cx.background_executor().spawn(async move { store.list() });
+        self.known_hosts_refresh = Some(cx.spawn(async move |this, cx| match read.await {
+            Ok(entries) => {
+                let _ = this.update(cx, |app, cx| app.publish_known_hosts(entries, cx));
+            }
+            Err(error) => log::warn!("failed to refresh trusted hosts: {error:?}"),
+        }));
+    }
+
+    pub(crate) fn record_connection(&self, id: String, at: u64, cx: &mut Context<Self>) {
+        let Some(store) = self.services.session_store.clone() else {
+            log::warn!("failed to persist connection metadata: session storage unavailable");
+            return;
+        };
+        let secrets = self.services.secrets.clone();
+        let write = cx.background_executor().spawn(async move {
+            persist_connection_time(&store, &secrets, &id, at).map(|saved| saved.then_some(id))
+        });
+        cx.spawn(async move |this, cx| {
+            match write.await {
+                Ok(None) => (),
+                Ok(Some(id)) => {
+                    let _ = this.update(cx, |app, cx| {
+                        // Recency affects the host list and search, not OpenSSH config
+                        // or the running forwarding and remote desktop services.
+                        if app.catalog.record_connection(&id, at) {
+                            app.generations.catalogs = next_generation(app.generations.catalogs);
+                            cx.notify();
+                        }
+                    });
+                }
+                Err(error) => log::warn!("failed to persist connection metadata: {error:?}"),
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn publish_known_hosts(
@@ -1360,6 +1402,21 @@ pub(crate) fn snippet_catalog_port(cx: &App) -> crate::ui::contracts::snippets::
     snippets::port(cx)
 }
 
+fn persist_connection_time(
+    store: &miaominal_storage::config_store::store::SessionStore,
+    secrets: &SecretStore,
+    id: &str,
+    at: u64,
+) -> anyhow::Result<bool> {
+    let _guard = miaominal_secrets::lock_sync_data();
+    let mut latest = store.load(secrets)?;
+    let changed = catalog::update_connection_time(&mut latest, id, at);
+    if changed {
+        store.save(&latest)?;
+    }
+    Ok(changed)
+}
+
 pub(crate) fn profile_service(cx: &App) -> miaominal_services::ProfileService {
     let application = application_state(cx);
     let application = application.read(cx);
@@ -1375,6 +1432,26 @@ mod tests {
     use miaominal_core::profile::{PortForwardKind, PortForwardRule};
     use miaominal_services::{PortForwardKey, PortForwardRuntimeSnapshot, PortForwardRuntimeState};
     use std::time::Duration;
+
+    #[test]
+    fn connection_time_preserves_edits_and_ignores_stale_or_deleted_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = miaominal_storage::config_store::store::SessionStore::with_path(
+            dir.path().join("sessions.toml"),
+        );
+        let secrets = SecretStore::new_locked_vault();
+        let mut profile = profile_with_enabled_forward();
+        let id = profile.id.clone();
+        profile.host = "edited.example".into();
+        store.save(&[profile.clone()]).unwrap();
+        assert!(persist_connection_time(&store, &secrets, &id, 42).unwrap());
+        assert!(!persist_connection_time(&store, &secrets, &id, 37).unwrap());
+        profile.last_connected_at = Some(42);
+        assert_eq!(store.load(&secrets).unwrap(), vec![profile]);
+        store.save(&[]).unwrap();
+        assert!(!persist_connection_time(&store, &secrets, &id, 99).unwrap());
+        assert!(store.load(&secrets).unwrap().is_empty());
+    }
 
     #[test]
     fn capability_notices_are_deduplicated_across_snapshot_updates() {
