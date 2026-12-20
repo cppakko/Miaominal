@@ -91,12 +91,16 @@ fn register_input_hint_with_layout(
     }
 }
 
-fn input_hint(id: EntityId, cx: &App) -> Option<InputHintEntry> {
-    if !cx.has_global::<InputHintRegistry>() {
+fn empty_input_hint(id: EntityId, byte_count: usize, cx: &App) -> Option<InputHintEntry> {
+    // Asking InputState for its value materializes the entire buffer.
+    if byte_count != 0 {
         return None;
     }
 
-    cx.global::<InputHintRegistry>().hints.get(&id).cloned()
+    cx.try_global::<InputHintRegistry>()?
+        .hints
+        .get(&id)
+        .cloned()
 }
 
 fn input_text_size(size: Size, window: &Window) -> Pixels {
@@ -109,23 +113,17 @@ fn input_text_size(size: Size, window: &Window) -> Pixels {
 }
 
 fn code_editor_gutter_width(
-    line_count: usize,
     font_size: Pixels,
     font_family: &SharedString,
     folding: bool,
     window: &mut Window,
 ) -> Pixels {
-    // Mirrors gpui-base/gpui-component's `measure_line_numbers`: three digits are
-    // reserved for small documents, growing up to nine, measured from the widest
-    // decimal digit followed by a 6px margin. A foldable editor adds the fold icon
-    // hitbox.
+    // Only empty editors show a hint. Their gutter always reserves the
+    // minimum three digits, measured from the widest decimal glyph.
     const MIN_LINE_NUMBER_DIGITS: usize = 3;
-    const MAX_LINE_NUMBER_DIGITS: usize = 9;
     const LINE_NUMBER_RIGHT_MARGIN: Pixels = px(6.0);
     const FOLD_ICON_HITBOX_WIDTH: Pixels = px(18.0);
 
-    let digits = (line_count.max(1).ilog10() as usize + 1)
-        .clamp(MIN_LINE_NUMBER_DIGITS, MAX_LINE_NUMBER_DIGITS);
     let mut font = window.text_style().font();
     font.family = font_family.clone();
     let font_id = window.text_system().resolve_font(&font);
@@ -133,7 +131,7 @@ fn code_editor_gutter_width(
         .chars()
         .map(|digit| window.text_system().layout_width(font_id, font_size, digit))
         .fold(px(0.0), Pixels::max)
-        * digits;
+        * MIN_LINE_NUMBER_DIGITS;
 
     digits_width
         + LINE_NUMBER_RIGHT_MARGIN
@@ -156,7 +154,6 @@ pub(crate) fn input_hint_foreground() -> u32 {
 fn render_hinted_control(
     control: impl IntoElement,
     hint: Option<InputHintEntry>,
-    is_empty: bool,
     is_focused: bool,
     size: Size,
     hint_left: Option<Pixels>,
@@ -182,7 +179,7 @@ fn render_hinted_control(
         .w_full()
         .when(container_h_full, |this| this.h_full())
         .child(control)
-        .when(is_empty && (!hide_hint_on_focus || !is_focused), |this| {
+        .when(!hide_hint_on_focus || !is_focused, |this| {
             this.when_some(hint, |this, hint| {
                 let element = div()
                     .absolute()
@@ -319,8 +316,7 @@ impl Styled for HintedInput {
 
 impl RenderOnce for HintedInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hint = input_hint(self.state.entity_id(), cx);
-        let is_empty = self.state.read(cx).value().is_empty();
+        let hint = empty_input_hint(self.state.entity_id(), self.state.read(cx).text().len(), cx);
         let is_focused = self.state.focus_handle(cx).is_focused(window);
         let ring = self.focus_radius.map(|radius| {
             let opacity = gpui_kit::base::motion::transition(
@@ -335,7 +331,6 @@ impl RenderOnce for HintedInput {
         render_hinted_control(
             self.input,
             hint,
-            is_empty,
             is_focused,
             self.size,
             self.hint_left,
@@ -405,8 +400,7 @@ impl Styled for HintedTextarea {
 
 impl RenderOnce for HintedTextarea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hint = input_hint(self.state.entity_id(), cx);
-        let is_empty = self.state.read(cx).value().is_empty();
+        let hint = empty_input_hint(self.state.entity_id(), self.state.read(cx).text().len(), cx);
         let is_focused = self.state.focus_handle(cx).is_focused(window);
         let size = Size::default();
         let left = self.outer_padding + size.input_px();
@@ -421,7 +415,6 @@ impl RenderOnce for HintedTextarea {
         render_hinted_control(
             self.textarea,
             hint,
-            is_empty,
             is_focused,
             size,
             Some(left),
@@ -483,9 +476,7 @@ impl Styled for HintedEditor {
 
 impl RenderOnce for HintedEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hint = input_hint(self.state.entity_id(), cx);
-        let value = self.state.read(cx).value();
-        let is_empty = value.is_empty();
+        let hint = empty_input_hint(self.state.entity_id(), self.state.read(cx).text().len(), cx);
         let is_focused = self.state.focus_handle(cx).is_focused(window);
         let size = Size::default();
         // The editor renders code in the theme's mono font at its own size and
@@ -495,15 +486,9 @@ impl RenderOnce for HintedEditor {
         // Mirrors the editor's internal paddings: code editors use a narrower
         // left inset than plain inputs, then indent the text past the gutter.
         let gutter = match hint.as_ref().map(|hint| hint.layout) {
-            Some(InputHintLayout::CodeEditor { folding }) => code_editor_gutter_width(
-                // `Rope::lines_len` counts lines the same way: a trailing
-                // newline opens another, empty line.
-                value.split('\n').count(),
-                font_size,
-                &font_family,
-                folding,
-                window,
-            ),
+            Some(InputHintLayout::CodeEditor { folding }) => {
+                code_editor_gutter_width(font_size, &font_family, folding, window)
+            }
             _ => px(0.0),
         };
         let left = self.outer_padding + size.input_px().min(px(6.0)) + gutter;
@@ -512,7 +497,6 @@ impl RenderOnce for HintedEditor {
         render_hinted_control(
             self.editor,
             hint,
-            is_empty,
             is_focused,
             size,
             Some(left),
@@ -597,6 +581,18 @@ mod tests {
             let geometry = state.prepaint_caret_geometry().expect("prepaint must run");
             geometry.cursor_bounds()
         });
+        assert_hint_matches_caret(cx, caret);
+
+        // A populated editor has no hint to align. Clearing a document that
+        // needed a larger gutter must restore the empty line's geometry.
+        for text in ["echo 测试\n".repeat(1024), String::new()] {
+            let empty = text.is_empty();
+            cx.update(|window, cx| {
+                state.update(cx, |state, cx| state.set_value(text, window, cx));
+                window.draw(cx).clear(cx);
+            });
+            assert_eq!(cx.debug_bounds("input-hint").is_some(), empty);
+        }
         assert_hint_matches_caret(cx, caret);
     }
 
