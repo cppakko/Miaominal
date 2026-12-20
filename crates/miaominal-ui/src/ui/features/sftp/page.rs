@@ -2834,7 +2834,7 @@ impl SftpController {
             .on_drop::<ExternalPaths>({
                 let controller = controller.clone();
                 move |paths: &ExternalPaths, _window, cx| {
-                    if crate::ui::shell::is_internal_tab_drag_paths(paths, cx) {
+                    if crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx) {
                         return;
                     }
                     let local_paths: Vec<PathBuf> = paths.paths().to_vec();
@@ -2850,7 +2850,7 @@ impl SftpController {
                     .invisible()
                     .can_drop(|value, _, cx| {
                         value.downcast_ref::<ExternalPaths>().is_none_or(|paths| {
-                            !crate::ui::shell::is_internal_tab_drag_paths(paths, cx)
+                            !crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx)
                         })
                     })
                     .group_drag_over::<ExternalPaths>("sftp-remote-drop", |style| style.visible())
@@ -3453,7 +3453,7 @@ impl SftpController {
             .on_drop::<ExternalPaths>({
                 let controller = entity.clone();
                 move |paths: &ExternalPaths, _window, cx| {
-                    if crate::ui::shell::is_internal_tab_drag_paths(paths, cx) {
+                    if crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx) {
                         return;
                     }
                     let local_paths: Vec<PathBuf> = paths.paths().to_vec();
@@ -3469,7 +3469,7 @@ impl SftpController {
                     .invisible()
                     .can_drop(|value, _, cx| {
                         value.downcast_ref::<ExternalPaths>().is_none_or(|paths| {
-                            !crate::ui::shell::is_internal_tab_drag_paths(paths, cx)
+                            !crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx)
                         })
                     })
                     .group_drag_over::<ExternalPaths>("sftp-remote-drop", |style| style.visible())

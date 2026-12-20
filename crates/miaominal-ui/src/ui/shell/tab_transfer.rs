@@ -9,6 +9,7 @@ use crate::ui::bridge_security_platform::{
     DragGhostVisualSpec, cursor_client_position, native_window_hit_id, topmost_window_under_cursor,
 };
 use crate::ui::contracts::snippets::TransferredSnippetsUi;
+use crate::ui::contracts::workspace::{TabDragTokenReader, is_internal_tab_drag_paths};
 use crate::ui::windowing::{
     AppWindowRegistration, DetachedWindowPlacement, compute_detached_window_placement,
     live_app_windows,
@@ -56,14 +57,14 @@ struct ActiveWaylandCrossWindowTabDrag(Option<WaylandCrossWindowTabDrag>);
 
 impl Global for ActiveWaylandCrossWindowTabDrag {}
 
-pub(crate) fn is_internal_tab_drag_paths(paths: &ExternalPaths, cx: &App) -> bool {
-    let Some(drag) = cx
-        .try_global::<ActiveWaylandCrossWindowTabDrag>()
-        .and_then(|active| active.0.as_ref())
-    else {
-        return false;
-    };
-    paths.paths().len() == 1 && paths.paths()[0] == drag.token_path
+impl WaylandCrossWindowTabDrag {
+    fn activate(self, cx: &mut App) {
+        cx.set_global(TabDragTokenReader(|cx| {
+            let active = cx.try_global::<ActiveWaylandCrossWindowTabDrag>()?;
+            Some(active.0.as_ref()?.token_path.as_path())
+        }));
+        cx.set_global(ActiveWaylandCrossWindowTabDrag(Some(self)));
+    }
 }
 
 pub(in crate::ui::shell) fn drag_ghost_crosses_window_edge(
@@ -1254,18 +1255,17 @@ impl AppView {
         let token_path = next_wayland_tab_drag_token_path();
         let can_detach = self.can_drag_detach_tab(tab_id, cx);
         let allow_pane_drop = self.can_drag_merge_tab_into_pane(tab_id, cx);
-        cx.set_global(ActiveWaylandCrossWindowTabDrag(Some(
-            WaylandCrossWindowTabDrag {
-                token_path: token_path.clone(),
-                source_window,
-                source_view: cx.entity().downgrade(),
-                tab_id,
-                payload: payload.clone(),
-                can_detach,
-                allow_pane_drop,
-                handled: false,
-            },
-        )));
+        WaylandCrossWindowTabDrag {
+            token_path: token_path.clone(),
+            source_window,
+            source_view: cx.entity().downgrade(),
+            tab_id,
+            payload: payload.clone(),
+            can_detach,
+            allow_pane_drop,
+            handled: false,
+        }
+        .activate(cx);
         Some(ExternalDragPayload::Files(FileDragPaths::new([(
             token_path, false,
         )])))
@@ -2333,26 +2333,25 @@ mod tests {
             assert!(!is_internal_tab_drag_paths(&matching, cx));
 
             let shared = DraggedTab::new_ghost_shared();
-            cx.set_global(ActiveWaylandCrossWindowTabDrag(Some(
-                WaylandCrossWindowTabDrag {
-                    token_path: token_a,
-                    source_window,
-                    source_view: WeakEntity::<AppView>::new_invalid(),
-                    tab_id: TabId::new(1),
-                    payload: DraggedTab {
-                        source_tab_id: TabId::new(1),
-                        source_index: 0,
-                        source_pane_id: PaneId(1),
-                        is_active: true,
-                        title: "ssh".to_string(),
-                        status_color: None,
-                        ghost_shared: shared,
-                    },
-                    can_detach: true,
-                    allow_pane_drop: true,
-                    handled: false,
+            WaylandCrossWindowTabDrag {
+                token_path: token_a,
+                source_window,
+                source_view: WeakEntity::<AppView>::new_invalid(),
+                tab_id: TabId::new(1),
+                payload: DraggedTab {
+                    source_tab_id: TabId::new(1),
+                    source_index: 0,
+                    source_pane_id: PaneId(1),
+                    is_active: true,
+                    title: "ssh".to_string(),
+                    status_color: None,
+                    ghost_shared: shared,
                 },
-            )));
+                can_detach: true,
+                allow_pane_drop: true,
+                handled: false,
+            }
+            .activate(cx);
 
             assert!(is_internal_tab_drag_paths(&matching, cx));
             assert!(!is_internal_tab_drag_paths(&other, cx));
@@ -2547,26 +2546,25 @@ mod tests {
         );
 
         let seed_drag = |cx: &mut App, token: &PathBuf| {
-            cx.set_global(ActiveWaylandCrossWindowTabDrag(Some(
-                WaylandCrossWindowTabDrag {
-                    token_path: token.clone(),
-                    source_window: window_a_handle,
-                    source_view: WeakEntity::<AppView>::new_invalid(),
-                    tab_id: TabId::new(11),
-                    payload: DraggedTab {
-                        source_tab_id: TabId::new(11),
-                        source_index: 0,
-                        source_pane_id: PaneId(1),
-                        is_active: true,
-                        title: "ssh".to_string(),
-                        status_color: None,
-                        ghost_shared: DraggedTab::new_ghost_shared(),
-                    },
-                    can_detach: true,
-                    allow_pane_drop: true,
-                    handled: false,
+            WaylandCrossWindowTabDrag {
+                token_path: token.clone(),
+                source_window: window_a_handle,
+                source_view: WeakEntity::<AppView>::new_invalid(),
+                tab_id: TabId::new(11),
+                payload: DraggedTab {
+                    source_tab_id: TabId::new(11),
+                    source_index: 0,
+                    source_pane_id: PaneId(1),
+                    is_active: true,
+                    title: "ssh".to_string(),
+                    status_color: None,
+                    ghost_shared: DraggedTab::new_ghost_shared(),
                 },
-            )));
+                can_detach: true,
+                allow_pane_drop: true,
+                handled: false,
+            }
+            .activate(cx);
         };
 
         cx.update_window(window_a_handle, |_, window, cx| {

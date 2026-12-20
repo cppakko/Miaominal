@@ -1,4 +1,21 @@
-use std::fmt;
+use gpui_kit::{App, ExternalPaths, Global};
+use std::{fmt, path::Path};
+
+// Wayland transports a tab as a synthetic file. Query the live drag so that
+// cancellation and completion immediately stop filtering its token.
+pub(in crate::ui) struct TabDragTokenReader(pub(in crate::ui) fn(&App) -> Option<&Path>);
+
+impl Global for TabDragTokenReader {}
+
+pub(in crate::ui) fn is_internal_tab_drag_paths(paths: &ExternalPaths, cx: &App) -> bool {
+    let [path] = paths.paths() else {
+        return false;
+    };
+    cx.try_global::<TabDragTokenReader>()
+        .and_then(|reader| (reader.0)(cx))
+        == Some(path.as_path())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct TabId(usize);
 
