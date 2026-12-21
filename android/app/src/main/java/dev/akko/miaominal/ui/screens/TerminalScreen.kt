@@ -107,6 +107,7 @@ fun TerminalScreen(
     onCloseSession: (Long) -> Unit,
     onDismiss: () -> Unit,
     onOpenSftp: () -> Unit,
+    onOpenSftpAt: ((String?) -> Unit)? = null,
     onOpenAgent: (() -> Unit)? = null,
     onReconnect: () -> Unit = {},
     onEditProfile: () -> Unit = {},
@@ -555,7 +556,18 @@ fun TerminalScreen(
                     Icon(Icons.Outlined.Menu, stringResource(R.string.links_sidebar_toggle),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                SessionIdentity(profile, connected, Modifier.weight(1f).clickable { showIdentity = true })
+                val headerSubtitle = if (connected) {
+                    snapshot?.terminalTitle?.takeIf { it.isNotBlank() }
+                        ?: snapshot?.currentDirectory?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                SessionIdentity(
+                    profile,
+                    connected,
+                    Modifier.weight(1f).clickable { showIdentity = true },
+                    subtitleOverride = headerSubtitle
+                )
                 if (!narrow) {
                     IconButton(
                         onClick = {
@@ -622,7 +634,7 @@ fun TerminalScreen(
                             onClick = { moreActions = false; showSnippets = true })
                     }
                 }
-                IconButton(onClick = { surfaceView?.clearFocus(); onOpenSftp() }) {
+                IconButton(onClick = { surfaceView?.clearFocus(); onOpenSftpAt?.invoke(snapshot?.currentDirectory) ?: onOpenSftp() }) {
                     Icon(Icons.Outlined.FolderOpen, stringResource(R.string.terminal_open_sftp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

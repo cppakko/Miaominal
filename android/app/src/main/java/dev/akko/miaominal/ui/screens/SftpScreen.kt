@@ -169,6 +169,8 @@ fun SftpScreen(
     onDismiss: () -> Unit,
     /** Attach to an already open SFTP session instead of opening a new one. */
     attachConnectionId: Long? = null,
+    /** Optional starting remote directory when opening a new SFTP session from a terminal. */
+    initialRemotePath: String? = null,
     /** Open the session drawer; the overlay that hosts this screen owns it. */
     onMenu: () -> Unit = {},
     /** Reports the connection id of the session currently displayed. */
@@ -347,9 +349,18 @@ fun SftpScreen(
         }
     }
 
+    var appliedInitialPath by rememberSaveable(profile.id, attachConnectionId, initialRemotePath) { mutableStateOf(false) }
+
     LaunchedEffect(handle, session?.phase) {
         if (session?.phase == SftpPhase.Ready && remotePath.isBlank() && directory.entries.isEmpty()) {
-            handle?.listDirectory(".")?.onFailure { snackbar.showSnackbar(describeSftpError(it)) }
+            val target = if (!appliedInitialPath && !initialRemotePath.isNullOrBlank()) initialRemotePath else "."
+            appliedInitialPath = true
+            val result = handle?.listDirectory(target)
+            if (result != null && result.isFailure && target != ".") {
+                handle?.listDirectory(".")?.onFailure { snackbar.showSnackbar(describeSftpError(it)) }
+            } else {
+                result?.onFailure { snackbar.showSnackbar(describeSftpError(it)) }
+            }
         }
     }
 

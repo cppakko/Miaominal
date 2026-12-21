@@ -296,6 +296,7 @@ private fun MiaominalAppContent(
     var sftpOriginTerminalId by rememberSaveable { mutableStateOf<String?>(null) }
     var sftpAttachConnectionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var sftpShownConnectionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var sftpInitialRemotePath by rememberSaveable { mutableStateOf<String?>(null) }
     fun closeEditor() {
         editorForNewHost = false
         editorProfileId = null
@@ -318,7 +319,7 @@ private fun MiaominalAppContent(
         val snapshot = liveSessions.firstOrNull { it.connectionId == connectionId } ?: return null
         return hosts.firstOrNull { it.id == snapshot.hostId }
     }
-    fun openConnection(profile: HostProfileUi, sftp: Boolean) {
+    fun openConnection(profile: HostProfileUi, sftp: Boolean, initialRemotePath: String? = null) {
         connectionOpenError = null
         connectingProfileId = profile.id
         connectingSftp = sftp
@@ -333,6 +334,7 @@ private fun MiaominalAppContent(
             sftpOriginTerminalId = activeConnectionId?.toString()
             sftpAttachConnectionId = null
             sftpShownConnectionId = null
+            sftpInitialRemotePath = initialRemotePath?.takeIf { it.isNotBlank() }
             sftpProfileId = profile.id
             connecting = false
             connectingProfileId = null
@@ -376,7 +378,7 @@ private fun MiaominalAppContent(
         scope.launch {
             repository.closeSftpSession(connectionId).onSuccess {
                 if (sftpShownConnectionId == connectionId) {
-                    sftpProfileId = null; sftpAttachConnectionId = null; sftpShownConnectionId = null
+                    sftpProfileId = null; sftpAttachConnectionId = null; sftpShownConnectionId = null; sftpInitialRemotePath = null
                 }
             }.onFailure { snackbar.showSnackbar(it.message ?: uiString(R.string.ux_failed)) }
         }
@@ -664,6 +666,9 @@ private fun MiaominalAppContent(
                     onOpenSftp = {
                         openConnection(layer.profile, sftp = true)
                     },
+                    onOpenSftpAt = { cwd ->
+                        openConnection(layer.profile, sftp = true, initialRemotePath = cwd)
+                    },
                     onOpenAgent = if (agentChat != null) {
                         {
                             agentSheetHostId = layer.profile.id
@@ -679,6 +684,7 @@ private fun MiaominalAppContent(
                         sftpSessions.firstOrNull { it.connectionId == connectionId }?.let { sftp ->
                             sftpAttachConnectionId = sftp.connectionId
                             sftpShownConnectionId = sftp.connectionId
+                            sftpInitialRemotePath = null
                             sftpOriginTerminalId = activeConnectionId?.toString()
                             sftpProfileId = sftp.hostId
                         }
@@ -728,6 +734,7 @@ private fun MiaominalAppContent(
                                             if (sftp != null) {
                                                 sftpAttachConnectionId = sftp.connectionId
                                                 sftpShownConnectionId = sftp.connectionId
+                                                sftpInitialRemotePath = null
                                                 sftpOriginTerminalId = activeConnectionId?.toString()
                                                 sftpProfileId = sftp.hostId
                                             }
@@ -980,6 +987,7 @@ private fun MiaominalAppContent(
                                     sftpProfileId = null
                                     sftpAttachConnectionId = null
                                     sftpShownConnectionId = null
+                                    sftpInitialRemotePath = null
                                     sftpOriginTerminalId = null
                                     activeConnectionId = link.connectionId
                                 }
@@ -989,6 +997,7 @@ private fun MiaominalAppContent(
                                         ?.let { sftp ->
                                             sftpAttachConnectionId = sftp.connectionId
                                             sftpShownConnectionId = sftp.connectionId
+                                            sftpInitialRemotePath = null
                                             sftpProfileId = sftp.hostId
                                         }
                                 }
@@ -1012,14 +1021,16 @@ private fun MiaominalAppContent(
                 SftpScreen(
                     profile = shownProfile,
                     attachConnectionId = sftpAttachConnectionId,
+                    initialRemotePath = sftpInitialRemotePath,
                     onMenu = { sftpDrawerOpen = true },
                     onSessionChanged = { sftpShownConnectionId = it },
                     onRequestClose = ::requestSftpClose,
-                    onEditProfile = { sftpProfileId = null; editorProfileId = shownProfile.id },
+                    onEditProfile = { sftpProfileId = null; sftpInitialRemotePath = null; editorProfileId = shownProfile.id },
                     onDismiss = {
                         sftpProfileId = null
                         sftpAttachConnectionId = null
                         sftpShownConnectionId = null
+                        sftpInitialRemotePath = null
                         sftpOriginTerminalId?.toLongOrNull()?.let { origin ->
                             if (liveSessions.any { it.connectionId == origin }) activeConnectionId = origin
                         }
@@ -1073,6 +1084,7 @@ private fun MiaominalAppContent(
                                     agentChatVisible = false
                                     agentSheetHostId = null
                                     sftpProfileId = null
+                                    sftpInitialRemotePath = null
                                     activeConnectionId = link.connectionId
                                 }
                                 OpenedLinkKind.Sftp -> sftpSessions.firstOrNull {
@@ -1082,6 +1094,7 @@ private fun MiaominalAppContent(
                                     agentSheetHostId = null
                                     sftpAttachConnectionId = it.connectionId
                                     sftpShownConnectionId = it.connectionId
+                                    sftpInitialRemotePath = null
                                     sftpProfileId = it.hostId
                                 }
                             }

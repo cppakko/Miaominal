@@ -103,7 +103,8 @@ fun SessionTopBarCapsule(
 fun SessionIdentity(
     profile: HostProfileUi,
     connected: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitleOverride: String? = null
 ) {
     val statusLabel = stringResource(if (connected) R.string.ux_connected else R.string.ux_waiting)
     Column(modifier.semantics { stateDescription = statusLabel }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -126,7 +127,8 @@ fun SessionIdentity(
             )
         }
         Text(
-            text = "${profile.username}@${profile.address}:${profile.port}",
+            text = subtitleOverride?.takeIf { it.isNotBlank() }
+                ?: "${profile.username}@${profile.address}:${profile.port}",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             maxLines = 1,
