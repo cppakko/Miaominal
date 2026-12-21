@@ -2,6 +2,17 @@
 <resources>
     <string name="term_key_escape">Esc：取消输入法组合</string>
     <string name="term_key_tab">Tab：补全命令</string>
+    <string name="term_key_ctrl">Ctrl 修饰键</string>
+    <string name="term_key_ctrl_oneshot">Ctrl 已开启（单次）</string>
+    <string name="term_key_ctrl_locked">Ctrl 已锁定</string>
+    <string name="term_key_alt">Alt 修饰键</string>
+    <string name="term_key_alt_oneshot">Alt 已开启（单次）</string>
+    <string name="term_key_alt_locked">Alt 已锁定</string>
+    <string name="term_key_delete">Del：删除光标后字符</string>
+    <string name="term_key_paste">粘贴剪贴板内容</string>
+    <string name="term_key_colon">输入冒号</string>
+    <string name="term_key_backslash">输入反斜杠</string>
+    <string name="terminal_open_link">打开链接</string>
     <string name="term_key_interrupt">Ctrl+C：中断当前输入</string>
     <string name="term_key_history_previous">上一条命令</string>
     <string name="term_key_history_next">下一条命令</string>

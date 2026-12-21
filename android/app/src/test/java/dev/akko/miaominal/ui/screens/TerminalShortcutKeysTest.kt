@@ -17,5 +17,13 @@ class TerminalShortcutKeysTest {
     fun fallsBackToDefaultsWhenNoSupportedKeysRemain() {
         assertEquals(DefaultTerminalQuickKeys, normalizeTerminalQuickKeys(listOf("unknown")))
     }
+
+    @Test
+    fun supportsStickyModifiersAndExtraKeys() {
+        assertEquals(
+            listOf("CTRL", "ALT", "DEL", "PASTE", ":", "\\"),
+            normalizeTerminalQuickKeys(listOf("CTRL", "ALT", "DEL", "PASTE", ":", "\\"))
+        )
+    }
 }
 

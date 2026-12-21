@@ -10,12 +10,14 @@ import dev.akko.miaominal.ui.model.terminalRowText
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RenderNode
 import android.graphics.Typeface
+import android.net.Uri
 import android.text.InputType
 import android.util.AttributeSet
 import android.view.ActionMode
@@ -23,11 +25,16 @@ import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.OverScroller
 import dev.akko.miaominal.R
+import dev.akko.miaominal.data.BackgroundPolicy
 import dev.akko.miaominal.data.TerminalCellFlags
 import dev.akko.miaominal.data.TerminalCellModel
 import dev.akko.miaominal.data.TerminalFrameModel
@@ -39,12 +46,14 @@ import dev.akko.miaominal.data.TerminalSelectionModel
 import dev.akko.miaominal.data.TerminalSessionHandle
 import dev.akko.miaominal.ui.model.TerminalGeometryPolicy
 import dev.akko.miaominal.ui.model.TerminalGridSize
+import dev.akko.miaominal.ui.model.TerminalModifierState
 import dev.akko.miaominal.ui.model.TerminalScrollAccumulator
 import dev.akko.miaominal.ui.model.terminalViewport
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * Grid renderer plus terminal input for one session.
@@ -63,6 +72,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
         set(value) {
             if (field === value) return
             field = value
+            abortFling()
+            activeLinkUri = null
             geometryPolicy.resetSession()
             rows.clear()
             rowNodes.clear()
@@ -97,6 +108,18 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
     /** Called with the selected text when the user picks "explode" in the selection menu. */
     var onExplodeSelection: ((String) -> Unit)? = null
+
+    /** Sticky Ctrl/Alt modifier state shared with the bottom key dock. */
+    var modifierState: TerminalModifierState = TerminalModifierState()
+
+    /** Called once a one-shot sticky modifier has been consumed by a keypress or IME commit. */
+    var onConsumeOneShotModifiers: (() -> Unit)? = null
+
+    /** Called during pinch-to-zoom gestures with the incremental scale factor. */
+    var onScaleFontSize: ((Float) -> Unit)? = null
+
+    /** Optional hook to open detected HTTP/HTTPS terminal hyperlinks; defaults to ACTION_VIEW. */
+    var onOpenLink: ((String) -> Unit)? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
@@ -213,6 +236,51 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private var lastDragY = 0f
     private val scrollMotion = TerminalScrollAccumulator()
     private var longPressScheduled = false
+    private val scroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
+    private var lastFlingY = 0
+    private var pinching = false
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var activeLinkUri: String? = null
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                if (onScaleFontSize == null) return false
+                pinching = true
+                longPressScheduled = false
+                removeCallbacks(longPress)
+                abortFling()
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val factor = detector.scaleFactor
+                if (factor.isFinite() && factor > 0f && abs(factor - 1f) > 0.002f) {
+                    onScaleFontSize?.invoke(factor)
+                }
+                return true
+            }
+        }
+    )
+
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            if (!scroller.computeScrollOffset()) return
+            val currentY = scroller.currY
+            val deltaY = (currentY - lastFlingY).toFloat()
+            lastFlingY = currentY
+            val lineDelta = scrollMotion.move(deltaY, cellHeight)
+            if (lineDelta != 0) dispatchScrollLines(lineDelta, lastTouchX, lastTouchY)
+            if (!scroller.isFinished) postOnAnimation(this)
+        }
+    }
+
+    private fun abortFling() {
+        removeCallbacks(flingRunnable)
+        scroller.forceFinished(true)
+    }
 
     private val toggleCursorBlink = object : Runnable {
         override fun run() {
@@ -462,6 +530,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
         accessibilityNotificationPending = false
         removeCallbacks(settleGeometry)
         removeCallbacks(toggleCursorBlink)
+        abortFling()
+        velocityTracker?.recycle()
+        velocityTracker = null
         imeAnimations.clear()
         geometryPolicy.detach()
         super.onDetachedFromWindow()
@@ -679,10 +750,90 @@ class TerminalSurfaceView @JvmOverloads constructor(
         )
     }
 
+    private fun viewportCellAt(x: Float, y: Float): Pair<Int, Int> {
+        val row = viewport().rowAt(y - paddingTop).coerceIn(0, (lines - 1).coerceAtLeast(0))
+        val column = floor((x - paddingLeft) / cellWidth).toInt().coerceIn(0, (columns - 1).coerceAtLeast(0))
+        return row to column
+    }
+
+    private fun dispatchScrollLines(lineDelta: Int, anchorX: Float, anchorY: Float) {
+        val session = session ?: return
+        if (lineDelta == 0) return
+        if (modes.mouseProtocol != 0) {
+            if (!inputEnabled || columns <= 0 || lines <= 0) return
+            val (viewportRow, col) = viewportCellAt(anchorX, anchorY)
+            val button = if (lineDelta > 0) 64 else 65
+            val repeats = abs(lineDelta).coerceAtMost(12)
+            repeat(repeats) {
+                runCatching {
+                    session.sendMouse(
+                        button = button,
+                        column = col,
+                        line = viewportRow,
+                        pressed = true,
+                        motion = false,
+                        shift = false,
+                        alt = modifierState.altActive,
+                        control = modifierState.ctrlActive
+                    )
+                }
+            }
+            return
+        }
+        if (modes.alternateScreen) {
+            if (!inputEnabled) return
+            val key = if (lineDelta > 0) "up" else "down"
+            val repeats = abs(lineDelta).coerceAtMost(12)
+            repeat(repeats) {
+                sendKey(key, null, false, false, false, 0)
+            }
+            return
+        }
+        runCatching { session.scroll(lineDelta) }
+    }
+
+    private fun openExternalLink(uriText: String) {
+        val parsed = runCatching { Uri.parse(uriText) }.getOrNull() ?: return
+        val scheme = parsed.scheme?.lowercase() ?: return
+        if (scheme != "http" && scheme != "https") return
+        val policy = BackgroundPolicy.from(context)
+        policy?.beginExternalFlow()
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            policy?.endExternalFlow()
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val session = session ?: return false
+        lastTouchX = event.x
+        lastTouchY = event.y
+        if (onScaleFontSize != null) {
+            scaleDetector.onTouchEvent(event)
+            if (scaleDetector.isInProgress || event.pointerCount > 1) {
+                pinching = true
+                longPressScheduled = false
+                removeCallbacks(longPress)
+                abortFling()
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    pinching = false
+                    selecting = false
+                }
+                return true
+            }
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                pinching = false
+                abortFling()
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 downX = event.x
                 downY = event.y
                 lastDragY = event.y
@@ -694,6 +845,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pinching) return true
+                velocityTracker?.addMovement(event)
                 if (selecting) {
                     val (row, column) = cellAt(event.x, event.y)
                     session.updateSelection(row, column, SIDE_RIGHT)
@@ -708,23 +861,77 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     val lineDelta = scrollMotion.move(deltaY, cellHeight)
                     lastDragY = event.y
                     if (lineDelta != 0) {
-                        session.scroll(lineDelta)
+                        dispatchScrollLines(lineDelta, event.x, event.y)
                     }
                 }
                 return true
             }
-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_UP -> {
                 longPressScheduled = false
                 removeCallbacks(longPress)
-                if (selecting) {
-                    startSelectionActionMode()
-                } else if (abs(event.x - downX) < cellWidth && abs(event.y - downY) < cellHeight) {
-                    session.clearSelection()
-                    // The selection is gone: dismiss the floating toolbar too.
-                    activeActionMode?.finish()
-                    requestFocus()
-                    showSoftInput()
+                val tracker = velocityTracker
+                tracker?.addMovement(event)
+                tracker?.computeCurrentVelocity(1000)
+                if (!pinching) {
+                    if (selecting) {
+                        startSelectionActionMode(downX, downY)
+                    } else if (abs(event.x - downX) < cellWidth && abs(event.y - downY) < cellHeight) {
+                        session.clearSelection()
+                        // The selection is gone: dismiss the floating toolbar too.
+                        activeActionMode?.finish()
+                        if (modes.mouseProtocol != 0 && inputEnabled && columns > 0 && lines > 0) {
+                            val (row, col) = viewportCellAt(event.x, event.y)
+                            runCatching {
+                                session.sendMouse(
+                                    button = 0,
+                                    column = col,
+                                    line = row,
+                                    pressed = true,
+                                    motion = false,
+                                    shift = false,
+                                    alt = modifierState.altActive,
+                                    control = modifierState.ctrlActive
+                                )
+                                session.sendMouse(
+                                    button = 0,
+                                    column = col,
+                                    line = row,
+                                    pressed = false,
+                                    motion = false,
+                                    shift = false,
+                                    alt = modifierState.altActive,
+                                    control = modifierState.ctrlActive
+                                )
+                            }
+                        }
+                        requestFocus()
+                        showSoftInput()
+                    } else if (!modes.alternateScreen && modes.mouseProtocol == 0 && tracker != null) {
+                        val vy = tracker.yVelocity
+                        val minVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+                        if (abs(vy) >= minVelocity) {
+                            lastFlingY = 0
+                            scroller.fling(0, 0, 0, vy.roundToInt(), 0, 0, -50_000, 50_000)
+                            removeCallbacks(flingRunnable)
+                            postOnAnimation(flingRunnable)
+                        }
+                    }
                 }
+                tracker?.recycle()
+                velocityTracker = null
+                pinching = false
+                selecting = false
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                longPressScheduled = false
+                removeCallbacks(longPress)
+                velocityTracker?.recycle()
+                velocityTracker = null
+                if (!pinching && selecting) {
+                    startSelectionActionMode(downX, downY)
+                }
+                pinching = false
                 selecting = false
                 return true
             }
@@ -783,8 +990,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
     fun handleHardwareKey(event: KeyEvent, phase: Int): Boolean {
         if (session == null || !inputEnabled) return false
         if (phase == 0) resetCursorBlink()
-        val control = event.isCtrlPressed
-        val alt = event.isAltPressed
+        if (KeyEvent.isModifierKey(event.keyCode)) return false
+        val control = event.isCtrlPressed || modifierState.ctrlActive
+        val alt = event.isAltPressed || modifierState.altActive
         val shift = event.isShiftPressed
         val named = namedKeyFor(event.keyCode)
         val keyChar = if (!control && !alt && event.unicodeChar != 0) {
@@ -793,11 +1001,17 @@ class TerminalSurfaceView @JvmOverloads constructor(
             null
         }
         if (named != null) {
-            return sendKey(named, keyChar, control, alt, shift, phase)
+            val sent = sendKey(named, keyChar, control, alt, shift, phase)
+            if (sent && phase == 0 && modifierState.anyActive) {
+                onConsumeOneShotModifiers?.invoke()
+            }
+            return sent
         }
         if (phase == 2) return false
         if (!keyChar.isNullOrEmpty() && !keyChar[0].isISOControl()) {
-            sendBytes(keyChar.toByteArray(StandardCharsets.UTF_8))
+            val bytes = keyChar.toByteArray(StandardCharsets.UTF_8)
+            sendBytes(if (alt) byteArrayOf(0x1b) + bytes else bytes)
+            if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
             return true
         }
         return false
@@ -849,17 +1063,28 @@ class TerminalSurfaceView @JvmOverloads constructor(
         else -> null
     }
 
-    private fun startSelectionActionMode() {
+    private fun startSelectionActionMode(anchorX: Float = lastTouchX, anchorY: Float = lastTouchY) {
         // A window only has one action mode: starting a new one finishes the
         // previous one, and its onDestroyActionMode runs *after* the new
         // selection was started. Remember which selection this mode owns so the
         // stale callback cannot clear it.
         val generation = selectionGeneration
+        val (linkRow, linkCol) = viewportCellAt(anchorX, anchorY)
+        val link = runCatching { session?.linkAt(linkRow, linkCol) }.getOrNull()
+        activeLinkUri = link?.uri
         val callback = object : ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
-                menu?.add(Menu.NONE, MENU_COPY, 1, android.R.string.copy)
+                val hasSelection = !copySelection().isNullOrBlank()
+                if (hasSelection) {
+                    menu?.add(Menu.NONE, MENU_COPY, 1, android.R.string.copy)
+                }
                 menu?.add(Menu.NONE, MENU_PASTE, 2, android.R.string.paste)
-                menu?.add(Menu.NONE, MENU_EXPLODE, 3, context.getString(R.string.terminal_explosion_action))
+                if (hasSelection) {
+                    menu?.add(Menu.NONE, MENU_EXPLODE, 3, context.getString(R.string.terminal_explosion_action))
+                }
+                if (link != null) {
+                    menu?.add(Menu.NONE, MENU_OPEN_LINK, 4, context.getString(R.string.terminal_open_link))
+                }
                 return true
             }
 
@@ -872,8 +1097,20 @@ class TerminalSurfaceView @JvmOverloads constructor(
              */
             override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: Rect?) {
                 val rect = outRect ?: return
-                val bounds = selectionBoundsInView()
-                    ?: Rect(0, 0, view?.width ?: width, view?.height ?: height)
+                val bounds = selectionBoundsInView() ?: run {
+                    val maxW = (view?.width ?: width).coerceAtLeast(1)
+                    val maxH = (view?.height ?: height).coerceAtLeast(1)
+                    val cx = lastTouchX.toInt().coerceIn(0, maxW - 1)
+                    val cy = lastTouchY.toInt().coerceIn(0, maxH - 1)
+                    val halfW = (cellWidth / 2f).toInt().coerceAtLeast(1)
+                    val halfH = (cellHeight / 2f).toInt().coerceAtLeast(1)
+                    Rect(
+                        (cx - halfW).coerceAtLeast(0),
+                        (cy - halfH).coerceAtLeast(0),
+                        (cx + halfW).coerceAtMost(maxW),
+                        (cy + halfH).coerceAtMost(maxH)
+                    )
+                }
                 rect.set(bounds)
             }
 
@@ -887,6 +1124,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     MENU_EXPLODE -> copySelection()?.takeIf { it.isNotBlank() }?.let { text ->
                         onExplodeSelection?.invoke(text)
                     }
+                    MENU_OPEN_LINK -> activeLinkUri?.let { uri ->
+                        onOpenLink?.invoke(uri) ?: openExternalLink(uri)
+                    }
                     else -> return false
                 }
                 mode?.finish()
@@ -897,6 +1137,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 if (activeActionMode === mode) {
                     activeActionMode = null
                 }
+                activeLinkUri = null
                 // Only clear the selection this mode was created for: a newer
                 // long press may already have started another one.
                 if (selectionGeneration == generation) {
@@ -916,7 +1157,31 @@ class TerminalSurfaceView @JvmOverloads constructor(
             resetCursorBlink()
             val value = text?.toString().orEmpty()
             if (value.isNotEmpty()) {
-                sendBytes(value.toByteArray(StandardCharsets.UTF_8))
+                val mods = modifierState
+                if (mods.anyActive) {
+                    val first = value[0]
+                    val keyName = if (first == ' ') "space" else first.lowercaseChar().toString()
+                    val handled = sendKey(
+                        key = keyName,
+                        keyChar = value.take(1),
+                        control = mods.ctrlActive,
+                        alt = mods.altActive,
+                        shift = first.isUpperCase(),
+                        phase = 0
+                    )
+                    if (!handled && mods.altActive && !mods.ctrlActive) {
+                        val firstBytes = first.toString().toByteArray(StandardCharsets.UTF_8)
+                        sendBytes(byteArrayOf(0x1b) + firstBytes)
+                    } else if (!handled) {
+                        sendBytes(first.toString().toByteArray(StandardCharsets.UTF_8))
+                    }
+                    if (value.length > 1) {
+                        sendBytes(value.substring(1).toByteArray(StandardCharsets.UTF_8))
+                    }
+                    onConsumeOneShotModifiers?.invoke()
+                } else {
+                    sendBytes(value.toByteArray(StandardCharsets.UTF_8))
+                }
             }
             invalidate()
             return true
@@ -955,6 +1220,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         private const val MENU_COPY = 1
         private const val MENU_PASTE = 2
         private const val MENU_EXPLODE = 3
+        private const val MENU_OPEN_LINK = 4
 
         /** How long the size must stay unchanged before the grid is reported again. */
         private const val GEOMETRY_SETTLE_MILLIS = 160L

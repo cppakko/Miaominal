@@ -62,6 +62,8 @@ import dev.akko.miaominal.ui.components.TerminalSurfaceView
 import dev.akko.miaominal.ui.components.TerminalTextExplosionDialog
 import dev.akko.miaominal.ui.components.TerminalTextExplosionViewModel
 import dev.akko.miaominal.ui.model.HostProfileUi
+import dev.akko.miaominal.ui.model.ModifierLatch
+import dev.akko.miaominal.ui.model.TerminalModifierState
 import dev.akko.miaominal.ui.model.TerminalResizeQueue
 import dev.akko.miaominal.ui.model.pumpTerminalFrames
 import kotlinx.coroutines.Dispatchers
@@ -147,6 +149,7 @@ fun TerminalScreen(
     var showSnippets by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }
     var moreActions by remember { mutableStateOf(false) }
+    var modifiers by remember(session?.connectionId) { mutableStateOf(TerminalModifierState()) }
     val explosion: TerminalTextExplosionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         key = "terminal-explosion-${session?.connectionId}")
     var snapshot by remember(session?.connectionId) {
@@ -227,6 +230,7 @@ fun TerminalScreen(
     LaunchedEffect(surfaceView, connected) {
         surfaceView?.inputEnabled = connected
         if (connected) surfaceView?.notifyGeometry()
+        if (!connected) modifiers = modifiers.clear()
     }
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
@@ -290,6 +294,9 @@ fun TerminalScreen(
                                 resizeQueue.request(columns, rows)
                             }
                             view.onExplodeSelection = explosion::open
+                            view.modifierState = modifiers
+                            view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
+                            view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
                             surfaceView = view
                         }
                     },
@@ -298,6 +305,9 @@ fun TerminalScreen(
                         view.inputEnabled = connected
                         view.onGeometryChanged = { columns, rows -> resizeQueue.request(columns, rows) }
                         view.onExplodeSelection = explosion::open
+                        view.modifierState = modifiers
+                        view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
+                        view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
                     }
                 )
                 if (showingHistory) {
@@ -312,11 +322,19 @@ fun TerminalScreen(
                 }
             }
             if (connected) {
-                TerminalKeyDock(expanded, fontSize, quickKeys, moreKeys,
+                TerminalKeyDock(expanded, fontSize, modifiers, quickKeys, moreKeys,
                     onKey = { key ->
-                        if (key == "SMALLER") fontSize = (fontSize - 1f).coerceAtLeast(8f)
-                        else if (key == "LARGER") fontSize = (fontSize + 1f).coerceAtMost(32f)
-                        else sendDockKey(session, key)
+                        when (key) {
+                            "SMALLER" -> fontSize = (fontSize - 1f).coerceAtLeast(8f)
+                            "LARGER" -> fontSize = (fontSize + 1f).coerceAtMost(32f)
+                            "CTRL" -> modifiers = modifiers.toggleCtrl()
+                            "ALT" -> modifiers = modifiers.toggleAlt()
+                            "PASTE" -> surfaceView?.pasteFromClipboard()
+                            else -> {
+                                sendDockKey(session, key, modifiers.ctrlActive, modifiers.altActive)
+                                if (modifiers.anyActive) modifiers = modifiers.consumeOneShot()
+                            }
+                        }
                     },
                     onExpand = { expanded = !expanded }
                 )
@@ -405,28 +423,38 @@ fun TerminalScreen(
 
 private fun sendDockKey(
     session: TerminalSessionHandle?,
-    key: String
+    key: String,
+    ctrl: Boolean = false,
+    alt: Boolean = false
 ) {
     if (session == null) return
     // A disconnect can race the dock: never let a rejected write crash the app.
     runCatching {
         when (key) {
-            "ESC" -> session.handleKey("escape", null, false, false, false)
-            "TAB" -> session.handleKey("tab", null, false, false, false)
-            "INTERRUPT" -> session.handleKey("c", null, true, false, false)
-            "UP" -> session.handleKey("up", null, false, false, false)
-            "DOWN" -> session.handleKey("down", null, false, false, false)
-            "LEFT" -> session.handleKey("left", null, false, false, false)
-            "RIGHT" -> session.handleKey("right", null, false, false, false)
-            "HOME" -> session.handleKey("home", null, false, false, false)
-            "END" -> session.handleKey("end", null, false, false, false)
-            "PAGEUP" -> session.handleKey("pageup", null, false, false, false)
-            "PAGEDOWN" -> session.handleKey("pagedown", null, false, false, false)
-            "ERASE" -> session.handleKey("u", null, true, false, false)
-            "CLEAR" -> session.handleKey("l", null, true, false, false)
-            // Symbols go straight to the PTY; popping the IME for one character
+            "ESC" -> session.handleKey("escape", null, ctrl, alt, false)
+            "TAB" -> session.handleKey("tab", null, ctrl, alt, false)
+            "INTERRUPT" -> session.handleKey("c", null, true, alt, false)
+            "UP" -> session.handleKey("up", null, ctrl, alt, false)
+            "DOWN" -> session.handleKey("down", null, ctrl, alt, false)
+            "LEFT" -> session.handleKey("left", null, ctrl, alt, false)
+            "RIGHT" -> session.handleKey("right", null, ctrl, alt, false)
+            "DEL" -> session.handleKey("delete", null, ctrl, alt, false)
+            "HOME" -> session.handleKey("home", null, ctrl, alt, false)
+            "END" -> session.handleKey("end", null, ctrl, alt, false)
+            "PAGEUP" -> session.handleKey("pageup", null, ctrl, alt, false)
+            "PAGEDOWN" -> session.handleKey("pagedown", null, ctrl, alt, false)
+            "ERASE" -> session.handleKey("u", null, true, alt, false)
+            "CLEAR" -> session.handleKey("l", null, true, alt, false)
+            // Symbols go straight to the PTY when unmodified; popping the IME for one character
             // is disruptive when a hardware keyboard is attached.
-            "/", "|", "~", "-", "*", "!" -> session.writeBytes(key.toByteArray())
+            "/", "|", "~", "-", "*", "!", ":", "\\" -> if (ctrl || alt) {
+                val handled = session.handleKey(key, key, ctrl, alt, false)
+                if (!handled && alt && !ctrl) {
+                    session.writeBytes(byteArrayOf(0x1b) + key.toByteArray())
+                }
+            } else {
+                session.writeBytes(key.toByteArray())
+            }
         }
     }
 }
@@ -435,6 +463,7 @@ private fun sendDockKey(
 private fun TerminalKeyDock(
     expanded: Boolean,
     fontSize: Float,
+    modifiers: TerminalModifierState,
     quickKeys: List<TerminalKey>,
     moreKeys: List<TerminalKey>,
     onKey: (String) -> Unit,
@@ -444,12 +473,12 @@ private fun TerminalKeyDock(
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(top = 4.dp)) {
                 moreKeys.chunked(8).forEach { keys ->
-                    TerminalKeyRow(keys, fontSize, onKey)
+                    TerminalKeyRow(keys, fontSize, modifiers, onKey)
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TerminalKeyRow(quickKeys, fontSize, onKey, Modifier.weight(1f))
+            TerminalKeyRow(quickKeys, fontSize, modifiers, onKey, Modifier.weight(1f))
             if (moreKeys.isNotEmpty()) {
                 IconButton(onClick = onExpand) {
                     Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
@@ -466,6 +495,7 @@ private fun TerminalKeyDock(
 private fun TerminalKeyRow(
     keys: List<TerminalKey>,
     fontSize: Float,
+    modifiers: TerminalModifierState,
     onKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -476,8 +506,14 @@ private fun TerminalKeyRow(
         items(keys, key = { it.value }) { key ->
             val repeat: (() -> Unit)? =
                 if (key.value in RepeatableKeys) ({ onKey(key.value) }) else null
+            val latch = when (key.value) {
+                "CTRL" -> modifiers.ctrl
+                "ALT" -> modifiers.alt
+                else -> ModifierLatch.Off
+            }
             TerminalKeyButton(
                 key = key,
+                latch = latch,
                 enabled = when (key.value) {
                     "SMALLER" -> fontSize > 8f
                     "LARGER" -> fontSize < 32f
@@ -493,11 +529,30 @@ private fun TerminalKeyRow(
 @Composable
 private fun TerminalKeyButton(
     key: TerminalKey,
+    latch: ModifierLatch = ModifierLatch.Off,
     enabled: Boolean = true,
     onRepeat: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val description = stringResource(key.description)
+    val description = when {
+        key.value == "CTRL" && latch == ModifierLatch.OneShot -> stringResource(R.string.term_key_ctrl_oneshot)
+        key.value == "CTRL" && latch == ModifierLatch.Locked -> stringResource(R.string.term_key_ctrl_locked)
+        key.value == "ALT" && latch == ModifierLatch.OneShot -> stringResource(R.string.term_key_alt_oneshot)
+        key.value == "ALT" && latch == ModifierLatch.Locked -> stringResource(R.string.term_key_alt_locked)
+        else -> stringResource(key.description)
+    }
+    val labelText = if (latch == ModifierLatch.Locked) "${key.label}·" else key.label
+    val containerColor = when (latch) {
+        ModifierLatch.Off -> MaterialTheme.colorScheme.surfaceContainerHighest
+        ModifierLatch.OneShot -> MaterialTheme.colorScheme.secondaryContainer
+        ModifierLatch.Locked -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        latch == ModifierLatch.OneShot -> MaterialTheme.colorScheme.onSecondaryContainer
+        latch == ModifierLatch.Locked -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val scope = rememberCoroutineScope()
     // The gesture below only restarts when `enabled`/`onRepeat` change, so the
@@ -558,13 +613,12 @@ private fun TerminalKeyButton(
                 }
             }
             .padding(vertical = 5.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = if (enabled) MaterialTheme.colorScheme.onSurface
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        color = containerColor,
+        contentColor = contentColor,
         shape = RoundedCornerShape(6.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(key.label, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            Text(labelText, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
         }
     }
 }

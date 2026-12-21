@@ -13,11 +13,15 @@ internal data class TerminalKey(
 internal val AllTerminalKeys = listOf(
     TerminalKey("Esc", "ESC", R.string.term_key_escape),
     TerminalKey("Tab", "TAB", R.string.term_key_tab),
+    TerminalKey("Ctrl", "CTRL", R.string.term_key_ctrl),
+    TerminalKey("Alt", "ALT", R.string.term_key_alt),
     TerminalKey("^C", "INTERRUPT", R.string.term_key_interrupt),
     TerminalKey("←", "LEFT", R.string.term_key_left),
     TerminalKey("↑", "UP", R.string.term_key_history_previous),
     TerminalKey("↓", "DOWN", R.string.term_key_history_next),
     TerminalKey("→", "RIGHT", R.string.term_key_right),
+    TerminalKey("Del", "DEL", R.string.term_key_delete),
+    TerminalKey("Paste", "PASTE", R.string.term_key_paste),
     TerminalKey("Home", "HOME", R.string.term_key_home),
     TerminalKey("End", "END", R.string.term_key_end),
     TerminalKey("PgUp", "PAGEUP", R.string.term_key_page_up),
@@ -30,6 +34,8 @@ internal val AllTerminalKeys = listOf(
     TerminalKey("-", "-", R.string.term_key_dash),
     TerminalKey("*", "*", R.string.term_key_star),
     TerminalKey("!", "!", R.string.term_key_bang),
+    TerminalKey(":", ":", R.string.term_key_colon),
+    TerminalKey("\\", "\\", R.string.term_key_backslash),
     TerminalKey("A−", "SMALLER", R.string.term_font_smaller),
     TerminalKey("A+", "LARGER", R.string.term_font_larger)
 )

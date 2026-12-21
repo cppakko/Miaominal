@@ -195,7 +195,7 @@ data class DevicePreferences(
     val terminalQuickKeys: List<String> = DefaultTerminalQuickKeys
 )
 
-val DefaultTerminalQuickKeys = listOf("ESC", "TAB", "INTERRUPT", "LEFT", "UP", "DOWN", "RIGHT")
+val DefaultTerminalQuickKeys = listOf("ESC", "TAB", "CTRL", "ALT", "INTERRUPT", "LEFT", "UP", "DOWN", "RIGHT")
 
 enum class VaultMode {
     Disabled,

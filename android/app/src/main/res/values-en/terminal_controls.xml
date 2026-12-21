@@ -2,6 +2,17 @@
 <resources>
     <string name="term_key_escape">Esc: cancel input composition</string>
     <string name="term_key_tab">Tab: complete command</string>
+    <string name="term_key_ctrl">Ctrl modifier</string>
+    <string name="term_key_ctrl_oneshot">Ctrl active for next key</string>
+    <string name="term_key_ctrl_locked">Ctrl locked</string>
+    <string name="term_key_alt">Alt modifier</string>
+    <string name="term_key_alt_oneshot">Alt active for next key</string>
+    <string name="term_key_alt_locked">Alt locked</string>
+    <string name="term_key_delete">Del: delete forward character</string>
+    <string name="term_key_paste">Paste from clipboard</string>
+    <string name="term_key_colon">Insert colon</string>
+    <string name="term_key_backslash">Insert backslash</string>
+    <string name="terminal_open_link">Open link</string>
     <string name="term_key_interrupt">Ctrl+C: interrupt current input</string>
     <string name="term_key_history_previous">Previous command</string>
     <string name="term_key_history_next">Next command</string>
