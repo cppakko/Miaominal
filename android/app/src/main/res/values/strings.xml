@@ -884,4 +884,7 @@
     <string name="terminal_confirm_multiline_paste_desc">防止误粘贴换行符直接执行命令</string>
     <string name="terminal_link_copied">已复制链接</string>
     <string name="terminal_font_size_hud">%1$d sp</string>
+    <string name="terminal_new_session">新建同主机会话</string>
+    <string name="terminal_action_web_search">网页搜索</string>
+    <string name="terminal_action_share">分享</string>
 </resources>

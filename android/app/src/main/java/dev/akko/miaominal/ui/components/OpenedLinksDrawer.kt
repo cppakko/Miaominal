@@ -84,7 +84,8 @@ fun ColumnScope.OpenedLinksDrawer(
     selectedLinkId: String?,
     onClose: () -> Unit,
     onSelect: (OpenedLinkUi) -> Unit,
-    onCloseLink: (OpenedLinkUi) -> Unit
+    onCloseLink: (OpenedLinkUi) -> Unit,
+    headerAction: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -114,6 +115,7 @@ fun ColumnScope.OpenedLinksDrawer(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        headerAction?.invoke()
         IconButton(onClick = onClose) {
             Icon(
                 imageVector = Icons.Outlined.Close,

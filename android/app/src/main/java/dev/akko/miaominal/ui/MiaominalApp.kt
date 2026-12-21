@@ -458,12 +458,19 @@ private fun MiaominalAppContent(
     val terminalProfile = activeConnectionId?.let(::profileForConnection)
     val sftpProfile = hosts.firstOrNull { it.id == sftpProfileId }
     val sessionTabs = liveSessions.map { snapshot ->
+        val hostSubtitle = hosts.firstOrNull { it.id == snapshot.hostId }?.let {
+            "${it.username}@${it.address}:${it.port}"
+        } ?: snapshot.hopLabel.orEmpty()
+        val oscSubtitle = if (snapshot.phase == SessionPhase.Ready) {
+            snapshot.terminalTitle?.takeIf { it.isNotBlank() }
+                ?: snapshot.currentDirectory?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         TerminalSessionTab(
             id = snapshot.connectionId,
             title = profileForConnection(snapshot.connectionId)?.name ?: snapshot.hostLabel,
-            subtitle = hosts.firstOrNull { it.id == snapshot.hostId }?.let {
-                "${it.username}@${it.address}:${it.port}"
-            } ?: snapshot.hopLabel.orEmpty(),
+            subtitle = oscSubtitle ?: hostSubtitle,
             active = snapshot.connectionId == activeConnectionId,
             waiting = !snapshot.phase.isTerminal && snapshot.phase != SessionPhase.Ready
         )
@@ -489,12 +496,19 @@ private fun MiaominalAppContent(
     }
     val sshLinks = liveSessions.map { snapshot ->
         val profile = profileForConnection(snapshot.connectionId)
+        val hostSubtitle = profile?.let { "${it.username}@${it.address}:${it.port}" }
+            ?: snapshot.hopLabel.orEmpty()
+        val oscSubtitle = if (snapshot.phase == SessionPhase.Ready) {
+            snapshot.terminalTitle?.takeIf { it.isNotBlank() }
+                ?: snapshot.currentDirectory?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         OpenedLinkUi(
             id = "ssh:${snapshot.connectionId}",
             connectionId = snapshot.connectionId,
             title = profile?.name ?: snapshot.hostLabel,
-            subtitle = profile?.let { "${it.username}@${it.address}:${it.port}" }
-                ?: snapshot.hopLabel.orEmpty(),
+            subtitle = oscSubtitle ?: hostSubtitle,
             kind = OpenedLinkKind.Ssh,
             status = when {
                 snapshot.request != null -> OpenedLinkStatus.Idle
@@ -660,6 +674,7 @@ private fun MiaominalAppContent(
                     sessionTabs = sessionTabs,
                     onSwitchSession = { target -> activeConnectionId = target },
                     onCloseSession = { target -> closeSession(target) },
+                    onNewSession = { openConnection(layer.profile, sftp = false) },
                     onReconnect = { openConnection(layer.profile, sftp = false) },
                     onEditProfile = { editorProfileId = layer.profile.id },
                     onDismiss = { activeConnectionId = null },

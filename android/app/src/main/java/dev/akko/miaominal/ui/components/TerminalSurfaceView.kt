@@ -1588,6 +1588,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     menu?.add(Menu.NONE, MENU_OPEN_LINK, 4, context.getString(R.string.terminal_open_link))
                     menu?.add(Menu.NONE, MENU_COPY_LINK, 5, context.getString(R.string.terminal_copy_link))
                 }
+                if (hasSelection) {
+                    menu?.add(Menu.NONE, MENU_SEARCH_WEB, 6, context.getString(R.string.terminal_action_web_search))
+                    menu?.add(Menu.NONE, MENU_SHARE, 7, context.getString(R.string.terminal_action_share))
+                }
                 return true
             }
 
@@ -1634,6 +1638,12 @@ class TerminalSurfaceView @JvmOverloads constructor(
                             R.string.terminal_link_copied,
                             android.widget.Toast.LENGTH_SHORT
                         ).show()
+                    }
+                    MENU_SEARCH_WEB -> copySelection()?.takeIf { it.isNotBlank() }?.let { text ->
+                        searchTerminalText(context, text)
+                    }
+                    MENU_SHARE -> copySelection()?.takeIf { it.isNotBlank() }?.let { text ->
+                        shareTerminalText(context, text)
                     }
                     else -> return false
                 }
@@ -1753,6 +1763,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
         private const val MENU_EXPLODE = 3
         private const val MENU_OPEN_LINK = 4
         private const val MENU_COPY_LINK = 5
+        private const val MENU_SEARCH_WEB = 6
+        private const val MENU_SHARE = 7
 
         /** How long the size must stay unchanged before the grid is reported again. */
         private const val GEOMETRY_SETTLE_MILLIS = 160L

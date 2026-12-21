@@ -108,6 +108,7 @@ fun TerminalScreen(
     sessionTabs: List<TerminalSessionTab>,
     onSwitchSession: (Long) -> Unit,
     onCloseSession: (Long) -> Unit,
+    onNewSession: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onOpenSftp: () -> Unit,
     onOpenSftpAt: ((String?) -> Unit)? = null,
@@ -366,6 +367,13 @@ fun TerminalScreen(
                         OpenedLinkKind.Agent -> onCloseAgent()
                         OpenedLinkKind.Ssh -> onCloseSession(link.connectionId)
                         OpenedLinkKind.Sftp -> onCloseSftpLink(link.connectionId)
+                    }
+                },
+                headerAction = onNewSession?.let { create ->
+                    {
+                        IconButton(onClick = { drawerOpen = false; create() }) {
+                            Icon(Icons.Outlined.Add, stringResource(R.string.terminal_new_session))
+                        }
                     }
                 }
             )
@@ -649,6 +657,12 @@ fun TerminalScreen(
                             onClick = { moreActions = false; open() }) }
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_snippets)) }, enabled = connected,
                             onClick = { moreActions = false; showSnippets = true })
+                        onNewSession?.let { create ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.terminal_new_session)) },
+                                onClick = { moreActions = false; create() }
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = { surfaceView?.clearFocus(); onOpenSftpAt?.invoke(snapshot?.currentDirectory) ?: onOpenSftp() }) {

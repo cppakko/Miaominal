@@ -858,4 +858,7 @@
     <string name="terminal_confirm_multiline_paste_desc">Ask before pasting text containing newlines to avoid accidental execution</string>
     <string name="terminal_link_copied">Link copied</string>
     <string name="terminal_font_size_hud">%1$d sp</string>
+    <string name="terminal_new_session">New session on host</string>
+    <string name="terminal_action_web_search">Web search</string>
+    <string name="terminal_action_share">Share</string>
 </resources>
