@@ -52,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -106,7 +107,8 @@ fun HostsScreen(
 
     LazyColumn(
         modifier = modifier
-            .fillMaxSize().wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth(),
+            .fillMaxSize().wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth()
+            .testTag("hosts-list"),
         state = listState,
         contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(UiSpacing.xs)

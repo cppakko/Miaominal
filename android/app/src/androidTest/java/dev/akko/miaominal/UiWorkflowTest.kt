@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -109,9 +110,10 @@ class UiWorkflowTest {
         assertEquals(2222, saved.port)
         assertEquals("review", saved.username)
         compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodesWithText("review@review.example.com:2222").fetchSemanticsNodes()
-                .isNotEmpty()
+            compose.onAllNodesWithTag("hosts-list").fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithTag("hosts-list")
+            .performScrollToNode(hasText("review@review.example.com:2222"))
         compose.onNodeWithText("review@review.example.com:2222").assertIsDisplayed()
     }
 

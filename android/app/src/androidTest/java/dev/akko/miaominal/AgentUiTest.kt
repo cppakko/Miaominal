@@ -204,6 +204,11 @@ class AgentUiTest {
             compose.onAllNodesWithText("projects").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("projects").performClick()
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val emptyText = context.getString(R.string.agent_directory_picker_empty)
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(emptyText).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag(AgentDirectoryUseTag).performClick()
         compose.onNodeWithTag(AgentCwdFieldTag).assertTextContains("/home/tester/projects")
     }
@@ -331,7 +336,8 @@ class AgentUiTest {
             }
         }
         compose.onNodeWithTag(AgentInteractionTag).assertExists()
-        compose.onNodeWithText("允许").performClick()
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.ui_allow)).performClick()
         assertEquals(
             listOf(requestId to AgentInteractionAnswer.Option("accept")),
             fake.responses
