@@ -12,6 +12,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.AndroidPlatformHost
 import dev.akko.miaominal.data.FakeTerminalSession
 import dev.akko.miaominal.data.SessionPhase
+import dev.akko.miaominal.data.TerminalCommandBlockModel
+import dev.akko.miaominal.data.TerminalCommandMarkerModel
+import dev.akko.miaominal.data.TerminalCommandStatus
 import dev.akko.miaominal.data.TerminalSelectionKind
 import dev.akko.miaominal.ui.components.TerminalSurfaceView
 import dev.akko.miaominal.ui.model.ModifierLatch
@@ -19,6 +22,7 @@ import dev.akko.miaominal.ui.model.TerminalModifierState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import java.nio.charset.StandardCharsets
 import org.junit.Test
 
 class TerminalGesturesTest {
@@ -252,6 +256,121 @@ class TerminalGesturesTest {
         assertTrue("Shift+PgUp must scroll history up", fake.renderFrame(0).displayOffset > 0)
         sendKeyEvent(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.META_SHIFT_ON)
         assertEquals(0, fake.renderFrame(0).displayOffset)
+    }
+
+    @Test
+    fun osc133GutterTapAndCtrlShiftArrowsNavigateCommandBlocks() = onMain {
+        val fake = FakeTerminalSession(7, "osc133", columns = 40, lines = 10, phase = SessionPhase.Ready).apply {
+            grid.add("$ echo ok")
+            grid.add("ok")
+            grid.add("$ false")
+            grid.add("boom")
+            commandBlocks.add(
+                TerminalCommandBlockModel(1L, "echo ok", "ok", TerminalCommandStatus.Finished, 0, "/srv/app")
+            )
+            commandBlocks.add(
+                TerminalCommandBlockModel(2L, "false", "boom", TerminalCommandStatus.Finished, 1, "/srv/app")
+            )
+            commandMarkers = listOf(
+                TerminalCommandMarkerModel(1L, 0, 0, 1, TerminalCommandStatus.Finished, 0, true, "echo ok"),
+                TerminalCommandMarkerModel(2L, 2, 2, 3, TerminalCommandStatus.Finished, 1, true, "false")
+            )
+        }
+        val view = createView(fake)
+        val cellHeight = TerminalSurfaceView::class.java.getDeclaredField("cellHeight")
+            .apply { isAccessible = true }.getFloat(view)
+        var picked: TerminalCommandBlockModel? = null
+        view.onCommandBlockSelected = { picked = it }
+
+        val ctrlShift = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        val now = SystemClock.uptimeMillis()
+        assertTrue(view.handleHardwareKey(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, 0, ctrlShift), 0))
+        assertEquals(2L, fake.focusedCommandId)
+        assertTrue(view.handleHardwareKey(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, 0, ctrlShift), 0))
+        assertEquals(1L, fake.focusedCommandId)
+        assertTrue(view.handleHardwareKey(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, 0, ctrlShift), 0))
+        assertEquals(2L, fake.focusedCommandId)
+
+        // Tap left gutter on row 0 -> opens command block 1.
+        val tapX = view.paddingLeft * 0.5f
+        val tapY = view.paddingTop + cellHeight * 0.5f
+        val t = SystemClock.uptimeMillis() + 50
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, tapX, tapY, 0)
+        val up = MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_UP, tapX, tapY, 0)
+        view.onTouchEvent(down)
+        view.onTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        assertEquals(1L, picked?.id)
+        assertEquals("ok", picked?.output)
+    }
+
+    @Test
+    fun imeEnterCtrlSpaceCtrlTabPassthroughAndMultilinePasteGuardWork() {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fake = FakeTerminalSession(8, "ime", columns = 40, lines = 10, phase = SessionPhase.Ready)
+                val view = TerminalSurfaceView(activity).apply {
+                    setTextSizePx(16f)
+                    layout(0, 0, 480, 800)
+                    session = fake
+                    inputEnabled = true
+                    applyFrame(fake.renderFrame(0))
+                }
+
+                // IME commitText("\n") maps to enter key.
+                val ic = view.onCreateInputConnection(EditorInfo())
+                ic.commitText("\n", 1)
+                assertTrue("commitText newline must send enter", "enter" in fake.handledKeys)
+
+                // Ctrl+Space sends space key.
+                val now = SystemClock.uptimeMillis()
+                assertTrue(
+                    view.handleHardwareKey(
+                        KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE, 0, KeyEvent.META_CTRL_ON),
+                        0
+                    )
+                )
+                assertTrue("Ctrl+Space must send space", "space" in fake.handledKeys)
+
+                // Ctrl+Tab passes through when callback returns false, consumes when true.
+                fake.handledKeys.clear()
+                view.onSwitchSessionDelta = { false }
+                assertTrue(
+                    view.handleHardwareKey(
+                        KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_CTRL_ON),
+                        0
+                    )
+                )
+                assertEquals(listOf("tab"), fake.handledKeys)
+
+                fake.handledKeys.clear()
+                var switchedDelta = 0
+                view.onSwitchSessionDelta = { delta -> switchedDelta = delta; true }
+                assertTrue(
+                    view.handleHardwareKey(
+                        KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_CTRL_ON),
+                        0
+                    )
+                )
+                assertEquals(1, switchedDelta)
+                assertTrue("handled Ctrl+Tab must not forward tab", fake.handledKeys.isEmpty())
+
+                // Multi-line paste triggers confirmation callback instead of writing immediately.
+                var pendingPaste: String? = null
+                view.onRequestPasteConfirmation = { pendingPaste = it }
+                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", "echo one\necho two"))
+                fake.writtenBytes.clear()
+                view.pasteFromClipboard()
+                assertEquals("echo one\necho two", pendingPaste)
+                assertTrue("multiline paste must wait for confirmation", fake.writtenBytes.isEmpty())
+
+                view.pasteText(pendingPaste!!)
+                val written = fake.writtenBytes.joinToString("") { String(it, StandardCharsets.UTF_8) }
+                assertEquals("echo one\necho two", written)
+            }
+        }
     }
 
     private fun TerminalSurfaceView.handleKeyDownOrUp(keyCode: Int) {

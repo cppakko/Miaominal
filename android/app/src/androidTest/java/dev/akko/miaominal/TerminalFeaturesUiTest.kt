@@ -22,6 +22,9 @@ import dev.akko.miaominal.data.InMemoryMiaominalRepository
 import dev.akko.miaominal.data.MonitorFailureKindModel
 import dev.akko.miaominal.data.SessionPhase
 import dev.akko.miaominal.data.SnippetRecord
+import dev.akko.miaominal.data.TerminalCommandBlockModel
+import dev.akko.miaominal.data.TerminalCommandMarkerModel
+import dev.akko.miaominal.data.TerminalCommandStatus
 import dev.akko.miaominal.ui.MiaominalApp
 import dev.akko.miaominal.ui.theme.DEFAULT_THEME_SEED
 import dev.akko.miaominal.ui.theme.MiaominalTheme
@@ -216,5 +219,57 @@ class TerminalFeaturesUiTest {
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithTag("terminal-link-banner").fetchSemanticsNodes().isEmpty()
         }
+    }
+
+    @Test
+    fun commandBlockSheetDisplaysOutputAndRerunsCommand() {
+        val repository = InMemoryMiaominalRepository(
+            hosts = TestFixtures.hosts(),
+            statuses = TestFixtures.hostStatus(),
+            settings = BusinessSettings(onboardingCompleted = true)
+        )
+        val session = launchTerminal(repository)
+        val beforeCalls = session.renderCalls
+        session.commandBlocks.add(
+            TerminalCommandBlockModel(
+                id = 1L,
+                command = "uname -a",
+                output = "Linux miaominal 6.8",
+                status = TerminalCommandStatus.Finished,
+                exitCode = 0,
+                cwd = "/srv/app"
+            )
+        )
+        session.commandMarkers = listOf(
+            TerminalCommandMarkerModel(
+                id = 1L,
+                viewportLine = 0,
+                visibleStartLine = 0,
+                visibleEndLine = 1,
+                status = TerminalCommandStatus.Finished,
+                exitCode = 0,
+                hasOutput = true,
+                command = "uname -a"
+            )
+        )
+        session.emit("$ uname -a\nLinux miaominal 6.8")
+        compose.waitUntil(timeoutMillis = 5_000) { session.renderCalls > beforeCalls }
+        compose.waitForIdle()
+
+        // Tap inside the left gutter of row 0 to open the command block sheet.
+        compose.onNodeWithTag("terminal-surface").performTouchInput {
+            click(Offset(x = 6f, y = 24f))
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("terminal-command-block-sheet").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("uname -a").assertIsDisplayed()
+        compose.onNodeWithText("Linux miaominal 6.8").assertIsDisplayed()
+        compose.onNodeWithTag("terminal-command-rerun").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("terminal-command-block-sheet").fetchSemanticsNodes().isEmpty()
+        }
+        val written = session.writtenBytes.joinToString("") { String(it, StandardCharsets.UTF_8) }
+        assertTrue("expected rerun command, got: $written", written.contains("uname -a\r"))
     }
 }

@@ -2775,4 +2775,78 @@ mod tests {
         settle(inner);
         assert_eq!(inner.snapshot().terminal_title, None);
     }
+
+    #[test]
+    fn osc133_command_blocks_expose_markers_content_and_navigation() {
+        let harness = harness(60, 10);
+        let inner = &harness.inner;
+
+        inner.apply_event(phase_event(SessionPhase::Ready));
+        let stream = concat!(
+            "\x1b]7;file://host/srv/app\x07",
+            "\x1b]133;A\x07$ \x1b]133;B\x07echo ok\x1b]133;C\x07\r\nok\r\n\x1b]133;D;0\x07",
+            "\x1b]133;A\x07$ \x1b]133;B\x07false\x1b]133;C\x07\r\nboom\r\n\x1b]133;D;1\x07",
+        );
+        inner.apply_event(SessionEvent::Output(stream.as_bytes().to_vec()));
+        settle(inner);
+
+        assert!(inner.has_command_blocks());
+        let frame = inner.render_frame(0);
+        assert_eq!(frame.command_markers.len(), 2);
+        assert_eq!(
+            frame.command_markers[0].status,
+            TerminalCommandStatusDto::Finished
+        );
+        assert_eq!(frame.command_markers[0].exit_code, Some(0));
+        assert_eq!(frame.command_markers[0].command, "echo ok");
+        assert!(frame.command_markers[0].has_output);
+        assert_eq!(
+            frame.command_markers[1].status,
+            TerminalCommandStatusDto::Finished
+        );
+        assert_eq!(frame.command_markers[1].exit_code, Some(1));
+        assert_eq!(frame.command_markers[1].command, "false");
+
+        let latest = inner.latest_command_block().expect("latest block");
+        assert_eq!(latest.command, "false");
+        assert_eq!(latest.output, "boom");
+        assert_eq!(latest.exit_code, Some(1));
+        assert_eq!(latest.cwd.as_deref(), Some("/srv/app"));
+
+        let first = inner
+            .command_block_by_id(frame.command_markers[0].id)
+            .expect("first block by id");
+        assert_eq!(first.command, "echo ok");
+        assert_eq!(first.output, "ok");
+
+        let at_first = inner
+            .command_block_at(frame.command_markers[0].viewport_line)
+            .expect("block at viewport line");
+        assert_eq!(at_first.id, first.id);
+
+        assert!(inner.jump_previous_command());
+        let after_prev = inner.render_frame(frame.frame_version);
+        assert_eq!(
+            after_prev.focused_command_id,
+            Some(frame.command_markers[1].id)
+        );
+
+        assert!(inner.jump_previous_command());
+        let after_prev2 = inner.render_frame(after_prev.frame_version);
+        assert_eq!(
+            after_prev2.focused_command_id,
+            Some(frame.command_markers[0].id)
+        );
+
+        assert!(inner.jump_next_command());
+        let after_next = inner.render_frame(after_prev2.frame_version);
+        assert_eq!(
+            after_next.focused_command_id,
+            Some(frame.command_markers[1].id)
+        );
+
+        assert!(inner.clear_focused_command());
+        let after_clear = inner.render_frame(after_next.frame_version);
+        assert_eq!(after_clear.focused_command_id, None);
+    }
 }
