@@ -408,7 +408,7 @@ fun TerminalScreen(
                     },
                     update = ::bindSurface
                 )
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = fontHudVisible,
                     enter = fadeIn(),
                     exit = fadeOut(),
