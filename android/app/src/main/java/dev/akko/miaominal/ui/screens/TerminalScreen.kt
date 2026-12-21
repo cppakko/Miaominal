@@ -51,6 +51,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.akko.miaominal.R
 import dev.akko.miaominal.data.SessionPhase
+import dev.akko.miaominal.data.TerminalCommandBlockModel
 import dev.akko.miaominal.data.TerminalSessionHandle
 import dev.akko.miaominal.ui.components.OpenedLinkKind
 import dev.akko.miaominal.ui.components.OpenedLinkStatus
@@ -60,6 +61,7 @@ import dev.akko.miaominal.ui.components.SessionDrawer
 import dev.akko.miaominal.ui.components.SessionIdentity
 import dev.akko.miaominal.ui.components.SessionTopBarHeight
 import dev.akko.miaominal.ui.components.SessionTopBarCapsule
+import dev.akko.miaominal.ui.components.TerminalCommandBlockSheet
 import dev.akko.miaominal.ui.components.TerminalMonitorSheet
 import dev.akko.miaominal.ui.components.TerminalSearchBar
 import dev.akko.miaominal.ui.components.TerminalSnippetsSheet
@@ -171,6 +173,7 @@ fun TerminalScreen(
     var searchCurrent by remember(session?.connectionId) { mutableStateOf<Int?>(null) }
     var detectedLink by remember(session?.connectionId) { mutableStateOf<String?>(null) }
     var pendingMultilinePaste by remember(session?.connectionId) { mutableStateOf<String?>(null) }
+    var selectedCommandBlock by remember(session?.connectionId) { mutableStateOf<TerminalCommandBlockModel?>(null) }
     var autoMonitorEnabledForConnection by remember { mutableStateOf<Long?>(null) }
     var modifiers by remember(session?.connectionId) { mutableStateOf(TerminalModifierState()) }
     val explosion: TerminalTextExplosionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
@@ -270,6 +273,7 @@ fun TerminalScreen(
             modifiers = modifiers.clear()
             detectedLink = null
             pendingMultilinePaste = null
+            selectedCommandBlock = null
             showingHistory = false
             if (searchOpen) {
                 searchOpen = false
@@ -310,6 +314,7 @@ fun TerminalScreen(
         view.onAdjustFontSize = { delta -> updateFontSize(fontSize + delta) }
         view.onResetFontSize = { updateFontSize(settings.terminalFontSize) }
         view.onLinkDetected = { detectedLink = it }
+        view.onCommandBlockSelected = { selectedCommandBlock = it }
         view.onSwitchSessionDelta = { delta ->
             val tabs = currentSessionTabs
             if (tabs.size > 1) {
@@ -334,6 +339,7 @@ fun TerminalScreen(
 
     BackHandler {
         when {
+            selectedCommandBlock != null -> selectedCommandBlock = null
             showMonitor -> showMonitor = false
             showSnippets -> showSnippets = false
             drawerOpen -> drawerOpen = false
@@ -532,6 +538,8 @@ fun TerminalScreen(
                                 }
                             }
                             "SEARCH" -> toggleSearch()
+                            "CMD_PREV" -> { runCatching { session?.jumpPreviousCommand() } }
+                            "CMD_NEXT" -> { runCatching { session?.jumpNextCommand() } }
                             else -> {
                                 sendDockKey(session, key, modifiers.ctrlActive, modifiers.altActive)
                                 if (modifiers.anyActive) modifiers = modifiers.consumeOneShot()
@@ -657,6 +665,15 @@ fun TerminalScreen(
                             onClick = { moreActions = false; open() }) }
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_snippets)) }, enabled = connected,
                             onClick = { moreActions = false; showSnippets = true })
+                        if (connected && runCatching { session?.hasCommandBlocks() }.getOrNull() == true) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.terminal_latest_command_block)) },
+                                onClick = {
+                                    moreActions = false
+                                    selectedCommandBlock = runCatching { session?.latestCommandBlock() }.getOrNull()
+                                }
+                            )
+                        }
                         onNewSession?.let { create ->
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.terminal_new_session)) },
@@ -719,6 +736,15 @@ fun TerminalScreen(
         keepMonitoringOnClose = settings.autoMonitoring,
         onDismiss = { showMonitor = false }
     )
+    selectedCommandBlock?.let { block ->
+        TerminalCommandBlockSheet(
+            block = block,
+            canExecute = connected,
+            onRerun = { cmd -> surfaceView?.typeText("$cmd\r") },
+            onExplodeOutput = explosion::open,
+            onDismiss = { selectedCommandBlock = null }
+        )
+    }
     pendingMultilinePaste?.let { text ->
         val lineCount = text.replace("\r\n", "\n").replace('\r', '\n').count { it == '\n' } + 1
         val preview = if (text.length > 400) "${text.take(400)}…" else text

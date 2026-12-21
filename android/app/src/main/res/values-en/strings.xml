@@ -861,4 +861,18 @@
     <string name="terminal_new_session">New session on host</string>
     <string name="terminal_action_web_search">Web search</string>
     <string name="terminal_action_share">Share</string>
+    <string name="term_key_prev_command">Jump to previous command</string>
+    <string name="term_key_next_command">Jump to next command</string>
+    <string name="terminal_command_block_title">Command block</string>
+    <string name="terminal_command_status_running">Running</string>
+    <string name="terminal_command_status_ok">Exit 0</string>
+    <string name="terminal_command_status_exit">Exit %1$d</string>
+    <string name="terminal_command_status_done">Finished</string>
+    <string name="terminal_copy_command_output">Copy output</string>
+    <string name="terminal_copy_command">Copy command</string>
+    <string name="terminal_rerun_command">Re-run</string>
+    <string name="terminal_command_no_output">This command produced no output.</string>
+    <string name="terminal_command_output_copied">Command output copied</string>
+    <string name="terminal_command_copied">Command copied</string>
+    <string name="terminal_latest_command_block">Latest command block</string>
 </resources>

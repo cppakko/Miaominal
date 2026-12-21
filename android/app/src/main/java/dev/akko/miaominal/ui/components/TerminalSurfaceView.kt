@@ -41,6 +41,9 @@ import dev.akko.miaominal.R
 import dev.akko.miaominal.data.BackgroundPolicy
 import dev.akko.miaominal.data.TerminalCellFlags
 import dev.akko.miaominal.data.TerminalCellModel
+import dev.akko.miaominal.data.TerminalCommandBlockModel
+import dev.akko.miaominal.data.TerminalCommandMarkerModel
+import dev.akko.miaominal.data.TerminalCommandStatus
 import dev.akko.miaominal.data.TerminalFrameModel
 import dev.akko.miaominal.data.TerminalModesModel
 import dev.akko.miaominal.data.TerminalRowModel
@@ -88,6 +91,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
             columns = 0
             lines = 0
             historySize = 0
+            commandMarkers = emptyList()
+            focusedCommandId = null
             composingText = null
             cursorShape = TerminalCursorShape.Block
             cursorColor = 0xFFE8EAED.toInt()
@@ -157,6 +162,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
     /** Optional hook invoked before pasting multi-line clipboard content. */
     var onRequestPasteConfirmation: ((String) -> Unit)? = null
+
+    /** Called when tapping an OSC 133 command gutter marker to inspect the command block. */
+    var onCommandBlockSelected: ((TerminalCommandBlockModel) -> Unit)? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
@@ -254,6 +262,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private val bellFlashPaint = Paint()
     private val bellFlashRunnable = Runnable { invalidate() }
     private var historySize = 0
+    private var commandMarkers: List<TerminalCommandMarkerModel> = emptyList()
+    private var focusedCommandId: Long? = null
+    private val commandGutterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastScrollActivityMs = 0L
     private val scrollbarPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val scrollbarFadeRunnable = Runnable { invalidate() }
@@ -523,6 +534,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
         selection = frame.selection
         displayOffset = frame.displayOffset
         modes = frame.modes
+        commandMarkers = frame.commandMarkers
+        focusedCommandId = frame.focusedCommandId
         if (displayOffset != prevDisplayOffset && historySize > 0 && !modes.alternateScreen) {
             lastScrollActivityMs = SystemClock.uptimeMillis()
         }
@@ -757,6 +770,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         drawComposing(canvas)
         drawSelectionHandles(canvas)
         canvas.restoreToCount(gridSave)
+        drawCommandMarkers(canvas)
         drawScrollIndicator(canvas)
         if (bellFlashStartMs > 0L) {
             val elapsed = SystemClock.uptimeMillis() - bellFlashStartMs
@@ -767,6 +781,54 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 postOnAnimation(bellFlashRunnable)
             } else {
                 bellFlashStartMs = 0L
+            }
+        }
+    }
+
+    private fun drawCommandMarkers(canvas: Canvas) {
+        if (modes.alternateScreen || commandMarkers.isEmpty()) return
+        val viewport = viewport()
+        if (viewport.endRowExclusive <= viewport.firstRow) return
+        val density = resources.displayMetrics.density
+        val barWidth = 3f * density
+        val barLeft = 2.5f * density
+        val barRight = barLeft + barWidth
+        val radius = barWidth / 2f
+        for (marker in commandMarkers) {
+            val startRow = marker.visibleStartLine.coerceAtLeast(viewport.firstRow)
+            val endRow = marker.visibleEndLine.coerceAtMost(viewport.endRowExclusive - 1)
+            if (startRow > endRow) continue
+            val baseColor = when (marker.status) {
+                TerminalCommandStatus.Running -> COMMAND_RUNNING_COLOR
+                TerminalCommandStatus.Finished ->
+                    if ((marker.exitCode ?: 0) == 0) COMMAND_SUCCESS_COLOR else COMMAND_ERROR_COLOR
+                TerminalCommandStatus.FinishedUnknown ->
+                    if (ColorUtils.calculateLuminance(defaultBg) > 0.5) 0xFF5F6368.toInt() else 0xFF9AA0A6.toInt()
+            }
+            val isFocused = focusedCommandId != null && marker.id == focusedCommandId
+            val top = (paddingTop + viewport.rowTop(startRow) + 2f * density).coerceAtLeast(paddingTop.toFloat())
+            val bottom = (paddingTop + viewport.rowTop(endRow + 1) - 2f * density)
+                .coerceAtMost((height - paddingBottom).toFloat())
+            if (bottom <= top) continue
+            if (isFocused) {
+                commandGutterPaint.style = Paint.Style.FILL
+                commandGutterPaint.color = ColorUtils.setAlphaComponent(baseColor, 28)
+                canvas.drawRect(
+                    paddingLeft.toFloat(),
+                    paddingTop + viewport.rowTop(startRow),
+                    (width - paddingRight).toFloat(),
+                    paddingTop + viewport.rowTop(endRow + 1),
+                    commandGutterPaint
+                )
+            }
+            commandGutterPaint.style = Paint.Style.FILL
+            commandGutterPaint.color = ColorUtils.setAlphaComponent(baseColor, if (isFocused) 245 else 185)
+            canvas.drawRoundRect(barLeft, top, barRight, bottom, radius, radius, commandGutterPaint)
+            if (marker.viewportLine in viewport.firstRow until viewport.endRowExclusive) {
+                val dotCy = paddingTop + viewport.rowTop(marker.viewportLine) + cellHeight * 0.5f
+                val dotRadius = if (isFocused) 3.4f * density else 2.6f * density
+                commandGutterPaint.color = baseColor
+                canvas.drawCircle(barLeft + barWidth * 0.5f, dotCy, dotRadius, commandGutterPaint)
             }
         }
     }
@@ -1291,14 +1353,36 @@ class TerminalSurfaceView @JvmOverloads constructor(
                                     onLinkDetected?.invoke(null)
                                 } else {
                                     val (linkRow, linkCol) = viewportCellAt(event.x, event.y)
-                                    val link = runCatching { session.linkAt(linkRow, linkCol) }.getOrNull()
-                                    if (link != null && (event.metaState and KeyEvent.META_CTRL_ON) != 0) {
-                                        onOpenLink?.invoke(link.uri) ?: openExternalLink(link.uri)
+                                    val gutterTapped = !modes.alternateScreen &&
+                                        commandMarkers.isNotEmpty() &&
+                                        event.x <= paddingLeft + cellWidth * 1.25f
+                                    val tappedMarker = if (gutterTapped) {
+                                        commandMarkers.firstOrNull {
+                                            linkRow in it.visibleStartLine..it.visibleEndLine
+                                        }
                                     } else {
-                                        onLinkDetected?.invoke(link?.uri)
+                                        null
                                     }
-                                    requestFocus()
-                                    if (link == null) showSoftInput()
+                                    val tappedBlock = tappedMarker?.let { marker ->
+                                        runCatching {
+                                            session.commandBlockById(marker.id) ?: session.commandBlockAt(linkRow)
+                                        }.getOrNull()
+                                    }
+                                    if (tappedBlock != null && onCommandBlockSelected != null) {
+                                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        onLinkDetected?.invoke(null)
+                                        onCommandBlockSelected?.invoke(tappedBlock)
+                                        requestFocus()
+                                    } else {
+                                        val link = runCatching { session.linkAt(linkRow, linkCol) }.getOrNull()
+                                        if (link != null && (event.metaState and KeyEvent.META_CTRL_ON) != 0) {
+                                            onOpenLink?.invoke(link.uri) ?: openExternalLink(link.uri)
+                                        } else {
+                                            onLinkDetected?.invoke(link?.uri)
+                                        }
+                                        requestFocus()
+                                        if (link == null) showSoftInput()
+                                    }
                                 }
                                 if (modes.mouseProtocol != 0) {
                                     requestFocus()
@@ -1458,6 +1542,18 @@ class TerminalSurfaceView @JvmOverloads constructor(
                         if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
                         return true
                     }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (runCatching { session?.jumpPreviousCommand() }.getOrNull() == true) {
+                            if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (runCatching { session?.jumpNextCommand() }.getOrNull() == true) {
+                            if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
+                            return true
+                        }
+                    }
                 }
             }
             if (control && !alt) {
@@ -1492,6 +1588,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 }
             }
             onLinkDetected?.invoke(null)
+            if (focusedCommandId != null) {
+                runCatching { session?.clearFocusedCommand() }
+            }
         }
         val named = namedKeyFor(event.keyCode, control || alt)
         val keyChar = if (!control && !alt && event.unicodeChar != 0) {
@@ -1573,6 +1672,11 @@ class TerminalSurfaceView @JvmOverloads constructor(
         val generation = selectionGeneration
         val (linkRow, linkCol) = viewportCellAt(anchorX, anchorY)
         val link = runCatching { session?.linkAt(linkRow, linkCol) }.getOrNull()
+        val commandBlock = if (!modes.alternateScreen) {
+            runCatching { session?.commandBlockAt(linkRow) }.getOrNull()
+        } else {
+            null
+        }
         activeLinkUri = link?.uri
         val callback = object : ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
@@ -1591,6 +1695,14 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 if (hasSelection) {
                     menu?.add(Menu.NONE, MENU_SEARCH_WEB, 6, context.getString(R.string.terminal_action_web_search))
                     menu?.add(Menu.NONE, MENU_SHARE, 7, context.getString(R.string.terminal_action_share))
+                }
+                if (commandBlock != null && commandBlock.output.isNotBlank()) {
+                    menu?.add(
+                        Menu.NONE,
+                        MENU_COPY_COMMAND_OUTPUT,
+                        8,
+                        context.getString(R.string.terminal_copy_command_output)
+                    )
                 }
                 return true
             }
@@ -1645,6 +1757,14 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     MENU_SHARE -> copySelection()?.takeIf { it.isNotBlank() }?.let { text ->
                         shareTerminalText(context, text)
                     }
+                    MENU_COPY_COMMAND_OUTPUT -> commandBlock?.output?.takeIf { it.isNotBlank() }?.let { output ->
+                        copyTextToClipboard("terminal-command-output", output)
+                        android.widget.Toast.makeText(
+                            context,
+                            R.string.terminal_command_output_copied,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
                     else -> return false
                 }
                 mode?.finish()
@@ -1674,6 +1794,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
             composingText = null
             resetCursorBlink()
             onLinkDetected?.invoke(null)
+            if (focusedCommandId != null) {
+                runCatching { session?.clearFocusedCommand() }
+            }
             val value = text?.toString().orEmpty()
             if (value.isNotEmpty()) {
                 val mods = modifierState
@@ -1765,6 +1888,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         private const val MENU_COPY_LINK = 5
         private const val MENU_SEARCH_WEB = 6
         private const val MENU_SHARE = 7
+        private const val MENU_COPY_COMMAND_OUTPUT = 8
 
         /** How long the size must stay unchanged before the grid is reported again. */
         private const val GEOMETRY_SETTLE_MILLIS = 160L
@@ -1774,6 +1898,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
         private const val SCROLLBAR_VISIBLE_MS = 1200L
         private const val SCROLLBAR_FADE_MS = 300L
         private const val EDGE_SCROLL_INTERVAL_MS = 90L
+        private const val COMMAND_SUCCESS_COLOR = 0xFF4CAF50.toInt()
+        private const val COMMAND_ERROR_COLOR = 0xFFEF5350.toInt()
+        private const val COMMAND_RUNNING_COLOR = 0xFFFFB74D.toInt()
         private const val SEARCH_CURRENT_BG = 0xFFFFB74D.toInt()
         private const val SEARCH_CURRENT_FG = 0xFF1A1C1E.toInt()
         private const val SEARCH_MATCH_BG = 0xFFFFD54F.toInt()

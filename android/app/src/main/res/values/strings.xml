@@ -887,4 +887,18 @@
     <string name="terminal_new_session">新建同主机会话</string>
     <string name="terminal_action_web_search">网页搜索</string>
     <string name="terminal_action_share">分享</string>
+    <string name="term_key_prev_command">跳转到上一条命令</string>
+    <string name="term_key_next_command">跳转到下一条命令</string>
+    <string name="terminal_command_block_title">命令输出块</string>
+    <string name="terminal_command_status_running">运行中</string>
+    <string name="terminal_command_status_ok">退出码 0</string>
+    <string name="terminal_command_status_exit">退出码 %1$d</string>
+    <string name="terminal_command_status_done">已完成</string>
+    <string name="terminal_copy_command_output">复制输出</string>
+    <string name="terminal_copy_command">复制命令</string>
+    <string name="terminal_rerun_command">重新执行</string>
+    <string name="terminal_command_no_output">此命令没有标准输出。</string>
+    <string name="terminal_command_output_copied">已复制命令输出</string>
+    <string name="terminal_command_copied">已复制命令</string>
+    <string name="terminal_latest_command_block">最近一条命令块</string>
 </resources>

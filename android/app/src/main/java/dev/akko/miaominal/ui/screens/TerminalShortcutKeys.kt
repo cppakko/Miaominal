@@ -33,6 +33,8 @@ internal val AllTerminalKeys = listOf(
     TerminalKey("^R", "HIST", R.string.term_key_search_history),
     TerminalKey("Copy", "COPY", R.string.term_key_copy),
     TerminalKey("Find", "SEARCH", R.string.term_key_find),
+    TerminalKey("Cmd↑", "CMD_PREV", R.string.term_key_prev_command),
+    TerminalKey("Cmd↓", "CMD_NEXT", R.string.term_key_next_command),
     TerminalKey("/", "/", R.string.term_key_slash),
     TerminalKey("|", "|", R.string.term_key_pipe),
     TerminalKey("~", "~", R.string.term_key_tilde),
