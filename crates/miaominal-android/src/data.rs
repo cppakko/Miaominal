@@ -1878,6 +1878,18 @@ fn apply_settings_update(
     if let Some(seed_color) = &update.seed_color {
         settings.seed_color = seed_color.clone();
     }
+    if let Some(color_scheme) = &update.terminal_color_scheme {
+        settings.terminal_color_scheme = crate::dto::terminal_color_scheme_from_name(color_scheme)
+            .ok_or_else(|| BackendError::InvalidArgument {
+                detail: format!("unsupported terminal color scheme {color_scheme}"),
+            })?;
+    }
+    if let Some(cursor_style) = &update.terminal_cursor_style {
+        settings.terminal_cursor_style = crate::dto::terminal_cursor_style_from_name(cursor_style)
+            .ok_or_else(|| BackendError::InvalidArgument {
+                detail: format!("unsupported terminal cursor style {cursor_style}"),
+            })?;
+    }
     Ok(())
 }
 
@@ -2282,6 +2294,8 @@ mod tests {
                 terminal_line_height: Some(20.0),
                 theme_id: Some("dark".to_string()),
                 seed_color: Some("#123456".to_string()),
+                terminal_color_scheme: Some("tokyo_night".to_string()),
+                terminal_cursor_style: Some("beam".to_string()),
             })
             .unwrap();
 
@@ -2298,7 +2312,28 @@ mod tests {
         assert_eq!(settings.terminal_line_height, 20.0);
         assert_eq!(settings.theme_id, "dark");
         assert_eq!(settings.seed_color, "#123456");
+        assert_eq!(settings.terminal_color_scheme, "tokyo_night");
+        assert_eq!(settings.terminal_cursor_style, "beam");
         assert_eq!(data.settings().unwrap(), settings);
+
+        let invalid = data.update_settings(SettingsUpdate {
+            language: None,
+            recent_host_count: None,
+            auto_monitoring: None,
+            monitor_history: None,
+            close_last_session_behavior: None,
+            vault_auto_lock_minutes: None,
+            onboarding_completed: None,
+            terminal_font: None,
+            cjk_fallback_font: None,
+            terminal_font_size: None,
+            terminal_line_height: None,
+            theme_id: None,
+            seed_color: None,
+            terminal_color_scheme: Some("bogus".to_string()),
+            terminal_cursor_style: None,
+        });
+        assert!(matches!(invalid, Err(BackendError::InvalidArgument { .. })));
     }
 
     #[test]

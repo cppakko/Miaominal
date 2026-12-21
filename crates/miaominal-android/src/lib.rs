@@ -56,9 +56,9 @@ pub use platform::{LogLevel, PlatformHost, SafEntry, SafEntryKind, SafWriteStart
 pub use session::{
     MonitorFailureKind, MonitorMetricsDto, MonitorStatus, SshHostKeyDecision, SshMonitorSnapshot,
     SshPromptDto, SshRequestKind, SshSession, SshSessionPhase, SshSessionRequest,
-    SshSessionSnapshot, TerminalFrameCell, TerminalFrameModes, TerminalFrameRow,
-    TerminalRenderFrame, TerminalSelectionDto, TerminalSelectionKindDto, TerminalUpdate,
-    cell_flags,
+    SshSessionSnapshot, TerminalCursorShapeDto, TerminalFrameCell, TerminalFrameModes,
+    TerminalFrameRow, TerminalLinkDto, TerminalRenderFrame, TerminalSelectionDto,
+    TerminalSelectionKindDto, TerminalUpdate, cell_flags,
 };
 pub use sftp::{
     SftpDirectorySnapshot, SftpEntryDto, SftpEntryKindDto, SftpOperation, SftpOperationError,

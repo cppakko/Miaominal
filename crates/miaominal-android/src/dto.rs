@@ -14,7 +14,7 @@ use miaominal_core::profile::{
 use miaominal_core::proxy::{ProxyAuthMode, ProxyProfile, ProxyProtocol};
 use miaominal_settings::{
     AppLanguage, AppSettings, LastTabCloseBehavior, LocalVaultAutoLockDuration,
-    MonitorHistoryDuration, ThemeId,
+    MonitorHistoryDuration, TerminalColorScheme, TerminalCursorStyle, ThemeId,
 };
 
 /// Rust timestamps are seconds; the FFI contract always uses milliseconds.
@@ -264,6 +264,8 @@ pub struct SettingsDto {
     /// Effective light/dark theme; the terminal palette follows it.
     pub theme_id: String,
     pub seed_color: String,
+    pub terminal_color_scheme: String,
+    pub terminal_cursor_style: String,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -281,6 +283,8 @@ pub struct SettingsUpdate {
     pub terminal_line_height: Option<f32>,
     pub theme_id: Option<String>,
     pub seed_color: Option<String>,
+    pub terminal_color_scheme: Option<String>,
+    pub terminal_cursor_style: Option<String>,
 }
 
 pub(crate) fn profile_kind_to_dto(kind: ProfileKind) -> ProfileKindDto {
@@ -638,6 +642,10 @@ pub(crate) fn settings_to_dto(settings: &AppSettings) -> SettingsDto {
         terminal_line_height: settings.line_height,
         theme_id: theme_id_name(settings.theme_id).to_string(),
         seed_color: settings.seed_color.clone(),
+        terminal_color_scheme: terminal_color_scheme_name(settings.terminal_color_scheme)
+            .to_string(),
+        terminal_cursor_style: terminal_cursor_style_name(settings.terminal_cursor_style)
+            .to_string(),
     }
 }
 
@@ -652,6 +660,52 @@ pub(crate) fn theme_id_from_name(name: &str) -> Option<ThemeId> {
     match name {
         "light" | "Light" => Some(ThemeId::Light),
         "dark" | "Dark" | "one_dark" => Some(ThemeId::Dark),
+        _ => None,
+    }
+}
+
+pub(crate) fn terminal_color_scheme_name(scheme: TerminalColorScheme) -> &'static str {
+    match scheme {
+        TerminalColorScheme::ThemeDefault => "theme_default",
+        TerminalColorScheme::Dracula => "dracula",
+        TerminalColorScheme::Nord => "nord",
+        TerminalColorScheme::CatppuccinMocha => "catppuccin_mocha",
+        TerminalColorScheme::CatppuccinLatte => "catppuccin_latte",
+        TerminalColorScheme::SolarizedDark => "solarized_dark",
+        TerminalColorScheme::SolarizedLight => "solarized_light",
+        TerminalColorScheme::TokyoNight => "tokyo_night",
+        TerminalColorScheme::OneDark => "one_dark",
+    }
+}
+
+pub(crate) fn terminal_color_scheme_from_name(name: &str) -> Option<TerminalColorScheme> {
+    match name {
+        "theme_default" | "ThemeDefault" => Some(TerminalColorScheme::ThemeDefault),
+        "dracula" | "Dracula" => Some(TerminalColorScheme::Dracula),
+        "nord" | "Nord" => Some(TerminalColorScheme::Nord),
+        "catppuccin_mocha" | "CatppuccinMocha" => Some(TerminalColorScheme::CatppuccinMocha),
+        "catppuccin_latte" | "CatppuccinLatte" => Some(TerminalColorScheme::CatppuccinLatte),
+        "solarized_dark" | "SolarizedDark" => Some(TerminalColorScheme::SolarizedDark),
+        "solarized_light" | "SolarizedLight" => Some(TerminalColorScheme::SolarizedLight),
+        "tokyo_night" | "TokyoNight" => Some(TerminalColorScheme::TokyoNight),
+        "one_dark" | "OneDark" => Some(TerminalColorScheme::OneDark),
+        _ => None,
+    }
+}
+
+pub(crate) fn terminal_cursor_style_name(style: TerminalCursorStyle) -> &'static str {
+    match style {
+        TerminalCursorStyle::Block => "block",
+        TerminalCursorStyle::Beam => "beam",
+        TerminalCursorStyle::Underline => "underline",
+    }
+}
+
+pub(crate) fn terminal_cursor_style_from_name(name: &str) -> Option<TerminalCursorStyle> {
+    match name {
+        "block" | "Block" => Some(TerminalCursorStyle::Block),
+        "beam" | "Beam" => Some(TerminalCursorStyle::Beam),
+        "underline" | "Underline" => Some(TerminalCursorStyle::Underline),
         _ => None,
     }
 }
@@ -779,5 +833,23 @@ mod tests {
             close_behavior_name(LastTabCloseBehavior::OpenNewHomeTab),
             "OpenHosts"
         );
+    }
+
+    #[test]
+    fn terminal_color_schemes_and_cursor_styles_round_trip() {
+        for scheme in TerminalColorScheme::ALL {
+            assert_eq!(
+                terminal_color_scheme_from_name(terminal_color_scheme_name(scheme)),
+                Some(scheme)
+            );
+        }
+        for style in TerminalCursorStyle::ALL {
+            assert_eq!(
+                terminal_cursor_style_from_name(terminal_cursor_style_name(style)),
+                Some(style)
+            );
+        }
+        assert_eq!(terminal_color_scheme_from_name("unknown"), None);
+        assert_eq!(terminal_cursor_style_from_name("unknown"), None);
     }
 }

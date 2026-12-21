@@ -169,7 +169,9 @@ data class BusinessSettings(
     val terminalLineHeight: Float = 18f,
     /** Effective light/dark theme; the Rust terminal palette follows it. */
     val themeId: String = "light",
-    val seedColor: String = "#2f6fed"
+    val seedColor: String = "#2f6fed",
+    val terminalColorScheme: String = "theme_default",
+    val terminalCursorStyle: String = "block"
 )
 
 /**

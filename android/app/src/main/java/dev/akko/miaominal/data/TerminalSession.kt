@@ -8,8 +8,10 @@ import dev.akko.miaominal.nativebridge.SshSessionRequest
 import dev.akko.miaominal.nativebridge.SshSessionSnapshot
 import dev.akko.miaominal.nativebridge.MonitorFailureKind as NativeMonitorFailureKind
 import dev.akko.miaominal.nativebridge.MonitorStatus as NativeMonitorStatus
+import dev.akko.miaominal.nativebridge.TerminalCursorShapeDto
 import dev.akko.miaominal.nativebridge.TerminalFrameCell
 import dev.akko.miaominal.nativebridge.TerminalFrameModes
+import dev.akko.miaominal.nativebridge.TerminalLinkDto
 import dev.akko.miaominal.nativebridge.TerminalRenderFrame
 import dev.akko.miaominal.nativebridge.TerminalSelectionDto
 import dev.akko.miaominal.nativebridge.TerminalSelectionKindDto
@@ -79,7 +81,31 @@ data class SessionSnapshotModel(
     val lines: Int,
     val revision: Long,
     val exitCode: Int?,
-    val exitSignal: String?
+    val exitSignal: String?,
+    val terminalTitle: String? = null,
+    val currentDirectory: String? = null
+)
+
+enum class TerminalCursorShape {
+    Block,
+    Beam,
+    Underline,
+    Hidden;
+
+    companion object {
+        fun from(shape: TerminalCursorShapeDto): TerminalCursorShape = when (shape) {
+            TerminalCursorShapeDto.BLOCK -> Block
+            TerminalCursorShapeDto.BEAM -> Beam
+            TerminalCursorShapeDto.UNDERLINE -> Underline
+            TerminalCursorShapeDto.HIDDEN -> Hidden
+        }
+    }
+}
+
+data class TerminalLinkModel(
+    val startColumn: Int,
+    val endColumn: Int,
+    val uri: String
 )
 
 data class TerminalCellModel(val text: String, val fg: Int, val bg: Int, val flags: Int)
@@ -113,6 +139,9 @@ data class TerminalFrameModel(
     val cursorVisible: Boolean,
     val cursorLine: Int,
     val cursorColumn: Int,
+    val cursorShape: TerminalCursorShape = TerminalCursorShape.Block,
+    val cursorColor: Int = 0xFFE8EAED.toInt(),
+    val cursorBlinking: Boolean = true,
     val focused: Boolean,
     val displayOffset: Int,
     val historySize: Int,
@@ -122,6 +151,7 @@ data class TerminalFrameModel(
     val searchTotal: Int,
     val searchCurrent: Int?,
     val modes: TerminalModesModel,
+    val bellSequence: Long = 0L,
     val rows: List<TerminalRowModel>,
     val closed: Boolean
 )
@@ -251,6 +281,18 @@ interface TerminalSessionHandle {
     fun clearSelection()
     fun selectionText(): String?
 
+    fun linkAt(viewportLine: Int, column: Int): TerminalLinkModel?
+    fun sendMouse(
+        button: Int,
+        column: Int,
+        line: Int,
+        pressed: Boolean,
+        motion: Boolean = false,
+        shift: Boolean = false,
+        alt: Boolean = false,
+        control: Boolean = false
+    ): Boolean
+
     fun respondHostKey(requestId: Long, decision: HostKeyDecision)
     fun respondKeyboardInteractive(requestId: Long, answers: List<String>)
 
@@ -338,6 +380,29 @@ class NativeTerminalSessionHandle(private val session: SshSession) : TerminalSes
 
     override fun selectionText(): String? = session.selectionText()
 
+    override fun linkAt(viewportLine: Int, column: Int): TerminalLinkModel? =
+        session.linkAt(viewportLine.toUInt(), column.toUInt())?.toModel()
+
+    override fun sendMouse(
+        button: Int,
+        column: Int,
+        line: Int,
+        pressed: Boolean,
+        motion: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        control: Boolean
+    ): Boolean = session.sendMouse(
+        button.toUInt(),
+        column.toUInt(),
+        line.toUInt(),
+        pressed,
+        motion,
+        shift,
+        alt,
+        control
+    )
+
     override fun respondHostKey(requestId: Long, decision: HostKeyDecision) {
         session.respondHostKey(requestId.toULong(), decision.toNative())
     }
@@ -372,7 +437,9 @@ fun SshSessionSnapshot.toModel(): SessionSnapshotModel = SessionSnapshotModel(
     lines = lines.toInt(),
     revision = revision.toLong(),
     exitCode = exitCode?.toInt(),
-    exitSignal = exitSignal
+    exitSignal = exitSignal,
+    terminalTitle = terminalTitle,
+    currentDirectory = currentDirectory
 )
 
 fun SshSessionRequest.toModel(): SessionRequestModel = SessionRequestModel(
@@ -405,6 +472,9 @@ private fun TerminalRenderFrame.toModel(): TerminalFrameModel = TerminalFrameMod
     cursorVisible = cursorVisible,
     cursorLine = cursorLine,
     cursorColumn = cursorColumn.toInt(),
+    cursorShape = TerminalCursorShape.from(cursorShape),
+    cursorColor = cursorColor.toInt(),
+    cursorBlinking = cursorBlinking,
     focused = focused,
     displayOffset = displayOffset.toInt(),
     historySize = historySize.toInt(),
@@ -414,10 +484,17 @@ private fun TerminalRenderFrame.toModel(): TerminalFrameModel = TerminalFrameMod
     searchTotal = searchTotal.toInt(),
     searchCurrent = searchCurrent?.toInt(),
     modes = modes.toModel(),
+    bellSequence = bellSequence.toLong(),
     rows = rows.map { row ->
         TerminalRowModel(row.row.toInt(), row.cells.map(::cellToModel))
     },
     closed = closed
+)
+
+private fun TerminalLinkDto.toModel(): TerminalLinkModel = TerminalLinkModel(
+    startColumn = startColumn.toInt(),
+    endColumn = endColumn.toInt(),
+    uri = uri
 )
 
 private fun TerminalUpdate.toModel(): TerminalUpdateModel = TerminalUpdateModel(

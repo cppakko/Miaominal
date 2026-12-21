@@ -1181,7 +1181,9 @@ private fun toBusinessSettings(dto: SettingsDto): BusinessSettings = BusinessSet
     terminalFontSize = dto.terminalFontSize,
     terminalLineHeight = dto.terminalLineHeight,
     themeId = dto.themeId,
-    seedColor = dto.seedColor
+    seedColor = dto.seedColor,
+    terminalColorScheme = dto.terminalColorScheme,
+    terminalCursorStyle = dto.terminalCursorStyle
 )
 
 private fun BusinessSettings.toUpdate(next: BusinessSettings): SettingsUpdate = SettingsUpdate(
@@ -1199,7 +1201,9 @@ private fun BusinessSettings.toUpdate(next: BusinessSettings): SettingsUpdate = 
     terminalFontSize = next.terminalFontSize.takeIf { it != terminalFontSize },
     terminalLineHeight = next.terminalLineHeight.takeIf { it != terminalLineHeight },
     themeId = next.themeId.takeIf { it != themeId },
-    seedColor = next.seedColor.takeIf { it != seedColor }
+    seedColor = next.seedColor.takeIf { it != seedColor },
+    terminalColorScheme = next.terminalColorScheme.takeIf { it != terminalColorScheme },
+    terminalCursorStyle = next.terminalCursorStyle.takeIf { it != terminalCursorStyle }
 )
 
 private fun toVaultStatus(dto: dev.akko.miaominal.nativebridge.VaultSnapshot): VaultStatus =

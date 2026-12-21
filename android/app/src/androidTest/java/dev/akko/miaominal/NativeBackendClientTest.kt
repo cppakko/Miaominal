@@ -130,7 +130,9 @@ class NativeBackendClientTest {
                 terminalFontSize = null,
                 terminalLineHeight = null,
                 themeId = null,
-                seedColor = null
+                seedColor = null,
+                terminalColorScheme = null,
+                terminalCursorStyle = null
             )
         )
         ActivityScenario.launch(MainActivity::class.java).use {

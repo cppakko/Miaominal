@@ -41,6 +41,16 @@ class FakeTerminalSession(
     var selection: String? = null
     var searchPattern: String? = null
     var disconnected = false
+    var terminalTitle: String? = null
+    var currentDirectory: String? = null
+    var cursorShape: TerminalCursorShape = TerminalCursorShape.Block
+    var cursorColor: Int = 0xFFE8EAED.toInt()
+    var cursorBlinking: Boolean = true
+    var bellSequence: Long = 0L
+    var mouseProtocol: Int = 0
+    var alternateScreen: Boolean = false
+    val mouseEvents = mutableListOf<String>()
+    var linksByRow: Map<Int, List<TerminalLinkModel>> = emptyMap()
 
     /** Simulates a write racing a disconnect: the next send throws once. */
     var failNextSend: Boolean = false
@@ -70,7 +80,9 @@ class FakeTerminalSession(
         lines = lines,
         revision = revision,
         exitCode = null,
-        exitSignal = null
+        exitSignal = null,
+        terminalTitle = terminalTitle,
+        currentDirectory = currentDirectory
     )
 
     @Synchronized
@@ -98,9 +110,12 @@ class FakeTerminalSession(
             full = full,
             columns = columns,
             lines = lines,
-            cursorVisible = true,
+            cursorVisible = cursorShape != TerminalCursorShape.Hidden,
             cursorLine = (grid.size - 1).coerceAtLeast(0),
             cursorColumn = (grid.lastOrNull()?.length ?: 0).coerceAtMost(columns),
+            cursorShape = cursorShape,
+            cursorColor = cursorColor,
+            cursorBlinking = cursorBlinking,
             focused = focused,
             displayOffset = displayOffset,
             historySize = 0,
@@ -114,10 +129,11 @@ class FakeTerminalSession(
                 appCursor = false,
                 appKeypad = false,
                 focusEvents = false,
-                mouseProtocol = 0,
-                mouseEncoding = 0,
-                alternateScreen = false
+                mouseProtocol = mouseProtocol,
+                mouseEncoding = if (mouseProtocol != 0) 1 else 0,
+                alternateScreen = alternateScreen
             ),
+            bellSequence = bellSequence,
             rows = rows,
             closed = phase.isTerminal
         )
@@ -209,6 +225,35 @@ class FakeTerminalSession(
     }
 
     override fun selectionText(): String? = selection
+
+    override fun linkAt(viewportLine: Int, column: Int): TerminalLinkModel? {
+        linksByRow[viewportLine]?.firstOrNull { column in it.startColumn until it.endColumn }
+            ?.let { return it }
+        val row = grid.getOrNull(viewportLine) ?: return null
+        val regex = Regex("https?://[^\\s\"'<>`{}|]+")
+        for (match in regex.findAll(row)) {
+            if (column in match.range) {
+                return TerminalLinkModel(match.range.first, match.range.last + 1, match.value)
+            }
+        }
+        return null
+    }
+
+    override fun sendMouse(
+        button: Int,
+        column: Int,
+        line: Int,
+        pressed: Boolean,
+        motion: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        control: Boolean
+    ): Boolean {
+        if (mouseProtocol == 0) return false
+        requireWritable()
+        mouseEvents += "$button:$column:$line:$pressed:$motion"
+        return true
+    }
 
     override fun respondHostKey(requestId: Long, decision: HostKeyDecision) {
         respondedHostKeys += requestId to decision

@@ -1596,6 +1596,8 @@ mod tests {
                 terminal_line_height: None,
                 theme_id: None,
                 seed_color: None,
+                terminal_color_scheme: None,
+                terminal_cursor_style: None,
             })
             .await
             .unwrap();

@@ -18,9 +18,10 @@ use miaominal_ssh::{
     SessionPhase,
 };
 use miaominal_terminal::{
-    SearchMatchKind, TerminalColor, TerminalEvent, TerminalInputModes, TerminalKeyPhase,
-    TerminalKeyStroke, TerminalModifiers, TerminalScroll, TerminalSelectionKind, TerminalState,
-    TerminalTheme, encode_terminal_input, sanitize_paste,
+    MouseReportButton, MouseReportKind, MouseReportModifiers, SearchMatchKind, TerminalColor,
+    TerminalCursorShape, TerminalEvent, TerminalInputModes, TerminalKeyPhase, TerminalKeyStroke,
+    TerminalModifiers, TerminalScroll, TerminalSelectionKind, TerminalState, TerminalTheme,
+    encode_mouse_report, encode_terminal_input, sanitize_paste,
 };
 
 use crate::error::BackendError;
@@ -224,6 +225,32 @@ pub struct SshSessionSnapshot {
     pub exit_code: Option<u32>,
     pub exit_signal: Option<String>,
     pub started_at_ms: u64,
+    pub terminal_title: Option<String>,
+    pub current_directory: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TerminalCursorShapeDto {
+    Block,
+    Beam,
+    Underline,
+    Hidden,
+}
+
+fn map_cursor_shape(shape: TerminalCursorShape) -> TerminalCursorShapeDto {
+    match shape {
+        TerminalCursorShape::Block => TerminalCursorShapeDto::Block,
+        TerminalCursorShape::Beam => TerminalCursorShapeDto::Beam,
+        TerminalCursorShape::Underline => TerminalCursorShapeDto::Underline,
+        TerminalCursorShape::Hidden => TerminalCursorShapeDto::Hidden,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TerminalLinkDto {
+    pub start_column: u32,
+    pub end_column: u32,
+    pub uri: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -308,6 +335,9 @@ pub struct TerminalRenderFrame {
     pub cursor_visible: bool,
     pub cursor_line: i32,
     pub cursor_column: u32,
+    pub cursor_shape: TerminalCursorShapeDto,
+    pub cursor_color: u32,
+    pub cursor_blinking: bool,
     pub focused: bool,
     pub display_offset: u32,
     pub history_size: u32,
@@ -317,6 +347,7 @@ pub struct TerminalRenderFrame {
     pub search_total: u32,
     pub search_current: Option<u32>,
     pub modes: TerminalFrameModes,
+    pub bell_sequence: u64,
     pub rows: Vec<TerminalFrameRow>,
     pub closed: bool,
 }
@@ -449,6 +480,8 @@ struct SessionState {
     exit_signal: Option<String>,
     revision: u64,
     started_at_ms: u64,
+    terminal_title: Option<String>,
+    current_directory: Option<String>,
     monitor: MonitorState,
 }
 
@@ -474,6 +507,9 @@ struct FrameCache {
     cursor_visible: bool,
     cursor_line: i32,
     cursor_column: u32,
+    cursor_shape: TerminalCursorShapeDto,
+    cursor_color: u32,
+    cursor_blinking: bool,
     display_offset: u32,
     history_size: u32,
     default_fg: u32,
@@ -482,6 +518,7 @@ struct FrameCache {
     search_total: u32,
     search_current: Option<u32>,
     modes: TerminalFrameModes,
+    bell_sequence: u64,
 }
 
 /// Shared session state; the Kotlin handle and the event task both use it.
@@ -501,6 +538,7 @@ pub(crate) struct SshSessionInner {
     frame: Mutex<Option<FrameCache>>,
     close_requested: AtomicBool,
     focused: AtomicBool,
+    bell_sequence: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -533,6 +571,8 @@ impl SshSessionInner {
                 exit_signal: None,
                 revision: 1,
                 started_at_ms: now_ms(),
+                terminal_title: None,
+                current_directory: None,
                 monitor: MonitorState::default(),
             }),
             wake: Notify::new(),
@@ -542,6 +582,7 @@ impl SshSessionInner {
             frame: Mutex::new(None),
             close_requested: AtomicBool::new(false),
             focused: AtomicBool::new(true),
+            bell_sequence: AtomicU64::new(0),
         })
     }
 
@@ -760,11 +801,25 @@ impl SshSessionInner {
                 TerminalEvent::ClipboardStore(content) => {
                     self.host.store_clipboard(content);
                 }
-                TerminalEvent::Bell
-                | TerminalEvent::Title(_)
-                | TerminalEvent::ResetTitle
-                | TerminalEvent::CurrentDirectoryChanged(_)
-                | TerminalEvent::CursorBlinkingChange => {}
+                TerminalEvent::Bell => {
+                    self.bell_sequence.fetch_add(1, Ordering::SeqCst);
+                }
+                TerminalEvent::Title(title) => {
+                    let trimmed = title.trim();
+                    lock(&self.state).terminal_title =
+                        (!trimmed.is_empty()).then(|| trimmed.to_string());
+                }
+                TerminalEvent::ResetTitle => {
+                    lock(&self.state).terminal_title = None;
+                }
+                TerminalEvent::CurrentDirectoryChanged(cwd) => {
+                    let trimmed = cwd.trim();
+                    lock(&self.state).current_directory =
+                        (!trimmed.is_empty()).then(|| trimmed.to_string());
+                }
+                TerminalEvent::CursorBlinkingChange => {
+                    *lock(&self.frame) = None;
+                }
             }
         }
     }
@@ -997,16 +1052,91 @@ impl SshSessionInner {
 
     fn set_focus(&self, focused: bool) {
         if self.focused.swap(focused, Ordering::SeqCst) != focused {
+            if self.terminal.input_modes().focus_in_out && self.is_writable() {
+                let sequence: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+                let _ = self.send_command(SessionCommand::Send(sequence.to_vec()));
+            }
             self.bump_revision();
             self.wake.notify_waiters();
         }
+    }
+
+    fn link_at(&self, viewport_line: u32, column: u32) -> Option<TerminalLinkDto> {
+        self.terminal
+            .link_at(viewport_line as usize, column as usize)
+            .map(|link| TerminalLinkDto {
+                start_column: link.start_column as u32,
+                end_column: link.end_column as u32,
+                uri: link.uri.to_string(),
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_mouse(
+        &self,
+        button: u32,
+        column: u32,
+        line: u32,
+        pressed: bool,
+        motion: bool,
+        shift: bool,
+        alt: bool,
+        control: bool,
+    ) -> Result<bool, BackendError> {
+        if self.phase().is_terminal() {
+            return Err(BackendError::Closed);
+        }
+        let mouse_button = match button {
+            0 => MouseReportButton::Left,
+            1 => MouseReportButton::Middle,
+            2 => MouseReportButton::Right,
+            3 => MouseReportButton::None,
+            64 => MouseReportButton::WheelUp,
+            65 => MouseReportButton::WheelDown,
+            _ => return Ok(false),
+        };
+        let kind = if motion {
+            MouseReportKind::Motion(mouse_button)
+        } else if pressed {
+            MouseReportKind::Press(mouse_button)
+        } else {
+            MouseReportKind::Release(mouse_button)
+        };
+        let Some(bytes) = encode_mouse_report(
+            self.terminal.mouse_protocol(),
+            self.terminal.mouse_encoding(),
+            kind,
+            column as usize,
+            line as usize,
+            MouseReportModifiers {
+                shift,
+                alt,
+                control,
+            },
+        ) else {
+            return Ok(false);
+        };
+        self.write_bytes(bytes)?;
+        Ok(true)
     }
 
     /// Apply a new palette to the live terminal. Sessions capture the settings
     /// theme when they are created, so a settings change must push the fresh
     /// theme here instead of waiting for a reconnect.
     fn refresh_terminal_theme(&self, theme: TerminalTheme) {
-        if self.terminal.set_theme(theme) {
+        let theme_changed = self.terminal.set_theme(theme);
+        let current_cursor_shape = map_cursor_shape(self.terminal.cursor_state().shape);
+        let cursor_shape_changed = {
+            let mut cache = lock(&self.frame);
+            let differs = cache
+                .as_ref()
+                .is_some_and(|cached| cached.cursor_shape != current_cursor_shape);
+            if theme_changed || differs {
+                *cache = None;
+            }
+            differs
+        };
+        if theme_changed || cursor_shape_changed {
             self.bump_revision();
             self.wake.notify_waiters();
         }
@@ -1023,12 +1153,22 @@ impl SshSessionInner {
             let state = lock(&self.state);
             state.phase.is_terminal()
         };
+        let bell_sequence = self.bell_sequence.load(Ordering::SeqCst);
+        let cursor_state = self.terminal.cursor_state();
+        let cursor_visible =
+            cursor_state.visible_in_viewport && cursor_state.shape != TerminalCursorShape::Hidden;
+        let cursor_shape = map_cursor_shape(cursor_state.shape);
+        let cursor_blinking = cursor_state.blinking;
 
         {
             let cache = lock(&self.frame);
             if let Some(cached) = cache.as_ref()
                 && cached.generation == generation
                 && cached.focused == focused
+                && cached.cursor_visible == cursor_visible
+                && cached.cursor_shape == cursor_shape
+                && cached.cursor_blinking == cursor_blinking
+                && cached.bell_sequence == bell_sequence
             {
                 let rows = if since_frame_version == cached.version {
                     Vec::new()
@@ -1044,6 +1184,9 @@ impl SshSessionInner {
                     cursor_visible: cached.cursor_visible,
                     cursor_line: cached.cursor_line,
                     cursor_column: cached.cursor_column,
+                    cursor_shape: cached.cursor_shape,
+                    cursor_color: cached.cursor_color,
+                    cursor_blinking: cached.cursor_blinking,
                     focused: cached.focused,
                     display_offset: cached.display_offset,
                     history_size: cached.history_size,
@@ -1053,13 +1196,16 @@ impl SshSessionInner {
                     search_total: cached.search_total,
                     search_current: cached.search_current,
                     modes: cached.modes,
+                    bell_sequence: cached.bell_sequence,
                     rows,
                     closed,
                 };
             }
         }
 
-        let snapshot = self.terminal.snapshot(focused);
+        // Pull un-inverted cells so Android can render block/beam/underline
+        // cursors and local blink phases without invalidating cached row nodes.
+        let snapshot = self.terminal.snapshot_with_cursor(focused, false);
         let lines = snapshot.cells.len().min(MAX_FRAME_LINES);
         let first_rows = (0..lines)
             .map(|row| build_row(row, &snapshot.cells[row]))
@@ -1080,6 +1226,10 @@ impl SshSessionInner {
                 None => (1, true, first_rows.clone()),
             }
         };
+        let snap_cursor_visible = snapshot.display_offset == 0
+            && snapshot.cursor_shape != TerminalCursorShape::Hidden
+            && usize::try_from(snapshot.cursor.viewport_line).is_ok_and(|line| line < lines)
+            && snapshot.cursor.column < snapshot.columns;
         let (search_total, search_current) = self.terminal.search_status();
         let next_cache = FrameCache {
             version,
@@ -1088,9 +1238,12 @@ impl SshSessionInner {
             lines,
             focused,
             rows: Arc::new(first_rows),
-            cursor_visible: snapshot.focused_cursor,
+            cursor_visible: snap_cursor_visible,
             cursor_line: snapshot.cursor.viewport_line,
             cursor_column: snapshot.cursor.column as u32,
+            cursor_shape: map_cursor_shape(snapshot.cursor_shape),
+            cursor_color: color_to_argb(snapshot.cursor_color),
+            cursor_blinking: snapshot.cursor_blinking,
             display_offset: snapshot.display_offset as u32,
             history_size: snapshot.history_size as u32,
             default_fg: color_to_argb(snapshot.default_fg),
@@ -1099,6 +1252,7 @@ impl SshSessionInner {
             search_total: search_total as u32,
             search_current: search_current.map(|index| index as u32),
             modes: modes_dto(&self.terminal),
+            bell_sequence,
         };
         let result = TerminalRenderFrame {
             frame_version: next_cache.version,
@@ -1109,6 +1263,9 @@ impl SshSessionInner {
             cursor_visible: next_cache.cursor_visible,
             cursor_line: next_cache.cursor_line,
             cursor_column: next_cache.cursor_column,
+            cursor_shape: next_cache.cursor_shape,
+            cursor_color: next_cache.cursor_color,
+            cursor_blinking: next_cache.cursor_blinking,
             focused: next_cache.focused,
             display_offset: next_cache.display_offset,
             history_size: next_cache.history_size,
@@ -1118,6 +1275,7 @@ impl SshSessionInner {
             search_total: next_cache.search_total,
             search_current: next_cache.search_current,
             modes: next_cache.modes,
+            bell_sequence: next_cache.bell_sequence,
             rows,
             closed,
         };
@@ -1242,6 +1400,8 @@ impl SshSessionInner {
             exit_code: state.exit_code,
             exit_signal: state.exit_signal.clone(),
             started_at_ms: state.started_at_ms,
+            terminal_title: state.terminal_title.clone(),
+            current_directory: state.current_directory.clone(),
         }
     }
 
@@ -1663,6 +1823,26 @@ impl SshSession {
 
     pub fn set_focus(&self, focused: bool) {
         self.inner.set_focus(focused);
+    }
+
+    pub fn link_at(&self, viewport_line: u32, column: u32) -> Option<TerminalLinkDto> {
+        self.inner.link_at(viewport_line, column)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_mouse(
+        &self,
+        button: u32,
+        column: u32,
+        line: u32,
+        pressed: bool,
+        motion: bool,
+        shift: bool,
+        alt: bool,
+        control: bool,
+    ) -> Result<bool, BackendError> {
+        self.inner
+            .send_mouse(button, column, line, pressed, motion, shift, alt, control)
     }
 
     /// Enable or pause remote-monitor sampling. The app pauses sampling when
@@ -2378,5 +2558,63 @@ mod tests {
             inner.set_monitoring(true),
             Err(BackendError::Closed)
         ));
+    }
+
+    #[tokio::test]
+    async fn terminal_events_update_bell_title_cwd_cursor_and_focus_sequences() {
+        let mut harness = harness(40, 6);
+        let inner = &harness.inner;
+
+        inner.apply_event(phase_event(SessionPhase::Ready));
+        inner.apply_event(SessionEvent::Output(
+            b"\x07\x1b]2;deploy-box\x07\x1b]7;file://host/srv/app\x07\x1b[6 q\x1b[?1004h\x1b[?1000;1006hhttps://example.test/docs".to_vec(),
+        ));
+        settle(inner);
+
+        let snapshot = inner.snapshot();
+        assert_eq!(snapshot.terminal_title.as_deref(), Some("deploy-box"));
+        assert_eq!(snapshot.current_directory.as_deref(), Some("/srv/app"));
+
+        let frame = inner.render_frame(0);
+        assert_eq!(frame.bell_sequence, 1);
+        assert_eq!(frame.cursor_shape, TerminalCursorShapeDto::Beam);
+        assert!(frame.cursor_visible);
+        assert!(
+            frame.rows[0]
+                .cells
+                .iter()
+                .all(|cell| cell.flags & cell_flags::CURSOR == 0)
+        );
+
+        let link = inner.link_at(0, 2).expect("detected URL link");
+        assert_eq!(link.uri, "https://example.test/docs");
+
+        // Focus-in/out escape reporting when DECSET 1004 is active.
+        inner.set_focus(false);
+        match harness.commands.recv().await {
+            Some(SessionCommand::Send(bytes)) => assert_eq!(bytes, b"\x1b[O"),
+            other => panic!("expected focus-out sequence, got {other:?}"),
+        }
+        inner.set_focus(true);
+        match harness.commands.recv().await {
+            Some(SessionCommand::Send(bytes)) => assert_eq!(bytes, b"\x1b[I"),
+            other => panic!("expected focus-in sequence, got {other:?}"),
+        }
+
+        // SGR mouse press report.
+        assert!(
+            inner
+                .send_mouse(0, 4, 2, true, false, false, false, false)
+                .unwrap()
+        );
+        match harness.commands.recv().await {
+            Some(SessionCommand::Send(bytes)) => assert_eq!(bytes, b"\x1b[<0;5;3M"),
+            other => panic!("expected SGR mouse report, got {other:?}"),
+        }
+
+        // Reset title clears stored title.
+        inner.apply_event(SessionEvent::Output(b"\x1b]2;\x07".to_vec()));
+        settle(inner);
+        assert_eq!(inner.snapshot().terminal_title, None);
     }
 }
