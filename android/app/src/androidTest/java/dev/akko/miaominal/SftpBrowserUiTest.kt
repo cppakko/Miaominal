@@ -594,8 +594,10 @@ class SftpBrowserUiTest {
         compose.onNodeWithText("compose.yaml").assertIsDisplayed()
         compose.onNodeWithText("ubuntu").performClick()
         compose.onNodeWithText("compose.yaml").assertIsDisplayed()
+        compose.onNodeWithTag("sftp-remote-files").performScrollToIndex(4)
         compose.onNodeWithText("README.md").performTouchInput { longClick() }
         compose.onNodeWithTag("sftp-selection-cut").performClick()
+        compose.onNodeWithTag("sftp-remote-files").performScrollToNode(hasText("Backups"))
         compose.onNodeWithText("Backups").performClick()
         compose.onNodeWithTag("sftp-paste-action").performClick()
         compose.waitUntil(10_000) { session.pastedRemoteEntries.size == 2 }

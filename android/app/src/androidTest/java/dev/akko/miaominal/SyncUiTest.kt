@@ -1,18 +1,20 @@
 package dev.akko.miaominal
 
+import androidx.annotation.StringRes
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.BusinessSettings
 import dev.akko.miaominal.data.InMemoryMiaominalRepository
 import dev.akko.miaominal.data.MiaominalRepository
@@ -64,40 +66,62 @@ class SyncUiTest {
         compose.waitForIdle()
     }
 
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun string(@StringRes id: Int): String = context.getString(id)
+
     private fun openSyncSettings() {
-        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText(string(R.string.nav_settings)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("同步").performClick()
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasText(string(R.string.setting_sync)))
+        compose.onNodeWithText(string(R.string.setting_sync)).performClick()
         compose.waitForIdle()
     }
 
     @Test
-    fun hostSyncButtonPushesConfiguredSyncAndShowsFeedback() {
+    fun syncUploadButtonPushesConfiguredSyncAndShowsFeedback() {
         repository.seedSync(
             SyncStateModel(
                 phase = SyncPhaseModel.Idle,
-                config = repository.sync.value.config.copy(provider = SyncProviderModel.Gist)
+                config = repository.sync.value.config.copy(
+                    provider = SyncProviderModel.Gist,
+                    hasGithubToken = true,
+                    hasPassphrase = true
+                )
             )
         )
         setContent()
-        compose.onNodeWithContentDescription("推送本地配置").performClick()
+        openSyncSettings()
+        compose.onNodeWithTag("sync-upload").performClick()
         compose.waitUntil { repository.sync.value.status is SyncStatusModel.Pushed }
-        compose.onNodeWithText("本地配置已同步到远端").assertIsDisplayed()
+        compose.onNodeWithTag("sync-overview-title").assertTextContains(string(R.string.sync_mobile_uploaded))
     }
 
     @Test
-    fun hostSyncButtonOpensSetupWhenUnconfigured() {
+    fun syncSetupOpensConnectionEditorWhenUnconfigured() {
         setContent()
-        compose.onNodeWithContentDescription("推送本地配置").performClick()
-        compose.onNodeWithText("完成同步设置").assertIsDisplayed()
+        openSyncSettings()
+        compose.onNodeWithTag("sync-overview-title").assertTextContains(string(R.string.sync_mobile_setup_title))
+        compose.onNodeWithTag("sync-setup").performClick()
+        compose.onNodeWithTag("sync-connection-editor").assertIsDisplayed()
         assertEquals(SyncStatusModel.Idle, repository.sync.value.status)
     }
 
     @Test
-    fun hostSyncButtonIsDisabledDuringSync() {
-        repository.seedSync(SyncStateModel(phase = SyncPhaseModel.Pushing))
+    fun syncActionsAreHiddenAndCancelableDuringPush() {
+        repository.seedSync(
+            SyncStateModel(
+                phase = SyncPhaseModel.Pushing,
+                config = repository.sync.value.config.copy(
+                    provider = SyncProviderModel.Gist,
+                    hasGithubToken = true,
+                    hasPassphrase = true
+                )
+            )
+        )
         setContent()
-        compose.onNodeWithContentDescription("推送本地配置").assertIsNotEnabled()
+        openSyncSettings()
+        compose.onNodeWithTag("sync-upload").assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.action_cancel)).assertIsDisplayed()
     }
 
     @Test
@@ -106,15 +130,18 @@ class SyncUiTest {
         setContent()
         openSyncSettings()
 
-        compose.onNodeWithTag("sync-edit-connection").performScrollTo().performClick()
-        compose.onNodeWithText("WebDAV").performScrollTo().performClick()
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasTestTag("sync-edit-connection"))
+        compose.onNodeWithTag("sync-edit-connection").performClick()
+        compose.onNodeWithTag("sync-connection-list").performScrollToNode(hasText(string(R.string.settings_sync_webdav)))
+        compose.onNodeWithText(string(R.string.settings_sync_webdav)).performClick()
         compose.waitForIdle()
         assertEquals(SyncProviderModel.None, repository.sync.value.config.provider)
 
+        compose.onNodeWithTag("sync-connection-list").performScrollToNode(hasTestTag("sync-webdav-url"))
         compose.onNodeWithTag("sync-webdav-url")
-            .performScrollTo()
             .performTextInput("https://dav.example.com/sync.json")
-        compose.onNodeWithTag("sync-credential").performScrollTo().performTextInput("app-password")
+        compose.onNodeWithTag("sync-connection-list").performScrollToNode(hasTestTag("sync-credential"))
+        compose.onNodeWithTag("sync-credential").performTextInput("app-password")
         assertEquals("", repository.sync.value.config.webdavUrl)
         compose.onNodeWithTag("sync-save-connection").performClick()
         compose.waitUntil { repository.sync.value.config.provider == SyncProviderModel.WebDav }
@@ -122,8 +149,9 @@ class SyncUiTest {
             repository.sync.value.config.webdavUrl.contains("dav.example.com")
         )
 
-        compose.onNodeWithTag("sync-auto").performScrollTo().performClick()
-        compose.waitUntil { repository.sync.value.config.autoSyncEnabled }
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasTestTag("sync-advanced"))
+        compose.onNodeWithTag("sync-auto").assertIsEnabled().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { repository.sync.value.config.autoSyncEnabled }
         assertTrue(repository.sync.value.config.autoSyncEnabled)
     }
 
@@ -145,14 +173,15 @@ class SyncUiTest {
         setContent()
         openSyncSettings()
 
-        compose.onNodeWithText("本地与远端均已修改", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("保留远端（覆盖本地）").performScrollTo().performClick()
-        compose.onNodeWithText("覆盖本地配置？").assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.ui_both_local_and_remote_content_changed), substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasText(string(R.string.ui_keep_remote_overwrite_local)))
+        compose.onNodeWithText(string(R.string.ui_keep_remote_overwrite_local)).performClick()
+        compose.onNodeWithText(string(R.string.ui_overwrite_local_configuration)).assertIsDisplayed()
         assertTrue(repository.sync.value.pendingConflict != null)
-        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText(string(R.string.action_cancel)).performClick()
         assertTrue(repository.sync.value.pendingConflict != null)
-        compose.onNodeWithText("保留远端（覆盖本地）").performClick()
-        compose.onNodeWithText("确认").performClick()
+        compose.onNodeWithText(string(R.string.ui_keep_remote_overwrite_local)).performClick()
+        compose.onNodeWithText(string(R.string.action_confirm)).performClick()
         compose.waitForIdle()
 
         assertEquals(null, repository.sync.value.pendingConflict)
@@ -177,10 +206,12 @@ class SyncUiTest {
         setContent()
         openSyncSettings()
 
-        compose.onNodeWithText("已暂停（保险库锁定）").assertIsDisplayed()
-        compose.onNodeWithText("保险库已锁定：自动同步已暂停，解锁后可继续").assertIsDisplayed()
-        compose.onNodeWithTag("sync-advanced").performScrollTo().performClick()
-        compose.onNodeWithText("未检查").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.ui_paused_vault_locked)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.ui_vault_locked_automatic_sync_is_paused_until_you_unlock_it)).assertIsDisplayed()
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasTestTag("sync-advanced"))
+        compose.onNodeWithTag("sync-advanced").performClick()
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasText(string(R.string.ui_not_checked)))
+        compose.onNodeWithText(string(R.string.ui_not_checked)).assertIsDisplayed()
     }
 
     @Test fun connectionDraftCanBeKeptOrDiscardedWithoutWritingToTheBackend() {
@@ -189,15 +220,17 @@ class SyncUiTest {
         val saved = repository.sync.value.config
         setContent()
         openSyncSettings()
-        compose.onNodeWithTag("sync-edit-connection").performScrollTo().performClick()
-        compose.onNodeWithTag("sync-gist-id").performScrollTo().performTextReplacement("abcdef12")
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasTestTag("sync-edit-connection"))
+        compose.onNodeWithTag("sync-edit-connection").performClick()
+        compose.onNodeWithTag("sync-connection-list").performScrollToNode(hasTestTag("sync-gist-id"))
+        compose.onNodeWithTag("sync-gist-id").performTextReplacement("abcdef12")
         assertEquals(saved, repository.sync.value.config)
         compose.onNodeWithTag("sync-editor-back").performClick()
-        compose.onNodeWithText("放弃本次修改？").assertIsDisplayed()
-        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText(string(R.string.sync_mobile_discard_title)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.action_cancel)).performClick()
         compose.onNodeWithTag("sync-gist-id").assertTextContains("abcdef12")
         compose.onNodeWithTag("sync-editor-back").performClick()
-        compose.onNodeWithText("确认").performClick()
+        compose.onNodeWithText(string(R.string.action_confirm)).performClick()
         compose.onNodeWithTag("sync-connection-editor").assertDoesNotExist()
         assertEquals(saved, repository.sync.value.config)
     }
@@ -211,12 +244,15 @@ class SyncUiTest {
         }
         setContent()
         openSyncSettings()
-        compose.onNodeWithTag("sync-edit-connection").performScrollTo().performClick()
-        compose.onNodeWithTag("sync-gist-id").performScrollTo().performTextReplacement("abcdef12")
+        compose.onNodeWithTag("sync-overview").performScrollToNode(hasTestTag("sync-edit-connection"))
+        compose.onNodeWithTag("sync-edit-connection").performClick()
+        compose.onNodeWithTag("sync-connection-list").performScrollToNode(hasTestTag("sync-gist-id"))
+        compose.onNodeWithTag("sync-gist-id").performTextReplacement("abcdef12")
         compose.onNodeWithTag("sync-save-connection").performClick()
         compose.waitUntil { compose.onAllNodesWithText("测试：保存失败").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("测试：保存失败").assertIsDisplayed()
-        compose.onNodeWithTag("sync-gist-id").performScrollTo().assertTextContains("abcdef12")
+        compose.onNodeWithTag("sync-connection-list").performScrollToNode(hasTestTag("sync-gist-id"))
+        compose.onNodeWithTag("sync-gist-id").assertTextContains("abcdef12")
         assertEquals("abcdef", repository.sync.value.config.gistId)
     }
 
@@ -233,17 +269,17 @@ class SyncUiTest {
         }
         setContent()
         openSyncSettings()
-        compose.onNodeWithTag("sync-overview-title").assertTextContains("配置已就绪")
-        compose.onNodeWithTag("sync-auto-summary").assertTextContains("自动同步已关闭")
+        compose.onNodeWithTag("sync-overview-title").assertTextContains(string(R.string.sync_mobile_ready))
+        compose.onNodeWithTag("sync-auto-summary").assertTextContains(string(R.string.sync_mobile_auto_off))
         compose.onNodeWithTag("sync-download").assertIsEnabled()
         compose.onNodeWithTag("sync-download").performClick()
-        compose.onNodeWithText("用远端配置替换此设备？").assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.sync_mobile_download_title)).assertIsDisplayed()
         assertEquals(SyncStatusModel.Idle, repository.sync.value.status)
-        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText(string(R.string.action_cancel)).performClick()
         assertEquals(SyncStatusModel.Idle, repository.sync.value.status)
         compose.onNodeWithTag("sync-download").performClick()
-        compose.onNodeWithText("确认").performClick()
+        compose.onNodeWithText(string(R.string.action_confirm)).performClick()
         compose.waitUntil { repository.sync.value.status is SyncStatusModel.Pulled }
-        compose.onNodeWithTag("sync-overview-title").assertTextContains("已从远端下载配置")
+        compose.onNodeWithTag("sync-overview-title").assertTextContains(string(R.string.sync_mobile_downloaded))
     }
 }

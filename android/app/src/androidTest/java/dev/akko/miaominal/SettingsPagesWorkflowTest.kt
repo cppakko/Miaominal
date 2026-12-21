@@ -40,7 +40,8 @@ class SettingsPagesWorkflowTest {
         compose.onNodeWithText(label(R.string.desktop_vault_enable)).performClick()
         compose.onNodeWithText(label(R.string.settings_new_password)).performTextInput("same-pass")
         compose.onNodeWithText(label(R.string.desktop_vault_confirm_passphrase)).performTextInput("same-pass")
-        compose.onAllNodesWithText(label(R.string.desktop_vault_enable)).filter(hasClickAction()).onLast().performClick()
+        compose.onAllNodesWithText(label(R.string.desktop_vault_enable)).filter(hasClickAction()).onLast().performScrollTo().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { operations.vaultError != null }
         compose.onNodeWithText("save failed").assertIsDisplayed()
         compose.runOnIdle { assertEquals("same-pass", operations.password); wide = true }
         compose.runOnIdle { assertEquals("same-pass", operations.confirmation) }
