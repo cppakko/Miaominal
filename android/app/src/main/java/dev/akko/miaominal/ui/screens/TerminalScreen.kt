@@ -147,6 +147,7 @@ fun TerminalScreen(
     var searchOpen by remember(session?.connectionId) { mutableStateOf(false) }
     var searchTotal by remember(session?.connectionId) { mutableIntStateOf(0) }
     var searchCurrent by remember(session?.connectionId) { mutableStateOf<Int?>(null) }
+    var detectedLink by remember(session?.connectionId) { mutableStateOf<String?>(null) }
     var autoMonitorEnabledForConnection by remember { mutableStateOf<Long?>(null) }
     var modifiers by remember(session?.connectionId) { mutableStateOf(TerminalModifierState()) }
     val explosion: TerminalTextExplosionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
@@ -244,6 +245,7 @@ fun TerminalScreen(
         if (connected) surfaceView?.notifyGeometry()
         if (!connected) {
             modifiers = modifiers.clear()
+            detectedLink = null
             if (searchOpen) {
                 searchOpen = false
                 runCatching { session?.search(null) }
@@ -329,6 +331,15 @@ fun TerminalScreen(
                             view.modifierState = modifiers
                             view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
                             view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
+                            view.onToggleSearch = {
+                                if (connected) {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) runCatching { session?.search(null) }
+                                }
+                            }
+                            view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
+                            view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
+                            view.onLinkDetected = { detectedLink = it }
                             surfaceView = view
                         }
                     },
@@ -340,8 +351,71 @@ fun TerminalScreen(
                         view.modifierState = modifiers
                         view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
                         view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
+                        view.onToggleSearch = {
+                            if (connected) {
+                                searchOpen = !searchOpen
+                                if (!searchOpen) runCatching { session?.search(null) }
+                            }
+                        }
+                        view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
+                        view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
+                        view.onLinkDetected = { detectedLink = it }
                     }
                 )
+                detectedLink?.takeIf { connected }?.let { uri ->
+                    val linkContext = androidx.compose.ui.platform.LocalContext.current
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                            .widthIn(max = 320.dp)
+                            .testTag("terminal-link-banner"),
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tonalElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = uri,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            TextButton(
+                                onClick = {
+                                    detectedLink = null
+                                    val parsed = runCatching { android.net.Uri.parse(uri) }.getOrNull()
+                                    val scheme = parsed?.scheme?.lowercase()
+                                    if (parsed != null && (scheme == "http" || scheme == "https")) {
+                                        val policy = dev.akko.miaominal.data.BackgroundPolicy.from(linkContext)
+                                        policy?.beginExternalFlow()
+                                        runCatching {
+                                            linkContext.startActivity(
+                                                android.content.Intent(android.content.Intent.ACTION_VIEW, parsed).apply {
+                                                    if (linkContext !is android.app.Activity) {
+                                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                }
+                                            )
+                                        }.onFailure { policy?.endExternalFlow() }
+                                    }
+                                },
+                                modifier = Modifier.testTag("terminal-link-open")
+                            ) {
+                                Text(stringResource(R.string.terminal_open_link))
+                            }
+                            IconButton(onClick = { detectedLink = null }) {
+                                Icon(Icons.Outlined.Close, stringResource(R.string.profile_close))
+                            }
+                        }
+                    }
+                }
                 if (showingHistory) {
                     FilledTonalButton(
                         onClick = { session?.scrollTo(0) },
@@ -356,6 +430,7 @@ fun TerminalScreen(
             if (connected) {
                 TerminalKeyDock(expanded, fontSize, modifiers, quickKeys, moreKeys,
                     onKey = { key ->
+                        detectedLink = null
                         when (key) {
                             "SMALLER" -> fontSize = (fontSize - 1f).coerceAtLeast(8f)
                             "LARGER" -> fontSize = (fontSize + 1f).coerceAtMost(32f)

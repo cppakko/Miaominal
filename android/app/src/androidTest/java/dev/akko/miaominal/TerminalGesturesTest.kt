@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.AndroidPlatformHost
 import dev.akko.miaominal.data.FakeTerminalSession
 import dev.akko.miaominal.data.SessionPhase
+import dev.akko.miaominal.data.TerminalSelectionKind
 import dev.akko.miaominal.ui.components.TerminalSurfaceView
 import dev.akko.miaominal.ui.model.ModifierLatch
 import dev.akko.miaominal.ui.model.TerminalModifierState
@@ -160,6 +161,97 @@ class TerminalGesturesTest {
             }
             assertEquals("osc52-payload", actual)
         }
+    }
+
+    @Test
+    fun doubleTapSelectsWordTripleTapSelectsLineAndHandleDragExtendsRange() = onMain {
+        val fake = FakeTerminalSession(5, "select", columns = 40, lines = 12, phase = SessionPhase.Ready).apply {
+            grid.add("alpha beta gamma")
+            grid.add("second line")
+        }
+        val view = createView(fake)
+        val cellWidth = TerminalSurfaceView::class.java.getDeclaredField("cellWidth")
+            .apply { isAccessible = true }.getFloat(view)
+        val cellHeight = TerminalSurfaceView::class.java.getDeclaredField("cellHeight")
+            .apply { isAccessible = true }.getFloat(view)
+        val density = view.resources.displayMetrics.density
+
+        val tapX = view.paddingLeft + cellWidth * 1.5f
+        val tapY = view.paddingTop + cellHeight * 0.5f
+        fun tap(timeOffsetMs: Long) {
+            val t = SystemClock.uptimeMillis() + timeOffsetMs
+            val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, tapX, tapY, 0)
+            val up = MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_UP, tapX, tapY, 0)
+            view.onTouchEvent(down)
+            view.onTouchEvent(up)
+            down.recycle()
+            up.recycle()
+        }
+
+        // First tap clears selection, second selects word, third selects full line.
+        tap(0)
+        tap(40)
+        assertEquals(TerminalSelectionKind.SEMANTIC, fake.lastSelectionKind)
+        assertEquals("alpha", fake.selectionText())
+
+        tap(80)
+        assertEquals(TerminalSelectionKind.LINES, fake.lastSelectionKind)
+        assertEquals("alpha beta gamma", fake.selectionText())
+
+        // Drag the end selection handle to extend "alpha" to "alpha beta".
+        fake.startSelection(0, 0, 0, TerminalSelectionKind.SEMANTIC)
+        view.applyFrame(fake.renderFrame(0))
+        val endHandleX = view.paddingLeft + cellWidth * 5f
+        val endHandleY = view.paddingTop + cellHeight + 10f * density
+        val targetX = view.paddingLeft + cellWidth * 9.5f
+        val targetY = view.paddingTop + cellHeight * 0.5f
+        val t = SystemClock.uptimeMillis() + 200
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, endHandleX, endHandleY, 0)
+        val move = MotionEvent.obtain(t, t + 20, MotionEvent.ACTION_MOVE, targetX, targetY, 0)
+        val up = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_UP, targetX, targetY, 0)
+        view.onTouchEvent(down)
+        view.onTouchEvent(move)
+        view.onTouchEvent(up)
+        down.recycle()
+        move.recycle()
+        up.recycle()
+
+        assertEquals("alpha beta", fake.selectionText())
+    }
+
+    @Test
+    fun hardwareShortcutsControlSearchFontSizeAndScrollback() = onMain {
+        val fake = FakeTerminalSession(6, "kbd", columns = 40, lines = 10, phase = SessionPhase.Ready)
+        val view = createView(fake)
+        var searchToggles = 0
+        var fontDelta = 0f
+        var resets = 0
+        view.onToggleSearch = { searchToggles += 1 }
+        view.onAdjustFontSize = { fontDelta += it }
+        view.onResetFontSize = { resets += 1 }
+
+        fun sendKeyEvent(keyCode: Int, meta: Int) {
+            val now = SystemClock.uptimeMillis()
+            val event = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta)
+            assertTrue(view.handleHardwareKey(event, phase = 0))
+        }
+
+        val ctrlShift = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        sendKeyEvent(KeyEvent.KEYCODE_F, ctrlShift)
+        assertEquals(1, searchToggles)
+
+        sendKeyEvent(KeyEvent.KEYCODE_EQUALS, KeyEvent.META_CTRL_ON)
+        sendKeyEvent(KeyEvent.KEYCODE_MINUS, KeyEvent.META_CTRL_ON)
+        sendKeyEvent(KeyEvent.KEYCODE_MINUS, KeyEvent.META_CTRL_ON)
+        assertEquals(-1f, fontDelta, 0.001f)
+
+        sendKeyEvent(KeyEvent.KEYCODE_0, KeyEvent.META_CTRL_ON)
+        assertEquals(1, resets)
+
+        sendKeyEvent(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.META_SHIFT_ON)
+        assertTrue("Shift+PgUp must scroll history up", fake.renderFrame(0).displayOffset > 0)
+        sendKeyEvent(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.META_SHIFT_ON)
+        assertEquals(0, fake.renderFrame(0).displayOffset)
     }
 
     private fun TerminalSurfaceView.handleKeyDownOrUp(keyCode: Int) {

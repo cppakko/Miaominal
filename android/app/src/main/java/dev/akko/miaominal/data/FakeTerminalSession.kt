@@ -39,6 +39,10 @@ class FakeTerminalSession(
     var respondedHostKeys = mutableListOf<Pair<Long, HostKeyDecision>>()
     var respondedKeyboardInteractive = mutableListOf<Pair<Long, List<String>>>()
     var selection: String? = null
+    private var selectionRange: TerminalSelectionModel? = null
+    private var selectionAnchorLine: Int = 0
+    private var selectionAnchorCol: Int = 0
+    var lastSelectionKind: Int = -1
     var searchPattern: String? = null
     var disconnected = false
     var terminalTitle: String? = null
@@ -121,7 +125,7 @@ class FakeTerminalSession(
             historySize = 0,
             defaultFg = 0xFFE8EAED.toInt(),
             defaultBg = 0xFF101418.toInt(),
-            selection = null,
+            selection = selectionRange,
             searchTotal = if (searchPattern.isNullOrEmpty()) 0 else 1,
             searchCurrent = if (searchPattern.isNullOrEmpty()) null else 0,
             modes = TerminalModesModel(
@@ -213,15 +217,63 @@ class FakeTerminalSession(
     override fun prevMatch() = bumpRevision()
 
     override fun startSelection(line: Int, column: Int, side: Int, kind: Int) {
-        selection = null
+        lastSelectionKind = kind
+        selectionAnchorLine = line
+        selectionAnchorCol = column
+        val row = grid.getOrNull(line)
+        when (kind) {
+            TerminalSelectionKind.SEMANTIC -> {
+                if (row == null || row.isEmpty()) {
+                    selectionRange = null
+                    selection = null
+                } else {
+                    val idx = column.coerceIn(0, row.lastIndex)
+                    val isWord = !row[idx].isWhitespace()
+                    var start = idx
+                    var end = idx
+                    while (start > 0 && (!row[start - 1].isWhitespace()) == isWord) start--
+                    while (end < row.lastIndex && (!row[end + 1].isWhitespace()) == isWord) end++
+                    selectionRange = TerminalSelectionModel(line, start, line, end, block = false)
+                    selection = row.substring(start, end + 1)
+                }
+            }
+            TerminalSelectionKind.LINES -> {
+                val endCol = ((row?.length ?: 0) - 1).coerceAtLeast(0)
+                selectionRange = if (row != null) TerminalSelectionModel(line, 0, line, endCol, block = false) else null
+                selection = row
+            }
+            else -> {
+                selectionRange = TerminalSelectionModel(line, column, line, column, block = kind == TerminalSelectionKind.BLOCK)
+                selection = row?.getOrNull(column)?.toString()
+            }
+        }
+        bumpRevision()
     }
 
     override fun updateSelection(line: Int, column: Int, side: Int) {
-        selection = grid.getOrNull(line)
+        val (sLine, sCol, eLine, eCol) = if (
+            line < selectionAnchorLine || (line == selectionAnchorLine && column < selectionAnchorCol)
+        ) {
+            listOf(line, column, selectionAnchorLine, selectionAnchorCol)
+        } else {
+            listOf(selectionAnchorLine, selectionAnchorCol, line, column)
+        }
+        selectionRange = TerminalSelectionModel(sLine, sCol, eLine, eCol, block = lastSelectionKind == TerminalSelectionKind.BLOCK)
+        selection = if (sLine == eLine) {
+            val row = grid.getOrNull(sLine)
+            if (row != null && sCol <= row.lastIndex) {
+                row.substring(sCol.coerceAtLeast(0), (eCol + 1).coerceAtMost(row.length))
+            } else null
+        } else {
+            (sLine..eLine).mapNotNull { grid.getOrNull(it) }.joinToString("\n").ifEmpty { null }
+        }
+        bumpRevision()
     }
 
     override fun clearSelection() {
+        selectionRange = null
         selection = null
+        bumpRevision()
     }
 
     override fun selectionText(): String? = selection

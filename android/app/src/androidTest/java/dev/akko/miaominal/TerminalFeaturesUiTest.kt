@@ -1,7 +1,9 @@
 package dev.akko.miaominal
 
 import androidx.annotation.StringRes
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.BusinessSettings
 import dev.akko.miaominal.data.FakeTerminalSession
@@ -186,6 +189,32 @@ class TerminalFeaturesUiTest {
         session.transitionTo(SessionPhase.Closed)
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithText(label(R.string.terminal_reconnect)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun tappingHyperlinkShowsFloatingBannerAndDismisses() {
+        val repository = InMemoryMiaominalRepository(
+            hosts = TestFixtures.hosts(),
+            statuses = TestFixtures.hostStatus(),
+            settings = BusinessSettings(onboardingCompleted = true)
+        )
+        val session = launchTerminal(repository)
+        val beforeCalls = session.renderCalls
+        session.emit("https://example.com/docs")
+        compose.waitUntil(timeoutMillis = 5_000) { session.renderCalls > beforeCalls }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("terminal-surface").performTouchInput {
+            click(Offset(x = 80f, y = 24f))
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("terminal-link-banner").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("terminal-link-open").assertIsDisplayed()
+        compose.onNodeWithContentDescription(label(R.string.profile_close)).performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("terminal-link-banner").fetchSemanticsNodes().isEmpty()
         }
     }
 }
