@@ -136,6 +136,7 @@ fun TerminalScreen(
     val repository = LocalMiaominalRepository.current
     val screenContext = androidx.compose.ui.platform.LocalContext.current
     val settings by repository.settings.collectAsState()
+    val devicePreferences by repository.devicePreferences.collectAsState()
     val currentSessionTabs by rememberUpdatedState(sessionTabs)
     val currentOnSwitchSession by rememberUpdatedState(onSwitchSession)
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -151,6 +152,7 @@ fun TerminalScreen(
     var searchTotal by remember(session?.connectionId) { mutableIntStateOf(0) }
     var searchCurrent by remember(session?.connectionId) { mutableStateOf<Int?>(null) }
     var detectedLink by remember(session?.connectionId) { mutableStateOf<String?>(null) }
+    var pendingMultilinePaste by remember(session?.connectionId) { mutableStateOf<String?>(null) }
     var autoMonitorEnabledForConnection by remember { mutableStateOf<Long?>(null) }
     var modifiers by remember(session?.connectionId) { mutableStateOf(TerminalModifierState()) }
     val explosion: TerminalTextExplosionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
@@ -249,6 +251,7 @@ fun TerminalScreen(
         if (!connected) {
             modifiers = modifiers.clear()
             detectedLink = null
+            pendingMultilinePaste = null
             if (searchOpen) {
                 searchOpen = false
                 runCatching { session?.search(null) }
@@ -327,6 +330,14 @@ fun TerminalScreen(
                         TerminalSurfaceView(context).also { view ->
                             view.session = session
                             view.inputEnabled = connected
+                            view.keepScreenOn = connected && devicePreferences.terminalKeepScreenOn
+                            view.bellHapticEnabled = devicePreferences.terminalBellHaptic
+                            view.visualBellEnabled = devicePreferences.terminalVisualBell
+                            view.onRequestPasteConfirmation = if (devicePreferences.terminalConfirmMultilinePaste) {
+                                { text -> pendingMultilinePaste = text }
+                            } else {
+                                null
+                            }
                             view.onGeometryChanged = { columns, rows ->
                                 resizeQueue.request(columns, rows)
                             }
@@ -357,6 +368,14 @@ fun TerminalScreen(
                     update = { view ->
                         view.session = session
                         view.inputEnabled = connected
+                        view.keepScreenOn = connected && devicePreferences.terminalKeepScreenOn
+                        view.bellHapticEnabled = devicePreferences.terminalBellHaptic
+                        view.visualBellEnabled = devicePreferences.terminalVisualBell
+                        view.onRequestPasteConfirmation = if (devicePreferences.terminalConfirmMultilinePaste) {
+                            { text -> pendingMultilinePaste = text }
+                        } else {
+                            null
+                        }
                         view.onGeometryChanged = { columns, rows -> resizeQueue.request(columns, rows) }
                         view.onExplodeSelection = explosion::open
                         view.modifierState = modifiers
@@ -428,6 +447,16 @@ fun TerminalScreen(
                                 modifier = Modifier.testTag("terminal-link-open")
                             ) {
                                 Text(stringResource(R.string.terminal_open_link))
+                            }
+                            IconButton(
+                                onClick = {
+                                    val clipboard = linkContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal-link", uri))
+                                    detectedLink = null
+                                },
+                                modifier = Modifier.testTag("terminal-link-copy")
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.terminal_copy_link))
                             }
                             IconButton(onClick = { detectedLink = null }) {
                                 Icon(Icons.Outlined.Close, stringResource(R.string.profile_close))
@@ -650,6 +679,43 @@ fun TerminalScreen(
         keepMonitoringOnClose = settings.autoMonitoring,
         onDismiss = { showMonitor = false }
     )
+    pendingMultilinePaste?.let { text ->
+        val lineCount = text.replace("\r\n", "\n").replace('\r', '\n').count { it == '\n' } + 1
+        val preview = if (text.length > 400) "${text.take(400)}…" else text
+        AlertDialog(
+            onDismissRequest = { pendingMultilinePaste = null },
+            title = { Text(stringResource(R.string.terminal_paste_multiline_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.terminal_paste_multiline_body, lineCount))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = preview,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    surfaceView?.pasteText(text)
+                    pendingMultilinePaste = null
+                }) {
+                    Text(stringResource(R.string.terminal_paste_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMultilinePaste = null }) {
+                    Text(stringResource(R.string.tool_action_cancel))
+                }
+            }
+        )
+    }
     if (explosion.source != null) TerminalTextExplosionDialog(explosion.document, onDismiss = explosion::close)
 }
 

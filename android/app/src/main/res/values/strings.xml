@@ -869,4 +869,17 @@
     <string name="term_key_f10">F10 功能键</string>
     <string name="term_key_f11">F11 功能键</string>
     <string name="term_key_f12">F12 功能键</string>
+    <string name="terminal_copy_link">复制链接</string>
+    <string name="terminal_paste_multiline_title">确认粘贴多行内容？</string>
+    <string name="terminal_paste_multiline_body">剪贴板包含 %1$d 行文本，粘贴后可能会立即执行多条命令。</string>
+    <string name="terminal_paste_confirm">仍然粘贴</string>
+    <string name="terminal_behavior_group">终端行为</string>
+    <string name="terminal_keep_screen_on_title">保持屏幕常亮</string>
+    <string name="terminal_keep_screen_on_desc">在活跃 SSH 终端页面阻止屏幕自动熄灭</string>
+    <string name="terminal_bell_haptic_title">响铃触觉反馈</string>
+    <string name="terminal_bell_haptic_desc">收到终端 BEL 响铃时触发轻触震动</string>
+    <string name="terminal_visual_bell_title">响铃视觉闪烁</string>
+    <string name="terminal_visual_bell_desc">收到终端 BEL 响铃时轻柔闪烁屏幕</string>
+    <string name="terminal_confirm_multiline_paste_title">粘贴多行内容前确认</string>
+    <string name="terminal_confirm_multiline_paste_desc">防止误粘贴换行符直接执行命令</string>
 </resources>

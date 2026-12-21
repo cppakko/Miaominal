@@ -192,7 +192,11 @@ data class DevicePreferences(
      */
     val backgroundKeepAlive: Boolean = true,
     /** Ordered keys shown in the terminal's always-visible bottom shortcut row. */
-    val terminalQuickKeys: List<String> = DefaultTerminalQuickKeys
+    val terminalQuickKeys: List<String> = DefaultTerminalQuickKeys,
+    val terminalKeepScreenOn: Boolean = true,
+    val terminalBellHaptic: Boolean = true,
+    val terminalVisualBell: Boolean = true,
+    val terminalConfirmMultilinePaste: Boolean = true
 )
 
 val DefaultTerminalQuickKeys = listOf("ESC", "TAB", "CTRL", "ALT", "INTERRUPT", "LEFT", "UP", "DOWN", "RIGHT")

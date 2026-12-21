@@ -843,4 +843,17 @@
     <string name="term_key_f10">F10 function key</string>
     <string name="term_key_f11">F11 function key</string>
     <string name="term_key_f12">F12 function key</string>
+    <string name="terminal_copy_link">Copy link</string>
+    <string name="terminal_paste_multiline_title">Paste multiline text?</string>
+    <string name="terminal_paste_multiline_body">The clipboard contains %1$d lines and may execute multiple commands immediately.</string>
+    <string name="terminal_paste_confirm">Paste anyway</string>
+    <string name="terminal_behavior_group">Terminal behavior</string>
+    <string name="terminal_keep_screen_on_title">Keep screen on</string>
+    <string name="terminal_keep_screen_on_desc">Prevent the display from sleeping while an active SSH session is open</string>
+    <string name="terminal_bell_haptic_title">Bell haptic feedback</string>
+    <string name="terminal_bell_haptic_desc">Trigger a subtle tap vibration when the terminal receives BEL</string>
+    <string name="terminal_visual_bell_title">Visual bell flash</string>
+    <string name="terminal_visual_bell_desc">Briefly flash the terminal viewport when receiving BEL</string>
+    <string name="terminal_confirm_multiline_paste_title">Confirm multiline paste</string>
+    <string name="terminal_confirm_multiline_paste_desc">Ask before pasting text containing newlines to avoid accidental execution</string>
 </resources>

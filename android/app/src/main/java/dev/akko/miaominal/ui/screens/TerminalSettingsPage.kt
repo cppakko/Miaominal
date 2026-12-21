@@ -73,6 +73,44 @@ internal fun MobileTerminalSettingsPage(modifier: Modifier, focusAnchor: String?
             item { TerminalTypographySettings() }
             item(key = "terminal-appearance") { SectionTitle(stringResource(R.string.terminal_appearance_group), focused = focusAnchor == "terminal-appearance") }
             item { TerminalAppearanceSettings() }
+            item(key = "terminal-behavior") { SectionTitle(stringResource(R.string.terminal_behavior_group), focused = focusAnchor == "terminal-behavior") }
+            item {
+                SettingsDetailCard {
+                    fun updateBehavior(transform: (dev.akko.miaominal.data.DevicePreferences) -> dev.akko.miaominal.data.DevicePreferences) {
+                        scope.launch {
+                            try {
+                                repository.updateDevicePreferences(transform)
+                            } catch (failure: Exception) {
+                                error = describeSyncError(failure)
+                            }
+                        }
+                    }
+                    SettingsToggleRow(
+                        title = stringResource(R.string.terminal_keep_screen_on_title),
+                        subtitle = stringResource(R.string.terminal_keep_screen_on_desc),
+                        checked = preferences.terminalKeepScreenOn,
+                        onCheckedChange = { enabled -> updateBehavior { it.copy(terminalKeepScreenOn = enabled) } }
+                    )
+                    SettingsToggleRow(
+                        title = stringResource(R.string.terminal_bell_haptic_title),
+                        subtitle = stringResource(R.string.terminal_bell_haptic_desc),
+                        checked = preferences.terminalBellHaptic,
+                        onCheckedChange = { enabled -> updateBehavior { it.copy(terminalBellHaptic = enabled) } }
+                    )
+                    SettingsToggleRow(
+                        title = stringResource(R.string.terminal_visual_bell_title),
+                        subtitle = stringResource(R.string.terminal_visual_bell_desc),
+                        checked = preferences.terminalVisualBell,
+                        onCheckedChange = { enabled -> updateBehavior { it.copy(terminalVisualBell = enabled) } }
+                    )
+                    SettingsToggleRow(
+                        title = stringResource(R.string.terminal_confirm_multiline_paste_title),
+                        subtitle = stringResource(R.string.terminal_confirm_multiline_paste_desc),
+                        checked = preferences.terminalConfirmMultilinePaste,
+                        onCheckedChange = { enabled -> updateBehavior { it.copy(terminalConfirmMultilinePaste = enabled) } }
+                    )
+                }
+            }
             item(key = "terminal-preview") { SectionTitle(stringResource(R.string.terminal_shortcuts_preview)) }
             item { Text(values.mapNotNull { value -> AllTerminalKeys.firstOrNull { it.value == value }?.label }.joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge) }
             item(key = "terminal-quick") { SectionTitle(stringResource(R.string.terminal_shortcuts_quick_group)) }

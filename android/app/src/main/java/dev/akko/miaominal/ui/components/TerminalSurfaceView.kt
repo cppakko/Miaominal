@@ -87,6 +87,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
             cursorColor = 0xFFE8EAED.toInt()
             cursorBlinking = true
             lastBellSequence = -1L
+            bellFlashStartMs = 0L
+            removeCallbacks(bellFlashRunnable)
             resetCursorBlink()
             invalidate()
         }
@@ -138,6 +140,15 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
     /** Called when hardware Ctrl+Tab / Ctrl+Shift+Tab switches between open sessions. */
     var onSwitchSessionDelta: ((Int) -> Unit)? = null
+
+    /** Whether terminal BEL triggers haptic feedback. */
+    var bellHapticEnabled: Boolean = true
+
+    /** Whether terminal BEL triggers a brief visual flash overlay. */
+    var visualBellEnabled: Boolean = true
+
+    /** Optional hook invoked before pasting multi-line clipboard content. */
+    var onRequestPasteConfirmation: ((String) -> Unit)? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
@@ -231,6 +242,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private var cursorBlinkVisible = true
     private var lastBellSequence = -1L
     private var lastBellHapticMs = 0L
+    private var bellFlashStartMs = 0L
+    private val bellFlashPaint = Paint()
+    private val bellFlashRunnable = Runnable { invalidate() }
     private var selection: TerminalSelectionModel? = null
     private var displayOffset = 0
     private var modes = TerminalModesModel(
@@ -448,7 +462,14 @@ class TerminalSurfaceView @JvmOverloads constructor(
             val now = SystemClock.uptimeMillis()
             if (now - lastBellHapticMs >= BELL_HAPTIC_THROTTLE_MS) {
                 lastBellHapticMs = now
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (bellHapticEnabled) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                if (visualBellEnabled) {
+                    bellFlashStartMs = now
+                    removeCallbacks(bellFlashRunnable)
+                    postOnAnimation(bellFlashRunnable)
+                }
             }
         }
         if (frame.full || geometryChanged) {
@@ -608,6 +629,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
         accessibilityNotificationPending = false
         removeCallbacks(settleGeometry)
         removeCallbacks(toggleCursorBlink)
+        bellFlashStartMs = 0L
+        removeCallbacks(bellFlashRunnable)
         abortFling()
         stopEdgeScroll()
         velocityTracker?.recycle()
@@ -647,6 +670,17 @@ class TerminalSurfaceView @JvmOverloads constructor(
         drawComposing(canvas)
         drawSelectionHandles(canvas)
         canvas.restoreToCount(gridSave)
+        if (bellFlashStartMs > 0L) {
+            val elapsed = SystemClock.uptimeMillis() - bellFlashStartMs
+            if (elapsed in 0 until BELL_FLASH_DURATION_MS) {
+                val alpha = ((1f - elapsed.toFloat() / BELL_FLASH_DURATION_MS) * 44f).roundToInt().coerceIn(0, 255)
+                bellFlashPaint.color = ColorUtils.setAlphaComponent(cursorColor, alpha)
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bellFlashPaint)
+                postOnAnimation(bellFlashRunnable)
+            } else {
+                bellFlashStartMs = 0L
+            }
+        }
     }
 
     private fun handleCenter(range: TerminalSelectionModel, handle: DragHandle): Pair<Float, Float>? {
@@ -1200,10 +1234,19 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
     fun copySelection(): String? = runCatching { session?.selectionText() }.getOrNull()
 
+    fun pasteText(text: String) {
+        if (text.isNotEmpty()) sendPaste(text)
+    }
+
     fun pasteFromClipboard() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
-        if (text.isNotEmpty()) sendPaste(text)
+        if (text.isEmpty()) return
+        if (onRequestPasteConfirmation != null && (text.contains('\n') || text.contains('\r'))) {
+            onRequestPasteConfirmation?.invoke(text)
+        } else {
+            sendPaste(text)
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -1390,6 +1433,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 }
                 if (link != null) {
                     menu?.add(Menu.NONE, MENU_OPEN_LINK, 4, context.getString(R.string.terminal_open_link))
+                    menu?.add(Menu.NONE, MENU_COPY_LINK, 5, context.getString(R.string.terminal_copy_link))
                 }
                 return true
             }
@@ -1432,6 +1476,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     }
                     MENU_OPEN_LINK -> activeLinkUri?.let { uri ->
                         onOpenLink?.invoke(uri) ?: openExternalLink(uri)
+                    }
+                    MENU_COPY_LINK -> activeLinkUri?.let { uri ->
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal-link", uri))
                     }
                     else -> return false
                 }
@@ -1539,11 +1587,13 @@ class TerminalSurfaceView @JvmOverloads constructor(
         private const val MENU_PASTE = 2
         private const val MENU_EXPLODE = 3
         private const val MENU_OPEN_LINK = 4
+        private const val MENU_COPY_LINK = 5
 
         /** How long the size must stay unchanged before the grid is reported again. */
         private const val GEOMETRY_SETTLE_MILLIS = 160L
         private const val CURSOR_BLINK_MILLIS = 530L
         private const val BELL_HAPTIC_THROTTLE_MS = 150L
+        private const val BELL_FLASH_DURATION_MS = 150L
         private const val EDGE_SCROLL_INTERVAL_MS = 90L
         private const val SEARCH_CURRENT_BG = 0xFFFFB74D.toInt()
         private const val SEARCH_CURRENT_FG = 0xFF1A1C1E.toInt()

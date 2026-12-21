@@ -977,7 +977,11 @@ class NativeMiaominalRepository(
                 ?.filter(String::isNotBlank)
                 ?.distinct()
                 ?.takeIf(List<String>::isNotEmpty)
-                ?: DefaultTerminalQuickKeys
+                ?: DefaultTerminalQuickKeys,
+            terminalKeepScreenOn = preferences.getBoolean(KEY_TERMINAL_KEEP_SCREEN_ON, true),
+            terminalBellHaptic = preferences.getBoolean(KEY_TERMINAL_BELL_HAPTIC, true),
+            terminalVisualBell = preferences.getBoolean(KEY_TERMINAL_VISUAL_BELL, true),
+            terminalConfirmMultilinePaste = preferences.getBoolean(KEY_TERMINAL_CONFIRM_MULTILINE_PASTE, true)
         )
     }
 
@@ -990,6 +994,10 @@ class NativeMiaominalRepository(
             .putString(KEY_IMPORT_SOURCE, value.importSource)
             .putBoolean(KEY_BACKGROUND_KEEP_ALIVE, value.backgroundKeepAlive)
             .putString(KEY_TERMINAL_QUICK_KEYS, value.terminalQuickKeys.joinToString(","))
+            .putBoolean(KEY_TERMINAL_KEEP_SCREEN_ON, value.terminalKeepScreenOn)
+            .putBoolean(KEY_TERMINAL_BELL_HAPTIC, value.terminalBellHaptic)
+            .putBoolean(KEY_TERMINAL_VISUAL_BELL, value.terminalVisualBell)
+            .putBoolean(KEY_TERMINAL_CONFIRM_MULTILINE_PASTE, value.terminalConfirmMultilinePaste)
             .apply()
     }
 
@@ -1001,6 +1009,10 @@ class NativeMiaominalRepository(
         private const val KEY_IMPORT_SOURCE = "import_source"
         private const val KEY_BACKGROUND_KEEP_ALIVE = "background_keep_alive"
         private const val KEY_TERMINAL_QUICK_KEYS = "terminal_quick_keys"
+        private const val KEY_TERMINAL_KEEP_SCREEN_ON = "terminal_keep_screen_on"
+        private const val KEY_TERMINAL_BELL_HAPTIC = "terminal_bell_haptic"
+        private const val KEY_TERMINAL_VISUAL_BELL = "terminal_visual_bell"
+        private const val KEY_TERMINAL_CONFIRM_MULTILINE_PASTE = "terminal_confirm_multiline_paste"
 
         fun describe(error: Throwable): String = when (error) {
             is BackendException.VaultLocked -> "保险库已锁定，请先解锁"
