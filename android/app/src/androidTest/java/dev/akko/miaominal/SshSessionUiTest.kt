@@ -1,5 +1,6 @@
 package dev.akko.miaominal
 
+import androidx.annotation.StringRes
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -11,9 +12,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.BusinessSettings
 import dev.akko.miaominal.data.FakeTerminalSession
 import dev.akko.miaominal.data.HostKeyDecision
@@ -43,6 +44,10 @@ class SshSessionUiTest {
         statuses = TestFixtures.hostStatus(),
         settings = BusinessSettings(onboardingCompleted = true)
     )
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private fun label(@StringRes id: Int): String = context.getString(id)
 
     private fun setContent() {
         compose.setContent {
@@ -97,18 +102,18 @@ class SshSessionUiTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithText("确认主机密钥").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.session_trust_title)).assertIsDisplayed()
         compose.onNodeWithText("SHA256:test", substring = true).assertIsDisplayed()
 
         // Activity/state rebuild keeps showing the backend's pending request.
         restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
-        compose.onNodeWithText("确认主机密钥").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.session_trust_title)).assertIsDisplayed()
 
-        compose.onNodeWithText("仅本次信任").performClick()
+        compose.onNodeWithText(label(R.string.session_trust_accept_once)).performClick()
         compose.waitForIdle()
         assertEquals(listOf(7L to HostKeyDecision.AcceptOnce), session.respondedHostKeys)
-        compose.onNodeWithText("确认主机密钥").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.session_trust_title)).assertDoesNotExist()
     }
 
     @Test
@@ -121,9 +126,9 @@ class SshSessionUiTest {
         repository.refreshSessionSnapshots()
         setContent()
 
-        compose.onNodeWithText("主机密钥已变更").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.session_trust_changed_title)).assertIsDisplayed()
         compose.onNodeWithText("SHA256:old", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("拒绝").performClick()
+        compose.onNodeWithText(label(R.string.session_trust_reject)).performClick()
         compose.waitForIdle()
     }
 
@@ -149,7 +154,7 @@ class SshSessionUiTest {
         )
         fields[0].performTextInput("secret")
         fields[1].performTextInput("123456")
-        compose.onNodeWithText("提交").performClick()
+        compose.onNodeWithText(label(R.string.session_auth_submit)).performClick()
         compose.waitForIdle()
 
         assertEquals(1, session.respondedKeyboardInteractive.size)
@@ -162,11 +167,10 @@ class SshSessionUiTest {
     fun remoteEchoRendersAfterTerminalInput() {
         setContent()
         compose.onNodeWithText("edge-sg-prod").performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         awaitTerminalSurface()
 
         val session = latestSession()
-        compose.onNodeWithContentDescription("Ctrl+C：中断当前输入").performClick()
+        compose.onNodeWithContentDescription(label(R.string.term_key_interrupt)).performClick()
         compose.waitForIdle()
 
         assertTrue("key dock must reach the session", session.handledKeys.contains("c"))
@@ -180,19 +184,18 @@ class SshSessionUiTest {
     fun inputRacingADisconnectDoesNotCrash() {
         setContent()
         compose.onNodeWithText("edge-sg-prod").performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         awaitTerminalSurface()
 
         val session = latestSession()
         // The backend rejects the write (session just ended) while the UI still
         // considers it connected: the view must swallow the failure.
         session.failNextSend = true
-        compose.onNodeWithContentDescription("Ctrl+C：中断当前输入").performClick()
+        compose.onNodeWithContentDescription(label(R.string.term_key_interrupt)).performClick()
         compose.waitForIdle()
         assertTrue("the rejected key must not reach the session", session.handledKeys.isEmpty())
 
         // The surface stays usable once the session accepts input again.
-        compose.onNodeWithContentDescription("Ctrl+C：中断当前输入").performClick()
+        compose.onNodeWithContentDescription(label(R.string.term_key_interrupt)).performClick()
         compose.waitForIdle()
         assertTrue(session.handledKeys.contains("c"))
     }
@@ -201,15 +204,13 @@ class SshSessionUiTest {
     fun multipleSessionsAppearInTheDrawer() {
         setContent()
         compose.onNodeWithText("edge-sg-prod").performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         awaitTerminalSurface()
         androidx.test.espresso.Espresso.pressBack()
         compose.waitForIdle()
         compose.onNodeWithText("home-lab").performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         awaitTerminalSurface()
 
-        compose.onNodeWithContentDescription("打开侧边栏").performClick()
+        compose.onNodeWithContentDescription(label(R.string.links_sidebar_toggle)).performClick()
         compose.waitForIdle()
         assertEquals(2, repository.sessions.value.size)
         assertTrue(compose.onAllNodesWithText("edge-sg-prod").fetchSemanticsNodes().isNotEmpty())

@@ -3,7 +3,6 @@ package dev.akko.miaominal
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso
 import dev.akko.miaominal.data.BusinessSettings
@@ -55,7 +54,6 @@ class FrameBudgetUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             compose.onAllNodesWithTag("terminal-surface").fetchSemanticsNodes().isNotEmpty()
         }
