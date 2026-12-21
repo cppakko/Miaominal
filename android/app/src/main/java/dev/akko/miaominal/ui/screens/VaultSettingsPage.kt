@@ -1,6 +1,7 @@
 package dev.akko.miaominal.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -17,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.*
@@ -60,7 +62,11 @@ internal fun MobileVaultSettingsPage(operations: SettingsOperations, modifier: M
                 VaultMode.Unlocked -> R.string.desktop_vault_unlocked
             }), style = MaterialTheme.typography.titleLarge)
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            val error = operations.vaultError?.let(::describeSyncError) ?: status.error ?: settingsError
+            val error = if (operations.vaultForm == null) {
+                operations.vaultError?.let(::describeSyncError) ?: status.error ?: settingsError
+            } else {
+                status.error ?: settingsError
+            }
             error?.let { SettingsErrorText(it) }
             when (status.mode) {
                 VaultMode.Disabled -> Button(enabled = !busy, onClick = { operations.openVault(VaultForm.Enable) }) { Text(stringResource(R.string.desktop_vault_enable)) }
@@ -84,16 +90,23 @@ internal fun MobileVaultSettingsPage(operations: SettingsOperations, modifier: M
     }
     operations.vaultForm?.let { form ->
         val close = { if (!busy) { if (operations.passwordDirty) discardConfirm = true else operations.clearVaultForm() }; Unit }
+        val formScroll = rememberScrollState()
         SettingsEditorPanel(title = stringResource(when (form) {
             VaultForm.Enable -> R.string.desktop_vault_enable
             VaultForm.Unlock -> R.string.vault_unlock
             VaultForm.Change -> R.string.settings_change_password
-        }), busy = busy, onDismiss = close) {
+        }), busy = busy, onDismiss = close, scrollState = formScroll) {
             var visible by rememberSaveable { mutableStateOf(false) }
             val focus = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
             val focusRequests = remember(form) { List(3) { FocusRequester() } }
             val errorBring = remember { BringIntoViewRequester() }
-            LaunchedEffect(operations.vaultError) { if (operations.vaultError != null) errorBring.bringIntoView() }
+            LaunchedEffect(operations.vaultError) {
+                if (operations.vaultError != null) {
+                    formScroll.scrollTo(0)
+                    errorBring.bringIntoView()
+                }
+            }
             LaunchedEffect(form) { focusRequests[if (form == VaultForm.Change) 0 else 1].requestFocus() }
             LaunchedEffect(operations.passwordError) {
                 operations.passwordError?.let { focusRequests[when (it) {
@@ -102,7 +115,8 @@ internal fun MobileVaultSettingsPage(operations: SettingsOperations, modifier: M
                     else -> 2
                 }].requestFocus() }
             }
-            val submit = { operations.submitVault(repository) }
+            val submit = { keyboard?.hide(); focus.clearFocus(); operations.submitVault(repository) }
+            Box(Modifier.bringIntoViewRequester(errorBring)) { operations.vaultError?.let { SettingsErrorText(describeSyncError(it)) } }
             val fields = buildList {
                 if (form == VaultForm.Change) add(Triple(R.string.settings_current_password, operations.currentPassword, 0))
                 add(Triple(if (form == VaultForm.Unlock) R.string.desktop_vault_passphrase else R.string.settings_new_password, operations.password, 1))
@@ -122,7 +136,6 @@ internal fun MobileVaultSettingsPage(operations: SettingsOperations, modifier: M
                     keyboardActions = KeyboardActions(onNext = { focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Next) }, onDone = { submit() }), modifier = Modifier.fillMaxWidth().focusRequester(focusRequests[field]))
             }
             SettingsToggleRow(title = stringResource(R.string.settings_show_password), checked = visible, onCheckedChange = { visible = it })
-            Box(Modifier.bringIntoViewRequester(errorBring)) { operations.vaultError?.let { SettingsErrorText(describeSyncError(it)) } }
             Button(onClick = submit, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(when (form) { VaultForm.Enable -> R.string.desktop_vault_enable; VaultForm.Unlock -> R.string.vault_unlock; VaultForm.Change -> R.string.settings_change_password }))
             }

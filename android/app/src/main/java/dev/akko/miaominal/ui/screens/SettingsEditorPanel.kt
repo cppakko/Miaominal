@@ -1,5 +1,6 @@
 package dev.akko.miaominal.ui.screens
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,7 +24,14 @@ import dev.akko.miaominal.ui.components.WorkspaceBackHandler
 /** Owns editor insets; leaves the underlying navigation chrome in place. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsEditorPanel(title: String, busy: Boolean, onDismiss: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsEditorPanel(
+    title: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    scroll: Boolean = true,
+    scrollState: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit
+) {
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = false, dismissOnClickOutside = false)) {
@@ -39,7 +47,7 @@ internal fun SettingsEditorPanel(title: String, busy: Boolean, onDismiss: () -> 
             })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp).fillMaxWidth()
-                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                .then(if (scroll) Modifier.verticalScroll(scrollState) else Modifier).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 content()
             }
