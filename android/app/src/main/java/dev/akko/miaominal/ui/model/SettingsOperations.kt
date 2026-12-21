@@ -68,6 +68,27 @@ class SettingsOperations : ViewModel() {
             catch (failure: Exception) { typographyError = failure }
         }
     }
+    fun saveTerminalAppearance(
+        repository: MiaominalRepository,
+        colorScheme: String? = null,
+        cursorStyle: String? = null
+    ) {
+        typographyError = null
+        viewModelScope.launch {
+            try {
+                typographyWrites.withLock {
+                    repository.updateSettings {
+                        it.copy(
+                            terminalColorScheme = colorScheme ?: it.terminalColorScheme,
+                            terminalCursorStyle = cursorStyle ?: it.terminalCursorStyle
+                        )
+                    }.onFailure { typographyError = it }
+                }
+            } catch (failure: Exception) {
+                typographyError = failure
+            }
+        }
+    }
     var vaultForm by mutableStateOf<VaultForm?>(null); private set
     var currentPassword by mutableStateOf("")
     var password by mutableStateOf("")

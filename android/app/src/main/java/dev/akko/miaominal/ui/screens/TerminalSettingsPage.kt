@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -67,9 +68,11 @@ internal fun MobileTerminalSettingsPage(modifier: Modifier, focusAnchor: String?
             save(restoreTerminalKey(normalizeTerminalQuickKeys(repository.devicePreferences.value.terminalQuickKeys), removed)) }
     }
     Box(modifier) {
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("terminal-settings-list"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "terminal-typography") { SectionTitle(stringResource(R.string.desktop_appearance_typography_group), focused = focusAnchor == "terminal-typography") }
             item { TerminalTypographySettings() }
+            item(key = "terminal-appearance") { SectionTitle(stringResource(R.string.terminal_appearance_group), focused = focusAnchor == "terminal-appearance") }
+            item { TerminalAppearanceSettings() }
             item(key = "terminal-preview") { SectionTitle(stringResource(R.string.terminal_shortcuts_preview)) }
             item { Text(values.mapNotNull { value -> AllTerminalKeys.firstOrNull { it.value == value }?.label }.joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge) }
             item(key = "terminal-quick") { SectionTitle(stringResource(R.string.terminal_shortcuts_quick_group)) }

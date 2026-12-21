@@ -102,6 +102,10 @@ enum class SettingsEntry(
         R.string.font_line_height_label, R.string.setting_terminal_shortcuts_desc),
     TerminalSystemScale(SettingsDestination.TerminalKeys, "terminal-typography",
         R.string.ux_follow_font, R.string.ux_follow_font_hint),
+    TerminalColorScheme(SettingsDestination.TerminalKeys, "terminal-appearance",
+        R.string.terminal_color_scheme_label, R.string.terminal_color_scheme_desc),
+    TerminalCursorStyle(SettingsDestination.TerminalKeys, "terminal-appearance",
+        R.string.terminal_cursor_style_label, R.string.terminal_cursor_style_desc),
     AppearanceTheme(
         SettingsDestination.Appearance, "appearance-theme",
         R.string.appearance_theme_group, R.string.appearance_dynamic_color_desc

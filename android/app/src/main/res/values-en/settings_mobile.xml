@@ -44,4 +44,21 @@
     <string name="settings_import_credentials">Password included: %1$s; key passphrase included: %2$s; agent forwarding: %3$s</string>
     <string name="settings_yes">Yes</string>
     <string name="settings_no">No</string>
+    <string name="terminal_appearance_group">Terminal colors and cursor</string>
+    <string name="terminal_color_scheme_label">Terminal color scheme</string>
+    <string name="terminal_color_scheme_desc">Choose foreground, background, and ANSI terminal colors</string>
+    <string name="terminal_scheme_theme_default">Follow theme</string>
+    <string name="terminal_scheme_dracula">Dracula</string>
+    <string name="terminal_scheme_nord">Nord</string>
+    <string name="terminal_scheme_catppuccin_mocha">Catppuccin Mocha</string>
+    <string name="terminal_scheme_catppuccin_latte">Catppuccin Latte</string>
+    <string name="terminal_scheme_solarized_dark">Solarized Dark</string>
+    <string name="terminal_scheme_solarized_light">Solarized Light</string>
+    <string name="terminal_scheme_tokyo_night">Tokyo Night</string>
+    <string name="terminal_scheme_one_dark">One Dark</string>
+    <string name="terminal_cursor_style_label">Terminal cursor style</string>
+    <string name="terminal_cursor_style_desc">Choose block, beam, or underline cursor</string>
+    <string name="terminal_cursor_block">Block</string>
+    <string name="terminal_cursor_beam">Beam</string>
+    <string name="terminal_cursor_underline">Underline</string>
 </resources>

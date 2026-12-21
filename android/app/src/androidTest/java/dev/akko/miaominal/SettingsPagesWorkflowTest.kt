@@ -88,4 +88,29 @@ class SettingsPagesWorkflowTest {
         compose.waitUntil { operations.importedCount == 25 }
         compose.runOnIdle { assertEquals(25, base.hosts.value.size) }
     }
+
+    @Test fun terminalAppearanceSelectsColorSchemeAndCursorStyle() {
+        val repository = InMemoryMiaominalRepository()
+        compose.setContent {
+            CompositionLocalProvider(LocalMiaominalRepository provides repository) {
+                MiaominalTheme {
+                    Box(Modifier.requiredSize(360.dp, 720.dp)) {
+                        MobileTerminalSettingsPage(Modifier.fillMaxSize(), focusAnchor = "terminal-appearance")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("terminal-settings-list").performScrollToNode(hasTestTag("terminal-scheme-dracula"))
+        compose.onNodeWithText(label(R.string.terminal_scheme_dracula)).performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.settings.value.terminalColorScheme == "dracula"
+        }
+
+        compose.onNodeWithTag("terminal-settings-list").performScrollToNode(hasTestTag("terminal-cursor-beam"))
+        compose.onNodeWithText(label(R.string.terminal_cursor_beam)).performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.settings.value.terminalCursorStyle == "beam"
+        }
+    }
 }

@@ -44,4 +44,21 @@
     <string name="settings_import_credentials">含密码：%1$s；含密钥口令：%2$s；代理转发：%3$s</string>
     <string name="settings_yes">是</string>
     <string name="settings_no">否</string>
+    <string name="terminal_appearance_group">终端配色与光标</string>
+    <string name="terminal_color_scheme_label">终端配色方案</string>
+    <string name="terminal_color_scheme_desc">配置终端前景色、背景色与 ANSI 调色板</string>
+    <string name="terminal_scheme_theme_default">跟随主题</string>
+    <string name="terminal_scheme_dracula">Dracula</string>
+    <string name="terminal_scheme_nord">Nord</string>
+    <string name="terminal_scheme_catppuccin_mocha">Catppuccin Mocha</string>
+    <string name="terminal_scheme_catppuccin_latte">Catppuccin Latte</string>
+    <string name="terminal_scheme_solarized_dark">Solarized Dark</string>
+    <string name="terminal_scheme_solarized_light">Solarized Light</string>
+    <string name="terminal_scheme_tokyo_night">Tokyo Night</string>
+    <string name="terminal_scheme_one_dark">One Dark</string>
+    <string name="terminal_cursor_style_label">终端光标样式</string>
+    <string name="terminal_cursor_style_desc">选择方块、竖线或下划线光标</string>
+    <string name="terminal_cursor_block">方块</string>
+    <string name="terminal_cursor_beam">竖线</string>
+    <string name="terminal_cursor_underline">下划线</string>
 </resources>

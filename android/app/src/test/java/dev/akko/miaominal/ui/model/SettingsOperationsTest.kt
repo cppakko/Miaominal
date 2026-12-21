@@ -170,4 +170,23 @@ class SettingsOperationsTest {
         assertEquals("terminal-quick", terminalSettingsAnchor("terminal-quick"))
         assertNull(terminalSettingsAnchor(null))
     }
+
+    @Test fun saveTerminalAppearanceUpdatesSchemeAndCursorAndRecordsFailure() = runTest {
+        val base = InMemoryMiaominalRepository()
+        operations.saveTerminalAppearance(base, colorScheme = "dracula")
+        operations.saveTerminalAppearance(base, cursorStyle = "beam")
+        advanceUntilIdle()
+        assertEquals("dracula", base.settings.value.terminalColorScheme)
+        assertEquals("beam", base.settings.value.terminalCursorStyle)
+        assertNull(operations.typographyError)
+
+        val failing = object : MiaominalRepository by base {
+            override suspend fun updateSettings(transform: (BusinessSettings) -> BusinessSettings): Result<Unit> =
+                Result.failure(IllegalStateException("save terminal appearance failed"))
+        }
+        operations.saveTerminalAppearance(failing, colorScheme = "nord")
+        advanceUntilIdle()
+        assertEquals("save terminal appearance failed", operations.typographyError?.message)
+        assertEquals("dracula", base.settings.value.terminalColorScheme)
+    }
 }
