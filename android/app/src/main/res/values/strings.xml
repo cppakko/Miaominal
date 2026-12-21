@@ -852,4 +852,21 @@
     <string name="agent_file_picker_empty">此目录中没有可选文件或文件夹</string>
     <string name="agent_attach_file">添加远端文件引用</string>
     <string name="agent_remove_file">移除文件引用：%1$s</string>
+    <string name="term_key_eof">Ctrl+D：结束输入</string>
+    <string name="term_key_suspend">Ctrl+Z：挂起当前任务</string>
+    <string name="term_key_search_history">Ctrl+R：搜索命令历史</string>
+    <string name="term_key_copy">复制选区内容</string>
+    <string name="term_key_find">搜索终端输出</string>
+    <string name="term_key_f1">F1 功能键</string>
+    <string name="term_key_f2">F2 功能键</string>
+    <string name="term_key_f3">F3 功能键</string>
+    <string name="term_key_f4">F4 功能键</string>
+    <string name="term_key_f5">F5 功能键</string>
+    <string name="term_key_f6">F6 功能键</string>
+    <string name="term_key_f7">F7 功能键</string>
+    <string name="term_key_f8">F8 功能键</string>
+    <string name="term_key_f9">F9 功能键</string>
+    <string name="term_key_f10">F10 功能键</string>
+    <string name="term_key_f11">F11 功能键</string>
+    <string name="term_key_f12">F12 功能键</string>
 </resources>

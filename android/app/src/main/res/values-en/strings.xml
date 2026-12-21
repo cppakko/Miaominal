@@ -826,4 +826,21 @@
     <string name="agent_file_picker_empty">No files or folders in this directory</string>
     <string name="agent_attach_file">Add remote file reference</string>
     <string name="agent_remove_file">Remove file reference: %1$s</string>
+    <string name="term_key_eof">Ctrl+D: send EOF</string>
+    <string name="term_key_suspend">Ctrl+Z: suspend foreground job</string>
+    <string name="term_key_search_history">Ctrl+R: search command history</string>
+    <string name="term_key_copy">Copy selection</string>
+    <string name="term_key_find">Search terminal output</string>
+    <string name="term_key_f1">F1 function key</string>
+    <string name="term_key_f2">F2 function key</string>
+    <string name="term_key_f3">F3 function key</string>
+    <string name="term_key_f4">F4 function key</string>
+    <string name="term_key_f5">F5 function key</string>
+    <string name="term_key_f6">F6 function key</string>
+    <string name="term_key_f7">F7 function key</string>
+    <string name="term_key_f8">F8 function key</string>
+    <string name="term_key_f9">F9 function key</string>
+    <string name="term_key_f10">F10 function key</string>
+    <string name="term_key_f11">F11 function key</string>
+    <string name="term_key_f12">F12 function key</string>
 </resources>

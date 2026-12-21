@@ -136,6 +136,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
     /** Called when a clean tap detects or clears a hyperlink URI under the touched cell. */
     var onLinkDetected: ((String?) -> Unit)? = null
 
+    /** Called when hardware Ctrl+Tab / Ctrl+Shift+Tab switches between open sessions. */
+    var onSwitchSessionDelta: ((Int) -> Unit)? = null
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
         textSize = 14f * resources.displayMetrics.scaledDensity
@@ -938,6 +941,24 @@ class TerminalSurfaceView @JvmOverloads constructor(
         }
     }
 
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL && session != null) {
+            val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (vScroll != 0f) {
+                val lines = (vScroll * 3f).roundToInt().let {
+                    if (it == 0) {
+                        if (vScroll > 0f) 1 else -1
+                    } else {
+                        it
+                    }
+                }
+                dispatchScrollLines(lines, event.x, event.y)
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val session = session ?: return false
         lastTouchX = event.x
@@ -1204,6 +1225,23 @@ class TerminalSurfaceView @JvmOverloads constructor(
         val alt = event.isAltPressed || modifierState.altActive
         val shift = event.isShiftPressed
         if (phase == 0) {
+            if (control && event.keyCode == KeyEvent.KEYCODE_TAB && onSwitchSessionDelta != null) {
+                onSwitchSessionDelta?.invoke(if (shift) -1 else 1)
+                if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
+                return true
+            }
+            if (control && !alt && event.keyCode == KeyEvent.KEYCODE_INSERT) {
+                copySelection()?.takeIf { it.isNotEmpty() }?.let { text ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
+                }
+                if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
+                return true
+            }
+            if (shift && !control && !alt && event.keyCode == KeyEvent.KEYCODE_INSERT) {
+                pasteFromClipboard()
+                return true
+            }
             if (control && shift) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_C -> {
@@ -1259,7 +1297,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
             }
             onLinkDetected?.invoke(null)
         }
-        val named = namedKeyFor(event.keyCode)
+        val named = namedKeyFor(event.keyCode, control || alt)
         val keyChar = if (!control && !alt && event.unicodeChar != 0) {
             String(Character.toChars(event.unicodeChar))
         } else {
@@ -1282,7 +1320,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         return false
     }
 
-    private fun namedKeyFor(keyCode: Int): String? = when (keyCode) {
+    private fun namedKeyFor(keyCode: Int, hasCtrlOrAlt: Boolean): String? = when (keyCode) {
         KeyEvent.KEYCODE_DPAD_UP -> "up"
         KeyEvent.KEYCODE_DPAD_DOWN -> "down"
         KeyEvent.KEYCODE_DPAD_LEFT -> "left"
@@ -1292,6 +1330,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         KeyEvent.KEYCODE_ESCAPE -> "escape"
         KeyEvent.KEYCODE_DEL -> "backspace"
         KeyEvent.KEYCODE_FORWARD_DEL -> "delete"
+        KeyEvent.KEYCODE_INSERT -> "insert"
         KeyEvent.KEYCODE_MOVE_HOME -> "home"
         KeyEvent.KEYCODE_MOVE_END -> "end"
         KeyEvent.KEYCODE_PAGE_UP -> "pageup"
@@ -1308,13 +1347,15 @@ class TerminalSurfaceView @JvmOverloads constructor(
         KeyEvent.KEYCODE_F10 -> "f10"
         KeyEvent.KEYCODE_F11 -> "f11"
         KeyEvent.KEYCODE_F12 -> "f12"
-        else -> {
+        else -> when {
+            hasCtrlOrAlt && keyCode == KeyEvent.KEYCODE_SPACE -> "space"
+            hasCtrlOrAlt && keyCode == KeyEvent.KEYCODE_LEFT_BRACKET -> "["
+            hasCtrlOrAlt && keyCode == KeyEvent.KEYCODE_RIGHT_BRACKET -> "]"
+            hasCtrlOrAlt && keyCode == KeyEvent.KEYCODE_BACKSLASH -> "\\"
+            hasCtrlOrAlt && keyCode == KeyEvent.KEYCODE_SLASH -> "/"
             // Ctrl/Alt combinations need the logical key name even for letters.
-            if (eventKeyIsCharacter(keyCode)) {
-                (eventKeyChar(keyCode) ?: return null).toString()
-            } else {
-                null
-            }
+            eventKeyIsCharacter(keyCode) -> (eventKeyChar(keyCode) ?: return null).toString()
+            else -> null
         }
     }
 
@@ -1424,7 +1465,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
             val value = text?.toString().orEmpty()
             if (value.isNotEmpty()) {
                 val mods = modifierState
-                if (mods.anyActive) {
+                if (value == "\n" || value == "\r") {
+                    sendKey("enter", null, mods.ctrlActive, mods.altActive, false, 0)
+                    if (mods.anyActive) onConsumeOneShotModifiers?.invoke()
+                } else if (mods.anyActive) {
                     val first = value[0]
                     val keyName = if (first == ' ') "space" else first.lowercaseChar().toString()
                     val handled = sendKey(
@@ -1442,11 +1486,13 @@ class TerminalSurfaceView @JvmOverloads constructor(
                         sendBytes(first.toString().toByteArray(StandardCharsets.UTF_8))
                     }
                     if (value.length > 1) {
-                        sendBytes(value.substring(1).toByteArray(StandardCharsets.UTF_8))
+                        val rest = value.substring(1).replace("\r\n", "\r").replace('\n', '\r')
+                        sendBytes(rest.toByteArray(StandardCharsets.UTF_8))
                     }
                     onConsumeOneShotModifiers?.invoke()
                 } else {
-                    sendBytes(value.toByteArray(StandardCharsets.UTF_8))
+                    val normalized = value.replace("\r\n", "\r").replace('\n', '\r')
+                    sendBytes(normalized.toByteArray(StandardCharsets.UTF_8))
                 }
             }
             invalidate()
@@ -1469,11 +1515,17 @@ class TerminalSurfaceView @JvmOverloads constructor(
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
             if (!inputEnabled) return true
             resetCursorBlink()
-            repeat(beforeLength.coerceAtMost(64)) {
+            repeat(beforeLength.coerceAtLeast(0).coerceAtMost(64)) {
                 sendKey("backspace", null, false, false, false, 0)
+            }
+            repeat(afterLength.coerceAtLeast(0).coerceAtMost(64)) {
+                sendKey("delete", null, false, false, false, 0)
             }
             return true
         }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            deleteSurroundingText(beforeLength, afterLength)
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
             return handleHardwareKey(event, if (event.action == KeyEvent.ACTION_UP) 2 else 0)

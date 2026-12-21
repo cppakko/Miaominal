@@ -134,7 +134,10 @@ fun TerminalScreen(
         )
     } + sftpLinks + agentLinks
     val repository = LocalMiaominalRepository.current
+    val screenContext = androidx.compose.ui.platform.LocalContext.current
     val settings by repository.settings.collectAsState()
+    val currentSessionTabs by rememberUpdatedState(sessionTabs)
+    val currentOnSwitchSession by rememberUpdatedState(onSwitchSession)
     var expanded by rememberSaveable { mutableStateOf(false) }
     var fontSize by rememberSaveable(settings.terminalFontSize) {
         mutableFloatStateOf(settings.terminalFontSize.coerceIn(8f, 32f))
@@ -340,6 +343,14 @@ fun TerminalScreen(
                             view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
                             view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
                             view.onLinkDetected = { detectedLink = it }
+                            view.onSwitchSessionDelta = { delta ->
+                                val tabs = currentSessionTabs
+                                if (tabs.size > 1) {
+                                    val idx = tabs.indexOfFirst { it.active }.takeIf { it >= 0 } ?: 0
+                                    val next = (idx + delta).mod(tabs.size)
+                                    currentOnSwitchSession(tabs[next].id)
+                                }
+                            }
                             surfaceView = view
                         }
                     },
@@ -360,6 +371,14 @@ fun TerminalScreen(
                         view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
                         view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
                         view.onLinkDetected = { detectedLink = it }
+                        view.onSwitchSessionDelta = { delta ->
+                            val tabs = currentSessionTabs
+                            if (tabs.size > 1) {
+                                val idx = tabs.indexOfFirst { it.active }.takeIf { it >= 0 } ?: 0
+                                val next = (idx + delta).mod(tabs.size)
+                                currentOnSwitchSession(tabs[next].id)
+                            }
+                        }
                     }
                 )
                 detectedLink?.takeIf { connected }?.let { uri ->
@@ -437,6 +456,18 @@ fun TerminalScreen(
                             "CTRL" -> modifiers = modifiers.toggleCtrl()
                             "ALT" -> modifiers = modifiers.toggleAlt()
                             "PASTE" -> surfaceView?.pasteFromClipboard()
+                            "COPY" -> {
+                                val text = surfaceView?.copySelection()
+                                if (!text.isNullOrEmpty()) {
+                                    val clipboard = screenContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
+                                    runCatching { session?.clearSelection() }
+                                }
+                            }
+                            "SEARCH" -> {
+                                searchOpen = !searchOpen
+                                if (!searchOpen) runCatching { session?.search(null) }
+                            }
                             else -> {
                                 sendDockKey(session, key, modifiers.ctrlActive, modifiers.altActive)
                                 if (modifiers.anyActive) modifiers = modifiers.consumeOneShot()
@@ -647,6 +678,11 @@ private fun sendDockKey(
             "PAGEDOWN" -> session.handleKey("pagedown", null, ctrl, alt, false)
             "ERASE" -> session.handleKey("u", null, true, alt, false)
             "CLEAR" -> session.handleKey("l", null, true, alt, false)
+            "EOF" -> session.handleKey("d", null, true, alt, false)
+            "SUSP" -> session.handleKey("z", null, true, alt, false)
+            "HIST" -> session.handleKey("r", null, true, alt, false)
+            "F1", "F2", "F3", "F4", "F5", "F6",
+            "F7", "F8", "F9", "F10", "F11", "F12" -> session.handleKey(key.lowercase(), null, ctrl, alt, false)
             // Symbols go straight to the PTY when unmodified; popping the IME for one character
             // is disruptive when a hardware keyboard is attached.
             "/", "|", "~", "-", "*", "!", ":", "\\" -> if (ctrl || alt) {
