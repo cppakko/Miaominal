@@ -883,4 +883,5 @@
     <string name="terminal_confirm_multiline_paste_title">粘贴多行内容前确认</string>
     <string name="terminal_confirm_multiline_paste_desc">防止误粘贴换行符直接执行命令</string>
     <string name="terminal_link_copied">已复制链接</string>
+    <string name="terminal_font_size_hud">%1$d sp</string>
 </resources>

@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RenderNode
@@ -30,8 +31,11 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.Magnifier
 import android.widget.OverScroller
 import dev.akko.miaominal.R
 import dev.akko.miaominal.data.BackgroundPolicy
@@ -74,6 +78,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
             field = value
             abortFling()
             stopEdgeScroll()
+            dismissMagnifier()
             draggingHandle = DragHandle.None
             activeLinkUri = null
             onLinkDetected?.invoke(null)
@@ -82,13 +87,16 @@ class TerminalSurfaceView @JvmOverloads constructor(
             rowNodes.clear()
             columns = 0
             lines = 0
+            historySize = 0
             composingText = null
             cursorShape = TerminalCursorShape.Block
             cursorColor = 0xFFE8EAED.toInt()
             cursorBlinking = true
             lastBellSequence = -1L
             bellFlashStartMs = 0L
+            lastScrollActivityMs = 0L
             removeCallbacks(bellFlashRunnable)
+            removeCallbacks(scrollbarFadeRunnable)
             resetCursorBlink()
             invalidate()
         }
@@ -245,6 +253,18 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private var bellFlashStartMs = 0L
     private val bellFlashPaint = Paint()
     private val bellFlashRunnable = Runnable { invalidate() }
+    private var historySize = 0
+    private var lastScrollActivityMs = 0L
+    private val scrollbarPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scrollbarFadeRunnable = Runnable { invalidate() }
+    private val inputMethodManager by lazy {
+        context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    }
+    private var cursorAnchorMonitoring = false
+    private val cursorAnchorMatrix = Matrix()
+    private val screenLocation = IntArray(2)
+    private var magnifier: Magnifier? = null
+    private var lastSelectionCell: Pair<Int, Int>? = null
     private var selection: TerminalSelectionModel? = null
     private var displayOffset = 0
     private var modes = TerminalModesModel(
@@ -415,12 +435,58 @@ class TerminalSurfaceView @JvmOverloads constructor(
         if (!longPressScheduled) return@Runnable
         val anchor = selectionAnchor ?: return@Runnable
         selecting = true
+        lastSelectionCell = anchor
         selectionGeneration += 1
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         // Select the word under the finger: a plain point would leave the
         // selection empty (invisible) until the user drags, and the backend
         // collapses selections that start outside the grid.
         session?.startSelection(anchor.first, anchor.second, SIDE_LEFT, TerminalSelectionKind.SEMANTIC)
+        showMagnifier(lastTouchX, lastTouchY)
         invalidate()
+    }
+
+    private fun showMagnifier(x: Float, y: Float) {
+        if (!isAttachedToWindow || width <= 0 || height <= 0) return
+        val clampedX = x.coerceIn(paddingLeft.toFloat(), (width - paddingRight).toFloat().coerceAtLeast(paddingLeft.toFloat()))
+        val clampedY = y.coerceIn(paddingTop.toFloat(), (height - paddingBottom).toFloat().coerceAtLeast(paddingTop.toFloat()))
+        val active = magnifier ?: runCatching { Magnifier.Builder(this).build() }.getOrNull()?.also {
+            magnifier = it
+        } ?: return
+        runCatching { active.show(clampedX, clampedY) }
+    }
+
+    private fun dismissMagnifier() {
+        magnifier?.let { runCatching { it.dismiss() } }
+        lastSelectionCell = null
+    }
+
+    private fun pushCursorAnchorInfo() {
+        if (!cursorAnchorMonitoring || !isAttachedToWindow || !hasFocus()) return
+        if (!cursorVisible || lines <= 0 || cellHeight <= 1f) return
+        val viewport = viewport()
+        if (cursorLine !in viewport.firstRow until viewport.endRowExclusive) return
+        getLocationOnScreen(screenLocation)
+        cursorAnchorMatrix.reset()
+        cursorAnchorMatrix.postTranslate(screenLocation[0].toFloat(), screenLocation[1].toFloat())
+        val left = paddingLeft + cursorColumn * cellWidth
+        val top = paddingTop + viewport.rowTop(cursorLine)
+        val bottom = top + cellHeight
+        val baselineY = top + baseline
+        val builder = CursorAnchorInfo.Builder()
+            .setMatrix(cursorAnchorMatrix)
+            .setInsertionMarkerLocation(
+                left,
+                top,
+                baselineY,
+                bottom,
+                CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION
+            )
+        val composing = composingText
+        if (!composing.isNullOrEmpty()) {
+            builder.setComposingText(0, composing)
+        }
+        inputMethodManager?.updateCursorAnchorInfo(this, builder.build())
     }
 
     fun applyFrame(frame: TerminalFrameModel) {
@@ -442,8 +508,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
         val prevCursorVisible = cursorVisible
         val prevCursorShape = cursorShape
         val prevCursorBlinking = cursorBlinking
+        val prevDisplayOffset = displayOffset
         columns = frame.columns
         lines = frame.lines
+        historySize = frame.historySize
         defaultFg = frame.defaultFg
         defaultBg = frame.defaultBg
         cursorVisible = frame.cursorVisible
@@ -455,6 +523,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
         selection = frame.selection
         displayOffset = frame.displayOffset
         modes = frame.modes
+        if (displayOffset != prevDisplayOffset && historySize > 0 && !modes.alternateScreen) {
+            lastScrollActivityMs = SystemClock.uptimeMillis()
+        }
         if (lastBellSequence < 0L) {
             lastBellSequence = frame.bellSequence
         } else if (frame.bellSequence > lastBellSequence) {
@@ -497,6 +568,16 @@ class TerminalSurfaceView @JvmOverloads constructor(
             resetCursorBlink()
         } else {
             updateCursorBlink()
+        }
+        if (cursorAnchorMonitoring && (
+                cursorLine != prevCursorLine ||
+                    cursorColumn != prevCursorColumn ||
+                    cursorVisible != prevCursorVisible ||
+                    displayOffset != prevDisplayOffset ||
+                    geometryChanged
+                )
+        ) {
+            pushCursorAnchorInfo()
         }
         invalidate()
     }
@@ -572,6 +653,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         configuredLineHeightPx = clampedLineHeight
         updateMetrics()
         clearRowRecordings()
+        if (cursorAnchorMonitoring) pushCursorAnchorInfo()
         invalidate()
         // A different cell size changes how many columns and lines fit, and the
         // view keeps its pixel size, so onSizeChanged never fires: report the new
@@ -597,6 +679,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (geometryPolicy.needsInitialReport) reportGeometryIfChanged()
+        if (cursorAnchorMonitoring) post { pushCursorAnchorInfo() }
         scheduleGeometry()
     }
 
@@ -631,6 +714,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
         removeCallbacks(toggleCursorBlink)
         bellFlashStartMs = 0L
         removeCallbacks(bellFlashRunnable)
+        removeCallbacks(scrollbarFadeRunnable)
+        cursorAnchorMonitoring = false
+        dismissMagnifier()
+        magnifier = null
         abortFling()
         stopEdgeScroll()
         velocityTracker?.recycle()
@@ -670,6 +757,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         drawComposing(canvas)
         drawSelectionHandles(canvas)
         canvas.restoreToCount(gridSave)
+        drawScrollIndicator(canvas)
         if (bellFlashStartMs > 0L) {
             val elapsed = SystemClock.uptimeMillis() - bellFlashStartMs
             if (elapsed in 0 until BELL_FLASH_DURATION_MS) {
@@ -680,6 +768,45 @@ class TerminalSurfaceView @JvmOverloads constructor(
             } else {
                 bellFlashStartMs = 0L
             }
+        }
+    }
+
+    private fun drawScrollIndicator(canvas: Canvas) {
+        if (modes.alternateScreen || historySize <= 0 || lines <= 0) return
+        val elapsed = SystemClock.uptimeMillis() - lastScrollActivityMs
+        val shouldShow = displayOffset > 0 || elapsed in 0 until SCROLLBAR_VISIBLE_MS
+        if (!shouldShow) return
+        val alphaFactor = if (displayOffset > 0 || elapsed < SCROLLBAR_VISIBLE_MS - SCROLLBAR_FADE_MS) {
+            1f
+        } else {
+            (1f - (elapsed - (SCROLLBAR_VISIBLE_MS - SCROLLBAR_FADE_MS)).toFloat() / SCROLLBAR_FADE_MS)
+                .coerceIn(0f, 1f)
+        }
+        val density = resources.displayMetrics.density
+        val trackTop = paddingTop.toFloat() + 4f * density
+        val trackBottom = (height - paddingBottom).toFloat() - 4f * density
+        val trackHeight = (trackBottom - trackTop).coerceAtLeast(1f)
+        val totalLines = (historySize + lines).toFloat()
+        val minThumbHeight = 24f * density
+        val thumbHeight = (trackHeight * (lines.toFloat() / totalLines))
+            .coerceIn(minThumbHeight.coerceAtMost(trackHeight), trackHeight)
+        val scrollFraction = ((historySize - displayOffset).toFloat() / historySize.toFloat()).coerceIn(0f, 1f)
+        val thumbTop = trackTop + (trackHeight - thumbHeight) * scrollFraction
+        val thumbWidth = 3f * density
+        val thumbRight = width - 3f * density
+        val thumbLeft = thumbRight - thumbWidth
+        val radius = thumbWidth / 2f
+        val baseColor = if (ColorUtils.calculateLuminance(defaultBg) > 0.5) 0xFF1A1C1E.toInt() else 0xFFE8EAED.toInt()
+        scrollbarPaint.color = ColorUtils.setAlphaComponent(baseColor, (alphaFactor * 110f).roundToInt().coerceIn(0, 255))
+        canvas.drawRoundRect(thumbLeft, thumbTop, thumbRight, thumbTop + thumbHeight, radius, radius, scrollbarPaint)
+        if (displayOffset == 0 && elapsed in 0 until SCROLLBAR_VISIBLE_MS) {
+            removeCallbacks(scrollbarFadeRunnable)
+            val delayMs = if (elapsed < SCROLLBAR_VISIBLE_MS - SCROLLBAR_FADE_MS) {
+                (SCROLLBAR_VISIBLE_MS - SCROLLBAR_FADE_MS - elapsed).coerceAtLeast(16L)
+            } else {
+                16L
+            }
+            postDelayed(scrollbarFadeRunnable, delayMs)
         }
     }
 
@@ -1029,9 +1156,12 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     val anchorCol = if (hitHandle == DragHandle.Start) range.endColumn else range.startColumn
                     val anchorSide = if (hitHandle == DragHandle.Start) SIDE_RIGHT else SIDE_LEFT
                     selectionGeneration += 1
+                    lastSelectionCell = cellAt(event.x, event.y)
                     activeActionMode?.finish()
+                    performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
                     runCatching { session.startSelection(anchorLine, anchorCol, anchorSide, TerminalSelectionKind.SIMPLE) }
                     onLinkDetected?.invoke(null)
+                    showMagnifier(event.x, event.y)
                     invalidate()
                     return true
                 }
@@ -1051,14 +1181,24 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 if (pinching) return true
                 velocityTracker?.addMovement(event)
                 if (draggingHandle != DragHandle.None) {
-                    val (row, column) = cellAt(event.x, event.y)
+                    val cell = cellAt(event.x, event.y)
+                    if (cell != lastSelectionCell) {
+                        lastSelectionCell = cell
+                        performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+                    }
                     val side = if (draggingHandle == DragHandle.Start) SIDE_LEFT else SIDE_RIGHT
-                    runCatching { session.updateSelection(row, column, side) }
+                    runCatching { session.updateSelection(cell.first, cell.second, side) }
+                    showMagnifier(event.x, event.y)
                     updateEdgeScroll(event.x, event.y)
                     invalidate()
                 } else if (selecting) {
-                    val (row, column) = cellAt(event.x, event.y)
-                    session.updateSelection(row, column, SIDE_RIGHT)
+                    val cell = cellAt(event.x, event.y)
+                    if (cell != lastSelectionCell) {
+                        lastSelectionCell = cell
+                        performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+                    }
+                    session.updateSelection(cell.first, cell.second, SIDE_RIGHT)
+                    showMagnifier(event.x, event.y)
                     updateEdgeScroll(event.x, event.y)
                     invalidate()
                 } else {
@@ -1080,6 +1220,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 longPressScheduled = false
                 removeCallbacks(longPress)
                 stopEdgeScroll()
+                dismissMagnifier()
                 val tracker = velocityTracker
                 tracker?.addMovement(event)
                 tracker?.computeCurrentVelocity(1000)
@@ -1187,6 +1328,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 longPressScheduled = false
                 removeCallbacks(longPress)
                 stopEdgeScroll()
+                dismissMagnifier()
                 velocityTracker?.recycle()
                 velocityTracker = null
                 if (draggingHandle != DragHandle.None) {
@@ -1220,6 +1362,11 @@ class TerminalSurfaceView @JvmOverloads constructor(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         session?.focused = gainFocus
+        if (!gainFocus) {
+            cursorAnchorMonitoring = false
+        } else if (cursorAnchorMonitoring) {
+            pushCursorAnchorInfo()
+        }
         resetCursorBlink()
         invalidate()
     }
@@ -1550,6 +1697,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
                     sendBytes(normalized.toByteArray(StandardCharsets.UTF_8))
                 }
             }
+            if (cursorAnchorMonitoring) pushCursorAnchorInfo()
             invalidate()
             return true
         }
@@ -1557,13 +1705,23 @@ class TerminalSurfaceView @JvmOverloads constructor(
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             composingText = text?.toString()
             resetCursorBlink()
+            if (cursorAnchorMonitoring) pushCursorAnchorInfo()
             invalidate()
             return true
         }
 
         override fun finishComposingText(): Boolean {
             composingText = null
+            if (cursorAnchorMonitoring) pushCursorAnchorInfo()
             invalidate()
+            return true
+        }
+
+        override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean {
+            cursorAnchorMonitoring = (cursorUpdateMode and InputConnection.CURSOR_UPDATE_MONITOR) != 0
+            if ((cursorUpdateMode and InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0) {
+                pushCursorAnchorInfo()
+            }
             return true
         }
 
@@ -1601,6 +1759,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
         private const val CURSOR_BLINK_MILLIS = 530L
         private const val BELL_HAPTIC_THROTTLE_MS = 150L
         private const val BELL_FLASH_DURATION_MS = 150L
+        private const val SCROLLBAR_VISIBLE_MS = 1200L
+        private const val SCROLLBAR_FADE_MS = 300L
         private const val EDGE_SCROLL_INTERVAL_MS = 90L
         private const val SEARCH_CURRENT_BG = 0xFFFFB74D.toInt()
         private const val SEARCH_CURRENT_FG = 0xFF1A1C1E.toInt()

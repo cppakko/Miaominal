@@ -11,6 +11,8 @@ import dev.akko.miaominal.ui.LocalMiaominalRepository
 import dev.akko.miaominal.ui.fonts.resolveTerminalTypeface
 import dev.akko.miaominal.ui.components.WorkspaceBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.akko.miaominal.R
 import dev.akko.miaominal.data.SessionPhase
@@ -143,6 +146,19 @@ fun TerminalScreen(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var fontSize by rememberSaveable(settings.terminalFontSize) {
         mutableFloatStateOf(settings.terminalFontSize.coerceIn(8f, 32f))
+    }
+    var fontHudVisible by remember { mutableStateOf(false) }
+    var fontHudTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(fontHudTick) {
+        if (fontHudTick > 0) {
+            fontHudVisible = true
+            delay(1100L)
+            fontHudVisible = false
+        }
+    }
+    fun updateFontSize(next: Float) {
+        fontSize = next.coerceIn(8f, 32f)
+        fontHudTick += 1
     }
     var terminalBgColor by remember(session?.connectionId) { mutableIntStateOf(0) }
     var showSnippets by remember { mutableStateOf(false) }
@@ -288,10 +304,10 @@ fun TerminalScreen(
         view.onExplodeSelection = explosion::open
         view.modifierState = modifiers
         view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
-        view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
+        view.onScaleFontSize = { factor -> updateFontSize(fontSize * factor) }
         view.onToggleSearch = { toggleSearch() }
-        view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
-        view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
+        view.onAdjustFontSize = { delta -> updateFontSize(fontSize + delta) }
+        view.onResetFontSize = { updateFontSize(settings.terminalFontSize) }
         view.onLinkDetected = { detectedLink = it }
         view.onSwitchSessionDelta = { delta ->
             val tabs = currentSessionTabs
@@ -378,6 +394,28 @@ fun TerminalScreen(
                     },
                     update = ::bindSurface
                 )
+                AnimatedVisibility(
+                    visible = fontHudVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.testTag("terminal-font-hud")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.terminal_font_size_hud, fontSize.roundToInt()),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 val showLinkBanner = detectedLink?.takeIf { connected }
                 if (showLinkBanner != null || showingHistory) {
                     val linkContext = androidx.compose.ui.platform.LocalContext.current
@@ -472,8 +510,8 @@ fun TerminalScreen(
                     onKey = { key ->
                         detectedLink = null
                         when (key) {
-                            "SMALLER" -> fontSize = (fontSize - 1f).coerceAtLeast(8f)
-                            "LARGER" -> fontSize = (fontSize + 1f).coerceAtMost(32f)
+                            "SMALLER" -> updateFontSize(fontSize - 1f)
+                            "LARGER" -> updateFontSize(fontSize + 1f)
                             "CTRL" -> modifiers = modifiers.toggleCtrl()
                             "ALT" -> modifiers = modifiers.toggleAlt()
                             "PASTE" -> surfaceView?.pasteFromClipboard()
