@@ -2,6 +2,8 @@ package dev.akko.miaominal.data
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import dev.akko.miaominal.nativebridge.BackendException
 import dev.akko.miaominal.nativebridge.LogLevel
@@ -14,6 +16,7 @@ import dev.akko.miaominal.nativebridge.PlatformHost
  */
 class AndroidPlatformHost(context: Context) : PlatformHost {
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     val credentialStore = KeystoreCredentialStore(appContext)
     val safDocuments = SafDocuments(appContext)
 
@@ -78,12 +81,21 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         }
     }
 
-    /** OSC 52 clipboard writes from a terminal session. */
+    /** OSC 52 clipboard writes from a terminal session (always dispatched on main thread). */
     override fun `storeClipboard`(text: String) {
-        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE)
-            as? android.content.ClipboardManager ?: return
-        runCatching {
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
+        val write = {
+            val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE)
+                as? android.content.ClipboardManager
+            if (clipboard != null) {
+                runCatching {
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            write()
+        } else {
+            mainHandler.post(write)
         }
     }
 

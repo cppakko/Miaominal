@@ -1,10 +1,15 @@
 package dev.akko.miaominal
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.akko.miaominal.data.AndroidPlatformHost
 import dev.akko.miaominal.data.FakeTerminalSession
 import dev.akko.miaominal.data.SessionPhase
 import dev.akko.miaominal.ui.components.TerminalSurfaceView
@@ -127,6 +132,34 @@ class TerminalGesturesTest {
         view.onOpenLink = { opened += it }
         view.onOpenLink?.invoke(detected.uri)
         assertEquals(listOf("https://example.com/guide"), opened)
+    }
+
+    @Test
+    fun osc52StoreClipboardWorksFromBackgroundThread() {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            var focused = false
+            val deadline = SystemClock.uptimeMillis() + 5_000L
+            while (!focused && SystemClock.uptimeMillis() < deadline) {
+                scenario.onActivity { focused = it.window.decorView.hasWindowFocus() }
+                if (!focused) Thread.sleep(50)
+            }
+            lateinit var host: AndroidPlatformHost
+            lateinit var clipboard: ClipboardManager
+            scenario.onActivity { activity ->
+                host = AndroidPlatformHost(activity)
+                clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            }
+            val worker = Thread { host.storeClipboard("osc52-payload") }
+            worker.start()
+            worker.join(3_000)
+            var actual: String? = null
+            val clipDeadline = SystemClock.uptimeMillis() + 3_000L
+            while (actual != "osc52-payload" && SystemClock.uptimeMillis() < clipDeadline) {
+                onMain { actual = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+                if (actual != "osc52-payload") Thread.sleep(50)
+            }
+            assertEquals("osc52-payload", actual)
+        }
     }
 
     private fun TerminalSurfaceView.handleKeyDownOrUp(keyCode: Int) {
