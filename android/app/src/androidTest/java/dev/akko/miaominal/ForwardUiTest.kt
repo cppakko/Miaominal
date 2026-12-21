@@ -1,5 +1,6 @@
 package dev.akko.miaominal
 
+import androidx.annotation.StringRes
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -9,9 +10,10 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.BusinessSettings
 import dev.akko.miaominal.data.FakeTerminalSession
 import dev.akko.miaominal.data.ForwardFailureKindModel
@@ -39,6 +41,9 @@ class ForwardUiTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun label(@StringRes id: Int): String = context.getString(id)
+
     private val repository = InMemoryMiaominalRepository(
         hosts = TestFixtures.hosts(),
         statuses = TestFixtures.hostStatus(),
@@ -65,9 +70,9 @@ class ForwardUiTest {
     }
 
     private fun openForwardPage() {
-        compose.onNodeWithText("工具").performClick()
+        compose.onNodeWithText(label(R.string.nav_tools)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("端口转发").performClick()
+        compose.onNodeWithText(label(R.string.tool_forward)).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("本地 PostgreSQL").assertIsDisplayed()
     }
@@ -89,7 +94,7 @@ class ForwardUiTest {
         assertEquals(TestFixtures.PRIMARY_HOST_ID, session.profileId)
         assertEquals("forward-1", session.ruleId)
         assertTrue(repository.forwards.value.single().enabled)
-        assertTrue(compose.onAllNodesWithText("运行中").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText(label(R.string.forward_runtime_running)).fetchSemanticsNodes().isNotEmpty())
         compose.onAllNodes(isToggleable()).onFirst().assertIsOn()
 
         compose.onAllNodes(isToggleable()).onFirst().performClick()
@@ -102,10 +107,10 @@ class ForwardUiTest {
     fun theOpenInBrowserActionIsOfferedForLocalRules() {
         setContent()
         openForwardPage()
-        compose.onNodeWithContentDescription("展开详情").performClick()
+        compose.onNodeWithContentDescription(label(R.string.action_expand)).performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("在浏览器中打开").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.forward_open_in_browser)).assertIsDisplayed()
     }
 
     @Test
@@ -123,15 +128,15 @@ class ForwardUiTest {
         )
 
         setContent(remoteRepository)
-        compose.onNodeWithText("工具").performClick()
+        compose.onNodeWithText(label(R.string.nav_tools)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("端口转发").performClick()
+        compose.onNodeWithText(label(R.string.tool_forward)).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("远端 Web").assertIsDisplayed()
-        compose.onNodeWithContentDescription("展开详情").performClick()
+        compose.onNodeWithContentDescription(label(R.string.action_expand)).performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("在浏览器中打开").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.forward_open_in_browser)).assertDoesNotExist()
     }
 
     @Test
@@ -159,9 +164,9 @@ class ForwardUiTest {
         )
 
         setContent(duplicated)
-        compose.onNodeWithText("工具").performClick()
+        compose.onNodeWithText(label(R.string.nav_tools)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("端口转发").performClick()
+        compose.onNodeWithText(label(R.string.tool_forward)).performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("本地 PostgreSQL").assertIsDisplayed()
@@ -187,11 +192,11 @@ class ForwardUiTest {
 
         setContent()
         openForwardPage()
-        compose.onNodeWithContentDescription("展开详情").performClick()
+        compose.onNodeWithContentDescription(label(R.string.action_expand)).performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("失败").assertIsDisplayed()
-        compose.onNodeWithText("监听端口被占用").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.forward_runtime_failed)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.forward_failure_port_occupied)).assertIsDisplayed()
         compose.onNodeWithText("jump-2 (2/3)").assertIsDisplayed()
     }
 
@@ -208,10 +213,10 @@ class ForwardUiTest {
 
         // The prompt appears even before the forwarding page is opened.
         setContent()
-        compose.onNodeWithText("确认主机密钥").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.session_trust_title)).assertIsDisplayed()
         compose.onNodeWithText("SHA256:forward", substring = true).assertIsDisplayed()
 
-        compose.onNodeWithText("仅本次信任").performClick()
+        compose.onNodeWithText(label(R.string.session_trust_accept_once)).performClick()
         compose.waitForIdle()
 
         assertEquals(listOf(21L to HostKeyDecision.AcceptOnce), session.hostKeyAnswers)
@@ -222,13 +227,12 @@ class ForwardUiTest {
         setContent()
 
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             compose.onAllNodesWithTag("terminal-surface").fetchSemanticsNodes().isNotEmpty()
         }
         val session = latestSession()
 
-        compose.onNodeWithContentDescription("查看监控").performClick()
+        compose.onNodeWithContentDescription(label(R.string.monitor_open)).performClick()
         compose.waitForIdle()
         // Wait for the first poll to enable sampling.
         compose.waitUntil(timeoutMillis = 5_000) { session.monitoringEnabled }
@@ -242,7 +246,7 @@ class ForwardUiTest {
         )
 
         // Closing the sheet pauses sampling in the backend.
-        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("terminal-monitor-close").performClick()
         compose.waitUntil(timeoutMillis = 5_000) { !session.monitoringEnabled }
     }
 
@@ -251,20 +255,19 @@ class ForwardUiTest {
         setContent()
 
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             compose.onAllNodesWithTag("terminal-surface").fetchSemanticsNodes().isNotEmpty()
         }
         val session = latestSession()
 
-        compose.onNodeWithContentDescription("查看监控").performClick()
+        compose.onNodeWithContentDescription(label(R.string.monitor_open)).performClick()
         compose.waitUntil(timeoutMillis = 5_000) { session.monitoringEnabled }
         // The failure arrives while sampling is active.
         session.failMonitor()
         compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodesWithText("远端系统暂不支持监控采样。").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(label(R.string.monitor_failed_unsupported)).fetchSemanticsNodes().isNotEmpty()
         }
-        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("terminal-monitor-close").performClick()
     }
 
     private fun latestSession(): FakeTerminalSession =

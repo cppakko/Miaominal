@@ -86,7 +86,7 @@ class UiWorkflowTest {
 
     @Test
     fun aNewHostIsValidatedAndSaved() {
-        compose.onNodeWithContentDescription(string(R.string.action_add_host)).performClick()
+        compose.onNodeWithText(string(R.string.action_add_host)).performClick()
         compose.waitForIdle()
 
         field(R.string.profile_name).performTextInput("review-host")
@@ -118,7 +118,7 @@ class UiWorkflowTest {
     @Test
     fun closingDraftAllowsContinuingOrDiscarding() {
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).assertIsDisplayed()
-        compose.onNodeWithContentDescription(string(R.string.action_add_host)).performClick()
+        compose.onNodeWithText(string(R.string.action_add_host)).performClick()
         compose.waitForIdle()
         field(R.string.profile_name).performTextInput("draft.example.com")
 
@@ -134,7 +134,7 @@ class UiWorkflowTest {
         compose.waitForIdle()
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).assertIsDisplayed()
 
-        compose.onNodeWithContentDescription(string(R.string.action_add_host)).performClick()
+        compose.onNodeWithText(string(R.string.action_add_host)).performClick()
         compose.waitForIdle()
         field(R.string.profile_name).assertTextEquals(string(R.string.profile_name), "")
     }
@@ -142,7 +142,6 @@ class UiWorkflowTest {
     @Test
     fun terminalSessionSurvivesTheSftpRoundTrip() {
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         awaitTerminalSurface()
         val connectionId = repository.sessions.value.single().connectionId
 
@@ -162,7 +161,6 @@ class UiWorkflowTest {
     fun sftpNavigatesRemoteDirectoriesAndBackKeepsTheSession() {
         val session = seedReadySftpSession()
         compose.onNodeWithText(TestFixtures.PRIMARY_HOST_NAME).performClick()
-        compose.onNodeWithText("连接").performScrollTo().performClick()
         awaitTerminalSurface()
 
         compose.onNodeWithContentDescription(string(R.string.terminal_open_sftp)).performClick()

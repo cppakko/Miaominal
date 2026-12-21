@@ -127,6 +127,7 @@ class TerminalTextExplosionUiTest {
         compose.onNodeWithTag("explosion-pinned-controls").assertDoesNotExist()
         compose.onNodeWithTag("explosion-scrolling-controls").assertExists()
         compose.onNodeWithTag("explosion-tokens").performScrollToIndex(50)
+        compose.onNodeWithTag("explosion-tokens").performScrollToKey("controls")
         compose.onNodeWithTag("explosion-all").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(document.allSelected)
         compose.onNodeWithTag("explosion-clear").performScrollTo().performClick()
