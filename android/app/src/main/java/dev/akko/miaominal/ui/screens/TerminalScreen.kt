@@ -10,7 +10,6 @@ import android.os.SystemClock
 import dev.akko.miaominal.ui.LocalMiaominalRepository
 import dev.akko.miaominal.ui.fonts.resolveTerminalTypeface
 import dev.akko.miaominal.ui.components.WorkspaceBackHandler as BackHandler
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -58,6 +57,9 @@ import dev.akko.miaominal.ui.components.SessionDrawer
 import dev.akko.miaominal.ui.components.SessionIdentity
 import dev.akko.miaominal.ui.components.SessionTopBarHeight
 import dev.akko.miaominal.ui.components.SessionTopBarCapsule
+import dev.akko.miaominal.ui.components.TerminalMonitorSheet
+import dev.akko.miaominal.ui.components.TerminalSearchBar
+import dev.akko.miaominal.ui.components.TerminalSnippetsSheet
 import dev.akko.miaominal.ui.components.TerminalSurfaceView
 import dev.akko.miaominal.ui.components.TerminalTextExplosionDialog
 import dev.akko.miaominal.ui.components.TerminalTextExplosionViewModel
@@ -74,8 +76,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 
-private data class TerminalSnippet(@param:StringRes val labelRes: Int, val command: String)
-
 /** One entry in the multi-session drawer. */
 data class TerminalSessionTab(
     val id: Long,
@@ -85,12 +85,6 @@ data class TerminalSessionTab(
     val waiting: Boolean
 )
 
-private val TerminalSnippets = listOf(
-    TerminalSnippet(R.string.terminal_snippet_list_files, "ls -la"),
-    TerminalSnippet(R.string.terminal_snippet_uptime, "uptime"),
-    TerminalSnippet(R.string.terminal_snippet_git_status, "git status"),
-    TerminalSnippet(R.string.terminal_snippet_docker_ps, "docker ps")
-)
 /** Keys that keep sending while held down. */
 private val RepeatableKeys = setOf("LEFT", "UP", "DOWN", "RIGHT", "PAGEUP", "PAGEDOWN")
 
@@ -147,8 +141,13 @@ fun TerminalScreen(
     }
     var terminalBgColor by remember(session?.connectionId) { mutableIntStateOf(0) }
     var showSnippets by remember { mutableStateOf(false) }
+    var showMonitor by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }
     var moreActions by remember { mutableStateOf(false) }
+    var searchOpen by remember(session?.connectionId) { mutableStateOf(false) }
+    var searchTotal by remember(session?.connectionId) { mutableIntStateOf(0) }
+    var searchCurrent by remember(session?.connectionId) { mutableStateOf<Int?>(null) }
+    var autoMonitorEnabledForConnection by remember { mutableStateOf<Long?>(null) }
     var modifiers by remember(session?.connectionId) { mutableStateOf(TerminalModifierState()) }
     val explosion: TerminalTextExplosionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         key = "terminal-explosion-${session?.connectionId}")
@@ -194,10 +193,23 @@ fun TerminalScreen(
                     if (frame.defaultBg != 0) terminalBgColor = frame.defaultBg
                     // The button needs a boolean, not a recomposition per scrolled row.
                     showingHistory = frame.displayOffset > 0
+                    searchTotal = frame.searchTotal
+                    searchCurrent = frame.searchCurrent
                 }
             },
             onSnapshot = { state ->
-                if (view.session === current && (state.phase != snapshot?.phase || state.failure != snapshot?.failure)) snapshot = state
+                val prev = snapshot
+                if (view.session === current && (
+                        state.phase != prev?.phase ||
+                            state.failure != prev.failure ||
+                            state.exitCode != prev.exitCode ||
+                            state.exitSignal != prev.exitSignal ||
+                            state.terminalTitle != prev.terminalTitle ||
+                            state.currentDirectory != prev.currentDirectory
+                        )
+                ) {
+                    snapshot = state
+                }
             })
     }
 
@@ -230,13 +242,33 @@ fun TerminalScreen(
     LaunchedEffect(surfaceView, connected) {
         surfaceView?.inputEnabled = connected
         if (connected) surfaceView?.notifyGeometry()
-        if (!connected) modifiers = modifiers.clear()
+        if (!connected) {
+            modifiers = modifiers.clear()
+            if (searchOpen) {
+                searchOpen = false
+                runCatching { session?.search(null) }
+            }
+        }
+    }
+    LaunchedEffect(activeConnectionId, connected, settings.autoMonitoring) {
+        val id = activeConnectionId ?: return@LaunchedEffect
+        val current = session ?: return@LaunchedEffect
+        if (connected && settings.autoMonitoring && autoMonitorEnabledForConnection != id) {
+            autoMonitorEnabledForConnection = id
+            runCatching { current.setMonitoring(true) }
+        }
     }
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
     BackHandler {
         when {
+            showMonitor -> showMonitor = false
+            showSnippets -> showSnippets = false
             drawerOpen -> drawerOpen = false
+            searchOpen -> {
+                searchOpen = false
+                runCatching { session?.search(null) }
+            }
             keyboardVisible -> surfaceView?.clearFocus()
             expanded -> expanded = false
             else -> onDismiss()
@@ -339,26 +371,39 @@ fun TerminalScreen(
                     onExpand = { expanded = !expanded }
                 )
             } else {
+                val endedMessage = when (phase) {
+                    SessionPhase.Failed -> snapshot?.failure
+                        ?: stringResource(R.string.connection_failed)
+                    SessionPhase.Closing, SessionPhase.Closed -> when {
+                        snapshot?.exitSignal != null ->
+                            stringResource(R.string.terminal_session_exit_signal, snapshot!!.exitSignal!!)
+                        snapshot?.exitCode != null ->
+                            stringResource(R.string.terminal_session_exit_code, snapshot!!.exitCode!!)
+                        else -> stringResource(R.string.terminal_session_ended)
+                    }
+                    else -> stringResource(R.string.connection_waiting_auth)
+                }
                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        when (phase) {
-                            SessionPhase.Failed -> snapshot?.failure
-                                ?: stringResource(R.string.connection_failed)
-                            SessionPhase.Closing, SessionPhase.Closed ->
-                                stringResource(R.string.terminal_session_ended)
-                            else -> stringResource(R.string.connection_waiting_auth)
-                        },
+                        endedMessage,
                         color = if (phase == SessionPhase.Failed) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall
                     )
+                    if (phase == SessionPhase.Closed) {
+                        TextButton(onClick = onReconnect) {
+                            Text(stringResource(R.string.terminal_reconnect))
+                        }
+                    }
                     TextButton(onClick = { activeConnectionId?.let(onCloseSession) }) {
                         Text(stringResource(R.string.terminal_close_session))
                     }
                 }
-                ConnectionErrorActions(snapshot?.failure.orEmpty(), onReconnect, onEditProfile)
+                if (phase == SessionPhase.Failed) {
+                    ConnectionErrorActions(snapshot?.failure.orEmpty(), onReconnect, onEditProfile)
+                }
             }
         }
         // Drawn after the terminal surface: interop views are composited above
@@ -376,6 +421,41 @@ fun TerminalScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 SessionIdentity(profile, connected, Modifier.weight(1f).clickable { showIdentity = true })
+                if (!narrow) {
+                    IconButton(
+                        onClick = {
+                            surfaceView?.clearFocus()
+                            if (searchOpen) {
+                                searchOpen = false
+                                runCatching { session?.search(null) }
+                            } else {
+                                searchOpen = true
+                            }
+                        },
+                        enabled = connected
+                    ) {
+                        Icon(
+                            Icons.Outlined.Search,
+                            stringResource(R.string.terminal_search),
+                            tint = when {
+                                !connected -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                searchOpen -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { surfaceView?.clearFocus(); showMonitor = true },
+                    enabled = connected
+                ) {
+                    Icon(
+                        Icons.Outlined.MonitorHeart,
+                        stringResource(R.string.monitor_open),
+                        tint = if (connected) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    )
+                }
                 if (!narrow) onOpenAgent?.let { openAgent ->
                     IconButton(onClick = { surfaceView?.clearFocus(); openAgent() }) {
                         Icon(Icons.Outlined.SmartToy, stringResource(R.string.terminal_open_agent),
@@ -392,6 +472,15 @@ fun TerminalScreen(
                         Icon(Icons.Outlined.MoreVert, stringResource(R.string.fm_more_actions))
                     }
                     DropdownMenu(moreActions, { moreActions = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.terminal_search)) },
+                            enabled = connected,
+                            onClick = {
+                                moreActions = false
+                                searchOpen = !searchOpen
+                                if (!searchOpen) runCatching { session?.search(null) }
+                            }
+                        )
                         onOpenAgent?.let { open -> DropdownMenuItem(text = { Text(stringResource(R.string.terminal_open_agent)) },
                             onClick = { moreActions = false; open() }) }
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_snippets)) }, enabled = connected,
@@ -403,19 +492,57 @@ fun TerminalScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            AnimatedVisibility(visible = searchOpen && connected) {
+                TerminalSearchBar(
+                    total = searchTotal,
+                    current = searchCurrent,
+                    onSearch = { pattern -> runCatching { session?.search(pattern) } },
+                    onPrevious = { runCatching { session?.prevMatch() } },
+                    onNext = { runCatching { session?.nextMatch() } },
+                    onClose = {
+                        searchOpen = false
+                        runCatching { session?.search(null) }
+                    }
+                )
+            }
         }
         }
     }
     if (showIdentity) AlertDialog(onDismissRequest = { showIdentity = false },
         title = { Text(profile.name) },
-        text = { SelectionContainer { Text("${profile.username}@${profile.address}:${profile.port}") } },
+        text = {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("${profile.username}@${profile.address}:${profile.port}")
+                    snapshot?.terminalTitle?.takeIf { it.isNotBlank() }?.let { title ->
+                        Text(
+                            text = stringResource(R.string.terminal_identity_title, title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    snapshot?.currentDirectory?.takeIf { it.isNotBlank() }?.let { cwd ->
+                        Text(
+                            text = stringResource(R.string.terminal_identity_cwd, cwd),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
         confirmButton = { TextButton(onClick = { showIdentity = false }) { Text(stringResource(android.R.string.ok)) } })
     if (showSnippets) TerminalSnippetsSheet(
         onDismiss = { showSnippets = false },
-        onSelect = { snippet ->
-            surfaceView?.typeText(snippet.command)
+        onCommit = { script, execute ->
+            surfaceView?.typeText(if (execute) "$script\r" else script)
             showSnippets = false
         }
+    )
+    if (showMonitor && session != null) TerminalMonitorSheet(
+        session = session,
+        keepMonitoringOnClose = settings.autoMonitoring,
+        onDismiss = { showMonitor = false }
     )
     if (explosion.source != null) TerminalTextExplosionDialog(explosion.document, onDismiss = explosion::close)
 }
@@ -619,68 +746,6 @@ private fun TerminalKeyButton(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(labelText, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TerminalSnippetsSheet(
-    onDismiss: () -> Unit,
-    onSelect: (TerminalSnippet) -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.terminal_snippets_title),
-                modifier = Modifier.padding(horizontal = 24.dp),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = stringResource(R.string.terminal_snippets_subtitle),
-                modifier = Modifier.padding(start = 24.dp, top = 4.dp, end = 24.dp, bottom = 12.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TerminalSnippets.forEachIndexed { index, snippet ->
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(snippet.labelRes))
-                    },
-                    supportingContent = {
-                        Text(
-                            text = snippet.command,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace
-                            )
-                        )
-                    },
-                    leadingContent = {
-                        Icon(Icons.Outlined.Terminal, contentDescription = null)
-                    },
-                    modifier = Modifier.clickable { onSelect(snippet) },
-                    colors = ListItemDefaults.colors(
-                        containerColor = Color.Transparent,
-                        headlineColor = MaterialTheme.colorScheme.onSurface,
-                        supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        leadingIconColor = MaterialTheme.colorScheme.primary
-                    )
-                )
-                if (index != TerminalSnippets.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 72.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                }
-            }
         }
     }
 }
