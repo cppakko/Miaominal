@@ -1,8 +1,6 @@
 package dev.akko.miaominal.ui.components
 
 import android.graphics.Typeface
-import android.graphics.fonts.FontFamily as AndroidFontFamily
-import android.graphics.fonts.SystemFonts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,7 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.akko.miaominal.R
-import dev.akko.miaominal.ui.fonts.fontFamilyNameFromFile
+import dev.akko.miaominal.ui.fonts.resolveTerminalTypeface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.round
@@ -69,18 +67,7 @@ internal fun FontMetricControl(
 internal fun TerminalFontPreview(primary: String, fallback: String, size: Float, lineHeight: Float) {
     val typeface by produceState(Typeface.MONOSPACE, primary, fallback) {
         value = withContext(Dispatchers.Default) {
-            runCatching {
-                val fonts = SystemFonts.getAvailableFonts()
-                fun family(name: String) = fonts.firstOrNull {
-                    it.file?.name?.let(::fontFamilyNameFromFile) == name
-                }?.let { AndroidFontFamily.Builder(it).build() }
-                val main = family(primary)
-                if (main == null) Typeface.MONOSPACE
-                else Typeface.CustomFallbackBuilder(main).apply {
-                    family(fallback)?.let { addCustomFallback(it) }
-                    setSystemFallback("monospace")
-                }.build()
-            }.getOrDefault(Typeface.MONOSPACE)
+            resolveTerminalTypeface(primary, fallback)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

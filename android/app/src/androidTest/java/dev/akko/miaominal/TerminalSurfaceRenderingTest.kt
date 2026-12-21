@@ -3,9 +3,13 @@ package dev.akko.miaominal
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.RenderNode
+import android.graphics.Typeface
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.akko.miaominal.data.FakeTerminalSession
+import dev.akko.miaominal.data.TerminalCellFlags
+import dev.akko.miaominal.data.TerminalCellModel
+import dev.akko.miaominal.data.TerminalCursorShape
 import dev.akko.miaominal.data.TerminalFrameModel
 import dev.akko.miaominal.ui.components.TerminalSurfaceView
 import org.junit.Assert.*
@@ -170,6 +174,83 @@ class TerminalSurfaceRenderingTest {
             view.draw(Canvas(bitmap))
             assertEquals(0xFF304050.toInt(), bitmap.getPixel(0, 0))
         } finally { bitmap.recycle() }
+    }
+
+    @Test fun wideSpacerBackgroundAndSearchHighlightsRenderAcrossCells() = onMain {
+        val view = surface()
+        val base = frame()
+        val highlightBg = 0xFF225588.toInt()
+        val cells = base.rows[0].cells.toMutableList()
+        cells[0] = TerminalCellModel("中", 0xFFFFFFFF.toInt(), highlightBg, TerminalCellFlags.WIDE)
+        cells[1] = TerminalCellModel(" ", 0xFFFFFFFF.toInt(), highlightBg, TerminalCellFlags.SPACER)
+        cells[2] = TerminalCellModel("x", 0xFFFFFFFF.toInt(), base.defaultBg, TerminalCellFlags.SEARCH_CURRENT)
+        cells[3] = TerminalCellModel("y", 0xFFFFFFFF.toInt(), base.defaultBg, TerminalCellFlags.SEARCH_MATCH)
+        val updatedRow = base.rows[0].copy(cells = cells)
+        view.applyFrame(base.copy(rows = listOf(updatedRow) + base.rows.drop(1)))
+
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        try {
+            view.draw(Canvas(bitmap))
+            val cellWidth = TerminalSurfaceView::class.java.getDeclaredField("cellWidth")
+                .apply { isAccessible = true }.getFloat(view)
+            val bgSampleY = view.paddingTop.coerceIn(0, view.height - 1)
+            val spacerX = (view.paddingLeft + cellWidth * 1.75f).toInt().coerceIn(0, view.width - 1)
+            val currentSearchX = (view.paddingLeft + cellWidth * 2.5f).toInt().coerceIn(0, view.width - 1)
+            val matchSearchX = (view.paddingLeft + cellWidth * 3.5f).toInt().coerceIn(0, view.width - 1)
+            assertEquals(highlightBg, bitmap.getPixel(spacerX, bgSampleY))
+            assertEquals(0xFFFFB74D.toInt(), bitmap.getPixel(currentSearchX, bgSampleY))
+            assertNotEquals(base.defaultBg, bitmap.getPixel(matchSearchX, bgSampleY))
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun cursorShapesUnfocusedOutlineAndTypographyLineHeightRenderCorrectly() = onMain {
+        val view = surface()
+        val cellHeightField = TerminalSurfaceView::class.java.getDeclaredField("cellHeight")
+            .apply { isAccessible = true }
+        view.setTypography(Typeface.MONOSPACE, 14f, 30f)
+        val configuredHeight = cellHeightField.getFloat(view)
+        assertTrue("line height 30px must expand cellHeight ($configuredHeight)", configuredHeight >= 30f)
+
+        val base = frame().copy(
+            cursorVisible = true,
+            cursorLine = 1,
+            cursorColumn = 0,
+            cursorColor = 0xFF00E676.toInt(),
+            cursorBlinking = false
+        )
+        view.cursorFocusedOverride = true
+        view.applyFrame(base.copy(cursorShape = TerminalCursorShape.Block))
+        record(view)
+        val beforeNodes = nodes(view)
+        assertNotNull(beforeNodes[1])
+
+        // Beam cursor renders a vertical bar on the left edge without invalidating rowNodes.
+        view.applyFrame(base.copy(cursorShape = TerminalCursorShape.Beam))
+        val beamBitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        try {
+            view.draw(Canvas(beamBitmap))
+            val cellWidth = TerminalSurfaceView::class.java.getDeclaredField("cellWidth")
+                .apply { isAccessible = true }.getFloat(view)
+            val row1Top = view.accessibleRowBounds(1).top
+            assertEquals(0xFF00E676.toInt(), beamBitmap.getPixel(view.paddingLeft + 1, row1Top + 4))
+            assertEquals(
+                base.defaultBg,
+                beamBitmap.getPixel((view.paddingLeft + cellWidth - 1).toInt(), row1Top + 4)
+            )
+        } finally { beamBitmap.recycle() }
+
+        // Unfocused cursor draws a hollow outline.
+        view.cursorFocusedOverride = false
+        val unfocusedBitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        try {
+            view.draw(Canvas(unfocusedBitmap))
+            val row1Bounds = view.accessibleRowBounds(1)
+            assertEquals(0xFF00E676.toInt(), unfocusedBitmap.getPixel(view.paddingLeft + 1, row1Bounds.top + 1))
+        } finally { unfocusedBitmap.recycle() }
+
+        // Typography changes invalidate row recordings.
+        view.setTypography(Typeface.MONOSPACE, 18f, 36f)
+        assertTrue(nodes(view).all { it == null })
     }
 
     private fun surface() = TerminalSurfaceView(InstrumentationRegistry.getInstrumentation().targetContext).apply {

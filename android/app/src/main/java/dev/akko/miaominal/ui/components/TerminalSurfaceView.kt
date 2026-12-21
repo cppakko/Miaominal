@@ -1,9 +1,11 @@
 package dev.akko.miaominal.ui.components
 
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import dev.akko.miaominal.ui.model.terminalRowText
 
 import android.content.ClipboardManager
@@ -31,6 +33,7 @@ import dev.akko.miaominal.data.TerminalCellModel
 import dev.akko.miaominal.data.TerminalFrameModel
 import dev.akko.miaominal.data.TerminalModesModel
 import dev.akko.miaominal.data.TerminalRowModel
+import dev.akko.miaominal.data.TerminalCursorShape
 import dev.akko.miaominal.data.TerminalSelectionKind
 import dev.akko.miaominal.data.TerminalSelectionModel
 import dev.akko.miaominal.data.TerminalSessionHandle
@@ -66,6 +69,11 @@ class TerminalSurfaceView @JvmOverloads constructor(
             columns = 0
             lines = 0
             composingText = null
+            cursorShape = TerminalCursorShape.Block
+            cursorColor = 0xFFE8EAED.toInt()
+            cursorBlinking = true
+            lastBellSequence = -1L
+            resetCursorBlink()
             invalidate()
         }
 
@@ -95,7 +103,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
         textSize = 14f * resources.displayMetrics.scaledDensity
     }
     private val backgroundPaint = Paint()
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val geometryPolicy = TerminalGeometryPolicy()
+    private var configuredLineHeightPx = 0f
+    internal var cursorFocusedOverride: Boolean? = null
     private val imeAnimations = mutableSetOf<WindowInsetsAnimationCompat>()
 
     private val terminalAccessibility by lazy { TerminalAccessibility(this) }
@@ -173,6 +184,12 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private var cursorVisible = false
     private var cursorLine = 0
     private var cursorColumn = 0
+    private var cursorShape = TerminalCursorShape.Block
+    private var cursorColor = 0xFFE8EAED.toInt()
+    private var cursorBlinking = true
+    private var cursorBlinkVisible = true
+    private var lastBellSequence = -1L
+    private var lastBellHapticMs = 0L
     private var selection: TerminalSelectionModel? = null
     private var displayOffset = 0
     private var modes = TerminalModesModel(
@@ -196,6 +213,43 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private var lastDragY = 0f
     private val scrollMotion = TerminalScrollAccumulator()
     private var longPressScheduled = false
+
+    private val toggleCursorBlink = object : Runnable {
+        override fun run() {
+            if (!shouldBlinkCursor()) {
+                cursorBlinkVisible = true
+                return
+            }
+            cursorBlinkVisible = !cursorBlinkVisible
+            invalidate()
+            postDelayed(this, CURSOR_BLINK_MILLIS)
+        }
+    }
+
+    private fun effectiveHasFocus(): Boolean = cursorFocusedOverride ?: hasFocus()
+
+    private fun shouldBlinkCursor(): Boolean =
+        isAttachedToWindow &&
+            windowVisibility == VISIBLE &&
+            effectiveHasFocus() &&
+            cursorVisible &&
+            cursorBlinking &&
+            cursorShape != TerminalCursorShape.Hidden
+
+    private fun updateCursorBlink() {
+        if (!shouldBlinkCursor()) {
+            removeCallbacks(toggleCursorBlink)
+            cursorBlinkVisible = true
+        } else {
+            removeCallbacks(toggleCursorBlink)
+            postDelayed(toggleCursorBlink, CURSOR_BLINK_MILLIS)
+        }
+    }
+
+    private fun resetCursorBlink() {
+        cursorBlinkVisible = true
+        updateCursorBlink()
+    }
 
     private val longPress = Runnable {
         if (!longPressScheduled) return@Runnable
@@ -223,6 +277,11 @@ class TerminalSurfaceView @JvmOverloads constructor(
                 }
             }
         } else null
+        val prevCursorLine = cursorLine
+        val prevCursorColumn = cursorColumn
+        val prevCursorVisible = cursorVisible
+        val prevCursorShape = cursorShape
+        val prevCursorBlinking = cursorBlinking
         columns = frame.columns
         lines = frame.lines
         defaultFg = frame.defaultFg
@@ -230,9 +289,22 @@ class TerminalSurfaceView @JvmOverloads constructor(
         cursorVisible = frame.cursorVisible
         cursorLine = frame.cursorLine
         cursorColumn = frame.cursorColumn
+        cursorShape = frame.cursorShape
+        cursorColor = frame.cursorColor
+        cursorBlinking = frame.cursorBlinking
         selection = frame.selection
         displayOffset = frame.displayOffset
         modes = frame.modes
+        if (lastBellSequence < 0L) {
+            lastBellSequence = frame.bellSequence
+        } else if (frame.bellSequence > lastBellSequence) {
+            lastBellSequence = frame.bellSequence
+            val now = SystemClock.uptimeMillis()
+            if (now - lastBellHapticMs >= BELL_HAPTIC_THROTTLE_MS) {
+                lastBellHapticMs = now
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
         if (frame.full || geometryChanged) {
             rows = MutableList(frame.lines) { null }
             rowNodes.clear()
@@ -250,6 +322,14 @@ class TerminalSurfaceView @JvmOverloads constructor(
             (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isEnabled) {
             accessibilityNotificationPending = true
             postDelayed(notifyAccessibleContent, (1000L - (SystemClock.uptimeMillis() - lastAccessibilityNotification)).coerceAtLeast(0L))
+        }
+        if (cursorLine != prevCursorLine || cursorColumn != prevCursorColumn ||
+            cursorVisible != prevCursorVisible || cursorShape != prevCursorShape ||
+            cursorBlinking != prevCursorBlinking
+        ) {
+            resetCursorBlink()
+        } else {
+            updateCursorBlink()
         }
         invalidate()
     }
@@ -310,8 +390,19 @@ class TerminalSurfaceView @JvmOverloads constructor(
     }
 
     fun setTextSizePx(sizePx: Float) {
-        if (abs(paint.textSize - sizePx) < 0.5f) return
-        paint.textSize = sizePx
+        setTypography(paint.typeface ?: Typeface.MONOSPACE, sizePx, configuredLineHeightPx)
+    }
+
+    fun setTypography(typeface: Typeface, textSizePx: Float, lineHeightPx: Float) {
+        val clampedSize = textSizePx.coerceAtLeast(1f)
+        val clampedLineHeight = lineHeightPx.coerceAtLeast(0f)
+        val typefaceChanged = paint.typeface != typeface
+        val sizeChanged = abs(paint.textSize - clampedSize) >= 0.5f
+        val lineHeightChanged = abs(configuredLineHeightPx - clampedLineHeight) >= 0.5f
+        if (!typefaceChanged && !sizeChanged && !lineHeightChanged) return
+        paint.typeface = typeface
+        paint.textSize = clampedSize
+        configuredLineHeightPx = clampedLineHeight
         updateMetrics()
         clearRowRecordings()
         invalidate()
@@ -324,8 +415,9 @@ class TerminalSurfaceView @JvmOverloads constructor(
     private fun updateMetrics() {
         cellWidth = ceil(paint.measureText("M")).coerceAtLeast(1f)
         val metrics = paint.fontMetrics
-        cellHeight = ceil(metrics.descent - metrics.ascent).coerceAtLeast(1f)
-        baseline = -metrics.ascent
+        val naturalHeight = ceil(metrics.descent - metrics.ascent).coerceAtLeast(1f)
+        cellHeight = maxOf(naturalHeight, ceil(configuredLineHeightPx)).coerceAtLeast(1f)
+        baseline = -metrics.ascent + (cellHeight - naturalHeight) / 2f
     }
 
     private fun terminalSize(): Pair<Int, Int> {
@@ -351,6 +443,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
         clearRowRecordings()
         invalidate()
         scheduleGeometry()
+        updateCursorBlink()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
@@ -361,12 +454,14 @@ class TerminalSurfaceView @JvmOverloads constructor(
             clearRowRecordings()
             invalidate()
         }
+        updateCursorBlink()
     }
 
     override fun onDetachedFromWindow() {
         removeCallbacks(notifyAccessibleContent)
         accessibilityNotificationPending = false
         removeCallbacks(settleGeometry)
+        removeCallbacks(toggleCursorBlink)
         imeAnimations.clear()
         geometryPolicy.detach()
         super.onDetachedFromWindow()
@@ -407,23 +502,31 @@ class TerminalSurfaceView @JvmOverloads constructor(
         rowNodes.indices.forEach { rowNodes[it] = null }
     }
 
+    private fun effectiveCellBg(cell: TerminalCellModel): Int = when {
+        cell.flags and TerminalCellFlags.SEARCH_CURRENT != 0 -> SEARCH_CURRENT_BG
+        cell.flags and TerminalCellFlags.SEARCH_MATCH != 0 ->
+            ColorUtils.blendARGB(cell.bg, SEARCH_MATCH_BG, 0.55f)
+        else -> cell.bg
+    }
+
     private fun drawRow(canvas: Canvas, row: TerminalRowModel) {
-        // Background runs first so glyphs sit on top.
+        // Background runs first so glyphs sit on top; spacer cells share the
+        // background run so wide characters never leave half-cell gaps.
         var column = 0
         while (column < row.cells.size) {
             val cell = row.cells[column]
-            if (cell.bg == defaultBg || cell.flags and TerminalCellFlags.SPACER != 0) {
+            val bg = effectiveCellBg(cell)
+            val hasSearchHighlight = cell.flags and
+                (TerminalCellFlags.SEARCH_MATCH or TerminalCellFlags.SEARCH_CURRENT) != 0
+            if (bg == defaultBg && !hasSearchHighlight) {
                 column++
                 continue
             }
             var span = 1
-            while (column + span < row.cells.size &&
-                row.cells[column + span].bg == cell.bg &&
-                row.cells[column + span].flags and TerminalCellFlags.SPACER == 0
-            ) {
+            while (column + span < row.cells.size && effectiveCellBg(row.cells[column + span]) == bg) {
                 span++
             }
-            backgroundPaint.color = cell.bg
+            backgroundPaint.color = bg
             canvas.drawRect(
                 column * cellWidth,
                 0f,
@@ -437,20 +540,28 @@ class TerminalSurfaceView @JvmOverloads constructor(
             if (cell.flags and TerminalCellFlags.SPACER != 0) continue
             val decorated = cell.flags and (TerminalCellFlags.UNDERLINE or TerminalCellFlags.STRIKETHROUGH) != 0
             if (cell.text.isBlank() && !decorated) continue
-            paint.color = cell.fg
+            val bg = effectiveCellBg(cell)
+            paint.color = when {
+                cell.flags and TerminalCellFlags.SEARCH_CURRENT != 0 -> SEARCH_CURRENT_FG
+                cell.flags and TerminalCellFlags.SEARCH_MATCH != 0 ->
+                    if (ColorUtils.calculateContrast(cell.fg, bg) >= 3.0) cell.fg
+                    else if (ColorUtils.calculateLuminance(bg) > 0.5) SEARCH_CURRENT_FG
+                    else Color.WHITE
+                else -> cell.fg
+            }
             paint.isFakeBoldText = cell.flags and TerminalCellFlags.BOLD != 0
             paint.textSkewX = if (cell.flags and TerminalCellFlags.ITALIC != 0) -0.25f else 0f
             paint.alpha = if (cell.flags and TerminalCellFlags.DIM != 0) 160 else 255
-            if (cell.flags and TerminalCellFlags.SEARCH_CURRENT != 0) {
-                paint.color = Color.BLACK
-            }
             val x = columnIndex * cellWidth
+            val spanWidth = if (cell.flags and TerminalCellFlags.WIDE != 0) cellWidth * 2f else cellWidth
             if (!cell.text.isBlank()) canvas.drawText(cell.text, x, baseline, paint)
             if (cell.flags and TerminalCellFlags.UNDERLINE != 0) {
-                canvas.drawRect(x, baseline + 2f, x + cellWidth, baseline + 4f, paint)
+                val underlineTop = (baseline + 2f).coerceAtMost((cellHeight - 2f).coerceAtLeast(0f))
+                canvas.drawRect(x, underlineTop, x + spanWidth, (underlineTop + 2f).coerceAtMost(cellHeight), paint)
             }
             if (cell.flags and TerminalCellFlags.STRIKETHROUGH != 0) {
-                canvas.drawRect(x, baseline - cellHeight / 3f, x + cellWidth, baseline - cellHeight / 3f + 2f, paint)
+                val strikeTop = (baseline - cellHeight / 3f).coerceIn(0f, (cellHeight - 2f).coerceAtLeast(0f))
+                canvas.drawRect(x, strikeTop, x + spanWidth, (strikeTop + 2f).coerceAtMost(cellHeight), paint)
             }
             paint.alpha = 255
             paint.isFakeBoldText = false
@@ -459,13 +570,64 @@ class TerminalSurfaceView @JvmOverloads constructor(
     }
 
     private fun drawCursor(canvas: Canvas) {
-        if (!hasFocus() || !cursorVisible) return
+        if (!cursorVisible || cursorShape == TerminalCursorShape.Hidden) return
         val viewport = viewport()
         if (cursorLine !in viewport.firstRow until viewport.endRowExclusive) return
+        val row = rows.getOrNull(cursorLine)
+        val cell = row?.cells?.getOrNull(cursorColumn)
+        val cursorWidth = if (cell != null && cell.flags and TerminalCellFlags.WIDE != 0) {
+            cellWidth * 2f
+        } else {
+            cellWidth
+        }
         val left = paddingLeft + cursorColumn * cellWidth
         val top = paddingTop + viewport.rowTop(cursorLine)
-        paint.color = if (modes.appCursor) 0xFF7CCFA5.toInt() else 0xFFE8EAED.toInt()
-        canvas.drawRect(left, top + cellHeight - 3f, left + cellWidth, top + cellHeight, paint)
+        val right = left + cursorWidth
+        val bottom = top + cellHeight
+        val density = resources.displayMetrics.density
+
+        if (!effectiveHasFocus()) {
+            cursorPaint.style = Paint.Style.STROKE
+            cursorPaint.strokeWidth = maxOf(1.5f, 1.5f * density)
+            cursorPaint.color = cursorColor
+            val halfStroke = cursorPaint.strokeWidth / 2f
+            canvas.drawRect(
+                left + halfStroke,
+                top + halfStroke,
+                right - halfStroke,
+                bottom - halfStroke,
+                cursorPaint
+            )
+            return
+        }
+
+        if (cursorBlinking && !cursorBlinkVisible) return
+
+        cursorPaint.style = Paint.Style.FILL
+        cursorPaint.color = cursorColor
+        when (cursorShape) {
+            TerminalCursorShape.Block -> {
+                canvas.drawRect(left, top, right, bottom, cursorPaint)
+                if (cell != null && !cell.text.isBlank()) {
+                    paint.color = defaultBg
+                    paint.isFakeBoldText = cell.flags and TerminalCellFlags.BOLD != 0
+                    paint.textSkewX = if (cell.flags and TerminalCellFlags.ITALIC != 0) -0.25f else 0f
+                    paint.alpha = 255
+                    canvas.drawText(cell.text, left, top + baseline, paint)
+                    paint.isFakeBoldText = false
+                    paint.textSkewX = 0f
+                }
+            }
+            TerminalCursorShape.Beam -> {
+                val beamWidth = maxOf(2f, 2f * density).coerceAtMost(cursorWidth)
+                canvas.drawRect(left, top, left + beamWidth, bottom, cursorPaint)
+            }
+            TerminalCursorShape.Underline -> {
+                val barHeight = maxOf(2f, 2.5f * density).coerceAtMost(cellHeight)
+                canvas.drawRect(left, bottom - barHeight, right, bottom, cursorPaint)
+            }
+            TerminalCursorShape.Hidden -> Unit
+        }
     }
 
     private fun drawComposing(canvas: Canvas) {
@@ -473,15 +635,16 @@ class TerminalSurfaceView @JvmOverloads constructor(
         if (composing.isEmpty()) return
         val viewport = viewport()
         if (cursorLine !in viewport.firstRow until viewport.endRowExclusive) return
-        paint.color = Color.WHITE
-        paint.alpha = 220
-        canvas.drawText(
-            composing,
-            paddingLeft + cursorColumn * cellWidth,
-            paddingTop + viewport.rowTop(cursorLine) + baseline,
-            paint
-        )
+        val left = paddingLeft + cursorColumn * cellWidth
+        val top = paddingTop + viewport.rowTop(cursorLine)
+        val width = paint.measureText(composing).coerceAtLeast(cellWidth)
+        backgroundPaint.color = ColorUtils.setAlphaComponent(defaultBg, 235)
+        canvas.drawRect(left, top, left + width, top + cellHeight, backgroundPaint)
+        paint.color = defaultFg
         paint.alpha = 255
+        canvas.drawText(composing, left, top + baseline, paint)
+        val underlineTop = (top + cellHeight - 2f).coerceAtLeast(top)
+        canvas.drawRect(left, underlineTop, left + width, top + cellHeight, paint)
     }
 
     // ------------------------------------------------------------------
@@ -586,6 +749,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         session?.focused = gainFocus
+        resetCursorBlink()
         invalidate()
     }
 
@@ -618,6 +782,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
     /** Returns true when the event was encoded and sent to the remote. */
     fun handleHardwareKey(event: KeyEvent, phase: Int): Boolean {
         if (session == null || !inputEnabled) return false
+        if (phase == 0) resetCursorBlink()
         val control = event.isCtrlPressed
         val alt = event.isAltPressed
         val shift = event.isShiftPressed
@@ -748,6 +913,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             composingText = null
+            resetCursorBlink()
             val value = text?.toString().orEmpty()
             if (value.isNotEmpty()) {
                 sendBytes(value.toByteArray(StandardCharsets.UTF_8))
@@ -758,6 +924,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             composingText = text?.toString()
+            resetCursorBlink()
             invalidate()
             return true
         }
@@ -770,6 +937,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
             if (!inputEnabled) return true
+            resetCursorBlink()
             repeat(beforeLength.coerceAtMost(64)) {
                 sendKey("backspace", null, false, false, false, 0)
             }
@@ -790,5 +958,10 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
         /** How long the size must stay unchanged before the grid is reported again. */
         private const val GEOMETRY_SETTLE_MILLIS = 160L
+        private const val CURSOR_BLINK_MILLIS = 530L
+        private const val BELL_HAPTIC_THROTTLE_MS = 150L
+        private const val SEARCH_CURRENT_BG = 0xFFFFB74D.toInt()
+        private const val SEARCH_CURRENT_FG = 0xFF1A1C1E.toInt()
+        private const val SEARCH_MATCH_BG = 0xFFFFD54F.toInt()
     }
 }

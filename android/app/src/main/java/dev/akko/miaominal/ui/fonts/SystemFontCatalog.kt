@@ -3,6 +3,7 @@ package dev.akko.miaominal.ui.fonts
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily as AndroidFontFamily
 import android.graphics.fonts.SystemFonts
 import kotlin.math.abs
 
@@ -75,6 +76,45 @@ private fun Font.isCjkFont(fileName: String): Boolean {
     val normalizedName = fileName.lowercase()
     return listOf("cjk", "hans", "hant", "chinese", "japanese", "korean", "fallback")
         .any(normalizedName::contains)
+}
+
+internal fun resolveTerminalTypeface(primary: String, fallback: String): Typeface {
+    if (primary.isBlank() && fallback.isBlank()) return Typeface.MONOSPACE
+    return runCatching {
+        val fonts = SystemFonts.getAvailableFonts()
+        fun buildFamily(name: String): AndroidFontFamily? {
+            if (name.isBlank()) return null
+            val matching = fonts.filter {
+                it.file?.name?.let(::fontFamilyNameFromFile) == name
+            }
+            if (matching.isEmpty()) return null
+            val seenStyles = hashSetOf<Pair<Int, Int>>()
+            var builder: AndroidFontFamily.Builder? = null
+            matching.forEach { font ->
+                val key = font.style.weight to font.style.slant
+                if (seenStyles.add(key)) {
+                    if (builder == null) builder = AndroidFontFamily.Builder(font)
+                    else builder.addFont(font)
+                }
+            }
+            return builder?.build()
+        }
+
+        val primaryFamily = buildFamily(primary) ?: run {
+            if (fallback.isBlank()) return Typeface.MONOSPACE
+            val monoFont = fonts.firstOrNull { font ->
+                val fileName = font.file?.name ?: return@firstOrNull false
+                fileName.contains("mono", ignoreCase = true) || font.isMonospace()
+            }
+            monoFont?.let { AndroidFontFamily.Builder(it).build() }
+        } ?: return Typeface.MONOSPACE
+
+        val fallbackFamily = buildFamily(fallback)
+        Typeface.CustomFallbackBuilder(primaryFamily).apply {
+            fallbackFamily?.let { addCustomFallback(it) }
+            setSystemFallback("monospace")
+        }.build()
+    }.getOrDefault(Typeface.MONOSPACE)
 }
 
 private val fontStyleSuffix = Regex(

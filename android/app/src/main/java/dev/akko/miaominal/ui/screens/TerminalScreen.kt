@@ -5,7 +5,10 @@ import dev.akko.miaominal.ui.theme.LocalUiPreferences
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.text.selection.SelectionContainer
 
+import android.graphics.Typeface
 import android.os.SystemClock
+import dev.akko.miaominal.ui.LocalMiaominalRepository
+import dev.akko.miaominal.ui.fonts.resolveTerminalTypeface
 import dev.akko.miaominal.ui.components.WorkspaceBackHandler as BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
@@ -134,8 +137,13 @@ fun TerminalScreen(
             }
         )
     } + sftpLinks + agentLinks
+    val repository = LocalMiaominalRepository.current
+    val settings by repository.settings.collectAsState()
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var fontSize by rememberSaveable { mutableIntStateOf(14) }
+    var fontSize by rememberSaveable(settings.terminalFontSize) {
+        mutableFloatStateOf(settings.terminalFontSize.coerceIn(8f, 32f))
+    }
+    var terminalBgColor by remember(session?.connectionId) { mutableIntStateOf(0) }
     var showSnippets by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }
     var moreActions by remember { mutableStateOf(false) }
@@ -180,6 +188,7 @@ fun TerminalScreen(
             onFrame = { frame ->
                 if (view.session === current) {
                     view.applyFrame(frame)
+                    if (frame.defaultBg != 0) terminalBgColor = frame.defaultBg
                     // The button needs a boolean, not a recomposition per scrolled row.
                     showingHistory = frame.displayOffset > 0
                 }
@@ -201,8 +210,16 @@ fun TerminalScreen(
         onDispose { current?.focused = false }
     }
 
-    LaunchedEffect(surfaceView, fontSize, density, followSystemFont) {
-        surfaceView?.setTextSizePx(fontSize * density.density * dev.akko.miaominal.ui.theme.terminalFontScale(followSystemFont, density.fontScale))
+    val typeface by produceState(Typeface.MONOSPACE, settings.terminalFont, settings.cjkFallbackFont) {
+        value = withContext(Dispatchers.Default) {
+            resolveTerminalTypeface(settings.terminalFont, settings.cjkFallbackFont)
+        }
+    }
+    val baseFontSize = settings.terminalFontSize.coerceAtLeast(8f)
+    val effectiveLineHeight = (settings.terminalLineHeight * (fontSize / baseFontSize)).coerceIn(10f, 48f)
+    LaunchedEffect(surfaceView, typeface, fontSize, effectiveLineHeight, density, followSystemFont) {
+        val scale = density.density * dev.akko.miaominal.ui.theme.terminalFontScale(followSystemFont, density.fontScale)
+        surfaceView?.setTypography(typeface, fontSize * scale, effectiveLineHeight * scale)
     }
 
     val phase = snapshot?.phase ?: SessionPhase.Closed
@@ -250,9 +267,10 @@ fun TerminalScreen(
             )
         }
     ) {
+        val surfaceBackground = if (terminalBgColor != 0) Color(terminalBgColor) else MaterialTheme.colorScheme.surface
         Box(
             Modifier.fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
+                .background(surfaceBackground)
                 .navigationBarsPadding()
                 .imePadding()
         ) {
@@ -296,8 +314,8 @@ fun TerminalScreen(
             if (connected) {
                 TerminalKeyDock(expanded, fontSize, quickKeys, moreKeys,
                     onKey = { key ->
-                        if (key == "SMALLER") fontSize = (fontSize - 1).coerceAtLeast(11)
-                        else if (key == "LARGER") fontSize = (fontSize + 1).coerceAtMost(22)
+                        if (key == "SMALLER") fontSize = (fontSize - 1f).coerceAtLeast(8f)
+                        else if (key == "LARGER") fontSize = (fontSize + 1f).coerceAtMost(32f)
                         else sendDockKey(session, key)
                     },
                     onExpand = { expanded = !expanded }
@@ -416,7 +434,7 @@ private fun sendDockKey(
 @Composable
 private fun TerminalKeyDock(
     expanded: Boolean,
-    fontSize: Int,
+    fontSize: Float,
     quickKeys: List<TerminalKey>,
     moreKeys: List<TerminalKey>,
     onKey: (String) -> Unit,
@@ -447,7 +465,7 @@ private fun TerminalKeyDock(
 @Composable
 private fun TerminalKeyRow(
     keys: List<TerminalKey>,
-    fontSize: Int,
+    fontSize: Float,
     onKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -461,8 +479,8 @@ private fun TerminalKeyRow(
             TerminalKeyButton(
                 key = key,
                 enabled = when (key.value) {
-                    "SMALLER" -> fontSize > 11
-                    "LARGER" -> fontSize < 22
+                    "SMALLER" -> fontSize > 8f
+                    "LARGER" -> fontSize < 32f
                     else -> true
                 },
                 onRepeat = repeat,

@@ -89,7 +89,7 @@ class FakeTerminalSession(
     override fun renderFrame(sinceFrameVersion: Long): TerminalFrameModel {
         frameVersion += 1
         renderCalls += 1
-        val full = sinceFrameVersion != frameVersion - 1
+        val full = sinceFrameVersion <= 0L || sinceFrameVersion != frameVersion - 1
         val rows = (0 until lines).map { row ->
             val text = grid.getOrNull(row).orEmpty()
             TerminalRowModel(
