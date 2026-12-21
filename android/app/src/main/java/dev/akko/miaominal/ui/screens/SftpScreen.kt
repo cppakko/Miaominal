@@ -240,6 +240,26 @@ fun SftpScreen(
     var localSortAscending by rememberSaveable(profile.id) { mutableStateOf(true) }
     val remoteListState = rememberLazyListState()
     val localListState = rememberLazyListState()
+    var lastRemoteScrollKey by remember(profile.id) {
+        mutableStateOf(listOf<Any>(remotePath, remoteQuery, remoteSort, remoteSortAscending))
+    }
+    LaunchedEffect(remotePath, remoteQuery, remoteSort, remoteSortAscending) {
+        val current = listOf<Any>(remotePath, remoteQuery, remoteSort, remoteSortAscending)
+        if (current != lastRemoteScrollKey) {
+            lastRemoteScrollKey = current
+            remoteListState.scrollToItem(0)
+        }
+    }
+    var lastLocalScrollKey by remember(profile.id) {
+        mutableStateOf(listOf<Any>(localPath, localQuery, localSort, localSortAscending))
+    }
+    LaunchedEffect(localPath, localQuery, localSort, localSortAscending) {
+        val current = listOf<Any>(localPath, localQuery, localSort, localSortAscending)
+        if (current != lastLocalScrollKey) {
+            lastLocalScrollKey = current
+            localListState.scrollToItem(0)
+        }
+    }
     val paneStates = rememberSaveableStateHolder()
     var retryTarget by remember { mutableStateOf<SftpTransferModel?>(null) }
     var recordsRevision by remember { mutableStateOf(0) }
@@ -757,11 +777,9 @@ fun SftpScreen(
                         if (pane == FsPane.Local) {
                             localSortAscending = if (localSort == sort.name) !localSortAscending else sort == FileSort.Name
                             localSort = sort.name
-                            localListState.requestScrollToItem(0)
                         } else {
                             remoteSortAscending = if (remoteSort == sort.name) !remoteSortAscending else sort == FileSort.Name
                             remoteSort = sort.name
-                            remoteListState.requestScrollToItem(0)
                         }
                     },
                     refreshing = if (pane == FsPane.Local) localLoading else directory.loading,
@@ -789,7 +807,7 @@ fun SftpScreen(
                                     onOpenSearch = { localSearchVisible = true },
                                     onCloseSearch = { localSearchVisible = false; localQuery = "" },
                                     selecting = localSelecting,
-                                    query = localQuery, onQuery = { localQuery = it; localListState.requestScrollToItem(0) },
+                                    query = localQuery, onQuery = { localQuery = it },
                                     listState = localListState,
                                     treeUri = localTreeUri,
                                     treeLabel = localRootLabel,
@@ -822,7 +840,7 @@ fun SftpScreen(
                                     onOpenSearch = { remoteSearchVisible = true },
                                     onCloseSearch = { remoteSearchVisible = false; remoteQuery = "" },
                                     selecting = remoteSelecting,
-                                    query = remoteQuery, onQuery = { remoteQuery = it; remoteListState.requestScrollToItem(0) },
+                                    query = remoteQuery, onQuery = { remoteQuery = it },
                                     listState = remoteListState,
                                     onNavigatePath = ::navigateRemote,
                                     path = remotePath.ifBlank { directory.path },

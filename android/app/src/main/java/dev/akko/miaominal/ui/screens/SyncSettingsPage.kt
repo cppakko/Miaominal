@@ -106,7 +106,7 @@ internal fun SyncSettingsPage(modifier: Modifier = Modifier, focusAnchor: String
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().testTag("sync-overview"),
-            contentPadding = PaddingValues(UiSpacing.sm),
+            contentPadding = PaddingValues(start = UiSpacing.sm, top = UiSpacing.sm, end = UiSpacing.sm, bottom = 72.dp),
             verticalArrangement = Arrangement.spacedBy(UiSpacing.md)
         ) {
             item(key = "sync-status") {
@@ -507,7 +507,7 @@ private fun SyncConnectionEditor(onDismiss: () -> Unit, onSaved: (Boolean) -> Un
                         }
                     }
                 ) { padding ->
-                    LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                    LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).testTag("sync-connection-list"),
                         contentPadding = PaddingValues(UiSpacing.sm), verticalArrangement = Arrangement.spacedBy(UiSpacing.sm)) {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.xs)) {

@@ -1,5 +1,6 @@
 package dev.akko.miaominal.ui.screens
 
+import android.view.WindowManager
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,11 +11,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import dev.akko.miaominal.R
 import dev.akko.miaominal.ui.components.HintIcon as Icon
 import dev.akko.miaominal.ui.components.BackGestureState
@@ -35,6 +38,11 @@ internal fun SettingsEditorPanel(
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        val dialogView = LocalView.current
+        SideEffect {
+            (dialogView.parent as? DialogWindowProvider)?.window
+                ?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
         val gesture = remember { BackGestureState() }
         CompositionLocalProvider(LocalBackGesture provides gesture) {
         WorkspaceBackHandler { if (!busy) onDismiss() }
