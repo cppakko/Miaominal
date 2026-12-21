@@ -18,10 +18,11 @@ use miaominal_ssh::{
     SessionPhase,
 };
 use miaominal_terminal::{
-    MouseReportButton, MouseReportKind, MouseReportModifiers, SearchMatchKind, TerminalColor,
-    TerminalCursorShape, TerminalEvent, TerminalInputModes, TerminalKeyPhase, TerminalKeyStroke,
-    TerminalModifiers, TerminalScroll, TerminalSelectionKind, TerminalState, TerminalTheme,
-    encode_mouse_report, encode_terminal_input, sanitize_paste,
+    CommandBlockStatus, MouseReportButton, MouseReportKind, MouseReportModifiers, SearchMatchKind,
+    TerminalColor, TerminalCommandBlockContent, TerminalCommandMarker, TerminalCursorShape,
+    TerminalEvent, TerminalInputModes, TerminalKeyPhase, TerminalKeyStroke, TerminalModifiers,
+    TerminalScroll, TerminalSelectionKind, TerminalState, TerminalTheme, encode_mouse_report,
+    encode_terminal_input, sanitize_paste,
 };
 
 use crate::error::BackendError;
@@ -254,6 +255,69 @@ pub struct TerminalLinkDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TerminalCommandStatusDto {
+    Running,
+    Finished,
+    FinishedUnknown,
+}
+
+fn map_command_status(status: CommandBlockStatus) -> (TerminalCommandStatusDto, Option<i32>) {
+    match status {
+        CommandBlockStatus::Running => (TerminalCommandStatusDto::Running, None),
+        CommandBlockStatus::Finished(code) => (TerminalCommandStatusDto::Finished, Some(code)),
+        CommandBlockStatus::FinishedUnknown => (TerminalCommandStatusDto::FinishedUnknown, None),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TerminalCommandMarkerDto {
+    pub id: u64,
+    pub viewport_line: u32,
+    pub visible_start_line: u32,
+    pub visible_end_line: u32,
+    pub status: TerminalCommandStatusDto,
+    pub exit_code: Option<i32>,
+    pub has_output: bool,
+    pub command: String,
+}
+
+fn map_command_marker(marker: &TerminalCommandMarker) -> TerminalCommandMarkerDto {
+    let (status, exit_code) = map_command_status(marker.status);
+    TerminalCommandMarkerDto {
+        id: marker.id,
+        viewport_line: marker.viewport_line as u32,
+        visible_start_line: marker.visible_start_line as u32,
+        visible_end_line: marker.visible_end_line as u32,
+        status,
+        exit_code,
+        has_output: marker.has_output,
+        command: marker.command.clone(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TerminalCommandBlockDto {
+    pub id: u64,
+    pub command: String,
+    pub output: String,
+    pub status: TerminalCommandStatusDto,
+    pub exit_code: Option<i32>,
+    pub cwd: Option<String>,
+}
+
+fn map_command_block(block: TerminalCommandBlockContent) -> TerminalCommandBlockDto {
+    let (status, exit_code) = map_command_status(block.status);
+    TerminalCommandBlockDto {
+        id: block.id,
+        command: block.command,
+        output: block.output,
+        status,
+        exit_code,
+        cwd: block.cwd,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TerminalSelectionKindDto {
     Simple,
     Block,
@@ -348,6 +412,8 @@ pub struct TerminalRenderFrame {
     pub search_current: Option<u32>,
     pub modes: TerminalFrameModes,
     pub bell_sequence: u64,
+    pub command_markers: Vec<TerminalCommandMarkerDto>,
+    pub focused_command_id: Option<u64>,
     pub rows: Vec<TerminalFrameRow>,
     pub closed: bool,
 }
@@ -519,6 +585,8 @@ struct FrameCache {
     search_current: Option<u32>,
     modes: TerminalFrameModes,
     bell_sequence: u64,
+    command_markers: Vec<TerminalCommandMarkerDto>,
+    focused_command_id: Option<u64>,
 }
 
 /// Shared session state; the Kotlin handle and the event task both use it.
@@ -1071,6 +1139,56 @@ impl SshSessionInner {
             })
     }
 
+    fn has_command_blocks(&self) -> bool {
+        self.terminal.has_command_blocks()
+    }
+
+    fn jump_previous_command(&self) -> bool {
+        let mut terminal = self.terminal.clone();
+        let moved = terminal.jump_to_previous_command();
+        if moved {
+            self.bump_revision();
+            self.wake.notify_waiters();
+        }
+        moved
+    }
+
+    fn jump_next_command(&self) -> bool {
+        let mut terminal = self.terminal.clone();
+        let moved = terminal.jump_to_next_command();
+        if moved {
+            self.bump_revision();
+            self.wake.notify_waiters();
+        }
+        moved
+    }
+
+    fn clear_focused_command(&self) -> bool {
+        let mut terminal = self.terminal.clone();
+        let cleared = terminal.clear_focused_command();
+        if cleared {
+            self.bump_revision();
+            self.wake.notify_waiters();
+        }
+        cleared
+    }
+
+    fn command_block_at(&self, viewport_line: u32) -> Option<TerminalCommandBlockDto> {
+        self.terminal
+            .command_block_at_viewport_line(viewport_line as usize)
+            .map(map_command_block)
+    }
+
+    fn command_block_by_id(&self, block_id: u64) -> Option<TerminalCommandBlockDto> {
+        self.terminal
+            .command_block_by_id(block_id)
+            .map(map_command_block)
+    }
+
+    fn latest_command_block(&self) -> Option<TerminalCommandBlockDto> {
+        self.terminal.latest_command_block().map(map_command_block)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send_mouse(
         &self,
@@ -1197,6 +1315,8 @@ impl SshSessionInner {
                     search_current: cached.search_current,
                     modes: cached.modes,
                     bell_sequence: cached.bell_sequence,
+                    command_markers: cached.command_markers.clone(),
+                    focused_command_id: cached.focused_command_id,
                     rows,
                     closed,
                 };
@@ -1231,6 +1351,12 @@ impl SshSessionInner {
             && usize::try_from(snapshot.cursor.viewport_line).is_ok_and(|line| line < lines)
             && snapshot.cursor.column < snapshot.columns;
         let (search_total, search_current) = self.terminal.search_status();
+        let command_markers = snapshot
+            .command_markers
+            .iter()
+            .map(map_command_marker)
+            .collect::<Vec<_>>();
+        let focused_command_id = snapshot.focused_command_id;
         let next_cache = FrameCache {
             version,
             generation,
@@ -1253,6 +1379,8 @@ impl SshSessionInner {
             search_current: search_current.map(|index| index as u32),
             modes: modes_dto(&self.terminal),
             bell_sequence,
+            command_markers,
+            focused_command_id,
         };
         let result = TerminalRenderFrame {
             frame_version: next_cache.version,
@@ -1276,6 +1404,8 @@ impl SshSessionInner {
             search_current: next_cache.search_current,
             modes: next_cache.modes,
             bell_sequence: next_cache.bell_sequence,
+            command_markers: next_cache.command_markers.clone(),
+            focused_command_id: next_cache.focused_command_id,
             rows,
             closed,
         };
@@ -1827,6 +1957,34 @@ impl SshSession {
 
     pub fn link_at(&self, viewport_line: u32, column: u32) -> Option<TerminalLinkDto> {
         self.inner.link_at(viewport_line, column)
+    }
+
+    pub fn has_command_blocks(&self) -> bool {
+        self.inner.has_command_blocks()
+    }
+
+    pub fn jump_previous_command(&self) -> bool {
+        self.inner.jump_previous_command()
+    }
+
+    pub fn jump_next_command(&self) -> bool {
+        self.inner.jump_next_command()
+    }
+
+    pub fn clear_focused_command(&self) -> bool {
+        self.inner.clear_focused_command()
+    }
+
+    pub fn command_block_at(&self, viewport_line: u32) -> Option<TerminalCommandBlockDto> {
+        self.inner.command_block_at(viewport_line)
+    }
+
+    pub fn command_block_by_id(&self, block_id: u64) -> Option<TerminalCommandBlockDto> {
+        self.inner.command_block_by_id(block_id)
+    }
+
+    pub fn latest_command_block(&self) -> Option<TerminalCommandBlockDto> {
+        self.inner.latest_command_block()
     }
 
     #[allow(clippy::too_many_arguments)]

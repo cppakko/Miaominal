@@ -8,6 +8,9 @@ import dev.akko.miaominal.nativebridge.SshSessionRequest
 import dev.akko.miaominal.nativebridge.SshSessionSnapshot
 import dev.akko.miaominal.nativebridge.MonitorFailureKind as NativeMonitorFailureKind
 import dev.akko.miaominal.nativebridge.MonitorStatus as NativeMonitorStatus
+import dev.akko.miaominal.nativebridge.TerminalCommandBlockDto
+import dev.akko.miaominal.nativebridge.TerminalCommandMarkerDto
+import dev.akko.miaominal.nativebridge.TerminalCommandStatusDto
 import dev.akko.miaominal.nativebridge.TerminalCursorShapeDto
 import dev.akko.miaominal.nativebridge.TerminalFrameCell
 import dev.akko.miaominal.nativebridge.TerminalFrameModes
@@ -108,6 +111,40 @@ data class TerminalLinkModel(
     val uri: String
 )
 
+enum class TerminalCommandStatus {
+    Running,
+    Finished,
+    FinishedUnknown;
+
+    companion object {
+        fun from(status: TerminalCommandStatusDto): TerminalCommandStatus = when (status) {
+            TerminalCommandStatusDto.RUNNING -> Running
+            TerminalCommandStatusDto.FINISHED -> Finished
+            TerminalCommandStatusDto.FINISHED_UNKNOWN -> FinishedUnknown
+        }
+    }
+}
+
+data class TerminalCommandMarkerModel(
+    val id: Long,
+    val viewportLine: Int,
+    val visibleStartLine: Int,
+    val visibleEndLine: Int,
+    val status: TerminalCommandStatus,
+    val exitCode: Int?,
+    val hasOutput: Boolean,
+    val command: String
+)
+
+data class TerminalCommandBlockModel(
+    val id: Long,
+    val command: String,
+    val output: String,
+    val status: TerminalCommandStatus,
+    val exitCode: Int?,
+    val cwd: String?
+)
+
 data class TerminalCellModel(val text: String, val fg: Int, val bg: Int, val flags: Int)
 
 data class TerminalRowModel(val row: Int, val cells: List<TerminalCellModel>)
@@ -152,6 +189,8 @@ data class TerminalFrameModel(
     val searchCurrent: Int?,
     val modes: TerminalModesModel,
     val bellSequence: Long = 0L,
+    val commandMarkers: List<TerminalCommandMarkerModel> = emptyList(),
+    val focusedCommandId: Long? = null,
     val rows: List<TerminalRowModel>,
     val closed: Boolean
 )
@@ -282,6 +321,13 @@ interface TerminalSessionHandle {
     fun selectionText(): String?
 
     fun linkAt(viewportLine: Int, column: Int): TerminalLinkModel?
+    fun hasCommandBlocks(): Boolean = false
+    fun jumpPreviousCommand(): Boolean = false
+    fun jumpNextCommand(): Boolean = false
+    fun clearFocusedCommand(): Boolean = false
+    fun commandBlockAt(viewportLine: Int): TerminalCommandBlockModel? = null
+    fun commandBlockById(blockId: Long): TerminalCommandBlockModel? = null
+    fun latestCommandBlock(): TerminalCommandBlockModel? = null
     fun sendMouse(
         button: Int,
         column: Int,
@@ -382,6 +428,23 @@ class NativeTerminalSessionHandle(private val session: SshSession) : TerminalSes
 
     override fun linkAt(viewportLine: Int, column: Int): TerminalLinkModel? =
         session.linkAt(viewportLine.toUInt(), column.toUInt())?.toModel()
+
+    override fun hasCommandBlocks(): Boolean = session.hasCommandBlocks()
+
+    override fun jumpPreviousCommand(): Boolean = session.jumpPreviousCommand()
+
+    override fun jumpNextCommand(): Boolean = session.jumpNextCommand()
+
+    override fun clearFocusedCommand(): Boolean = session.clearFocusedCommand()
+
+    override fun commandBlockAt(viewportLine: Int): TerminalCommandBlockModel? =
+        session.commandBlockAt(viewportLine.toUInt())?.toModel()
+
+    override fun commandBlockById(blockId: Long): TerminalCommandBlockModel? =
+        session.commandBlockById(blockId.toULong())?.toModel()
+
+    override fun latestCommandBlock(): TerminalCommandBlockModel? =
+        session.latestCommandBlock()?.toModel()
 
     override fun sendMouse(
         button: Int,
@@ -485,11 +548,35 @@ private fun TerminalRenderFrame.toModel(): TerminalFrameModel = TerminalFrameMod
     searchCurrent = searchCurrent?.toInt(),
     modes = modes.toModel(),
     bellSequence = bellSequence.toLong(),
+    commandMarkers = commandMarkers.map { it.toModel() },
+    focusedCommandId = focusedCommandId?.toLong(),
     rows = rows.map { row ->
         TerminalRowModel(row.row.toInt(), row.cells.map(::cellToModel))
     },
     closed = closed
 )
+
+private fun TerminalCommandMarkerDto.toModel(): TerminalCommandMarkerModel =
+    TerminalCommandMarkerModel(
+        id = id.toLong(),
+        viewportLine = viewportLine.toInt(),
+        visibleStartLine = visibleStartLine.toInt(),
+        visibleEndLine = visibleEndLine.toInt(),
+        status = TerminalCommandStatus.from(status),
+        exitCode = exitCode,
+        hasOutput = hasOutput,
+        command = command
+    )
+
+private fun TerminalCommandBlockDto.toModel(): TerminalCommandBlockModel =
+    TerminalCommandBlockModel(
+        id = id.toLong(),
+        command = command,
+        output = output,
+        status = TerminalCommandStatus.from(status),
+        exitCode = exitCode,
+        cwd = cwd
+    )
 
 private fun TerminalLinkDto.toModel(): TerminalLinkModel = TerminalLinkModel(
     startColumn = startColumn.toInt(),

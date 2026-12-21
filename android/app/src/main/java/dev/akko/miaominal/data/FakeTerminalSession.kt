@@ -55,6 +55,9 @@ class FakeTerminalSession(
     var alternateScreen: Boolean = false
     val mouseEvents = mutableListOf<String>()
     var linksByRow: Map<Int, List<TerminalLinkModel>> = emptyMap()
+    val commandBlocks = mutableListOf<TerminalCommandBlockModel>()
+    var commandMarkers: List<TerminalCommandMarkerModel> = emptyList()
+    var focusedCommandId: Long? = null
 
     /** Simulates a write racing a disconnect: the next send throws once. */
     var failNextSend: Boolean = false
@@ -138,6 +141,8 @@ class FakeTerminalSession(
                 alternateScreen = alternateScreen
             ),
             bellSequence = bellSequence,
+            commandMarkers = commandMarkers,
+            focusedCommandId = focusedCommandId,
             rows = rows,
             closed = phase.isTerminal
         )
@@ -290,6 +295,54 @@ class FakeTerminalSession(
         }
         return null
     }
+
+    override fun hasCommandBlocks(): Boolean = commandBlocks.isNotEmpty() || commandMarkers.isNotEmpty()
+
+    override fun jumpPreviousCommand(): Boolean {
+        if (commandBlocks.isEmpty()) return false
+        val currentIdx = focusedCommandId?.let { id -> commandBlocks.indexOfFirst { it.id == id } } ?: -1
+        val targetIdx = when {
+            currentIdx < 0 -> commandBlocks.lastIndex
+            currentIdx > 0 -> currentIdx - 1
+            else -> 0
+        }
+        focusedCommandId = commandBlocks[targetIdx].id
+        bumpRevision()
+        return true
+    }
+
+    override fun jumpNextCommand(): Boolean {
+        if (commandBlocks.isEmpty()) return false
+        val currentIdx = focusedCommandId?.let { id -> commandBlocks.indexOfFirst { it.id == id } } ?: -1
+        if (currentIdx < 0) return false
+        if (currentIdx >= commandBlocks.lastIndex) {
+            focusedCommandId = null
+        } else {
+            focusedCommandId = commandBlocks[currentIdx + 1].id
+        }
+        bumpRevision()
+        return true
+    }
+
+    override fun clearFocusedCommand(): Boolean {
+        val had = focusedCommandId != null
+        focusedCommandId = null
+        if (had) bumpRevision()
+        return had
+    }
+
+    override fun commandBlockAt(viewportLine: Int): TerminalCommandBlockModel? {
+        val marker = commandMarkers.firstOrNull {
+            viewportLine in it.visibleStartLine..it.visibleEndLine
+        } ?: return null
+        return commandBlocks.firstOrNull { it.id == marker.id }
+    }
+
+    override fun commandBlockById(blockId: Long): TerminalCommandBlockModel? =
+        commandBlocks.firstOrNull { it.id == blockId }
+
+    override fun latestCommandBlock(): TerminalCommandBlockModel? =
+        commandBlocks.lastOrNull()
 
     override fun sendMouse(
         button: Int,
