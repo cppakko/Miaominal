@@ -253,9 +253,55 @@ fun TerminalScreen(
             modifiers = modifiers.clear()
             detectedLink = null
             pendingMultilinePaste = null
+            showingHistory = false
             if (searchOpen) {
                 searchOpen = false
                 runCatching { session?.search(null) }
+            }
+        }
+    }
+    fun closeSearch() {
+        searchOpen = false
+        runCatching { session?.search(null) }
+        surfaceView?.requestFocus()
+    }
+    fun toggleSearch() {
+        if (searchOpen) {
+            closeSearch()
+        } else if (connected) {
+            surfaceView?.clearFocus()
+            searchOpen = true
+        }
+    }
+    fun bindSurface(view: TerminalSurfaceView) {
+        view.session = session
+        view.inputEnabled = connected
+        view.keepScreenOn = connected && devicePreferences.terminalKeepScreenOn
+        view.bellHapticEnabled = devicePreferences.terminalBellHaptic
+        view.visualBellEnabled = devicePreferences.terminalVisualBell
+        view.onRequestPasteConfirmation = if (devicePreferences.terminalConfirmMultilinePaste) {
+            { text -> pendingMultilinePaste = text }
+        } else {
+            null
+        }
+        view.onGeometryChanged = { columns, rows -> resizeQueue.request(columns, rows) }
+        view.onExplodeSelection = explosion::open
+        view.modifierState = modifiers
+        view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
+        view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
+        view.onToggleSearch = { toggleSearch() }
+        view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
+        view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
+        view.onLinkDetected = { detectedLink = it }
+        view.onSwitchSessionDelta = { delta ->
+            val tabs = currentSessionTabs
+            if (tabs.size > 1) {
+                val idx = tabs.indexOfFirst { it.active }.takeIf { it >= 0 } ?: 0
+                val next = (idx + delta).mod(tabs.size)
+                currentOnSwitchSession(tabs[next].id)
+                true
+            } else {
+                false
             }
         }
     }
@@ -274,10 +320,7 @@ fun TerminalScreen(
             showMonitor -> showMonitor = false
             showSnippets -> showSnippets = false
             drawerOpen -> drawerOpen = false
-            searchOpen -> {
-                searchOpen = false
-                runCatching { session?.search(null) }
-            }
+            searchOpen -> closeSearch()
             keyboardVisible -> surfaceView?.clearFocus()
             expanded -> expanded = false
             else -> onDismiss()
@@ -329,150 +372,98 @@ fun TerminalScreen(
                     modifier = Modifier.fillMaxSize().testTag("terminal-surface"),
                     factory = { context ->
                         TerminalSurfaceView(context).also { view ->
-                            view.session = session
-                            view.inputEnabled = connected
-                            view.keepScreenOn = connected && devicePreferences.terminalKeepScreenOn
-                            view.bellHapticEnabled = devicePreferences.terminalBellHaptic
-                            view.visualBellEnabled = devicePreferences.terminalVisualBell
-                            view.onRequestPasteConfirmation = if (devicePreferences.terminalConfirmMultilinePaste) {
-                                { text -> pendingMultilinePaste = text }
-                            } else {
-                                null
-                            }
-                            view.onGeometryChanged = { columns, rows ->
-                                resizeQueue.request(columns, rows)
-                            }
-                            view.onExplodeSelection = explosion::open
-                            view.modifierState = modifiers
-                            view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
-                            view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
-                            view.onToggleSearch = {
-                                if (connected) {
-                                    searchOpen = !searchOpen
-                                    if (!searchOpen) runCatching { session?.search(null) }
-                                }
-                            }
-                            view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
-                            view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
-                            view.onLinkDetected = { detectedLink = it }
-                            view.onSwitchSessionDelta = { delta ->
-                                val tabs = currentSessionTabs
-                                if (tabs.size > 1) {
-                                    val idx = tabs.indexOfFirst { it.active }.takeIf { it >= 0 } ?: 0
-                                    val next = (idx + delta).mod(tabs.size)
-                                    currentOnSwitchSession(tabs[next].id)
-                                }
-                            }
+                            bindSurface(view)
                             surfaceView = view
                         }
                     },
-                    update = { view ->
-                        view.session = session
-                        view.inputEnabled = connected
-                        view.keepScreenOn = connected && devicePreferences.terminalKeepScreenOn
-                        view.bellHapticEnabled = devicePreferences.terminalBellHaptic
-                        view.visualBellEnabled = devicePreferences.terminalVisualBell
-                        view.onRequestPasteConfirmation = if (devicePreferences.terminalConfirmMultilinePaste) {
-                            { text -> pendingMultilinePaste = text }
-                        } else {
-                            null
-                        }
-                        view.onGeometryChanged = { columns, rows -> resizeQueue.request(columns, rows) }
-                        view.onExplodeSelection = explosion::open
-                        view.modifierState = modifiers
-                        view.onConsumeOneShotModifiers = { modifiers = modifiers.consumeOneShot() }
-                        view.onScaleFontSize = { factor -> fontSize = (fontSize * factor).coerceIn(8f, 32f) }
-                        view.onToggleSearch = {
-                            if (connected) {
-                                searchOpen = !searchOpen
-                                if (!searchOpen) runCatching { session?.search(null) }
-                            }
-                        }
-                        view.onAdjustFontSize = { delta -> fontSize = (fontSize + delta).coerceIn(8f, 32f) }
-                        view.onResetFontSize = { fontSize = settings.terminalFontSize.coerceIn(8f, 32f) }
-                        view.onLinkDetected = { detectedLink = it }
-                        view.onSwitchSessionDelta = { delta ->
-                            val tabs = currentSessionTabs
-                            if (tabs.size > 1) {
-                                val idx = tabs.indexOfFirst { it.active }.takeIf { it >= 0 } ?: 0
-                                val next = (idx + delta).mod(tabs.size)
-                                currentOnSwitchSession(tabs[next].id)
-                            }
-                        }
-                    }
+                    update = ::bindSurface
                 )
-                detectedLink?.takeIf { connected }?.let { uri ->
+                val showLinkBanner = detectedLink?.takeIf { connected }
+                if (showLinkBanner != null || showingHistory) {
                     val linkContext = androidx.compose.ui.platform.LocalContext.current
-                    Surface(
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(12.dp)
-                            .widthIn(max = 320.dp)
-                            .testTag("terminal-link-banner"),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        tonalElevation = 2.dp
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = uri,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            TextButton(
-                                onClick = {
-                                    detectedLink = null
-                                    val parsed = runCatching { android.net.Uri.parse(uri) }.getOrNull()
-                                    val scheme = parsed?.scheme?.lowercase()
-                                    if (parsed != null && (scheme == "http" || scheme == "https")) {
-                                        val policy = dev.akko.miaominal.data.BackgroundPolicy.from(linkContext)
-                                        policy?.beginExternalFlow()
-                                        runCatching {
-                                            linkContext.startActivity(
-                                                android.content.Intent(android.content.Intent.ACTION_VIEW, parsed).apply {
-                                                    if (linkContext !is android.app.Activity) {
-                                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    }
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.BottomStart) {
+                            showLinkBanner?.let { uri ->
+                                Surface(
+                                    modifier = Modifier
+                                        .widthIn(max = 320.dp)
+                                        .testTag("terminal-link-banner"),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tonalElevation = 2.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = uri,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                detectedLink = null
+                                                val parsed = runCatching { android.net.Uri.parse(uri) }.getOrNull()
+                                                val scheme = parsed?.scheme?.lowercase()
+                                                if (parsed != null && (scheme == "http" || scheme == "https")) {
+                                                    val policy = dev.akko.miaominal.data.BackgroundPolicy.from(linkContext)
+                                                    policy?.beginExternalFlow()
+                                                    runCatching {
+                                                        linkContext.startActivity(
+                                                            android.content.Intent(android.content.Intent.ACTION_VIEW, parsed).apply {
+                                                                if (linkContext !is android.app.Activity) {
+                                                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                }
+                                                            }
+                                                        )
+                                                    }.onFailure { policy?.endExternalFlow() }
                                                 }
-                                            )
-                                        }.onFailure { policy?.endExternalFlow() }
+                                            },
+                                            modifier = Modifier.testTag("terminal-link-open")
+                                        ) {
+                                            Text(stringResource(R.string.terminal_open_link))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val clipboard = linkContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal-link", uri))
+                                                android.widget.Toast.makeText(
+                                                    linkContext,
+                                                    R.string.terminal_link_copied,
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                                detectedLink = null
+                                            },
+                                            modifier = Modifier.testTag("terminal-link-copy")
+                                        ) {
+                                            Icon(Icons.Outlined.ContentCopy, stringResource(R.string.terminal_copy_link))
+                                        }
+                                        IconButton(onClick = { detectedLink = null }) {
+                                            Icon(Icons.Outlined.Close, stringResource(R.string.profile_close))
+                                        }
                                     }
-                                },
-                                modifier = Modifier.testTag("terminal-link-open")
-                            ) {
-                                Text(stringResource(R.string.terminal_open_link))
-                            }
-                            IconButton(
-                                onClick = {
-                                    val clipboard = linkContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal-link", uri))
-                                    detectedLink = null
-                                },
-                                modifier = Modifier.testTag("terminal-link-copy")
-                            ) {
-                                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.terminal_copy_link))
-                            }
-                            IconButton(onClick = { detectedLink = null }) {
-                                Icon(Icons.Outlined.Close, stringResource(R.string.profile_close))
+                                }
                             }
                         }
-                    }
-                }
-                if (showingHistory) {
-                    FilledTonalButton(
-                        onClick = { session?.scrollTo(0) },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
-                    ) {
-                        Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.term_scroll_bottom))
+                        if (showingHistory) {
+                            FilledTonalButton(onClick = { session?.scrollTo(0) }) {
+                                Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.term_scroll_bottom))
+                            }
+                        }
                     }
                 }
             }
@@ -494,10 +485,7 @@ fun TerminalScreen(
                                     runCatching { session?.clearSelection() }
                                 }
                             }
-                            "SEARCH" -> {
-                                searchOpen = !searchOpen
-                                if (!searchOpen) runCatching { session?.search(null) }
-                            }
+                            "SEARCH" -> toggleSearch()
                             else -> {
                                 sendDockKey(session, key, modifiers.ctrlActive, modifiers.altActive)
                                 if (modifiers.anyActive) modifiers = modifiers.consumeOneShot()
@@ -570,15 +558,7 @@ fun TerminalScreen(
                 )
                 if (!narrow) {
                     IconButton(
-                        onClick = {
-                            surfaceView?.clearFocus()
-                            if (searchOpen) {
-                                searchOpen = false
-                                runCatching { session?.search(null) }
-                            } else {
-                                searchOpen = true
-                            }
-                        },
+                        onClick = { toggleSearch() },
                         enabled = connected
                     ) {
                         Icon(
@@ -624,8 +604,7 @@ fun TerminalScreen(
                             enabled = connected,
                             onClick = {
                                 moreActions = false
-                                searchOpen = !searchOpen
-                                if (!searchOpen) runCatching { session?.search(null) }
+                                toggleSearch()
                             }
                         )
                         onOpenAgent?.let { open -> DropdownMenuItem(text = { Text(stringResource(R.string.terminal_open_agent)) },
@@ -646,10 +625,7 @@ fun TerminalScreen(
                     onSearch = { pattern -> runCatching { session?.search(pattern) } },
                     onPrevious = { runCatching { session?.prevMatch() } },
                     onNext = { runCatching { session?.nextMatch() } },
-                    onClose = {
-                        searchOpen = false
-                        runCatching { session?.search(null) }
-                    }
+                    onClose = { closeSearch() }
                 )
             }
         }

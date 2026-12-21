@@ -882,4 +882,5 @@
     <string name="terminal_visual_bell_desc">收到终端 BEL 响铃时轻柔闪烁屏幕</string>
     <string name="terminal_confirm_multiline_paste_title">粘贴多行内容前确认</string>
     <string name="terminal_confirm_multiline_paste_desc">防止误粘贴换行符直接执行命令</string>
+    <string name="terminal_link_copied">已复制链接</string>
 </resources>

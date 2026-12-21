@@ -29,6 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -110,11 +116,39 @@ internal fun TerminalSearchBar(
                     placeholder = { Text(stringResource(R.string.terminal_search_hint)) },
                     singleLine = true,
                     isError = invalidRegex,
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { query = "" },
+                                modifier = Modifier.testTag("terminal-search-clear")
+                            ) {
+                                Icon(Icons.Outlined.Close, stringResource(R.string.terminal_search_clear))
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { if (total > 0) onNext() }),
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Escape -> {
+                                    onClose()
+                                    true
+                                }
+                                Key.Enter, Key.NumPadEnter -> {
+                                    if (total > 0) {
+                                        if (event.isShiftPressed) onPrevious() else onNext()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
                         .testTag("terminal-search-input")
                 )
                 FilterChip(

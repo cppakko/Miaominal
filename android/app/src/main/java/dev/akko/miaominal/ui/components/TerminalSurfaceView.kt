@@ -138,8 +138,8 @@ class TerminalSurfaceView @JvmOverloads constructor(
     /** Called when a clean tap detects or clears a hyperlink URI under the touched cell. */
     var onLinkDetected: ((String?) -> Unit)? = null
 
-    /** Called when hardware Ctrl+Tab / Ctrl+Shift+Tab switches between open sessions. */
-    var onSwitchSessionDelta: ((Int) -> Unit)? = null
+    /** Called when hardware Ctrl+Tab / Ctrl+Shift+Tab requests switching sessions; return true when handled. */
+    var onSwitchSessionDelta: ((Int) -> Boolean)? = null
 
     /** Whether terminal BEL triggers haptic feedback. */
     var bellHapticEnabled: Boolean = true
@@ -1234,6 +1234,17 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
     fun copySelection(): String? = runCatching { session?.selectionText() }.getOrNull()
 
+    private fun copyTextToClipboard(label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+    }
+
+    private fun copySelectionToClipboard(): Boolean {
+        val text = copySelection()?.takeIf { it.isNotEmpty() } ?: return false
+        copyTextToClipboard("terminal", text)
+        return true
+    }
+
     fun pasteText(text: String) {
         if (text.isNotEmpty()) sendPaste(text)
     }
@@ -1268,16 +1279,14 @@ class TerminalSurfaceView @JvmOverloads constructor(
         val alt = event.isAltPressed || modifierState.altActive
         val shift = event.isShiftPressed
         if (phase == 0) {
-            if (control && event.keyCode == KeyEvent.KEYCODE_TAB && onSwitchSessionDelta != null) {
-                onSwitchSessionDelta?.invoke(if (shift) -1 else 1)
+            if (control && event.keyCode == KeyEvent.KEYCODE_TAB &&
+                onSwitchSessionDelta?.invoke(if (shift) -1 else 1) == true
+            ) {
                 if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
                 return true
             }
             if (control && !alt && event.keyCode == KeyEvent.KEYCODE_INSERT) {
-                copySelection()?.takeIf { it.isNotEmpty() }?.let { text ->
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
-                }
+                copySelectionToClipboard()
                 if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
                 return true
             }
@@ -1288,10 +1297,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
             if (control && shift) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_C -> {
-                        copySelection()?.takeIf { it.isNotEmpty() }?.let { text ->
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
-                        }
+                        copySelectionToClipboard()
                         if (modifierState.anyActive) onConsumeOneShotModifiers?.invoke()
                         return true
                     }
@@ -1466,10 +1472,7 @@ class TerminalSurfaceView @JvmOverloads constructor(
 
             override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
                 when (item?.itemId) {
-                    MENU_COPY -> copySelection()?.let { text ->
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
-                    }
+                    MENU_COPY -> copySelectionToClipboard()
                     MENU_PASTE -> pasteFromClipboard()
                     MENU_EXPLODE -> copySelection()?.takeIf { it.isNotBlank() }?.let { text ->
                         onExplodeSelection?.invoke(text)
@@ -1478,8 +1481,12 @@ class TerminalSurfaceView @JvmOverloads constructor(
                         onOpenLink?.invoke(uri) ?: openExternalLink(uri)
                     }
                     MENU_COPY_LINK -> activeLinkUri?.let { uri ->
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("terminal-link", uri))
+                        copyTextToClipboard("terminal-link", uri)
+                        android.widget.Toast.makeText(
+                            context,
+                            R.string.terminal_link_copied,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                     else -> return false
                 }
