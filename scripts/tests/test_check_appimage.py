@@ -206,7 +206,7 @@ class AppDirTests(unittest.TestCase):
         with patch("check_appimage.subprocess.run", side_effect=self.extract) as run:
             check_appimage(image)
         self.assertEqual(run.call_count, 3)
-        self.assertEqual(run.call_args_list[0].args[0], [str(image), "--appimage-extract"])
+        self.assertEqual(run.call_args_list[0].args[0], [str(image.resolve()), "--appimage-extract"])
         self.assertEqual(run.call_args_list[1].args[0][0], "desktop-file-validate")
         self.assertEqual(Path(run.call_args_list[2].args[0][0]).name, "AppRun")
 

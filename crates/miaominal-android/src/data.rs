@@ -1221,6 +1221,13 @@ impl MobileData {
     }
 
     pub(crate) fn disable_vault(&self) -> Result<VaultSnapshot, BackendError> {
+        self.disable_vault_with(set_vault_enabled_flag)
+    }
+
+    fn disable_vault_with(
+        &self,
+        persist_enabled: impl FnOnce(&mut DataInner, bool) -> Result<(), BackendError>,
+    ) -> Result<VaultSnapshot, BackendError> {
         let mut inner = self.lock();
         if inner.vault_mode != VaultModeDto::Unlocked {
             return Err(BackendError::VaultLocked);
@@ -1241,7 +1248,7 @@ impl MobileData {
         // Persist the mode first: if the settings write fails, the vault stays
         // authoritative in memory and on disk instead of switching to a
         // backend that a restart would not agree with.
-        set_vault_enabled_flag(&mut inner, false)?;
+        persist_enabled(&mut inner, false)?;
 
         // Switch only after the persistent flag changed.
         let previous = std::mem::replace(&mut inner.secrets, platform_store);
@@ -2420,8 +2427,6 @@ mod tests {
 
     #[test]
     fn disable_vault_keeps_the_vault_when_the_settings_write_fails() {
-        use std::fs;
-
         let _guard = shared_test_lock();
         clear_test_root();
         let (data, _host) = test_data();
@@ -2429,15 +2434,24 @@ mod tests {
         set_password(&data, "host-1", "vault-secret");
         data.enable_vault("correct horse".to_string()).unwrap();
 
-        let settings_file = paths::config_file("settings.toml").unwrap();
-        let mut permissions = fs::metadata(&settings_file).unwrap().permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&settings_file, permissions).unwrap();
-
         let error = data
-            .disable_vault()
+            .disable_vault_with(|_, enabled| {
+                assert!(!enabled);
+                Err(BackendError::Storage {
+                    storage_failure: "simulated settings write failure".into(),
+                })
+            })
             .expect_err("a settings write failure must abort the switch");
-        assert!(matches!(error, BackendError::Storage { .. }));
+        assert!(
+            matches!(error, BackendError::Storage { storage_failure } if storage_failure == "simulated settings write failure")
+        );
+        assert!(
+            data.lock()
+                .settings_store
+                .read_current()
+                .unwrap()
+                .local_vault_enabled
+        );
         assert_eq!(data.vault_snapshot().unwrap().mode, VaultModeDto::Unlocked);
         assert_eq!(
             data.host_credential_health("host-1", CredentialKindDto::Password),
@@ -2445,11 +2459,15 @@ mod tests {
         );
         assert!(VaultCredentialBackend::default_store_exists().unwrap());
 
-        let mut permissions = fs::metadata(&settings_file).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        permissions.set_readonly(false);
-        fs::set_permissions(&settings_file, permissions).unwrap();
         data.disable_vault().unwrap();
+        assert!(
+            !data
+                .lock()
+                .settings_store
+                .read_current()
+                .unwrap()
+                .local_vault_enabled
+        );
     }
 
     #[test]

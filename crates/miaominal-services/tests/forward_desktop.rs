@@ -520,13 +520,25 @@ fn wait_for_port_release(runtime: &Runtime, port: u16) {
             Instant::now() < deadline,
             "port {port} was not released after stopping the forward"
         );
-        runtime.block_on(tokio::time::sleep(Duration::from_millis(20)));
+        runtime.block_on(async { tokio::time::sleep(Duration::from_millis(20)).await });
     }
 }
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[test]
+fn port_release_wait_drives_pending_listener_shutdown() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    runtime.spawn(async move { drop(listener) });
+    wait_for_port_release(&runtime, port);
+}
 
 #[test]
 fn local_forward_runs_relays_and_restarts() {

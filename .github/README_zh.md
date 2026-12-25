@@ -136,6 +136,8 @@ SSH 隧道复用主机的代理和跳板路由，连接最终 SSH 主机上的 R
 ssh miaominal-production
 ```
 
+为兼容 OpenSSH，Direct 和 Bridge 导出的别名只含 ASCII 字符。如果脚本使用了含中文等非 ASCII 字符的旧别名，请在生成的配置文件中搜索原主机名称所在的 `# Miaominal Profile` 注释，将脚本中的别名换成同一段的 `Host` 值。
+
 Bridge 不会把密码或私钥导出到生成的配置，支持连接审批、受支持平台上的系统认证和审计日志。
 
 ## 凭据与同步

@@ -136,6 +136,8 @@ The settings page shows the generated configuration file path. Find a `Host` ali
 ssh miaominal-production
 ```
 
+Direct and Bridge export ASCII aliases for compatibility with OpenSSH. If a script uses an older alias containing non-ASCII characters, find the original name in the generated file’s `# Miaominal Profile` comment and update the script to use the `Host` value in that block.
+
 Bridge does not export passwords or private keys into the generated configuration. It supports connection approval, system authentication on supported platforms, and audit logs.
 
 ## Credentials and Sync
