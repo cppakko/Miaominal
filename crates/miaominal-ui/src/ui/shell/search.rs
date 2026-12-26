@@ -267,7 +267,7 @@ impl AppView {
                 .search
                 .update(cx, |search, cx| search.load_query(query, window, cx));
         }
-        if !visible && self.shell.search.read(cx).is_open() {
+        if !visible && self.shell.search.read(cx).results_mounted() {
             self.shell
                 .search
                 .update(cx, |search, cx| search.dismiss(false, window, cx));

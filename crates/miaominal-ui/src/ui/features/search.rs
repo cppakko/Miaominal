@@ -3,6 +3,7 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::button::{Button, HoverSurface};
 use crate::ui::components::{
     HintedInput,
+    animation::{CONTAINER_TRANSITION_DURATION, VisibilityMotion},
     forms::{new_input_state, set_input_value},
     shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space},
     tokens::color_with_alpha,
@@ -12,7 +13,7 @@ use crate::ui::contracts::search::{SearchEntry, SearchTarget};
 use crate::ui::i18n;
 use gpui_kit::base::IndexPath;
 use gpui_kit::component::{
-    FocusTrapElement as _, Icon, IconName,
+    ElementExt as _, FocusTrapElement as _, Icon, IconName,
     command::{Command, CommandEntry, CommandGroup, CommandItem, CommandState},
     input::{InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenu},
@@ -39,6 +40,8 @@ pub(in crate::ui) struct SearchView {
     results: Vec<SearchEntry>,
     query: String,
     open: bool,
+    motion: Cell<VisibilityMotion>,
+    card_height: Rc<Cell<Pixels>>,
     suppress_next_focus: bool,
     context_menu_builder: Option<SearchContextMenuBuilder>,
     context_menu: Option<WeakEntity<PopupMenu>>,
@@ -104,6 +107,8 @@ impl SearchView {
             results: Vec::new(),
             query: String::new(),
             open: false,
+            motion: Cell::default(),
+            card_height: Rc::default(),
             suppress_next_focus: false,
             context_menu_builder: None,
             context_menu: None,
@@ -155,6 +160,7 @@ impl SearchView {
         cx: &mut Context<Self>,
     ) {
         self.open = false;
+        self.motion.take();
         self.query = query.clone();
         set_input_value(&self.input, query, window, cx);
         self.refresh();
@@ -171,6 +177,31 @@ impl SearchView {
     pub(in crate::ui) fn is_open(&self) -> bool {
         self.open
     }
+    /// The shell scrim and the results card follow the same reversible timeline.
+    pub(in crate::ui) fn results_visibility(&self, window: &Window, cx: &gpui_kit::App) -> f32 {
+        let mut motion = self.motion.get();
+        let visibility = motion.sample(
+            self.open,
+            CONTAINER_TRANSITION_DURATION,
+            cx.background_executor().now(),
+            cx.reduce_motion(),
+        );
+        self.motion.set(motion);
+        if motion.is_animating() {
+            window.request_animation_frame();
+        }
+        visibility
+    }
+
+    pub(in crate::ui) fn results_mounted(&self) -> bool {
+        self.open
+            || self
+                .motion
+                .get()
+                .visibility(CONTAINER_TRANSITION_DURATION)
+                .is_some()
+    }
+
     pub(in crate::ui) fn dismiss(
         &mut self,
         restore_focus: bool,
@@ -180,6 +211,9 @@ impl SearchView {
         if restore_focus {
             self.suppress_next_focus = !self.input.focus_handle(cx).is_focused(window);
             self.input.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            // Leaving the management page unmounts the entire search surface.
+            self.motion.take();
         }
         self.open = false;
         cx.notify();
@@ -521,6 +555,7 @@ impl Render for SearchView {
         let input = self.input.clone();
         let query = self.query.clone();
         let open = self.open;
+        let visibility = self.results_visibility(window, cx);
         let command_state = self.command_state.clone();
         let focused = focus.is_focused(window)
             || (open && command_state.focus_handle(cx).contains_focused(window, cx));
@@ -552,7 +587,7 @@ impl Render for SearchView {
                 }
             })
             .bordered(false)
-            .bg(colors.card)
+            .bg(gpui_kit::transparent_black())
             .rounded(space(SEARCH_CARD_RADIUS))
             .max_h(px(max_height));
         for entry in entries {
@@ -574,7 +609,7 @@ impl Render for SearchView {
             .flex()
             .flex_col();
 
-        if open {
+        if open || visibility > 0.0 {
             let header_input = input.clone();
             let header_query = query.clone();
             let header_owner = owner.clone();
@@ -587,7 +622,7 @@ impl Render for SearchView {
                     render_search_input_region(
                         header_input.clone(),
                         header_query.clone(),
-                        true,
+                        open,
                         focused,
                         surface,
                         rem_size,
@@ -602,6 +637,9 @@ impl Render for SearchView {
                     let target = target.clone();
                     target_owner
                         .update(cx, |search, cx| {
+                            if !search.open {
+                                return;
+                            }
                             search.open = false;
                             cx.emit(SearchEvent::Activate(target));
                             cx.notify();
@@ -650,15 +688,45 @@ impl Render for SearchView {
                 })
                 .w_full();
 
-            content = content.child(
-                div()
-                    .id("search-results")
-                    .test_support()
-                    .w_full()
-                    .rounded(space(SEARCH_CARD_RADIUS))
-                    .shadow_lg()
-                    .child(command_element),
-            );
+            // Measure the full command without shrinking its list or moving the input.
+            let height = self.card_height.clone();
+            let header = space(ShellMetrics::SEARCH_HEIGHT).to_pixels(rem_size);
+            content = content
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(space(SEARCH_CARD_RADIUS))
+                        .shadow_lg()
+                        .opacity(visibility),
+                )
+                .child(
+                    div()
+                        .id("search-results")
+                        .test_support()
+                        .relative()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .rounded(space(SEARCH_CARD_RADIUS))
+                        .bg(colors.card)
+                        .overflow_hidden()
+                        .when(visibility < 1.0, |card| {
+                            card.h(header + (height.get() - header).max(px(0.0)) * visibility)
+                        })
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .flex_none()
+                                .on_prepaint(move |bounds, _, _| height.set(bounds.size.height))
+                                .child(command_element),
+                        )
+                        .when(!open, |card| {
+                            card.child(div().absolute().inset_0().top(header).occlude())
+                        }),
+                );
         } else {
             content = content.child(render_search_input_region(
                 input, query, false, focused, surface, rem_size, owner,
@@ -824,6 +892,65 @@ mod interaction_tests {
     }
 
     #[gpui_kit::test]
+    fn results_reverse_from_the_painted_height_and_keep_the_input_fixed(cx: &mut TestAppContext) {
+        let clock = cx.background_executor.clone();
+        cx.update(gpui_kit::init);
+        let mut search = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| SearchView::new(window, cx));
+            search = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let search = search.unwrap();
+        let header = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let header = window.find("search-input-region").bounds();
+            window.click("search-input-region", cx);
+            window.render_frame(cx);
+            header
+        });
+        let height = |window: &mut Window, cx: &mut gpui_kit::App| {
+            window.render_frame(cx);
+            assert_eq!(window.find("search-input-region").bounds(), header);
+            window.find("search-results").bounds().size.height
+        };
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION / 2);
+        let halfway = cx.update(height);
+        assert!(halfway > header.size.height);
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION / 2);
+        let full = cx.update(height);
+        assert!(full > halfway);
+        cx.update(|window, cx| {
+            window.press("escape", cx);
+            assert_eq!(height(window, cx), full);
+            assert!(!search.read(cx).is_open());
+        });
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION / 2);
+        cx.update(|window, cx| {
+            assert_eq!(height(window, cx), halfway);
+            window.click("search-input-region", cx);
+            assert_eq!(height(window, cx), halfway);
+        });
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION / 2);
+        assert_eq!(cx.update(height), full);
+        cx.update(|window, cx| {
+            window.press("escape", cx);
+            window.render_frame(cx);
+        });
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("search-results").is_none());
+            cx.set_reduce_motion(true);
+            window.click("search-input-region", cx);
+            assert_eq!(height(window, cx), full);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("search-results").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn closing_notifications_does_not_reopen_dismissed_search(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -867,6 +994,7 @@ mod interaction_tests {
     fn right_click_opens_the_owner_menu_and_it_keeps_its_keys(cx: &mut TestAppContext) {
         use gpui_kit::component::menu::PopupMenuItem;
         use std::{cell::Cell, rc::Rc};
+        let clock = cx.background_executor.clone();
         cx.update(gpui_kit::init);
         let captured = Rc::new(std::cell::RefCell::new(None));
         let output = captured.clone();
@@ -912,6 +1040,7 @@ mod interaction_tests {
             window.click("search-input-region", cx);
         });
         cx.run_until_parked();
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION);
         let center = cx.update(|window, cx| {
             window.render_frame(cx);
             assert_eq!(
@@ -975,6 +1104,7 @@ mod interaction_tests {
     #[gpui_kit::test]
     fn keyboard_selection_emits_one_target_without_running_a_connection(cx: &mut TestAppContext) {
         use std::{cell::RefCell, rc::Rc};
+        let clock = cx.background_executor.clone();
         cx.update(gpui_kit::init);
         let captured = Rc::new(RefCell::new(None));
         let output = captured.clone();
@@ -1019,7 +1149,9 @@ mod interaction_tests {
             window.click("search-input-region", cx);
         });
         cx.run_until_parked();
+        clock.advance_clock(CONTAINER_TRANSITION_DURATION);
         cx.update(|window, cx| {
+            window.render_frame(cx);
             assert!(search.read(cx).is_open());
             assert!(window.find("search-result:host:a").visible());
             assert!(window.find("search-result:key:b").visible());
@@ -1027,11 +1159,22 @@ mod interaction_tests {
             window.press("enter", cx);
         });
         cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(!search.read(cx).is_open());
+            assert!(window.try_find("search-results").is_some());
+            window.press("enter", cx);
+        });
+        cx.run_until_parked();
         assert_eq!(
             activated.borrow().as_slice(),
             &[SearchTarget::Key("b".into())]
         );
-        cx.update(|_, cx| assert!(!search.read(cx).is_open()));
+        cx.update(|window, cx| {
+            search.update(cx, |search, cx| search.dismiss(false, window, cx));
+            window.render_frame(cx);
+            assert!(window.try_find("search-results").is_none());
+        });
     }
     #[gpui_kit::test]
     fn dismiss_restores_input_focus_and_loading_another_query_does_not_reopen(

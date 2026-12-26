@@ -130,6 +130,11 @@ impl Render for AppView {
         let search_visible = matches!(desired_primary_view,PrimaryViewKind::Sidebar(section) if section != SidebarSection::Settings);
         self.sync_management_search(search_visible, window, cx);
         let search_open = search_visible && self.shell.search.read(cx).is_open();
+        let search_visibility = if search_visible {
+            self.shell.search.read(cx).results_visibility(window, cx)
+        } else {
+            0.0
+        };
         let overlays = self.render_window_overlays(bottom_popup_viewport_height, window, cx);
 
         let current_page_editor_sidebar = if has_active_session || has_active_sftp_tab {
@@ -295,27 +300,32 @@ impl Render for AppView {
                 .absolute()
                 .size_0(),
             )
-            .when(search_open, |root| {
+            .when(search_open || search_visibility > 0.0, |root| {
                 let search = self.shell.search.clone();
+                let opacity = if miaominal_settings::current_theme().material.dark {
+                    0.40
+                } else {
+                    0.24
+                };
                 root.child(
                     div()
                         .id("management-search-scrim")
                         .test_support()
                         .absolute()
                         .inset_0()
-                        .occlude()
-                        .bg(ShellColors::current().scrim.opacity(
-                            if miaominal_settings::current_theme().material.dark {
-                                0.40
-                            } else {
-                                0.24
-                            },
-                        ))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            search.update(cx, |search, cx| search.release_focus(window, cx));
-                            cx.stop_propagation();
-                        })
-                        .on_scroll(|_, _, cx| cx.stop_propagation()),
+                        .bg(ShellColors::current()
+                            .scrim
+                            .opacity(opacity * search_visibility))
+                        .when(search_open, |scrim| {
+                            scrim
+                                .occlude()
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    search
+                                        .update(cx, |search, cx| search.release_focus(window, cx));
+                                    cx.stop_propagation();
+                                })
+                                .on_scroll(|_, _, cx| cx.stop_propagation())
+                        }),
                 )
             })
             .when(search_visible, |root| {
