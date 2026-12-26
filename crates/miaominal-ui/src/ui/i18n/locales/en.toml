@@ -1422,13 +1422,10 @@ download_file_title = "Choose where to save the downloaded file"
 download_folder_title = "Choose a folder for the downloaded items"
 
 [sftp.tooltips]
+show_parent_folders = "Show hidden parent folders"
 collapse_transfer_children = "Collapse file tasks"
 cancel_transfer = "Cancel transfer"
-create_directory = "Create remote folder"
-download_selected = "Download selected remote items"
-edit_path = "Edit path"
 expand_transfer_children = "Expand file tasks"
-go_up = "Go up"
 pause_transfer = "Pause transfer"
 refresh_local = "Refresh local folder"
 refresh_remote = "Refresh remote folder"
@@ -1436,7 +1433,6 @@ remove_transfer = "Remove transfer record"
 resume_transfer = "Resume transfer"
 show_progress_center = "Show transfer progress"
 show_remote_favorites = "Show remote favorites"
-upload_selected = "Upload selected local items"
 remove_remote_favorite = "Remove favorite"
 
 [sftp.transfer_status]

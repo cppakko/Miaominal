@@ -25,7 +25,6 @@ impl Render for MenuHarness {
             item_count: 3,
             selected_count: 0,
             path_bar: div(),
-            toolbar: div(),
             content: div().flex_1().min_w_0().min_h_0().child(SftpBrowserTable {
                 table: self.table.clone(),
                 has_floating_menu: self.floating,
