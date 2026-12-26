@@ -46,6 +46,7 @@ pub(in crate::ui) struct SearchEntry {
     terms: String,
     target: SearchTarget,
     recent: Option<u64>,
+    remote_desktop: Option<SearchTarget>,
 }
 impl SearchEntry {
     pub(in crate::ui) fn new(
@@ -73,8 +74,35 @@ impl SearchEntry {
             terms,
             target,
             recent: None,
+            remote_desktop: None,
         }
     }
+    /// SSH and remote desktop are two actions on a single profile, including in recents.
+    pub(in crate::ui) fn with_remote_desktop(mut self) -> Self {
+        if let SearchTarget::Host(id) = &self.target {
+            self.terms.push_str(" rdp remote desktop 远程桌面");
+            self.remote_desktop = Some(SearchTarget::Rdp(id.clone()));
+        }
+        self
+    }
+
+    pub(in crate::ui) fn remote_desktop(&self) -> Option<&SearchTarget> {
+        self.remote_desktop.as_ref()
+    }
+
+    pub(in crate::ui) fn default_target(&self, query: &str) -> &SearchTarget {
+        if let Some(rdp) = self.remote_desktop()
+            && query.split_whitespace().any(|word| {
+                word.eq_ignore_ascii_case("rdp")
+                    || word.eq_ignore_ascii_case("desktop")
+                    || word == "远程桌面"
+            })
+        {
+            return rdp;
+        }
+        &self.target
+    }
+
     pub(in crate::ui) fn with_recent(mut self, recent: Option<u64>) -> Self {
         self.recent = recent;
         self

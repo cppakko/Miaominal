@@ -1,6 +1,5 @@
 use super::*;
 use crate::ui::assets::AppIcon;
-use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
     SegmentedSwitch, editor_button_with_id, font_family_picker, md3_select, md3_select_for_options,
     md3_spinner,
@@ -158,27 +157,11 @@ pub(in crate::ui) fn render_settings_page(
         .pages(pages.into_iter().map(|page| page.page))
         .into_any_element();
 
-    // Let the settings content extend underneath the floating bottom
-    // navigation like every other page; the end of each page's list gets its
-    // clearance from `with_nav_clearance`.
     div()
         .size_full()
         .min_h_0()
         .child(settings)
         .into_any_element()
-}
-
-/// Appends a spacer footer to the last group of a settings page so the final
-/// items can scroll clear of the floating bottom navigation.
-fn with_nav_clearance(mut groups: Vec<SettingGroup>) -> Vec<SettingGroup> {
-    if let Some(last) = groups.pop() {
-        groups.push(last.footer(|_, _| {
-            // The group's own vertical padding already provides part of the
-            // clearance.
-            div().h(space(ShellMetrics::NAV_CONTENT_SAFE_AREA - 32.0))
-        }));
-    }
-    groups
 }
 
 fn setting_pages(settings: Entity<SettingsController>) -> Vec<NamedSettingPage> {
@@ -214,7 +197,7 @@ fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
         .description(i18n::string("settings.pages.appearance.description"))
         .default_open(true)
         .resettable(false)
-        .groups(with_nav_clearance(vec![
+        .groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.appearance.language_group.title"))
                 .description(i18n::string(
@@ -240,7 +223,10 @@ fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
                     .layout(Axis::Vertical)
                     .description(i18n::string_args(
                         "settings.appearance.font_family.description",
-                        &[("font", &default_font_family)],
+                        &[(
+                            "font",
+                            &i18n::string("settings.appearance.font_picker.system"),
+                        )],
                     )),
                     SettingItem::new(
                         i18n::string("settings.appearance.terminal_font_family.label"),
@@ -378,7 +364,7 @@ fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
                         "settings.appearance.terminal_cursor_style.description",
                     )),
                 ]),
-        ]))
+        ])
 }
 
 macro_rules! settings_select_field {
@@ -620,7 +606,7 @@ fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
     let page = SettingPage::new(i18n::string("settings.pages.connections.title"))
         .description(i18n::string("settings.pages.connections.description"))
         .resettable(false)
-        .groups(with_nav_clearance(groups));
+        .groups(groups);
     NamedSettingPage {
         id: SettingsPageId::Connections,
         group_ids,
@@ -825,7 +811,7 @@ fn openssh_page(settings: Entity<SettingsController>) -> NamedSettingPage {
             "settings.pages.openssh_integration.description",
         ))
         .resettable(false)
-        .groups(with_nav_clearance(groups));
+        .groups(groups);
     NamedSettingPage {
         id: SettingsPageId::OpenSshIntegration,
         group_ids,
@@ -1752,7 +1738,7 @@ fn about_page(settings: Entity<SettingsController>) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.about.title"))
         .description(i18n::string("settings.pages.about.description"))
         .resettable(false)
-        .groups(with_nav_clearance(vec![
+        .groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.about.overview.title"))
                 .item(SettingItem::render(|_, _, _| {
@@ -1850,7 +1836,7 @@ fn about_page(settings: Entity<SettingsController>) -> SettingPage {
                     )
                     .description(i18n::string("settings.about.reset_local.description")),
                 ),
-        ]))
+        ])
 }
 
 #[derive(Clone)]
@@ -2801,7 +2787,7 @@ fn ai_providers_page(settings: Entity<SettingsController>) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.ai_providers.title"))
         .description(i18n::string("settings.pages.ai_providers.description"))
         .resettable(false)
-        .groups(with_nav_clearance(vec![
+        .groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.ai_providers.providers_group.title"))
                 .description(i18n::string(
@@ -2822,7 +2808,7 @@ fn ai_providers_page(settings: Entity<SettingsController>) -> SettingPage {
                 ),
             web_search_settings_group(settings.clone()),
             agent_safety_settings_group(settings),
-        ]))
+        ])
 }
 
 fn agent_safety_settings_group(settings: Entity<SettingsController>) -> SettingGroup {
@@ -3033,7 +3019,7 @@ fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.key_bindings.title"))
         .description(i18n::string("settings.pages.key_bindings.description"))
         .resettable(false)
-        .groups(with_nav_clearance(vec![
+        .groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.key_bindings.workspace_group.title"))
                 .description(i18n::string(
@@ -3107,7 +3093,7 @@ fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
                         "settings.key_bindings.shift_right_click.description",
                     )),
                 ]),
-        ]))
+        ])
 }
 
 fn key_binding_items(
@@ -3481,12 +3467,12 @@ fn sync_page(settings: Entity<SettingsController>) -> SettingPage {
 /// The local-only group has no items and is never shown, so the nav clearance
 /// goes on the last visible group before it.
 fn sync_groups(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
-    let mut groups = with_nav_clearance(vec![
+    let mut groups = vec![
         sync_status_group(settings.clone()),
         sync_auto_sync_group(settings.clone()),
         sync_encryption_group(settings.clone()),
         sync_provider_group(settings),
-    ]);
+    ];
     groups.push(sync_local_only_group());
     groups
 }
@@ -3501,7 +3487,7 @@ fn vault_page(settings: Entity<SettingsController>) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.vault.title"))
         .description(i18n::string("settings.pages.vault.description"))
         .resettable(false)
-        .groups(with_nav_clearance(vec![sync_vault_group(settings)]))
+        .groups(vec![sync_vault_group(settings)])
 }
 
 fn sync_vault_group(settings: Entity<SettingsController>) -> SettingGroup {

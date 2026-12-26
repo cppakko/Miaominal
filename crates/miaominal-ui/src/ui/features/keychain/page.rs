@@ -204,7 +204,7 @@ impl KeychainController {
             return v_flex()
                 .size_full()
                 .min_h_0()
-                .gap_6()
+                .gap(space(8.0))
                 .child(header.flex_shrink_0())
                 .child(
                     div()
@@ -218,6 +218,7 @@ impl KeychainController {
                                 i18n::string("keychain.empty.no_managed_keys_title"),
                             )
                             .description(i18n::string("keychain.empty.no_managed_keys_copy"))
+                            .size(layout.empty_state_size)
                             .build_page(),
                         ),
                 )
@@ -227,7 +228,7 @@ impl KeychainController {
             return v_flex()
                 .size_full()
                 .min_h_0()
-                .gap_6()
+                .gap(space(8.0))
                 .child(header.flex_shrink_0())
                 .child(
                     div()
@@ -241,6 +242,7 @@ impl KeychainController {
                                 i18n::string("keychain.empty.no_agent_identities_title"),
                             )
                             .description(i18n::string("keychain.empty.no_agent_identities_copy"))
+                            .size(layout.empty_state_size)
                             .build_page(),
                         ),
                 )
@@ -253,7 +255,7 @@ impl KeychainController {
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
             .gap_6()
-            .pb(space(112.0))
+            .pb(space(12.0))
             .when(show_managed_keys, |this| {
                 this.child(
                     v_flex()

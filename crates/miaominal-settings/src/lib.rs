@@ -31,5 +31,5 @@ pub use model::{
     TerminalCursorStyle, TerminalKeyBindings, TerminalPalette, TerminalRightClickBehavior, Theme,
     ThemeId, WEB_SEARCH_MAX_RESULTS_MAX, WEB_SEARCH_MAX_RESULTS_MIN, WebSearchConfig,
     WebSearchProviderKind, WindowCloseBehavior, ai_provider_kind_label, changed,
-    default_font_fallbacks, default_font_family,
+    default_font_fallbacks, default_font_family, default_interface_font_family,
 };

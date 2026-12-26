@@ -16,6 +16,7 @@ use gpui_kit::{Bounds, div};
 #[cfg(test)]
 use miaominal_core::profile::{PortForwardKind, PortForwardRule};
 mod import_labels;
+mod tag_editor;
 use crate::ui::contracts::overlay::{OverlayRevisionState, OverlaySnapshot};
 use crate::ui::contracts::{CatalogQueryPort, ProfileCommitPort};
 use crate::ui::i18n;
@@ -42,6 +43,7 @@ use std::{
     collections::HashSet,
     path::PathBuf,
 };
+use tag_editor::TagEditor;
 #[path = "hosts/dialogs.rs"]
 mod dialogs;
 #[path = "hosts/profile_import.rs"]
@@ -65,7 +67,7 @@ pub(in crate::ui) struct HostEditorForms {
         Entity<SelectState<SearchableVec<SelectOption<Option<String>>>>>,
     pub(in crate::ui) charset_select: Entity<SelectState<SearchableVec<String>>>,
     pub(in crate::ui) creating_new_group: bool,
-    pub(in crate::ui) tags_input: Entity<InputState>,
+    tags: Entity<TagEditor>,
     pub(in crate::ui) host_input: Entity<InputState>,
     pub(in crate::ui) port_input: Entity<InputState>,
     pub(in crate::ui) username_input: Entity<InputState>,
@@ -125,10 +127,19 @@ pub(in crate::ui) struct HostEditorState {
     pub(in crate::ui) host_editor_open: bool,
     pub(in crate::ui) host_editor_is_new: bool,
 }
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum HostFilter {
+    #[default]
+    All,
+    Favorites,
+    Recent,
+    Group(String),
+}
+
 #[derive(Clone)]
 pub(in crate::ui) struct HostsCatalogViewState {
     pub(in crate::ui) hosts_view_mode: ProfileViewMode,
-    pub(in crate::ui) hosts_group_filter: Option<String>,
+    filter: HostFilter,
 }
 #[derive(Clone)]
 pub(in crate::ui) struct HostsPanelForms {
@@ -205,6 +216,7 @@ fn rebase_host_submission(
     profile.port_forwarding_rules = current.port_forwarding_rules.clone();
     profile.remote_path_favorites = current.remote_path_favorites.clone();
     profile.is_favorite = current.is_favorite;
+    profile.edit_shortcut = profile.is_ssh() && current.edit_shortcut;
     profile.last_connected_at = current.last_connected_at;
     if profile.password.is_empty() {
         profile.has_stored_password = current.has_stored_password;
@@ -249,16 +261,17 @@ impl HostsController {
             window,
             cx,
         );
-        let tags_input = new_input_state(
-            i18n::string("placeholders.host_editor.tags"),
-            selected_profile_data
-                .as_ref()
-                .map(|profile| profile.tags.join(", "))
-                .unwrap_or_default(),
-            false,
-            window,
-            cx,
-        );
+        let tags = cx.new(|cx| {
+            TagEditor::new(
+                selected_profile_data
+                    .as_ref()
+                    .map(|p| p.tags.as_slice())
+                    .unwrap_or_default(),
+                profiles,
+                window,
+                cx,
+            )
+        });
         let host_input = new_input_state(
             i18n::string("placeholders.host_editor.host"),
             selected_profile_data
@@ -492,7 +505,7 @@ impl HostsController {
             entry_proxy_select,
             charset_select,
             creating_new_group: !selected_group.is_empty() && selected_existing_group.is_none(),
-            tags_input,
+            tags,
             host_input,
             port_input,
             username_input,
@@ -544,6 +557,7 @@ impl HostsController {
             .as_ref()
             .is_some_and(|profile| profile.has_stored_passphrase);
 
+        let tag_input = host_editor.tags.read(cx).input.clone();
         for (input, key) in [
             (
                 &host_editor.name_input,
@@ -553,7 +567,7 @@ impl HostsController {
                 &host_editor.group_input,
                 "placeholders.host_editor.new_group_name",
             ),
-            (&host_editor.tags_input, "placeholders.host_editor.tags"),
+            (&tag_input, "placeholders.host_editor.tags"),
             (&host_editor.host_input, "placeholders.host_editor.host"),
             (
                 &host_editor.username_input,
@@ -733,7 +747,7 @@ impl HostsController {
             }),
             catalog_view: RefCell::new(HostsCatalogViewState {
                 hosts_view_mode: ProfileViewMode::Grid,
-                hosts_group_filter: None,
+                filter: HostFilter::All,
             }),
             overlay_revisions: RefCell::default(),
             pending_dialogs: RefCell::new(HostsPendingDialogs::default()),
@@ -1511,7 +1525,9 @@ impl HostsController {
         let forms = self.host_editor_forms();
         set_input_value(&forms.name_input, profile.name.clone(), window, cx);
         self.sync_group_controls(&profile.group, window, cx);
-        set_input_value(&forms.tags_input, profile.tags.join(", "), window, cx);
+        forms.tags.update(cx, |editor, cx| {
+            editor.reset(&profile.tags, &self.profiles(), window, cx)
+        });
         set_input_value(&forms.host_input, profile.host.clone(), window, cx);
         set_input_value(&forms.port_input, profile.port.to_string(), window, cx);
         set_input_value(&forms.username_input, profile.username.clone(), window, cx);
@@ -1619,7 +1635,9 @@ impl HostsController {
         let forms = self.host_editor_forms();
         set_input_value(&forms.name_input, "", window, cx);
         self.sync_group_controls("", window, cx);
-        set_input_value(&forms.tags_input, "", window, cx);
+        forms.tags.update(cx, |editor, cx| {
+            editor.reset(&[], &self.profiles(), window, cx)
+        });
         set_input_value(&forms.host_input, "", window, cx);
         set_input_value(&forms.port_input, "22", window, cx);
         set_input_value(&forms.username_input, "", window, cx);
@@ -2041,7 +2059,7 @@ impl HostsController {
         let forms = self.host_editor_forms();
         let name = forms.name_input.read(cx).value().to_string();
         let group = self.group_value(cx);
-        let tags_text = forms.tags_input.read(cx).value().to_string();
+        let tags = forms.tags.read(cx).value(cx);
         let host = forms.host_input.read(cx).value().to_string();
         let port_text = forms.port_input.read(cx).value().to_string();
         let username = forms.username_input.read(cx).value().to_string();
@@ -2061,7 +2079,6 @@ impl HostsController {
 
         let name = name.trim().to_string();
         let group = group.trim().to_string();
-        let tags = ProfileService::parse_tags(&tags_text);
         let host = host.trim().to_string();
         let username = username.trim().to_string();
         let private_key_path = private_key_path.trim().to_string();
@@ -2176,6 +2193,7 @@ impl HostsController {
                     .map(|profile| profile.port_forwarding_rules.clone())
                     .unwrap_or_default(),
                 is_favorite: existing.is_some_and(|profile| profile.is_favorite),
+                edit_shortcut: false,
                 remote_path_favorites: Vec::new(),
                 local_shell,
                 local_shell_args,
@@ -2383,6 +2401,7 @@ impl HostsController {
                 .map(|profile| profile.port_forwarding_rules.clone())
                 .unwrap_or_default(),
             is_favorite: existing.map(|profile| profile.is_favorite).unwrap_or(false),
+            edit_shortcut: existing.is_some_and(|profile| profile.edit_shortcut),
             remote_path_favorites: existing
                 .map(|profile| profile.remote_path_favorites.clone())
                 .unwrap_or_default(),
@@ -2617,6 +2636,28 @@ impl HostsController {
         cx.notify();
     }
 
+    fn set_edit_shortcut(&self, id: &str, edit: bool, cx: &mut Context<Self>) {
+        let service = self.profile_service();
+        let id = id.to_owned();
+        let result = self.profile_commit.commit(cx, move |mut profiles| {
+            let profile = profiles
+                .iter_mut()
+                .find(|p| p.id == id && p.is_ssh())
+                .ok_or_else(|| anyhow::anyhow!("SSH profile no longer exists"))?;
+            profile.edit_shortcut = edit;
+            service.persist_sessions(&profiles)?;
+            Ok(profiles)
+        });
+        match result {
+            Ok(profiles) => self.replace_profiles_from_application(profiles),
+            Err(error) => cx.emit(AppCommand::Feedback(i18n::string_args(
+                "profile.messages.save_failed",
+                &[("message", &error.to_string())],
+            ))),
+        }
+        cx.notify();
+    }
+
     pub(in crate::ui) fn toggle_profile_favorite(&self, index: usize, cx: &mut Context<Self>) {
         let Some(original) = self.profiles.borrow().get(index).cloned() else {
             return;
@@ -2766,20 +2807,17 @@ impl HostsController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn toggle_hosts_group_filter(
-        &mut self,
-        group: String,
-        cx: &mut Context<Self>,
-    ) {
-        let status =
-            if self.catalog_view.get_mut().hosts_group_filter.as_deref() == Some(group.as_str()) {
-                self.catalog_view.get_mut().hosts_group_filter = None;
-                i18n::string("hosts.messages.cleared_group_filter")
-            } else {
-                self.catalog_view.get_mut().hosts_group_filter = Some(group.clone());
-                i18n::string_args("hosts.messages.filtering_by_group", &[("group", &group)])
-            };
-        cx.emit(AppCommand::Feedback(status));
+    pub(in crate::ui) fn has_local_terminal(&self) -> bool {
+        self.profiles.borrow().iter().any(SessionProfile::is_local)
+    }
+
+    fn select_filter(&mut self, filter: HostFilter, cx: &mut Context<Self>) {
+        let current = &mut self.catalog_view.get_mut().filter;
+        *current = if *current == filter {
+            HostFilter::All
+        } else {
+            filter
+        };
         cx.notify();
     }
 
@@ -2842,6 +2880,20 @@ impl HostsController {
         });
         self.selected_profile
             .set(selected_id.and_then(|id| profiles.iter().position(|profile| profile.id == id)));
+        let filter = &mut self.catalog_view.borrow_mut().filter;
+        let available = match &*filter {
+            HostFilter::All => true,
+            HostFilter::Favorites => profiles.iter().any(|p| !p.is_local() && p.is_favorite),
+            HostFilter::Recent => profiles
+                .iter()
+                .any(|p| !p.is_local() && p.last_connected_at.is_some()),
+            HostFilter::Group(group) => profiles
+                .iter()
+                .any(|p| !p.is_local() && p.group.trim() == group),
+        };
+        if !available {
+            *filter = HostFilter::All;
+        }
         self.profiles.replace(profiles);
     }
     pub(in crate::ui) fn replace_proxies_from_application(&self, proxies: Vec<ProxyProfile>) {
@@ -3161,7 +3213,6 @@ mod tests {
                         0.0,
                     ),
                     24.0,
-                    cx,
                 ))
         }
     }
@@ -3306,6 +3357,7 @@ mod tests {
                 assert_eq!(forms.name_input.read(cx).value(), "Unsaved draft");
                 assert_eq!(*controller.profiles.borrow(), before);
                 controller.toggle_profile_favorite(0, cx);
+                controller.set_edit_shortcut("alpha", true, cx);
                 controller.duplicate_profile_at_index(0, cx);
                 assert_eq!(*controller.profiles.borrow(), before);
                 controller.replace_profiles_from_application(before.clone());
@@ -3438,6 +3490,8 @@ mod tests {
             window.click(args_id, cx);
             window.input("--login", cx);
             assert_eq!(window.find(args_id).value(), Some("--login"));
+            window.click("host-tag-input", cx);
+            window.input("Local shell", cx);
             controller
                 .read(cx)
                 .read_profile_save_draft(cx)
@@ -3452,6 +3506,7 @@ mod tests {
         assert_eq!(profile.name, "本地草稿");
         assert_eq!(profile.local_shell, executable);
         assert_eq!(profile.local_shell_args, "--login");
+        assert_eq!(profile.tags, ["Local shell"]);
         assert!(profile.host.is_empty());
         assert!(profile.proxy_jump_profile_ids.is_empty());
         assert!(!cx.update(|cx| controller.read(cx).editor_state().host_editor_open));
@@ -3571,6 +3626,7 @@ mod tests {
         submitted.name = "Edited".into();
         let mut latest = original;
         latest.is_favorite = true;
+        latest.edit_shortcut = true;
         latest.last_connected_at = Some(99);
         latest.remote_path_favorites = vec!["/newer".into()];
         latest.has_stored_password = true;
@@ -3599,6 +3655,7 @@ mod tests {
         assert_eq!(index, Some(1));
         assert_eq!(rebased.name, "Edited");
         assert_eq!(rebased.port_forwarding_rules, latest.port_forwarding_rules);
+        assert!(rebased.edit_shortcut);
         assert_eq!(rebased.remote_path_favorites, latest.remote_path_favorites);
         assert_eq!(rebased.last_connected_at, Some(99));
         assert!(
@@ -3800,6 +3857,7 @@ mod tests {
         ssh.name = "Prod SSH".into();
         ssh.host = "prod.example".into();
         ssh.username = "ops".into();
+        ssh.group = "Infra".into();
 
         let mut telnet = SessionProfile::blank("telnet-host", 1);
         telnet.kind = ProfileKind::Telnet;
@@ -3817,8 +3875,11 @@ mod tests {
         let search_triggered = Rc::new(RefCell::new(Vec::<String>::new()));
         let search_triggered_for_view = search_triggered.clone();
 
+        let card_actions = Rc::new(RefCell::new(Vec::<String>::new()));
+        let card_actions_for_view = card_actions.clone();
         struct HostMenuPageHarness {
             controller: Entity<HostsController>,
+            card_actions: Rc<RefCell<Vec<String>>>,
             search_triggered: Rc<RefCell<Vec<String>>>,
             _subscription: Subscription,
         }
@@ -3827,6 +3888,12 @@ mod tests {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 let forwarding_controller = self.controller.clone();
                 let search_controller = self.controller.clone();
+                let record = |action: &'static str| {
+                    let actions = self.card_actions.clone();
+                    move |id: String, _: &mut Window, _: &mut App| {
+                        actions.borrow_mut().push(format!("{action}:{id}"));
+                    }
+                };
                 let search_triggered = self.search_triggered.clone();
                 div()
                     .size_full()
@@ -3854,9 +3921,9 @@ mod tests {
                     .child(div().flex_1().min_h_0().child(
                         self.controller.read(cx).render_hosts_page(
                             self.controller.clone(),
-                            |_, _, _| {},
-                            |_, _, _| {},
-                            |_, _, _| {},
+                            record("connect"),
+                            record("edit"),
+                            record("sftp"),
                             move |id, _, cx| {
                                 forwarding_controller.update(cx, |controller, cx| {
                                     if let Some(index) = controller.profile_index(&id) {
@@ -3871,12 +3938,12 @@ mod tests {
                                 0.0,
                             ),
                             24.0,
-                            cx,
                         ),
                     ))
             }
         }
 
+        let store_dir = tempfile::tempdir().unwrap();
         let (handle, _) = crate::ui::windowing::open_test_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -3888,8 +3955,11 @@ mod tests {
             cx,
             |window, cx| {
                 let profiles = catalog.profiles();
-                let controller =
-                    cx.new(|cx| HostsController::new(test_args(&catalog, profiles), window, cx));
+                let mut args = test_args(&catalog, profiles);
+                args.session_store = Some(SessionStore::with_path(
+                    store_dir.path().join("sessions.json"),
+                ));
+                let controller = cx.new(|cx| HostsController::new(args, window, cx));
                 output_controller.replace(Some(controller.clone()));
                 let subscription = cx.subscribe(&controller, move |_, command: &AppCommand, _| {
                     if let AppCommand::OpenTab(request) = command {
@@ -3899,6 +3969,7 @@ mod tests {
                 let view = cx.new(|_| HostMenuPageHarness {
                     controller,
                     search_triggered: search_triggered_for_view,
+                    card_actions: card_actions_for_view,
                     _subscription: subscription,
                 });
                 cx.new(|cx| Root::new(view, window, cx))
@@ -3906,6 +3977,54 @@ mod tests {
         );
 
         let add_forwarding_label = i18n::string("hosts.menu.add_port_forwarding");
+
+        // Shortcuts, group filtering and starring are independent of the connection target.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("library-host-ssh-host:sftp", cx);
+            assert!(window.try_find("library-host-ssh-host:edit").is_none());
+            assert!(window.try_find("library-host-telnet-host:sftp").is_none());
+            window.click("library-host-telnet-host:edit", cx);
+            window.hover("library-host-ssh-host:connect", cx);
+            assert!(window.try_find("library-host-ssh-host:favorite").is_none());
+            window.click("library-host-ssh-host:group", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("library-host-telnet-host:edit").is_none());
+            window.click("library-host-ssh-host:group", cx);
+            window.render_frame(cx);
+            assert!(window.find("library-host-telnet-host:edit").visible());
+        })
+        .unwrap();
+        for label in ["hosts.menu.add_to_favorites", "hosts.menu.pin_edit"] {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("library-host-ssh-host:more", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                let target = window.find_by_label(&i18n::string(label)).bounds().center();
+                window.pointer_move(target, None, cx);
+                window.pointer_down(target, MouseButton::Left, cx);
+                window.pointer_up(target, MouseButton::Left, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(catalog.profiles()[0].is_favorite);
+            assert!(window.try_find("library-host-ssh-host:favorite").is_none());
+            assert!(catalog.profiles()[0].edit_shortcut);
+            assert!(window.try_find("library-host-ssh-host:sftp").is_none());
+            window.click("library-host-ssh-host:edit", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            card_actions.borrow().as_slice(),
+            &["sftp:ssh-host", "edit:telnet-host", "edit:ssh-host"]
+        );
 
         // 1. Right-click on the SSH card shows "Add port forwarding" and triggers the command.
         cx.update_window(handle, |_, window, cx| {
@@ -3948,6 +4067,27 @@ mod tests {
             assert!(
                 window.try_find_by_label(&add_forwarding_label).is_some(),
                 "SSH profile more dropdown must offer Add port forwarding"
+            );
+            let target = window
+                .find_by_label(&add_forwarding_label)
+                .bounds()
+                .center();
+            window.pointer_move(target, None, cx);
+            window.render_frame(cx);
+            let center = window
+                .find("library-host-ssh-host:more")
+                .bounds()
+                .center()
+                .scale(window.scale_factor());
+            let highlight = gpui_kit::Background::from(
+                crate::ui::components::shell_tokens::ShellColors::current().primary,
+            );
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.bounds.contains(&center) && quad.background == highlight),
+                "the trigger must stay highlighted when the pointer moves into the menu"
             );
             window.press("escape", cx);
         })

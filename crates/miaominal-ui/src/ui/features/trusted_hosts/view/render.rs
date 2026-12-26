@@ -627,6 +627,7 @@ impl TrustedHostsController {
         if views.is_empty() {
             return EmptyState::new(AppIcon::FingerPrint, i18n::string("trusted.page.empty"))
                 .description(i18n::string("trusted.page.empty_detail"))
+                .size(layout.empty_state_size)
                 .build_page()
                 .into_any_element();
         }
@@ -764,7 +765,7 @@ impl TrustedHostsController {
                                                 .w_full()
                                                 .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                                 .mx_auto()
-                                                .pb(space(112.0))
+                                                .pb(space(12.0))
                                                 .child(
                                                     layout.grid(
                                                         "trusted-hosts-grid",

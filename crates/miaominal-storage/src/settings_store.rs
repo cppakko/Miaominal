@@ -311,6 +311,10 @@ fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, 
     let table = raw.as_table();
     let has_onboarding_field =
         table.is_some_and(|table| table.contains_key("completed_onboarding_version"));
+    let has_legacy_font = table
+        .and_then(|t| t.get("font_family"))
+        .and_then(toml::Value::as_str)
+        .is_some_and(|font| !font.trim().is_empty());
     let has_terminal_font_family =
         table.is_some_and(|table| table.contains_key("terminal_font_family"));
     let has_open_ssh_integration_mode =
@@ -337,7 +341,7 @@ fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, 
         .try_into()
         .with_context(|| format!("failed to parse {}", settings_file.display()))?;
     let migrated_terminal_font_family = !has_terminal_font_family;
-    if migrated_terminal_font_family {
+    if migrated_terminal_font_family && has_legacy_font {
         settings.terminal_font_family = settings.font_family.clone();
     }
     let migrated_open_ssh_integration =
@@ -520,6 +524,20 @@ mod tests {
             !persisted
                 .lines()
                 .any(|line| line.starts_with("font_size ="))
+        );
+    }
+
+    #[test]
+    fn missing_both_fonts_uses_independent_interface_and_terminal_defaults() {
+        let paths = TestSettingsPath::new();
+        paths.create_dir();
+        fs::write(&paths.settings_file, "completed_onboarding_version = 1\n").unwrap();
+        let store = SettingsStore::load_with_path(paths.settings_file.clone()).unwrap();
+        let defaults = AppSettings::default();
+        assert_eq!(store.settings().font_family, defaults.font_family);
+        assert_eq!(
+            store.settings().terminal_font_family,
+            defaults.terminal_font_family
         );
     }
 

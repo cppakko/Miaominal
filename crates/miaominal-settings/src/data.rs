@@ -863,7 +863,7 @@ pub struct AppSettings {
     pub rdp_client: crate::RdpClientSettings,
     #[serde(default = "default_language")]
     pub language: AppLanguage,
-    #[serde(default = "default_font_family")]
+    #[serde(default = "default_interface_font_family")]
     pub font_family: String,
     #[serde(default = "default_font_family")]
     pub terminal_font_family: String,
@@ -1058,6 +1058,17 @@ fn resolve_linux_default_font_family() -> String {
         .unwrap_or_else(|| PLATFORM_DEFAULT_FONT.to_string())
 }
 
+const SYSTEM_UI_FONT: &str = ".SystemUIFont";
+
+/// Keep user-selected and terminal fonts independent from the desktop UI default.
+pub fn default_interface_font_family() -> String {
+    if cfg!(feature = "desktop-ui") {
+        SYSTEM_UI_FONT.to_owned()
+    } else {
+        default_font_family()
+    }
+}
+
 fn default_font_size() -> f32 {
     DEFAULT_FONT_SIZE
 }
@@ -1082,7 +1093,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: default_language(),
-            font_family: default_font_family(),
+            font_family: default_interface_font_family(),
             terminal_font_family: default_font_family(),
             font_fallbacks: default_font_fallbacks(),
             interface_font_size: default_font_size(),
@@ -1128,7 +1139,7 @@ impl AppSettings {
         if self.font_family.trim().is_empty()
             || should_reset_legacy_platform_font(&self.font_family)
         {
-            self.font_family = default_font_family();
+            self.font_family = default_interface_font_family();
         }
         if self.terminal_font_family.trim().is_empty()
             || should_reset_legacy_platform_font(&self.terminal_font_family)
@@ -1162,7 +1173,11 @@ impl AppSettings {
 
     pub fn effective_font_family(&self) -> &str {
         if self.font_family.trim().is_empty() {
-            PLATFORM_DEFAULT_FONT
+            if cfg!(feature = "desktop-ui") {
+                SYSTEM_UI_FONT
+            } else {
+                PLATFORM_DEFAULT_FONT
+            }
         } else {
             self.font_family.as_str()
         }

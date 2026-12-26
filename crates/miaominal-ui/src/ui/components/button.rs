@@ -102,6 +102,7 @@ pub(crate) struct ButtonCustomVariant {
     hover: Hsla,
     hover_foreground: Option<Hsla>,
     active: Hsla,
+    hold_hover_when_open: bool,
 }
 
 impl ButtonCustomVariant {
@@ -113,6 +114,7 @@ impl ButtonCustomVariant {
             hover: theme.transparent,
             hover_foreground: None,
             active: theme.transparent,
+            hold_hover_when_open: false,
         }
     }
 
@@ -134,6 +136,12 @@ impl ButtonCustomVariant {
     }
     pub(crate) fn active(mut self, color: Hsla) -> Self {
         self.active = color;
+        self
+    }
+
+    /// Keep a menu trigger highlighted while the pointer is inside its popup.
+    pub(crate) fn hold_hover_when_open(mut self) -> Self {
+        self.hold_hover_when_open = true;
         self
     }
 
@@ -412,6 +420,16 @@ impl<F: FnOnce(Hsla) -> AnyElement + 'static> RenderOnce for HoverFill<F> {
 impl Button {
     fn styled_button(self, t: f32, keyboard: bool, cx: &App) -> NativeButton {
         let mut button = self.inner;
+        if !self.disabled
+            && button.is_open()
+            && let Variant::Custom(colors) = &self.variant
+            && colors.hold_hover_when_open
+        {
+            return button
+                .custom(colors.native(cx))
+                .bg(colors.hover)
+                .text_color(colors.hover_foreground.unwrap_or(colors.foreground));
+        }
         // Keep the variant-specific keyboard focus ring and native state styling.
         if self.disabled
             || button.is_selected()

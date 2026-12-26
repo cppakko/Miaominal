@@ -57,6 +57,7 @@ label = "Terminal font"
 description = "Used for PTY terminals and code blocks. Falls back to {font} when blank or unavailable."
 
 [settings.appearance.font_picker]
+system = "System UI font"
 search_placeholder = "Search fonts"
 no_matches = "No matching fonts"
 
@@ -745,7 +746,7 @@ keep_existing = "(saved — leave blank to keep)"
 [placeholders.host_editor]
 profile_name = "Profile name"
 new_group_name = "New group name"
-tags = "tag-a, tag-b"
+tags = "Type a tag, then press Enter or comma"
 host = "Host"
 local_shell_windows = "e.g. C:\\Program Files\\PowerShell\\7\\pwsh.exe"
 local_shell_posix = "e.g. /bin/zsh"
@@ -1503,6 +1504,10 @@ name_label = "Name"
 value_label = "Value"
 
 [hosts.menu]
+pin_edit = "Pin Edit to card"
+pin_sftp = "Pin SFTP to card"
+filter_group = "Filter by {group}"
+clear_group = "Clear filter for {group}"
 add_to_favorites = "Add to favorites"
 remove_from_favorites = "Remove from favorites"
 open_sftp = "Open SFTP"
@@ -1520,14 +1525,10 @@ favorites = "Favorites"
 
 [hosts.groups]
 
-[hosts.messages]
-cleared_group_filter = "Cleared group filter"
-filtering_by_group = "Filtering hosts by group {group}"
-
 [trusted.page]
 port_badge = "Port {port}"
 empty = "No trusted hosts yet."
-empty_detail = "Trusted hosts are saved after you verify an SSH host key. Connect from Hosts once and the accepted fingerprint will appear here."
+empty_detail = "After you connect to an SSH host and verify its key, the trusted fingerprint appears here."
 trust_center = "Trust Center"
 no_matches_title = "No matching trusted hosts"
 no_matches = "No trusted hosts match the current filters."
@@ -1616,6 +1617,12 @@ cmd = "CMD"
 [hosts.editor.local_shell]
 select_executable = "Select the shell executable"
 select_working_directory = "Select the working directory"
+
+[hosts.editor.tags]
+add = "Add tag"
+remove = "Remove tag “{tag}”"
+existing = "Existing tags"
+choose = "Add tag “{tag}”"
 
 [hosts.editor.fields]
 address = "Address"
@@ -2523,23 +2530,18 @@ grid = "Grid view"
 list = "List view"
 
 [hosts.home]
+recent = "Recent"
 connect = "Connect"
 edit = "Edit"
 more = "More actions for {name}"
 all = "All"
-quick = "Quick connect"
-collection = "All hosts"
-count = "{count} hosts"
-empty = "No SSH hosts yet"
+empty = "No remote hosts yet"
 empty_copy = "Add your first remote server or network device to start terminal sessions, SFTP transfers, and port forwarding."
-empty_group = "No hosts in this group"
-empty_group_copy = "No host profiles match the selected group. Switch groups or view all hosts."
-clear_filter = "Show all hosts"
 create = "New host"
 local = "Local terminal"
 connect_name = "Connect to {name}"
 ready = "Ready"
-summary = "{remote} SSH hosts · {local} local terminals"
+summary = "Remote hosts · {remote}    Local terminals · {local}"
 
 [search]
 result_count = "{count} results"

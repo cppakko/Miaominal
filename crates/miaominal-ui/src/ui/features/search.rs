@@ -219,7 +219,7 @@ impl SearchView {
         cx.notify();
     }
 }
-const SEARCH_CARD_RADIUS: f32 = 28.0;
+const SEARCH_CARD_RADIUS: f32 = ShellMetrics::SEARCH_HEIGHT / 2.0;
 
 #[derive(Clone, Copy)]
 struct SearchSurfaceTheme {
@@ -291,13 +291,13 @@ fn render_search_input_region(
         .h(space(ShellMetrics::SEARCH_HEIGHT))
         .w_full()
         .relative()
-        .px(space(20.0))
+        .px(space(14.0))
         .flex()
         .items_center()
-        .gap(space(12.0))
+        .gap(space(8.0))
         .child(
             Icon::new(IconName::Search)
-                .size(space(24.0))
+                .size(space(20.0))
                 .text_color(if open || focused {
                     colors.primary
                 } else {
@@ -336,6 +336,15 @@ fn render_search_input_region(
 }
 
 impl SearchView {
+    fn activate(&mut self, target: SearchTarget, cx: &mut Context<Self>) {
+        // Ignore late confirmations from a result still mounted during its exit animation.
+        if self.open {
+            self.open = false;
+            cx.emit(SearchEvent::Activate(target));
+            cx.notify();
+        }
+    }
+
     fn command_item(
         &self,
         entry: &SearchEntry,
@@ -351,13 +360,15 @@ impl SearchView {
         let category = entry.category().to_owned();
         let kind = entry.kind();
         let target = entry.target().clone();
+        let rdp = entry.remote_desktop().cloned();
+        let prefer_rdp = matches!(entry.default_target(&self.query), SearchTarget::Rdp(_));
         let menu_target = target.clone();
         let menu_builder = self.context_menu_builder.clone();
         let menu_owner = owner.clone();
         CommandItem::new()
             .label(title.clone())
             .keywords([category.clone()])
-            .child(move |_, _cx| {
+            .child(move |window, _cx| {
                 let title = title.clone();
                 let category = category.clone();
                 let menu_target = menu_target.clone();
@@ -371,6 +382,61 @@ impl SearchView {
                     colors.on_primary_container.opacity(0.78)
                 } else {
                     colors.muted
+                };
+                let compact =
+                    f32::from(window.viewport_size().width) / f32::from(window.rem_size()) < 36.0;
+                let action = |key: &str,
+                              label: String,
+                              destination: SearchTarget,
+                              primary: bool| {
+                    let owner = owner.clone();
+                    let highlighted = primary && selected;
+                    Button::new(SharedString::from(format!("search-{key}:{id}")))
+                        .ghost()
+                        .rounded_full()
+                        .h(space(30.0))
+                        .px(space(10.0))
+                        .flex_shrink_0()
+                        .bg(if highlighted {
+                            colors.primary
+                        } else {
+                            colors.chip
+                        })
+                        .text_color(if highlighted {
+                            colors.on_primary
+                        } else {
+                            colors.foreground
+                        })
+                        .accessibility_label(format!("{label} · {title}"))
+                        .child(div().text_size(space(12.0)).child(label))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            owner
+                                .update(cx, |search, cx| search.activate(destination.clone(), cx))
+                                .ok();
+                        })
+                };
+                let trailing = if let Some(rdp) = rdp.as_ref() {
+                    let label = if compact {
+                        "RDP".to_owned()
+                    } else {
+                        i18n::string("rdp.title")
+                    };
+                    gpui_kit::component::h_flex()
+                        .gap(space(6.0))
+                        .flex_shrink_0()
+                        .child(action("ssh", "SSH".to_owned(), target.clone(), !prefer_rdp))
+                        .child(action("rdp", label, rdp.clone(), prefer_rdp))
+                        .into_any_element()
+                } else {
+                    Icon::new(AppIcon::Next)
+                        .size(space(16.0))
+                        .text_color(if selected {
+                            colors.on_primary_container
+                        } else {
+                            colors.muted.opacity(0.65)
+                        })
+                        .into_any_element()
                 };
                 let command_state_for_right_click = command_state.clone();
                 let menu_builder = menu_builder.clone();
@@ -461,16 +527,15 @@ impl SearchView {
                                                 ShellTypography::SEARCH_CATEGORY_LINE_HEIGHT,
                                             ))
                                             .text_color(muted)
+                                            .when(rdp.is_some(), |line| {
+                                                line.font_family(
+                                                    miaominal_settings::terminal_font_family(),
+                                                )
+                                            })
                                             .child(category),
                                     ),
                             )
-                            .child(Icon::new(AppIcon::Next).size(space(16.0)).text_color(
-                                if selected {
-                                    colors.on_primary_container
-                                } else {
-                                    colors.muted.opacity(0.65)
-                                },
-                            )),
+                            .child(trailing),
                     )
                     .into_any_element()
             })
@@ -489,7 +554,7 @@ impl SearchView {
         if recent {
             let items = self.results.iter().enumerate().map(|(row, entry)| {
                 let path = IndexPath::new(row).section(0);
-                targets.push((path, entry.target().clone()));
+                targets.push((path, entry.default_target(&self.query).clone()));
                 self.command_item(
                     entry,
                     path,
@@ -524,7 +589,7 @@ impl SearchView {
                 let count = matching.clone().count();
                 let items = matching.enumerate().map(|(row, entry)| {
                     let path = IndexPath::new(row).section(section);
-                    targets.push((path, entry.target().clone()));
+                    targets.push((path, entry.default_target(&self.query).clone()));
                     self.command_item(
                         entry,
                         path,
@@ -573,8 +638,16 @@ impl Render for SearchView {
         {
             selection.set(targets.first().map(|(path, _)| *path));
         }
-        let max_height =
-            (f32::from(window.bounds().size.height) - f32::from(rem_size) * 17.0).max(100.0);
+        // The command limits only the scrolling results. Reserve the surrounding
+        // chrome, input, footer and a small gap below the overlay.
+        let reserved = ShellMetrics::TOPBAR_HEIGHT
+            + ShellMetrics::MANAGEMENT_TOP_INSET
+            + ShellMetrics::SEARCH_HEIGHT
+            + 36.0
+            + 16.0;
+        let max_height = (f32::from(window.viewport_size().height)
+            - f32::from(space(reserved).to_pixels(rem_size)))
+        .max(1.0);
         let mut command = Command::new(&command_state)
             .searchable(false)
             .filterable(false)
@@ -636,14 +709,7 @@ impl Render for SearchView {
                     };
                     let target = target.clone();
                     target_owner
-                        .update(cx, |search, cx| {
-                            if !search.open {
-                                return;
-                            }
-                            search.open = false;
-                            cx.emit(SearchEvent::Activate(target));
-                            cx.notify();
-                        })
+                        .update(cx, |search, cx| search.activate(target, cx))
                         .ok();
                 })
                 .on_cancel(move |window, cx| {
@@ -773,6 +839,34 @@ mod tests {
         assert_eq!(matching_entries(&entries, " ", 1)[0].id(), "b");
         assert!(matching_entries(&entries, "", 0).is_empty());
     }
+    #[test]
+    fn ssh_and_remote_desktop_share_one_result_and_one_recent_slot() {
+        let entries = [host("box", "Production", Some(3)).with_remote_desktop()];
+        for query in [
+            "",
+            "production",
+            "rdp",
+            "remote desktop",
+            "远程桌面 production",
+        ] {
+            let matches = matching_entries(&entries, query, 4);
+            assert_eq!(matches.len(), 1);
+            assert_eq!(
+                matches[0].remote_desktop(),
+                Some(&SearchTarget::Rdp("box".into()))
+            );
+        }
+        assert_eq!(
+            entries[0].default_target("production"),
+            &SearchTarget::Host("box".into())
+        );
+        assert_eq!(
+            entries[0].default_target("RDP production"),
+            &SearchTarget::Rdp("box".into())
+        );
+        assert!(host("other", "other", None).remote_desktop().is_none());
+    }
+
     #[test]
     fn replacing_snapshot_removes_deleted_targets() {
         let mut entries = vec![host("a", "Alpha", Some(2))];
@@ -1099,6 +1193,60 @@ mod interaction_tests {
             assert!(!search.read(cx).is_open());
             assert!(!search.read(cx).input.focus_handle(cx).is_focused(window));
         });
+    }
+
+    #[gpui_kit::test]
+    fn protocol_buttons_override_the_default_and_activate_exactly_once(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        cx.update(gpui_kit::init);
+        for (query, button, expected) in [
+            ("alpha", "search-rdp:host:a", SearchTarget::Rdp("a".into())),
+            ("rdp", "search-ssh:host:a", SearchTarget::Host("a".into())),
+        ] {
+            let activated = Rc::new(RefCell::new(Vec::new()));
+            let targets = activated.clone();
+            let captured = Rc::new(RefCell::new(None));
+            let output = captured.clone();
+            let (_, cx) = cx.add_window_view(move |window, cx| {
+                cx.set_reduce_motion(true);
+                let search = cx.new(|cx| SearchView::new(window, cx));
+                let subscription = cx.subscribe(&search, move |_, _, event, _| {
+                    if let SearchEvent::Activate(target) = event {
+                        targets.borrow_mut().push(target.clone());
+                    }
+                });
+                search.update(cx, |search, cx| {
+                    search.set_entries(vec![
+                        SearchEntry::new(
+                            "host:a".into(),
+                            SearchKind::Host,
+                            "Alpha".into(),
+                            "Work".into(),
+                            String::new(),
+                            SearchTarget::Host("a".into()),
+                        )
+                        .with_remote_desktop(),
+                    ]);
+                    search.load_query(query.into(), window, cx);
+                });
+                output.replace(Some((search.clone(), subscription)));
+                Root::new(search, window, cx)
+            });
+            let search = captured.borrow().as_ref().unwrap().0.clone();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.click("search-input-region", cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                assert!(search.read(cx).is_open());
+                window.click(button, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| assert!(!search.read(cx).is_open()));
+            assert_eq!(activated.borrow().as_slice(), &[expected]);
+        }
     }
 
     #[gpui_kit::test]

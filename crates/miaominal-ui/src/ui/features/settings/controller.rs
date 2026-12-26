@@ -741,13 +741,8 @@ pub(in crate::ui) struct SettingsController {
 impl SettingsController {
     fn font_family_options(current_font_families: &[&str]) -> Vec<String> {
         let mut families = miaominal_settings::available_font_families();
-        let default_font_family = miaominal_settings::default_font_family();
-        if !families
-            .iter()
-            .any(|family| family.eq_ignore_ascii_case(&default_font_family))
-        {
-            families.push(default_font_family);
-        }
+        families.push(miaominal_settings::default_interface_font_family());
+        families.push(miaominal_settings::default_font_family());
 
         for current_font_family in current_font_families {
             let trimmed_current = current_font_family.trim();
@@ -3082,7 +3077,7 @@ impl SettingsController {
     ) -> bool {
         let trimmed = value.trim();
         let next = if trimmed.is_empty() {
-            miaominal_settings::default_font_family()
+            miaominal_settings::default_interface_font_family()
         } else {
             trimmed.to_string()
         };
@@ -3106,7 +3101,7 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let default_font = miaominal_settings::default_font_family();
+        let default_font = miaominal_settings::default_interface_font_family();
         let changed = self
             .settings_store
             .update(|settings| settings.font_family = default_font.clone());

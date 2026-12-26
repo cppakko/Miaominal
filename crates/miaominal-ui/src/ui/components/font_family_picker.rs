@@ -1,14 +1,35 @@
 use gpui_kit::component::{
     IndexPath, Sizable as _, Size, StyleSized as _,
     combobox::{Combobox, ComboboxState},
-    searchable_list::SearchableVec,
+    searchable_list::{SearchableListItem, SearchableVec},
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, TestSupportExt as _, Window, div, px, rgb,
 };
 
-pub(crate) type FontFamilyPickerState = ComboboxState<SearchableVec<String>>;
+pub(crate) type FontFamilyPickerState = ComboboxState<SearchableVec<FontOption>>;
+
+/// The picker displays the system font in the current language while its
+/// stored value remains the platform-independent GPUI family name.
+#[derive(Clone)]
+pub(crate) struct FontOption(String);
+
+impl SearchableListItem for FontOption {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        if self.0 == miaominal_settings::default_interface_font_family() {
+            crate::ui::i18n::string("settings.appearance.font_picker.system").into()
+        } else {
+            self.0.clone().into()
+        }
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.0
+    }
+}
 
 pub(crate) fn new_font_family_picker(
     options: &[String],
@@ -22,7 +43,7 @@ pub(crate) fn new_font_family_picker(
         .map(|index| IndexPath::default().row(index));
     cx.new(|cx| {
         ComboboxState::new(
-            SearchableVec::new(options.to_vec()),
+            SearchableVec::new(options.iter().cloned().map(FontOption).collect::<Vec<_>>()),
             selected_index.into_iter().collect(),
             window,
             cx,
@@ -48,7 +69,11 @@ pub(crate) fn sync_font_family_picker(
             options.len() - 1
         });
     state.update(cx, |state, cx| {
-        state.set_items(SearchableVec::new(options), window, cx);
+        state.set_items(
+            SearchableVec::new(options.into_iter().map(FontOption).collect::<Vec<_>>()),
+            window,
+            cx,
+        );
         state.set_query("", window, cx);
         state.set_selected_indices([IndexPath::default().row(index)], window, cx);
     });
@@ -96,6 +121,18 @@ mod tests {
     use gpui_kit::component::{Root, button::Button, combobox::ComboboxEvent, v_flex};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Context, IntoElement, Render, Subscription, TestAppContext, px};
+
+    #[test]
+    fn system_font_label_does_not_replace_the_saved_family_name() {
+        let font = FontOption(miaominal_settings::default_interface_font_family());
+        assert_eq!(
+            font.value(),
+            &miaominal_settings::default_interface_font_family()
+        );
+        assert_ne!(font.title().as_ref(), font.value());
+        let custom = FontOption("My font".into());
+        assert_eq!(custom.title().as_ref(), custom.value());
+    }
 
     struct FontPickerFixture {
         state: Entity<FontFamilyPickerState>,

@@ -64,7 +64,7 @@ struct ShellBodyRenderState {
 }
 
 const PRIMARY_VIEW_GUTTER: f32 = 8.0;
-const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(33);
+const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(24);
 const NAVIGATION_HIDDEN_OFFSET: f32 = 8.0;
 const NAVIGATION_INTERACTION_THRESHOLD: f32 = 0.05;
 /// The first 40% of drawer travel takes about 110ms on the eased timeline.
@@ -123,9 +123,13 @@ impl Render for AppView {
             window.request_animation_frame();
         }
         let interface_scale = f32::from(window.rem_size()) / 14.0;
-        let management_inset = ShellMetrics::management_inset(
-            f32::from(window.viewport_size().width) / interface_scale,
-        );
+        let viewport = f32::from(window.viewport_size().width) / interface_scale;
+        let management_inset =
+            if desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts) {
+                ShellMetrics::management_inset(viewport)
+            } else {
+                ShellMetrics::CATALOG_INSET
+            };
 
         let search_visible = matches!(desired_primary_view,PrimaryViewKind::Sidebar(section) if section != SidebarSection::Settings);
         self.sync_management_search(search_visible, window, cx);
@@ -169,6 +173,20 @@ impl Render for AppView {
                     cx.reduce_motion(),
                 )
             };
+        let drawer_width =
+            page_editor_sidebar.map_or(0.0, |sidebar| EDITOR_DRAWER_WIDTH * sidebar.visibility);
+        let search_width = (viewport
+            - ShellMetrics::MANAGEMENT_CHROME_WIDTH
+            - 2.0 * management_inset
+            - drawer_width / interface_scale)
+            .clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
+        let local_width = if desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts)
+            && self.controllers.hosts.read(cx).has_local_terminal()
+        {
+            ShellMetrics::local_terminal_width(search_width)
+        } else {
+            0.0
+        };
         let shell_body = if primary_view_transition.animating {
             self.render_primary_view_transition(primary_view_transition, window, cx)
         } else {
@@ -263,7 +281,11 @@ impl Render for AppView {
                     .when(!has_active_sftp_tab, |this| {
                         this.mx(space(8.0))
                             .rounded_t(space(16.0))
-                            .pt(space(12.0))
+                            .pt(space(if search_visible {
+                                ShellMetrics::MANAGEMENT_TOP_INSET
+                            } else {
+                                12.0
+                            }))
                             .when(!has_active_session, |this| this.pr(space(12.0)))
                     })
                     .child(shell_body),
@@ -332,18 +354,28 @@ impl Render for AppView {
                 root.child(
                     div()
                         .absolute()
-                        .top(space(84.0))
-                        .left(space(management_inset))
+                        .top(space(
+                            ShellMetrics::TOPBAR_HEIGHT + ShellMetrics::MANAGEMENT_TOP_INSET,
+                        ))
+                        .left(space(8.0 + management_inset))
                         .right(px((20.0 + management_inset) * interface_scale
-                            + page_editor_sidebar.map_or(0.0, |sidebar| {
-                                EDITOR_DRAWER_WIDTH * sidebar.visibility
-                            })))
+                            + drawer_width * (1.0 - search_visibility)))
                         .child(
                             div()
                                 .w_full()
                                 .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                 .mx_auto()
-                                .child(self.shell.search.clone()),
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .when(local_width > 0.0, |row| {
+                                            row.pr(space(
+                                                (local_width + ShellMetrics::SEARCH_GAP)
+                                                    * (1.0 - search_visibility),
+                                            ))
+                                        })
+                                        .child(self.shell.search.clone()),
+                                ),
                         ),
                 )
             })
@@ -535,7 +567,7 @@ impl AppView {
         });
         let viewport = f32::from(window.viewport_size().width) / reference_scale;
         let inset = if section == SidebarSection::Hosts {
-            ShellMetrics::management_inset(viewport) + 4.0
+            ShellMetrics::management_inset(viewport)
         } else {
             ShellMetrics::CATALOG_INSET
         };
@@ -543,6 +575,14 @@ impl AppView {
             viewport - ShellMetrics::MANAGEMENT_CHROME_WIDTH - inset * 2.0,
             EDITOR_DRAWER_WIDTH / reference_scale,
             editor_sidebar_visibility,
+        )
+        .with_viewport_height(
+            f32::from(window.viewport_size().height) / reference_scale
+                - if section == SidebarSection::Keychain {
+                    42.0
+                } else {
+                    0.0
+                },
         );
         match section {
             SidebarSection::Hosts => {
@@ -583,7 +623,6 @@ impl AppView {
                     },
                     layout,
                     inset,
-                    cx,
                 )
             }
             SidebarSection::Keychain => {
@@ -657,8 +696,20 @@ impl AppView {
                             .size_full()
                             .min_h_0()
                             .when(section != SidebarSection::Settings, |panel| {
-                                panel.pt(space(88.0))
+                                let local_row = section == SidebarSection::Hosts
+                                    && self.controllers.hosts.read(cx).has_local_terminal();
+                                panel.pt(space(if local_row {
+                                    0.0
+                                } else {
+                                    ShellMetrics::SEARCH_HEIGHT + ShellMetrics::SEARCH_GAP
+                                }))
                             })
+                            // Clip the scrolling viewport above the dock on every management
+                            // page. Give the space back as the editor slides in.
+                            .pb(space(
+                                ShellMetrics::NAV_BAR_HEIGHT
+                                    * (1.0 - editor_sidebar_visibility.unwrap_or(0.0)),
+                            ))
                             .child(panel)
                             .into_any_element()
                     },
@@ -890,9 +941,14 @@ impl AppView {
                         .then(|| self.bottom_navigation_action(view, cx))
                         .flatten();
                     this.child(
-                        self.render_bottom_navigation(navigation_visibility, primary_action, cx)
-                            .right(px(EDITOR_DRAWER_WIDTH * drawer_progress))
-                            .overflow_hidden(),
+                        self.render_bottom_navigation(
+                            navigation_visibility,
+                            primary_action,
+                            window,
+                            cx,
+                        )
+                        .right(px(EDITOR_DRAWER_WIDTH * drawer_progress))
+                        .overflow_hidden(),
                     )
                 },
             )
@@ -903,6 +959,7 @@ impl AppView {
         &self,
         visibility: f32,
         primary_action: Option<layout::sidebar::DockAction>,
+        window: &Window,
         cx: &App,
     ) -> gpui_kit::Div {
         let visibility = visibility.clamp(0.0, 1.0);
@@ -919,6 +976,7 @@ impl AppView {
                 self,
                 self.controllers.settings.clone(),
                 primary_action,
+                window,
                 cx,
             ))
     }
@@ -1172,6 +1230,7 @@ impl AppView {
                     this.child(self.render_bottom_navigation(
                         sidebar_visibility,
                         primary_action,
+                        window,
                         cx,
                     ))
                 },

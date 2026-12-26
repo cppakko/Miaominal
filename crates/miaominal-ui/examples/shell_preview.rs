@@ -275,7 +275,54 @@ fn main() {
         )
         .unwrap();
     }
-    let mut local = SessionProfile::blank("preview-local", 7);
+    if scenario.starts_with("fusion") || scenario.starts_with("tag-editor") {
+        profiles.clear();
+        for (index, (name, group, user, host, tags)) in [
+            ("Web 前端", "生产环境", "ops", 11, "Nginx HTTPS Ubuntu"),
+            ("数据库主节点", "生产环境", "dba", 12, "PostgreSQL 主库"),
+            ("容器测试机", "开发测试", "dev", 21, "Docker K8s ARM64"),
+            ("备份服务器", "运维服务", "root", 32, "Backup 夜间 S3"),
+            ("日志与监控", "运维服务", "ops", 31, "Grafana 监控"),
+            ("CI 构建节点", "开发测试", "ci", 22, "Runner GitLab CI"),
+            ("API 网关", "生产环境", "ops", 13, "Kong API 内网"),
+            ("缓存集群", "生产环境", "db", 14, "Redis 缓存"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut profile = SessionProfile::blank(format!("preview-{index}"), index);
+            profile.name = name.into();
+            profile.host = format!("192.0.2.{host}");
+            profile.port = if index == 5 { 2222 } else { 22 };
+            profile.username = user.into();
+            profile.group = group.into();
+            profile.tags = tags.split_whitespace().map(str::to_owned).collect();
+            if scenario == "fusion-tags" {
+                match index {
+                    0 => profile.tags.clear(),
+                    1 => {
+                        profile.tags = vec![
+                            "很长的数据库标签用于检查中文省略".into(),
+                            "主库".into(),
+                            "SSH".into(),
+                        ]
+                    }
+                    2 => profile
+                        .tags
+                        .extend(["Preview".into(), "Dev".into(), "SSH".into()]),
+                    3 => profile.tags = vec![" Backup ".into(), "backup".into(), " ".into()],
+                    _ => {}
+                }
+            }
+            profile.is_favorite = matches!(index, 0 | 5);
+            profile.last_connected_at = (index < 5).then_some(100 - index as u64);
+            profiles.push(profile);
+        }
+    }
+    if scenario == "hover-edit" || scenario.starts_with("tag-editor") {
+        profiles[0].edit_shortcut = true;
+    }
+    let mut local = SessionProfile::blank("preview-local", profiles.len() + 1);
     local.kind = miaominal_core::profile::ProfileKind::Local;
     local.name = "PowerShell".into();
     local.local_shell = "pwsh.exe".into();
@@ -454,13 +501,33 @@ fn main() {
                                     window.input(if scenario.starts_with("reference") { "linux-runner" } else { "生产" }, cx);
                                 }
                                 "recent" => window.click("search-input-region", cx),
-                                "group" => window.click(if scenario.starts_with("reference") { "host-filter:Infra" } else { "host-filter:生产环境" }, cx),
+                                "group" => {
+                                    let id = if scenario.starts_with("reference") { "host-filter:Infra" } else { "host-filter:生产环境" };
+                                    if window.try_find(id).is_some() {
+                                        window.click(id, cx);
+                                    } else {
+                                        window.click("host-filter-menu", cx);
+                                    }
+                                }
                                 "editor" => window.click("hosts-create-fab", cx),
+                                "tag-editor" | "tag-editor-input" => window.click("library-host-preview-0:edit", cx),
                                 "forwarding" | "vault-unlock" => window.click("sidebar-forwarding", cx),
                                 "keychain" => window.click("sidebar-keychain", cx),
                                 "snippets" => window.click("sidebar-snippets", cx),
                                 "known-hosts" => window.click("sidebar-known-hosts", cx),
                                 "list" => window.click("hosts-view-mode-list", cx),
+                                "fusion-group" => window.click("library-host-preview-2:group", cx),
+                                "fusion-favorite" => window.click("library-host-preview-3:more", cx),
+                                "fusion-pin" => window.click("library-host-preview-0:more", cx),
+                                "favorites" => window.click("host-favorites", cx),
+                                "recent-hosts" => window.click("host-recent", cx),
+                                "hover" | "hover-edit" => {
+                                    window.hover("library-host-preview-0:connect", cx);
+                                    if scenario == "hover-edit" {
+                                        window.click("library-host-preview-0:edit", cx);
+                                    }
+                                }
+                                "local-menu" => window.click("quick-host-preview-local:more", cx),
                                 "menu" | "rdp" | "rdp-direct" => window.click("library-host-preview-0:more", cx),
                                 "many" => window.scroll(
                                     "hosts-collection-scroll",
@@ -480,9 +547,48 @@ fn main() {
                 cx.update(|cx| {
                     handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
                 });
-                cx.background_executor()
-                    .timer(Duration::from_millis(700))
-                    .await;
+                // Hidden windows do not receive display-link frames. Advance the
+                // editor and navigation springs before capturing their final bounds.
+                for _ in 0..20 {
+                    cx.background_executor().timer(Duration::from_millis(35)).await;
+                    handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                }
+                if scenario.starts_with("tag-editor") {
+                    handle.update(cx, |_, window, cx| {
+                        let field = window.find("host-tag-input").bounds();
+                        let area = window.find("host-editor-scroll").bounds();
+                        let delta = f32::from(field.center().y - area.center().y).max(0.0);
+                        window.scroll("host-editor-scroll", gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(-delta))), cx);
+                        window.render_frame(cx);
+                        if scenario == "tag-editor-input" {
+                            window.click("host-tag-input", cx);
+                            window.input("do", cx);
+                        }
+                    }).unwrap();
+                }
+                if scenario == "menu" {
+                    handle.update(cx, |_, window, cx| {
+                        window.hover("popup-menu", cx);
+                    }).unwrap();
+                }
+                if matches!(scenario.as_str(), "fusion-pin" | "fusion-favorite") {
+                    handle.update(cx, |_, window, cx| {
+                        let item = if scenario == "fusion-pin" { 6usize } else { 2usize };
+                        window.within("items").click(item, cx);
+                    }).unwrap();
+                }
+                if matches!(scenario.as_str(), "group" | "reference-group") {
+                    handle.update(cx, |_, window, cx| {
+                        if window.try_find("popup-menu").is_some() {
+                            // In this fixture Infra is third, 生产环境 second. In
+                            // the single-menu layout both are the fifth entry.
+                            let index = if window.try_find("host-filter:").is_none() {
+                                4usize
+                            } else if scenario == "reference-group" { 2 } else { 1 };
+                            window.within("items").click(index, cx);
+                        }
+                    }).unwrap();
+                }
                 if scenario == "many" {
                     handle.update(cx, |_, window, cx| {
                         window.render_frame(cx);
@@ -641,7 +747,7 @@ fn main() {
                         handle.update(cx, |_, window, cx| {
                             if let Ok(port) = std::env::var("MIAOMINAL_PREVIEW_RDP_PORT") {
                                 window.click("rdp-port-input", cx);
-                                window.press("ctrl-a", cx);
+                                window.press(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" }, cx);
                                 window.input(&port, cx);
                             }
                         }).unwrap();
@@ -661,19 +767,13 @@ fn main() {
                             cx.background_executor().timer(Duration::from_millis(30)).await;
                             cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
                         }
-                        if page == "sidebar-hosts" {
-                            cx.update(|cx| {
-                                handle.update(cx, |_, window, cx| {
-                                    let top = window.find("hosts-collection-scroll").bounds().top() + px(8.0);
-                                    let offset = top - window.find(id).bounds().top();
-                                    window.scroll("hosts-collection-scroll", gpui_kit::ScrollDelta::Pixels(point(px(0.0), offset)), cx);
-                                }).unwrap();
-                            });
-                            cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
-                        }
                         let grid_width = cx.update(|cx| {
                             handle.update(cx, |_, window, _| {
                                 let group = window.find(id);
+                                if page == "sidebar-hosts" {
+                                    assert!(group.bounds().bottom() <= window.find("hosts-collection-scroll").bounds().top(),
+                                        "host view controls must stay above the scrolling collection");
+                                }
                                 assert_eq!(group.role(), Some(gpui_kit::Role::Group));
                                 assert_eq!(group.label(), Some(if english { "View mode" } else { "视图模式" }));
                                 if let Some(expected) = control_size {
@@ -787,15 +887,6 @@ fn main() {
                             for _ in 0..12 {
                                 cx.background_executor().timer(Duration::from_millis(30)).await;
                                 cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
-                            }
-                            if page == "sidebar-hosts" {
-                                cx.update(|cx| {
-                                    handle.update(cx, |_, window, cx| {
-                                        let top = window.find("hosts-collection-scroll").bounds().top() + px(8.0);
-                                        let offset = top - window.find(id).bounds().top();
-                                        window.scroll("hosts-collection-scroll", gpui_kit::ScrollDelta::Pixels(point(px(0.0), offset)), cx);
-                                    }).unwrap();
-                                });
                             }
                             cx.update(|cx| {
                                 handle.update(cx, |_, window, _| {
@@ -983,7 +1074,7 @@ fn main() {
                             handle.update(cx, |_, window, cx| {
                                 window.click("search-input-region", cx);
                                 window.render_frame(cx);
-                                window.press("ctrl-a", cx);
+                                window.press(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" }, cx);
                                 window.input("SSH", cx);
                             }).unwrap();
                         });
@@ -1033,7 +1124,7 @@ fn main() {
                     cx.update(|cx| {
                         handle.update(cx, |_, window, cx| {
                             window.click("search-input-region", cx);
-                            window.press("ctrl-a", cx);
+                            window.press(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" }, cx);
                             window.input(if english { "Interface font size" } else { "界面字号" }, cx);
                         }).unwrap();
                     });
@@ -1173,18 +1264,57 @@ fn main() {
                                 window.try_find("footer-session-info-trigger").is_none(),
                                 "a preview interaction must never open a connection"
                             );
-                            if scenario == "editor" {
+                            if matches!(scenario.as_str(), "editor" | "hover-edit") {
                                 assert!(
                                     window.try_find("host-editor-save").is_some(),
-                                    "FAB must open the existing editor"
+                                    "host actions must open the editor"
                                 );
                             }
                             // Capture the settled surface after the transition wait.
                             window.render_frame(cx);
-                            if scenario == "local" {
+                            if matches!(scenario.as_str(), "empty" | "local" | "keychain" | "known-hosts" | "forwarding" | "snippets")
+                                && height * 14.0 / font >= 370.0 {
                                 let content = window.find("empty-state-content").bounds();
-                                let navigation = window.find("sidebar-hosts").bounds();
+                                let navigation = window.find("bottom-navigation-dock").bounds();
                                 assert!(content.bottom() <= navigation.top(), "empty state must stay above navigation");
+                            }
+                            if matches!(scenario.as_str(), "home" | "list" | "fusion") && width >= 720.0 && height >= 480.0 && font == 14.0 {
+                                let viewport = window.find("hosts-collection-scroll").bounds();
+                                assert!(window.find("search-input-region").bounds().right() <= window.find("quick-host-preview-local:connect").bounds().left());
+                                assert!(window.find("host-group-filters").bounds().bottom() <= viewport.top());
+                                assert!(viewport.bottom() <= window.find("bottom-navigation-dock").bounds().top());
+                                let count = if scenario == "fusion" && (height >= 600.0 || width >= 1088.0) { 8 } else { 6 };
+                                for index in 0..count {
+                                    let id = gpui_kit::SharedString::from(format!("library-host-preview-{index}:connect"));
+                                    let card = window.find(id).bounds();
+                                    assert!(card.top() >= viewport.top() && card.bottom() <= viewport.bottom(),
+                                        "the first {count} hosts should fit above the dock");
+                                }
+                            }
+                            if matches!(scenario.as_str(), "favorites" | "recent-hosts" | "group") {
+                                assert!(window.find("library-host-preview-0:connect").visible());
+                                assert!(window.find("library-host-preview-1:connect").visible());
+                                assert!(window.try_find("library-host-preview-2:connect").is_none());
+                            }
+                            if scenario == "fusion-group" {
+                                assert!(window.find("library-host-preview-2:connect").visible());
+                                assert!(window.find("library-host-preview-5:connect").visible());
+                                assert!(window.try_find("library-host-preview-0:connect").is_none());
+                            }
+                            if scenario == "fusion-pin" {
+                                assert!(window.find("library-host-preview-0:edit").visible());
+                                assert!(window.try_find("library-host-preview-0:sftp").is_none());
+                                assert!(window.find("library-host-preview-1:sftp").visible());
+                            }
+                            if scenario.starts_with("tag-editor") {
+                                assert!(window.find("host-tag-remove-Nginx").visible());
+                                assert!(window.find("host-tag-input").visible());
+                                if scenario == "tag-editor-input" {
+                                    assert!(window.find("host-tag-add-Docker").visible());
+                                }
+                            }
+                            if scenario == "local-menu" || scenario == "menu" {
+                                assert!(window.try_find("popup-menu").is_some());
                             }
                             window
                                 .render_to_image()
@@ -1193,7 +1323,8 @@ fn main() {
                                 .expect("save preview screenshot");
                             let layout: Vec<_> = [
                                 "search-input-region", "host-group-filters", "sidebar-hosts", "sidebar-settings",
-                                "quick-host-dev:connect", "quick-host-local:connect", "library-host-dev:connect",
+                                "host-favorites", "host-recent", "quick-host-local:connect", "quick-host-preview-local:connect",
+                                "library-host-dev:connect", "library-host-preview-0:connect", "hosts-collection-scroll",
                                 "hosts-view-mode", "hosts-create-fab", "window-minimize", "top-add-host", "status-footer-context", "topbar-window-drag",
                             ].into_iter().filter_map(|id| {
                                 window.try_find(id).map(|element| {
@@ -1223,12 +1354,7 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
         handle
             .update(cx, |_, window, cx| {
                 window.render_frame(cx);
-                // When the last shortcut disappears the following section moves up.
-                let anchor = if window.try_find("quick-host-preview-local-layout").is_some() {
-                    "quick-host-preview-local-layout"
-                } else {
-                    "favorite-host-preview-0-layout"
-                };
+                let anchor = "library-host-preview-1-layout";
                 let width = window.find("hosts-collection-scroll").bounds().size.width;
                 (width, anchor, window.find(anchor).bounds().origin)
             })
@@ -1241,7 +1367,7 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
         if opening {
             handle
                 .update(cx, |_, window, cx| {
-                    window.click("quick-host-preview-0:more", cx);
+                    window.click("library-host-preview-0:more", cx);
                 })
                 .unwrap();
             cx.background_executor()

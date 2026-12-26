@@ -373,12 +373,7 @@ impl HostsController {
                             }),
                     )
                 })
-                .child(surface_text_input_stack(
-                    i18n::string("hosts.editor.fields.tags"),
-                    host_editor.tags_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                ))
+                .child(host_editor.tags.clone())
                 .when(kind_layout.shows_address_fields(), |this| {
                     this.child(editor_static_field(
                         i18n::string("hosts.editor.fields.backspace"),
@@ -989,6 +984,7 @@ impl HostsController {
                             .child(
                                 div()
                                     .id("host-editor-scroll")
+                                    .test_support()
                                     .size_full()
                                     .track_scroll(&scroll_handle)
                                     .overflow_y_scroll()

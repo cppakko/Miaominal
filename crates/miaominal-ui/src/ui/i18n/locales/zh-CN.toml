@@ -53,6 +53,7 @@ label = "终端字体"
 description = "用于 PTY 终端和代码块；为空或不可用时回退到 {font}。"
 
 [settings.appearance.font_picker]
+system = "系统界面字体"
 search_placeholder = "搜索字体"
 no_matches = "没有匹配的字体"
 
@@ -600,7 +601,7 @@ keep_existing = "（已保存，留空则保留）"
 [placeholders.host_editor]
 profile_name = "配置名称"
 new_group_name = "新分组名称"
-tags = "标签-a, 标签-b"
+tags = "输入标签，按回车或逗号添加"
 host = "主机"
 local_shell_windows = "例如 C:\\Program Files\\PowerShell\\7\\pwsh.exe"
 local_shell_posix = "例如 /bin/zsh"
@@ -1358,6 +1359,10 @@ name_label = "名称"
 value_label = "值"
 
 [hosts.menu]
+pin_edit = "将编辑固定到卡片"
+pin_sftp = "将 SFTP 固定到卡片"
+filter_group = "只看「{group}」"
+clear_group = "取消「{group}」筛选"
 add_to_favorites = "加入收藏"
 remove_from_favorites = "移出收藏"
 open_sftp = "打开 SFTP"
@@ -1375,19 +1380,15 @@ favorites = "收藏"
 
 [hosts.groups]
 
-[hosts.messages]
-cleared_group_filter = "已清除分组筛选"
-filtering_by_group = "正在按分组 {group} 筛选主机"
-
 [trusted.page]
-empty_detail = "你验证并信任 SSH 主机密钥后，指纹会保存在这里。先从 Hosts 连接一次，接受的指纹就会出现在这里。"
+empty_detail = "连接 SSH 主机并验证主机密钥后，受信任的指纹会保存在这里。"
 trust_center = "信任中心"
 no_matches_title = "没有匹配的可信主机"
 no_matches = "当前筛选下没有匹配的可信主机。"
 clear_filter = "重置筛选条件"
 unlinked = "未关联配置"
 port_badge = "端口 {port}"
-empty = "还没有受信任的主机。信任某台服务器后会保存在这里。"
+empty = "暂无受信任的主机"
 
 [trusted.prompt]
 mismatch_subtitle = "{host}:{port} 提供的密钥与之前信任的密钥不一致。这可能表示存在中间人攻击。"
@@ -1471,6 +1472,12 @@ cmd = "CMD"
 [hosts.editor.local_shell]
 select_executable = "选择 Shell 可执行文件"
 select_working_directory = "选择工作目录"
+
+[hosts.editor.tags]
+add = "添加标签"
+remove = "移除标签「{tag}」"
+existing = "已有标签"
+choose = "添加标签「{tag}」"
 
 [hosts.editor.fields]
 address = "地址"
@@ -2524,23 +2531,18 @@ grid = "网格视图"
 list = "列表视图"
 
 [hosts.home]
+recent = "最近"
 connect = "连接"
 edit = "编辑"
 more = "{name} 的更多操作"
 all = "全部"
-quick = "快捷连接"
-collection = "全部主机"
-count = "{count} 台"
-empty = "尚无 SSH 主机"
+empty = "尚无远程主机"
 empty_copy = "添加远程服务器或网络设备，即可开始终端、SFTP 与端口转发。"
-empty_group = "此分组暂无主机"
-empty_group_copy = "当前选中的分组下没有主机配置，可切换其他分组或查看全部主机。"
-clear_filter = "查看全部主机"
 create = "新建主机"
 local = "本地终端"
 connect_name = "连接 {name}"
 ready = "就绪"
-summary = "{remote} 台 SSH 主机 · {local} 个本地终端"
+summary = "{remote} 台远程主机 · {local} 个本地终端"
 
 [search]
 result_count = "找到 {count} 个结果"

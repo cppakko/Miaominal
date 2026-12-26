@@ -278,58 +278,36 @@ impl AppView {
         self.shell.search_generation = Some(self.application_generations);
         let mut entries = Vec::new();
         for profile in self.controllers.hosts.read(cx).profiles().iter() {
-            let category = if profile.is_local() {
-                crate::ui::i18n::string("hosts.home.local")
-            } else {
-                if profile.group.trim().is_empty() {
-                    if profile.is_telnet() {
-                        "Telnet".into()
-                    } else {
-                        "SSH".into()
-                    }
-                } else {
-                    profile.group.clone()
-                }
-            };
-            entries.push(
-                SearchEntry::new(
-                    format!("host:{}", profile.id),
-                    SearchKind::Host,
-                    profile.name.clone(),
-                    category,
-                    format!(
-                        "{} {} {} {} {}",
-                        profile.host,
-                        profile.username,
-                        profile.group,
-                        profile.tags.join(" "),
-                        if profile.is_telnet() {
-                            "telnet"
-                        } else if profile.is_local() {
-                            "local terminal shell 本地终端"
-                        } else {
-                            "ssh sftp"
-                        }
-                    ),
-                    SearchTarget::Host(profile.id.clone()),
+            let (category, protocol) = if profile.is_local() {
+                (
+                    i18n::string("hosts.home.local"),
+                    "local terminal shell 本地终端",
                 )
-                .with_recent(profile.last_connected_at),
-            );
-            if profile.kind == miaominal_core::profile::ProfileKind::Ssh {
-                entries.push(SearchEntry::new(
-                    format!("rdp:{}", profile.id),
-                    SearchKind::Host,
-                    format!("{} · {}", i18n::string("rdp.title"), profile.name),
-                    profile.group.clone(),
-                    format!(
-                        "rdp remote desktop 远程桌面 {} {} {}",
-                        profile.host,
-                        profile.username,
-                        profile.tags.join(" ")
-                    ),
-                    SearchTarget::Rdp(profile.id.clone()),
-                ));
-            }
+            } else if profile.is_telnet() {
+                (format!("Telnet · {}", profile.summary()), "telnet")
+            } else {
+                (profile.summary(), "ssh sftp")
+            };
+            let entry = SearchEntry::new(
+                format!("host:{}", profile.id),
+                SearchKind::Host,
+                profile.connection_label(),
+                category,
+                format!(
+                    "{} {} {} {} {protocol}",
+                    profile.host,
+                    profile.username,
+                    profile.group,
+                    profile.tags.join(" ")
+                ),
+                SearchTarget::Host(profile.id.clone()),
+            )
+            .with_recent(profile.last_connected_at);
+            entries.push(if profile.is_ssh() {
+                entry.with_remote_desktop()
+            } else {
+                entry
+            });
             for rule in &profile.port_forwarding_rules {
                 entries.push(SearchEntry::new(
                     format!("forward:{}:{}", profile.id, rule.id),

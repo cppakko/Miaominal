@@ -242,6 +242,7 @@ impl SnippetsController {
                 i18n::string("snippets.empty.no_snippets_title"),
             )
             .description(i18n::string("snippets.empty.no_snippets"))
+            .size(layout.empty_state_size)
             .build_page()
             .into_any_element();
         }
@@ -280,7 +281,7 @@ impl SnippetsController {
             .mx_auto()
             .gap_6()
             .when(empty_results, |content| content.h_full().min_h_0())
-            .when(!empty_results, |content| content.pb(space(112.0)))
+            .when(!empty_results, |content| content.pb(space(12.0)))
             .when(!package_summaries.is_empty(), |this| {
                 this.child(
                     v_flex()
