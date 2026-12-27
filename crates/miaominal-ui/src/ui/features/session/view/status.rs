@@ -30,6 +30,8 @@ use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{Context, FontWeight, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
 use miaominal_core::profile::SessionProfile;
 
+mod reconnect;
+
 struct SessionFailureView {
     title: String,
     summary: String,
@@ -76,6 +78,39 @@ pub(crate) fn session_summary(
     }
 
     tab.title().to_owned()
+}
+
+fn copy_error_button(
+    id: SharedString,
+    original_error: SharedString,
+    weak: gpui_kit::WeakEntity<SessionController>,
+) -> Button {
+    let roles = miaominal_settings::current_theme().material.roles;
+    let copy_label = SharedString::from(i18n::string("session.workspace.copy_error"));
+    Button::new(id)
+        .ghost()
+        .size(space(32.))
+        .rounded_full()
+        .self_center()
+        .flex_shrink_0()
+        .p_0()
+        .accessibility_label(copy_label.clone())
+        .tooltip(copy_label)
+        .child(
+            Icon::new(AppIcon::Copy)
+                .size(space(16.))
+                .text_color(rgb(roles.on_surface_variant)),
+        )
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                original_error.to_string(),
+            ));
+            let _ = weak.update(cx, |_, cx| {
+                cx.emit(AppCommand::Feedback(i18n::string(
+                    "session.workspace.error_copied",
+                )));
+            });
+        })
 }
 
 impl SessionController {
@@ -232,35 +267,15 @@ impl SessionController {
     ) -> gpui_kit::AnyElement {
         use gpui_kit::component::scroll::ScrollableElement;
         let roles = miaominal_settings::current_theme().material.roles;
-        let original_error = error.to_owned();
-        let weak = cx.entity().downgrade();
-        let retry_owner = weak.clone();
+        let retry_owner = cx.entity().downgrade();
         let available = self.profiles().iter().any(|p| p.id == profile_id);
         let profile_id = profile_id.to_owned();
 
-        let copy_label = SharedString::from(i18n::string("session.workspace.copy_error"));
-        let copy = Button::new(SharedString::from(format!("ssh-copy-error-{tab_id}")))
-            .ghost()
-            .size(space(32.))
-            .rounded_full()
-            .self_center()
-            .flex_shrink_0()
-            .p_0()
-            .accessibility_label(copy_label.clone())
-            .tooltip(copy_label)
-            .child(
-                Icon::new(AppIcon::Copy)
-                    .size(space(16.))
-                    .text_color(rgb(roles.on_surface_variant)),
-            )
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(original_error.clone()));
-                let _ = weak.update(cx, |_, cx| {
-                    cx.emit(AppCommand::Feedback(i18n::string(
-                        "session.workspace.error_copied",
-                    )));
-                });
-            });
+        let copy = copy_error_button(
+            SharedString::from(format!("ssh-copy-error-{tab_id}")),
+            error.to_owned().into(),
+            cx.entity().downgrade(),
+        );
         let retry = editor_footer_button(
             SharedString::from(format!("session-reconnect-{tab_id}")),
             i18n::string("session.workspace.retry"),
@@ -344,10 +359,30 @@ impl SessionController {
         tab: &SessionTabDescriptor,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        let (summary, popup_hidden, profile_id, purpose, connection_state, is_reconnect) = {
+        let (summary, popup_hidden, profile_id, purpose, connection_state) = {
             let session = self.tab(tab.id())?;
             if !session.preserves_terminal_history() {
                 return None;
+            }
+            if !session.preserved_history_popup_hidden()
+                && let SessionConnectionState::Failed { error, .. } = &session.connection_state
+                && let Some(progress) = session.ssh_progress.as_ref().filter(|p| p.reconnecting)
+            {
+                let profiles = self.profiles();
+                return Some(
+                    reconnect::Notice {
+                        tab_id: tab.id(),
+                        owner: cx.entity().downgrade(),
+                        profile_id: profiles
+                            .iter()
+                            .find(|p| p.id == session.profile_id)
+                            .map(|p| p.id.clone()),
+                        summary: session_summary(tab, &session, &profiles),
+                        error: error.clone().into(),
+                        finished: progress.finished,
+                    }
+                    .into_any_element(),
+                );
             }
             (
                 session_summary(tab, &session, &self.profiles()),
@@ -355,7 +390,6 @@ impl SessionController {
                 session.profile_id.clone(),
                 session.purpose,
                 session.connection_state.clone(),
-                session.is_ssh_reconnect(),
             )
         };
 
@@ -365,11 +399,7 @@ impl SessionController {
             } else {
                 self.render_session_failure_banner(
                     SessionFailureView {
-                        title: i18n::string(if is_reconnect {
-                            "session.workspace.reconnect_failed"
-                        } else {
-                            "session.workspace.connection_failed"
-                        }),
+                        title: i18n::string("session.workspace.connection_failed"),
                         summary,
                         error,
                         failure_status: status,

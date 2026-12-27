@@ -579,35 +579,7 @@ impl Frame {
         );
         let alpha = self.opacity();
         if w > px(1.) && alpha > 0. {
-            // Pre-blend both colors against the same backdrop. Lowering each
-            // layer's alpha separately leaks the glyph backing through the SVG.
-            let fade =
-                |color| gpui_kit::Rgba::from(surface_color()).blend(rgb(color).opacity(alpha));
-            // Keep a single atlas tile per layout. The original SVG silhouette
-            // spans 65.8% of its viewBox, with transparent terminal glyphs.
-            let side = layout.mark / 0.658;
-            let base = Bounds::centered_at(center, size(side, side));
-            let zoom = w / layout.mark;
-            let factor = window.scale_factor();
-            let transform = TransformationMatrix::unit()
-                .translate(center.scale(factor))
-                .scale(size(zoom / stretch, zoom * stretch))
-                .translate(center.scale(-factor));
-            let glyph = center + point(w * (-0.107 / stretch), w * (0.14 * stretch));
-            window.paint_quad(fill(
-                Bounds::centered_at(glyph, size(w * (0.46 / stretch), w * (0.30 * stretch))),
-                fade(0xe9f7fe),
-            ));
-            if let Err(error) = window.paint_svg(
-                base,
-                AppIcon::Miaominal.path(),
-                None,
-                transform,
-                fade(0x52668b).into(),
-                cx,
-            ) {
-                log::debug!("Miaominal logo: {error}");
-            }
+            paint_logo(window, cx, center, layout.mark, w, stretch, alpha);
         }
         if elapsed > 0.05 {
             let badge = badge + point(layout.mark * shake, px(0.));
@@ -617,16 +589,84 @@ impl Frame {
                 layout.mark * 0.164,
                 elapsed - 0.05,
                 self.failed,
+                surface_color(),
             );
         }
     }
 }
 
-fn paint_badge(window: &mut Window, center: Point<Pixels>, radius: Pixels, age: f32, failed: bool) {
+fn paint_logo(
+    window: &mut Window,
+    cx: &App,
+    center: Point<Pixels>,
+    mark: Pixels,
+    w: Pixels,
+    stretch: f32,
+    alpha: f32,
+) {
+    // Pre-blend both colors against the same backdrop. Lowering each
+    // layer's alpha separately leaks the glyph backing through the SVG.
+    let fade = |color| gpui_kit::Rgba::from(surface_color()).blend(rgb(color).opacity(alpha));
+    // Keep a single atlas tile per layout. The original SVG silhouette
+    // spans 65.8% of its viewBox, with transparent terminal glyphs.
+    let side = mark / 0.658;
+    let base = Bounds::centered_at(center, size(side, side));
+    let zoom = w / mark;
+    let factor = window.scale_factor();
+    let transform = TransformationMatrix::unit()
+        .translate(center.scale(factor))
+        .scale(size(zoom / stretch, zoom * stretch))
+        .translate(center.scale(-factor));
+    let glyph = center + point(w * (-0.107 / stretch), w * (0.14 * stretch));
+    window.paint_quad(fill(
+        Bounds::centered_at(glyph, size(w * (0.46 / stretch), w * (0.30 * stretch))),
+        fade(0xe9f7fe),
+    ));
+    if let Err(error) = window.paint_svg(
+        base,
+        AppIcon::Miaominal.path(),
+        None,
+        transform,
+        fade(0x52668b).into(),
+        cx,
+    ) {
+        log::debug!("Miaominal logo: {error}");
+    }
+}
+
+pub(super) fn reconnect_failure_mark() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |bounds, _, window, cx| {
+            let mark = bounds.size.width * 0.93;
+            let center = bounds.center() - point(mark * 0.04, mark * 0.02);
+            paint_logo(window, cx, center, mark, mark, 1., 1.);
+            let roles = miaominal_settings::current_theme().material.roles;
+            paint_badge(
+                window,
+                center + point(mark * 0.367, mark * 0.344),
+                mark * 0.214,
+                FAILURE_SETTLED,
+                true,
+                rgb(roles.surface_container_high).into(),
+            );
+        },
+    )
+    .size_full()
+}
+
+fn paint_badge(
+    window: &mut Window,
+    center: Point<Pixels>,
+    radius: Pixels,
+    age: f32,
+    failed: bool,
+    surface: Hsla,
+) {
     let scale = smooth(age / 0.16)
         * (1. + 0.18 * ((age - 0.09) * 20.).sin() * (-8. * (age - 0.09).max(0.)).exp());
     let r = radius * scale;
-    disc(window, center, r * 1.12, surface_color());
+    disc(window, center, r * 1.12, surface);
     let (background, ink) = if failed {
         let roles = miaominal_settings::current_theme().material.roles;
         (roles.error, roles.on_error)

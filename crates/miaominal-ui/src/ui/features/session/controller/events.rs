@@ -907,6 +907,109 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn failed_reconnect_keeps_history_interactive_and_retries_in_place(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::ui::{components::button::Button, contracts::SessionTabDescriptor};
+        use gpui_kit::{
+            Entity, IntoElement, Render, Styled, Window, div, prelude::*, test::TestWindowExt as _,
+        };
+        use miaominal_core::profile::SessionProfile;
+        use std::{cell::Cell, rc::Rc};
+
+        const ERROR: &str = "failed to connect to [::1]:22: Connection refused (os error 61)";
+        struct Pane(
+            Entity<SessionController>,
+            SessionTabDescriptor,
+            Rc<Cell<bool>>,
+        );
+        impl Render for Pane {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let clicked = self.2.clone();
+                self.0.update(cx, |controller, cx| {
+                    div()
+                        .w(gpui_kit::px(390.))
+                        .h_full()
+                        .relative()
+                        .child(
+                            Button::new("history")
+                                .label("history")
+                                .on_click(move |_, _, _| clicked.set(true)),
+                        )
+                        .children(controller.render_session_placeholder(&self.1, false, window, cx))
+                        .children(controller.render_session_history_banner(&self.1, cx))
+                })
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let id = TabId::new(2);
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let profile = SessionProfile::blank("studio", 0);
+            let owner =
+                cx.new(|_| SessionController::new_for_test_with_profiles(vec![profile.clone()]));
+            let (tab, payload) =
+                SessionController::build_pending_tab(id, profile, TerminalState::default(), false);
+            owner.update(cx, |controller, cx| {
+                controller.insert_tab(id, payload);
+                {
+                    let mut session = controller.tab_mut(id).unwrap();
+                    session.pending_profile = None;
+                    session.terminal.push_text("before interruption");
+                    session.set_connection_state(SessionConnectionState::Ready);
+                    session.set_connection_state(SessionConnectionState::Connecting);
+                    session.reconnect_attempt = super::super::MAX_RECONNECT_ATTEMPTS;
+                }
+                controller.schedule_reconnect(id, ERROR.into(), cx);
+            });
+            Pane(owner, tab, Rc::new(Cell::new(false)))
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let owner = view.read(cx).0.clone();
+            assert!(owner.read(cx).tab(id).unwrap().is_terminal_read_only());
+            assert!(window.try_find("ssh-copy-error-2").is_none());
+            assert!(window.try_find("reconnect-copy-2").is_none());
+            window.click("history", cx);
+            assert!(view.read(cx).2.get());
+            let retry = window.find("session-reconnect-2").bounds();
+            window.click("reconnect-details-2", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("session-reconnect-2").bounds(), retry);
+            window.click("reconnect-copy-2", cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+                Some(ERROR)
+            );
+            window.click("reconnect-details-2", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("reconnect-copy-2").is_none());
+            window.click("session-reconnect-2", cx);
+            window.render_frame(cx);
+            assert!(owner.read(cx).tab(id).unwrap().ssh_reconnect_in_progress());
+            assert!(!owner.read(cx).is_opening_ssh(id));
+            owner.update(cx, |controller, cx| {
+                controller
+                    .apply_session_event(id, SessionEvent::Error(ERROR.into()), false, "studio")
+                    .unwrap();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click("session-hide-2", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("reconnect-details-2").is_none());
+            window.click("session-reconnect-fab-2", cx);
+            let session = owner.read(cx).tab(id).unwrap();
+            assert!(session.ssh_reconnect_in_progress());
+            assert!(session.pending_profile.is_some());
+            assert!(terminal_text(&session.terminal).contains("before interruption"));
+        });
+    }
+
     #[test]
     fn ssh_close_before_ready_is_distinct_from_disconnect_after_ready() {
         for ready in [false, true] {
