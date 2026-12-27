@@ -1140,7 +1140,7 @@ impl ChromeAppViewExt for AppView {
             .flex_shrink_0()
             .flex()
             .items_end()
-            .pt(space(8.0))
+            .pt(space(ShellMetrics::TOPBAR_TOP_INSET))
             .px(space(ShellMetrics::titlebar_inset(width)))
             .gap(space(4.0))
             .bg(colors.chrome)
@@ -1169,8 +1169,8 @@ impl ChromeAppViewExt for AppView {
                     }),
             )
             .child(
-                div()
-                    .pb(space(8.0))
+                h_flex()
+                    .h_full()
                     .child(topbar_add_button(entity.clone(), scroll)),
             )
             .child(div().flex_1().min_w_0().h_full())
@@ -1655,7 +1655,7 @@ mod tests {
             topbar_drag_surface()
                 .test_support()
                 .w_full()
-                .h(px(56.0))
+                .h(px(ShellMetrics::TOPBAR_HEIGHT))
                 .relative()
                 .child(
                     div()
@@ -1751,7 +1751,7 @@ mod tests {
             let bounds = window.find("topbar-window-drag").bounds();
             assert_eq!(bounds.origin, point(px(0.0), px(0.0)));
             assert_eq!(bounds.size.width, window.viewport_size().width);
-            assert_eq!(bounds.size.height, px(56.0));
+            assert_eq!(bounds.size.height, px(ShellMetrics::TOPBAR_HEIGHT));
             for click_count in [1, 2] {
                 let down = window.dispatch_event(
                     MouseDownEvent {

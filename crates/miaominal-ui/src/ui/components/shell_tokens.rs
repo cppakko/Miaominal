@@ -86,10 +86,11 @@ impl ShellMetrics {
         if window_width <= 850.0 { 8.0 } else { 16.0 }
     }
 
-    pub const TOPBAR_HEIGHT: f32 = 56.0;
+    pub const TAB_HEIGHT: f32 = 40.0;
+    pub const TOPBAR_TOP_INSET: f32 = 8.0;
+    pub const TOPBAR_HEIGHT: f32 = Self::TOPBAR_TOP_INSET + Self::TAB_HEIGHT;
     pub const TAB_WIDTH: f32 = 208.0;
     pub const COMPACT_TAB_WIDTH: f32 = 176.0;
-    pub const TAB_HEIGHT: f32 = 48.0;
     pub const NAV_BAR_HEIGHT: f32 = 58.0;
     pub const NAV_PILL_HEIGHT: f32 = 50.0;
     pub const SESSION_PANEL_MENU_CLEARANCE: f32 = 64.0;
