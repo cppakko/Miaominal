@@ -767,6 +767,7 @@ impl ForwardingController {
             .description(i18n::string("forwarding.empty.no_host_profiles"))
             .size(layout.empty_state_size)
             .build_page()
+            .pb(space(layout.nav_clearance))
             .into_any_element();
         }
 
@@ -778,6 +779,7 @@ impl ForwardingController {
             .description(i18n::string("forwarding.empty.no_rules"))
             .size(layout.empty_state_size)
             .build_page()
+            .pb(space(layout.nav_clearance))
             .into_any_element();
         }
 
@@ -825,7 +827,7 @@ impl ForwardingController {
                                         .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                         .mx_auto()
                                         .pt_5()
-                                        .pb(space(12.0))
+                                        .pb(space(12.0 + layout.nav_clearance))
                                         .child(self.render_port_forward_saved_rules(
                                             controller, actions, layout,
                                         )),

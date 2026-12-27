@@ -600,6 +600,7 @@ impl AppView {
             EDITOR_DRAWER_WIDTH / reference_scale,
             editor_sidebar_visibility,
         )
+        .with_bottom_navigation()
         .with_viewport_height(
             f32::from(window.viewport_size().height) / reference_scale
                 - if section == SidebarSection::Keychain {
@@ -728,12 +729,10 @@ impl AppView {
                                     ShellMetrics::SEARCH_HEIGHT + ShellMetrics::SEARCH_GAP
                                 }))
                             })
-                            // Clip the scrolling viewport above the dock on every management
-                            // page. Give the space back as the editor slides in.
-                            .pb(space(
-                                ShellMetrics::NAV_BAR_HEIGHT
-                                    * (1.0 - editor_sidebar_visibility.unwrap_or(0.0)),
-                            ))
+                            // Settings owns two independent scrollers with no shared content tail.
+                            .when(section == SidebarSection::Settings, |panel| {
+                                panel.pb(space(ShellMetrics::NAV_BAR_HEIGHT))
+                            })
                             .child(panel)
                             .into_any_element()
                     },

@@ -1,4 +1,4 @@
-use super::badges::TagBadges;
+use super::badges::HostMetadata;
 use super::emblem::HostMarker;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
@@ -133,7 +133,7 @@ pub(in crate::ui::features::hosts) fn host_card(
         tooltip.push_str(&format!(" · {}", tags.join(", ")));
     }
     let connect_label = i18n::string_args("hosts.home.connect_name", &[("name", &name)]);
-    let show_group = !group.is_empty() && layout.width >= if list { 466.0 } else { 294.0 };
+    let show_group = !layout.group_selected && !group.is_empty();
     let title = h_flex()
         .min_w_0()
         .gap(space(7.0))
@@ -142,6 +142,8 @@ pub(in crate::ui::features::hosts) fn host_card(
         .when(!list, |row| row.w_full())
         .child(
             div()
+                .id(SharedString::from(format!("{id}:name")))
+                .test_support()
                 .min_w_0()
                 .truncate()
                 .text_size(space(if list { 14.0 } else { 15.0 }))
@@ -149,7 +151,7 @@ pub(in crate::ui::features::hosts) fn host_card(
                 .font_weight(FontWeight::MEDIUM)
                 .child(name),
         )
-        .when(show_group, |row| {
+        .when(list && show_group && layout.width >= 466.0, |row| {
             row.child(
                 div()
                     .size(space(3.0))
@@ -161,7 +163,7 @@ pub(in crate::ui::features::hosts) fn host_card(
                 div()
                     .min_w_0()
                     .flex_shrink_0()
-                    .max_w(space(if list { 88.0 } else { 68.0 }))
+                    .max_w(space(88.0))
                     .truncate()
                     .text_size(space(12.0))
                     .line_height(space(18.0))
@@ -170,10 +172,11 @@ pub(in crate::ui::features::hosts) fn host_card(
             )
         });
     let has_tags = !tags.is_empty();
-    let badges = |width, height| TagBadges {
+    let metadata = |width| HostMetadata {
+        id: id.clone(),
+        group: (!list && show_group).then(|| group.to_owned()),
         tags,
         width,
-        height,
         surface,
     };
     let content = if list {
@@ -196,12 +199,7 @@ pub(in crate::ui::features::hosts) fn host_card(
             })
             .when(has_tags && layout.width >= 600.0, |row| {
                 let width = (layout.width * 0.22).min(220.0);
-                row.child(
-                    div()
-                        .w(space(width))
-                        .flex_shrink_0()
-                        .child(badges(width, 20.0)),
-                )
+                row.child(div().w(space(width)).flex_shrink_0().child(metadata(width)))
             })
     } else {
         let compact = layout.height < 76.0;
@@ -212,15 +210,13 @@ pub(in crate::ui::features::hosts) fn host_card(
             .overflow_hidden()
             .justify_center()
             .child(title)
-            .when(has_tags && width >= 64.0, |column| {
+            .when((show_group || has_tags) && width >= 64.0, |column| {
                 column.child(
                     div()
-                        .id(SharedString::from(format!("{id}:tags")))
-                        .test_support()
                         .w_full()
                         .min_w_0()
                         .mt(space(if compact { 5.0 } else { 7.0 }))
-                        .child(badges(width, 20.0)),
+                        .child(metadata(width)),
                 )
             })
     };
@@ -397,11 +393,18 @@ mod interaction_tests {
                 window.render_frame(cx);
                 let card = window.find("fixture:connect").bounds();
                 let height = card.size.height;
-                let tags = window.try_find("fixture:tags");
+                let name = window.find("fixture:name").bounds();
+                let label = window.try_find("fixture:group-label").map(|e| e.bounds());
+                let tags = window.try_find("fixture:tags").map(|e| e.bounds());
+                assert_eq!(label.is_some(), !group.is_empty());
                 assert_eq!(tags.is_some(), has_tags);
-                if let Some(tags) = tags {
-                    assert!(tags.bounds().top() >= card.center().y);
-                    assert!(tags.bounds().bottom() <= card.bottom());
+                for item in [label, tags].into_iter().flatten() {
+                    assert!(item.top() >= name.bottom());
+                    assert!(item.bottom() <= card.bottom());
+                }
+                if let (Some(label), Some(tags)) = (label, tags) {
+                    assert!(label.right() < tags.left());
+                    assert_eq!(label.center().y, tags.center().y);
                 }
                 if let Some(expected) = expected_height {
                     assert_eq!(

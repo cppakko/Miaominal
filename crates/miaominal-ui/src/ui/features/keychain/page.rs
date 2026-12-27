@@ -204,6 +204,7 @@ impl KeychainController {
             return v_flex()
                 .size_full()
                 .min_h_0()
+                .pb(space(layout.nav_clearance))
                 .gap(space(8.0))
                 .child(header.flex_shrink_0())
                 .child(
@@ -228,6 +229,7 @@ impl KeychainController {
             return v_flex()
                 .size_full()
                 .min_h_0()
+                .pb(space(layout.nav_clearance))
                 .gap(space(8.0))
                 .child(header.flex_shrink_0())
                 .child(
@@ -255,7 +257,7 @@ impl KeychainController {
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
             .gap_6()
-            .pb(space(12.0))
+            .pb(space(12.0 + layout.nav_clearance))
             .when(show_managed_keys, |this| {
                 this.child(
                     v_flex()

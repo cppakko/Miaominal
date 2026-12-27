@@ -629,6 +629,7 @@ impl TrustedHostsController {
                 .description(i18n::string("trusted.page.empty_detail"))
                 .size(layout.empty_state_size)
                 .build_page()
+                .pb(space(layout.nav_clearance))
                 .into_any_element();
         }
 
@@ -647,7 +648,7 @@ impl TrustedHostsController {
         div()
             .size_full()
             .overflow_hidden()
-            .py_5()
+            .pt_5()
             .child(
                 div()
                     .min_w(px(0.0))
@@ -754,6 +755,7 @@ impl TrustedHostsController {
                                     },
                                 ))
                                 .build_page()
+                                .pb(space(layout.nav_clearance))
                                 .into_any_element()
                             } else {
                                 div()
@@ -765,7 +767,7 @@ impl TrustedHostsController {
                                                 .w_full()
                                                 .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                                 .mx_auto()
-                                                .pb(space(12.0))
+                                                .pb(space(12.0 + layout.nav_clearance))
                                                 .child(
                                                     layout.grid(
                                                         "trusted-hosts-grid",

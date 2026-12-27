@@ -3987,11 +3987,15 @@ mod tests {
             window.click("library-host-telnet-host:edit", cx);
             window.hover("library-host-ssh-host:connect", cx);
             assert!(window.try_find("library-host-ssh-host:favorite").is_none());
+            let group = "library-host-ssh-host:group-label";
+            assert!(window.find(group).visible());
             window.click("library-host-ssh-host:group", cx);
             window.render_frame(cx);
+            assert!(window.try_find(group).is_none());
             assert!(window.try_find("library-host-telnet-host:edit").is_none());
             window.click("library-host-ssh-host:group", cx);
             window.render_frame(cx);
+            assert!(window.find(group).visible());
             assert!(window.find("library-host-telnet-host:edit").visible());
         })
         .unwrap();

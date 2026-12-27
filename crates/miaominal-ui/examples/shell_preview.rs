@@ -529,7 +529,7 @@ fn main() {
                                 }
                                 "local-menu" => window.click("quick-host-preview-local:more", cx),
                                 "menu" | "rdp" | "rdp-direct" => window.click("library-host-preview-0:more", cx),
-                                "many" => window.scroll(
+                                "many" | "fusion-end" => window.scroll(
                                     "hosts-collection-scroll",
                                     gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(-10000.0))),
                                     cx,
@@ -589,13 +589,21 @@ fn main() {
                         }
                     }).unwrap();
                 }
-                if scenario == "many" {
+                // At 864×548 all eight fusion cards fit in the viewport, but the dock
+                // covers part of the last row until the user scrolls to the end.
+                if matches!(scenario.as_str(), "many" | "fusion-end") {
                     handle.update(cx, |_, window, cx| {
                         window.render_frame(cx);
                         let viewport = window.find("hosts-collection-scroll").bounds();
-                        let last = window.find("library-host-preview-67:connect").bounds();
-                        assert!(last.top() >= viewport.top() && last.bottom() <= viewport.bottom());
-                        assert!(window.try_find("library-host-preview-12:connect").is_none());
+                        let dock = window.find("bottom-navigation-dock").bounds();
+                        let last_id = if scenario == "many" { "library-host-preview-67:connect" } else { "library-host-preview-7:connect" };
+                        let last = window.find(last_id).bounds();
+                        assert!(viewport.bottom() >= dock.bottom(), "the dock must float over the scroll viewport");
+                        assert!(last.top() >= viewport.top() && last.bottom() <= dock.top(),
+                            "the last host must scroll clear of the dock");
+                        if scenario == "many" {
+                            assert!(window.try_find("library-host-preview-12:connect").is_none());
+                        }
                     }).unwrap();
                 }
                 if matches!(scenario.as_str(), "profile-motion" | "profile-motion-many" | "profile-motion-remote") {
@@ -1282,12 +1290,13 @@ fn main() {
                                 let viewport = window.find("hosts-collection-scroll").bounds();
                                 assert!(window.find("search-input-region").bounds().right() <= window.find("quick-host-preview-local:connect").bounds().left());
                                 assert!(window.find("host-group-filters").bounds().bottom() <= viewport.top());
-                                assert!(viewport.bottom() <= window.find("bottom-navigation-dock").bounds().top());
+                                let dock = window.find("bottom-navigation-dock").bounds();
+                                assert!(viewport.bottom() >= dock.bottom(), "the dock must float over the scroll viewport");
                                 let count = if scenario == "fusion" && (height >= 600.0 || width >= 1088.0) { 8 } else { 6 };
                                 for index in 0..count {
                                     let id = gpui_kit::SharedString::from(format!("library-host-preview-{index}:connect"));
                                     let card = window.find(id).bounds();
-                                    assert!(card.top() >= viewport.top() && card.bottom() <= viewport.bottom(),
+                                    assert!(card.top() >= viewport.top() && card.bottom() <= dock.top(),
                                         "the first {count} hosts should fit above the dock");
                                 }
                             }
@@ -1325,6 +1334,7 @@ fn main() {
                                 "search-input-region", "host-group-filters", "sidebar-hosts", "sidebar-settings",
                                 "host-favorites", "host-recent", "quick-host-local:connect", "quick-host-preview-local:connect",
                                 "library-host-dev:connect", "library-host-preview-0:connect", "hosts-collection-scroll",
+                                "bottom-navigation-dock",
                                 "hosts-view-mode", "hosts-create-fab", "window-minimize", "top-add-host", "status-footer-context", "topbar-window-drag",
                             ].into_iter().filter_map(|id| {
                                 window.try_find(id).map(|element| {

@@ -499,6 +499,7 @@ impl HostsController {
                 .description(i18n::string("hosts.home.empty_copy"))
                 .size(layout.empty_state_size)
                 .build_page()
+                .pb(space(layout.nav_clearance))
                 .id("hosts-empty-region")
                 .test_support()
         };
@@ -623,6 +624,7 @@ impl HostsController {
                                 .w_full()
                                 .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                 .mx_auto()
+                                .pb(space(layout.nav_clearance))
                                 .child(collection),
                         ),
                     ),

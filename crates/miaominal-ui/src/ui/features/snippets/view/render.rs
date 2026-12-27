@@ -244,6 +244,7 @@ impl SnippetsController {
             .description(i18n::string("snippets.empty.no_snippets"))
             .size(layout.empty_state_size)
             .build_page()
+            .pb(space(layout.nav_clearance))
             .into_any_element();
         }
 
@@ -424,6 +425,7 @@ impl SnippetsController {
                                 div().size_full().overflow_y_scrollbar().child(
                                     div()
                                         .px(space(ShellMetrics::CATALOG_INSET))
+                                        .pb(space(layout.nav_clearance))
                                         .when(empty_results, |body| body.h_full())
                                         .child(content),
                                 ),
