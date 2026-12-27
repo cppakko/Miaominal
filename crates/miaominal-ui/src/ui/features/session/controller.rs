@@ -167,19 +167,38 @@ impl SessionMonitoringState {
     }
 }
 
+pub(super) const MAX_RECONNECT_ATTEMPTS: u32 = 10;
+
+pub(super) fn reconnect_delay(attempt: u32) -> std::time::Duration {
+    let seconds = [1, 2, 4, 8, 16]
+        .get(attempt.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or(30);
+    std::time::Duration::from_secs(seconds)
+}
+
 /// Times belong to one SSH attempt, even when the pane isn't being painted.
 pub(super) struct SshProgress {
+    // Once a shell has been usable, subsequent attempts belong to that
+    // terminal's history, including manual retries after automatic retries stop.
+    pub(super) reconnecting: bool,
     pub(super) started: Instant,
-    pub(super) connected: Option<Instant>,
+    pub(super) finished: Option<Instant>,
     pub(super) stage: SessionPhaseChange,
+    pub(super) retry: bool,
 }
 
 impl SshProgress {
     pub(super) fn label(&self) -> String {
-        if self.connected.is_some() {
-            return i18n::string("session.workspace.connected");
-        }
         let label = i18n::string(match self.stage.phase {
+            SessionPhase::Ready if self.reconnecting => {
+                return i18n::string("session.workspace.reconnected");
+            }
+            SessionPhase::Failed if self.reconnecting => {
+                return i18n::string("session.workspace.reconnect_failed");
+            }
+            SessionPhase::Ready => return i18n::string("session.workspace.connected"),
+            SessionPhase::Failed => return i18n::string("session.workspace.connection_failed"),
             SessionPhase::WaitingForTrust => "session.workspace.waiting_for_host_key",
             SessionPhase::WaitingForAuthentication => "session.workspace.authenticating",
             SessionPhase::OpeningShell => "session.workspace.opening_shell",
@@ -202,8 +221,10 @@ impl SshProgress {
 
     pub(super) fn new() -> Self {
         Self {
+            reconnecting: false,
+            retry: false,
             started: Instant::now(),
-            connected: None,
+            finished: None,
             stage: SessionPhaseChange {
                 phase: SessionPhase::Connecting,
                 hop: None,
@@ -248,11 +269,15 @@ impl From<SessionTabState> for PreparedSessionTab {
 
 pub(in crate::ui) struct SessionTabOwnerRoute {
     owner: WeakEntity<SessionController>,
+    event_task: Option<gpui_kit::Task<()>>,
 }
 
 impl SessionTabOwnerRoute {
     fn new(owner: WeakEntity<SessionController>) -> Self {
-        Self { owner }
+        Self {
+            owner,
+            event_task: None,
+        }
     }
 
     fn retarget(&mut self, owner: WeakEntity<SessionController>) {
@@ -322,9 +347,30 @@ impl SessionTabState {
     pub(in crate::ui) fn set_connection_state(&mut self, connection_state: SessionConnectionState) {
         if let Some(progress) = &mut self.ssh_progress {
             match connection_state {
-                SessionConnectionState::Connecting => *progress = SshProgress::new(),
-                SessionConnectionState::Ready => {
-                    progress.connected.get_or_insert_with(Instant::now);
+                SessionConnectionState::Connecting
+                | SessionConnectionState::Reconnecting { .. } => {
+                    *progress = SshProgress {
+                        retry: progress.stage.phase == SessionPhase::Failed
+                            && !progress.reconnecting,
+                        reconnecting: progress.reconnecting
+                            || progress.stage.phase == SessionPhase::Ready,
+                        ..SshProgress::new()
+                    };
+                }
+                SessionConnectionState::Ready | SessionConnectionState::Failed { .. }
+                    if matches!(
+                        self.connection_state,
+                        SessionConnectionState::Connecting
+                            | SessionConnectionState::Reconnecting { .. }
+                    ) =>
+                {
+                    progress.finished = Some(Instant::now());
+                    progress.stage.phase =
+                        if matches!(connection_state, SessionConnectionState::Ready) {
+                            SessionPhase::Ready
+                        } else {
+                            SessionPhase::Failed
+                        };
                 }
                 _ => {}
             }
@@ -333,9 +379,40 @@ impl SessionTabState {
         self.preserved_history_popup_hidden = false;
     }
 
+    // Only a shell that has been ready can have SSH history to uncover.
+    fn ssh_opening_failed(&self) -> bool {
+        matches!(self.connection_state, SessionConnectionState::Failed { .. })
+            && self
+                .ssh_progress
+                .as_ref()
+                .is_some_and(|p| !p.reconnecting && p.stage.phase == SessionPhase::Failed)
+    }
+
     pub(in crate::ui) fn preserves_terminal_history(&self) -> bool {
-        self.purpose == SessionPurpose::Terminal
-            && self.connection_state.preserves_terminal_history()
+        self.is_terminal_read_only() && !self.ssh_opening_failed()
+    }
+
+    pub(super) fn is_ssh_reconnect(&self) -> bool {
+        self.ssh_progress
+            .as_ref()
+            .is_some_and(|progress| progress.reconnecting)
+    }
+
+    pub(super) fn ssh_reconnect_in_progress(&self) -> bool {
+        self.is_ssh_reconnect()
+            && matches!(
+                self.connection_state,
+                SessionConnectionState::Reconnecting { .. } | SessionConnectionState::Connecting
+            )
+    }
+
+    pub(super) fn shows_ssh_failure(&self) -> bool {
+        matches!(self.connection_state, SessionConnectionState::Failed { .. })
+            && !self.preserved_history_popup_hidden()
+            && self
+                .ssh_progress
+                .as_ref()
+                .is_some_and(|p| p.stage.phase == SessionPhase::Failed)
     }
 
     pub(in crate::ui) fn uses_blocking_placeholder(&self) -> bool {
@@ -344,7 +421,9 @@ impl SessionTabState {
     }
 
     pub(in crate::ui) fn is_terminal_read_only(&self) -> bool {
-        self.preserves_terminal_history()
+        self.purpose == SessionPurpose::Terminal
+            && (self.connection_state.preserves_terminal_history()
+                || self.ssh_reconnect_in_progress())
     }
 
     pub(in crate::ui) fn preserved_history_popup_hidden(&self) -> bool {
@@ -1050,9 +1129,20 @@ impl SessionController {
 
     pub(in crate::ui) fn is_opening_ssh(&self, tab_id: TabId) -> bool {
         self.tab(tab_id).is_some_and(|tab| {
-            tab.ssh_progress.is_some()
+            tab.ssh_progress
+                .as_ref()
+                .is_some_and(|progress| !progress.reconnecting)
                 && matches!(tab.connection_state, SessionConnectionState::Connecting)
         })
+    }
+
+    pub(in crate::ui) fn shows_ssh_failure(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id).is_some_and(|tab| tab.shows_ssh_failure())
+    }
+
+    pub(in crate::ui) fn shows_ssh_error_inline(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id)
+            .is_some_and(|tab| tab.shows_ssh_failure() || tab.ssh_reconnect_in_progress())
     }
 
     pub(in crate::ui) fn contains_tab(&self, tab_id: TabId) -> bool {
@@ -1506,6 +1596,9 @@ impl SessionController {
             log::warn!("failed to deliver host key decision: {error:?}");
         }
 
+        if matches!(decision, HostKeyDecision::Reject) {
+            self.cancel_ssh_reconnect(tab_id, cx);
+        }
         let message = match decision {
             HostKeyDecision::AcceptOnce => i18n::string_args(
                 "session.messages.accepted_host_key_session_only",
@@ -1623,6 +1716,11 @@ impl SessionController {
             && let Some(manager) = self.services.port_forward_manager.as_ref()
         {
             manager.stop(&profile_id, &rule_id);
+        } else if self
+            .tab(tab_id)
+            .is_some_and(|session| session.ssh_reconnect_in_progress())
+        {
+            self.cancel_ssh_reconnect(tab_id, cx);
         } else if let Some(commands) = commands {
             let _ = commands.close();
         }

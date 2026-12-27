@@ -1039,14 +1039,29 @@ impl AppView {
         }
 
         if let Some(notification) = notification {
-            push_session_notification(
-                notification.tone,
-                notification.title,
-                notification.message,
-                notification.id,
-                window,
-                cx,
-            );
+            // The active SSH pane shows both the failure and its details.
+            // Keep the notification in history without a competing toast.
+            if matches!(notification.tone, SessionNotificationTone::Error)
+                && self.workspace.workspace.active_tab == Some(tab_id)
+                && self
+                    .controllers
+                    .session
+                    .read(cx)
+                    .shows_ssh_error_inline(tab_id)
+            {
+                let entry = error_notification(notification.title, notification.message)
+                    .id1::<AppView>(notification.id);
+                notification_center::record_notification(&entry, cx);
+            } else {
+                push_session_notification(
+                    notification.tone,
+                    notification.title,
+                    notification.message,
+                    notification.id,
+                    window,
+                    cx,
+                );
+            }
         }
 
         let _ = schedule_reconnect_error;

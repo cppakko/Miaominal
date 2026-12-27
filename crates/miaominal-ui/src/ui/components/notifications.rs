@@ -464,7 +464,7 @@ fn refresh_app_windows(cx: &mut App) {
     }
 }
 
-fn record_notification(notification: &AppNotification, cx: &mut App) {
+pub(in crate::ui) fn record_notification(notification: &AppNotification, cx: &mut App) {
     initialize_notification_center(cx);
     cx.global_mut::<GlobalNotificationCenter>()
         .0

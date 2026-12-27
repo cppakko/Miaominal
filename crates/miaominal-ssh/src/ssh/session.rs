@@ -23,7 +23,7 @@ use russh::{Channel, ChannelMsg, Disconnect, client};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 use tokio::io::copy_bidirectional;
@@ -635,6 +635,7 @@ pub(super) type ConnectedSession = ConnectedSshRoute;
 pub(super) struct ConnectedClient {
     pub(super) handle: client::Handle<ClientHandler>,
     pub(super) remote_forward_targets: RemoteForwardTargets,
+    pub(super) peer_disconnect: Arc<OnceLock<Disconnect>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -953,6 +954,7 @@ pub(super) struct ClientHandler {
     pub(super) pending_host_key: Arc<Mutex<Option<PendingHostKeyDecision>>>,
     pub(super) hop: SessionHop,
     pub(super) remote_forward_targets: RemoteForwardTargets,
+    pub(super) peer_disconnect: Arc<OnceLock<Disconnect>>,
     pub(super) agent_forwarding_allowed: bool,
     pub(super) strict_host_keys: bool,
 }
@@ -982,6 +984,16 @@ where
 
 impl client::Handler for ClientHandler {
     type Error = anyhow::Error;
+
+    async fn disconnected(&mut self, reason: client::DisconnectReason<Self::Error>) -> Result<()> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                let _ = self.peer_disconnect.set(info.reason_code);
+                Ok(())
+            }
+            client::DisconnectReason::Error(error) => Err(error),
+        }
+    }
 
     async fn check_server_key(
         &mut self,
@@ -1276,6 +1288,16 @@ impl client::Handler for ClientHandler {
     }
 }
 
+fn shell_transport_lost(
+    shell_ended: bool,
+    transport_closed: bool,
+    peer_reason: Option<&Disconnect>,
+) -> bool {
+    !shell_ended
+        && transport_closed
+        && matches!(peer_reason, None | Some(Disconnect::ConnectionLost))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_session(
     profile: SessionProfile,
@@ -1297,6 +1319,7 @@ async fn run_session(
         session,
         mut configured_port_forward_rules,
         remote_forward_targets,
+        peer_disconnect,
         jump_sessions,
         target_hop,
         cleanup: _route_cleanup,
@@ -1426,6 +1449,10 @@ async fn run_session(
     let resize_timer = tokio::time::sleep(Duration::from_secs(60 * 60 * 24));
     tokio::pin!(resize_timer);
 
+    // russh drops the channel on transport loss as well as on a clean close.
+    // Keep explicit shell termination distinct from an interrupted connection.
+    let mut shell_ended = false;
+    let mut transport_lost = false;
     loop {
         tokio::select! {
             command = command_receiver.recv() => {
@@ -1493,12 +1520,18 @@ async fn run_session(
                         }
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => {
+                        shell_ended = true;
                         if event_sender.send(SessionEvent::Status(format!("Remote exit status: {exit_status}"))).await.is_err() {
                             break;
                         }
                     }
+                    Some(ChannelMsg::ExitSignal { .. } | ChannelMsg::Eof) => shell_ended = true,
+                    Some(ChannelMsg::Close) => break,
                     Some(_) => {}
-                    None => break,
+                    None => {
+                        transport_lost = shell_transport_lost(shell_ended, session.is_closed(), peer_disconnect.get());
+                        break;
+                    }
                 }
             }
         }
@@ -1532,6 +1565,10 @@ async fn run_session(
         }
     }
 
+    if transport_lost {
+        // The worker reports Error then Closed, just as for a failed write.
+        bail!("SSH transport lost while the shell was running");
+    }
     if event_sender.send(SessionEvent::Closed).await.is_err() {
         return Ok(());
     }
@@ -1615,6 +1652,7 @@ fn build_client_handler(
             pending_host_key: pending_host_key.clone(),
             hop,
             remote_forward_targets: remote_forward_targets.clone(),
+            peer_disconnect: Arc::default(),
             agent_forwarding_allowed: profile.agent_forwarding,
             strict_host_keys: false,
         },
@@ -1640,6 +1678,7 @@ pub(super) fn build_strict_client_handler(
             pending_host_key: Arc::new(Mutex::new(None)),
             hop: SessionHop::new(profile.connection_label(), 1, 1),
             remote_forward_targets: remote_forward_targets.clone(),
+            peer_disconnect: Arc::default(),
             agent_forwarding_allowed: false,
             strict_host_keys: true,
         },
@@ -1769,6 +1808,7 @@ pub(super) async fn connect_profile_session(
 ) -> Result<ConnectedClient> {
     let (handler, pending_host_key, remote_forward_targets) =
         build_client_handler(profile, known_hosts, event_sender, hop);
+    let peer_disconnect = handler.peer_disconnect.clone();
     let host = profile.host.clone();
     let port = profile.port;
     let connect_future = async move {
@@ -1789,6 +1829,7 @@ pub(super) async fn connect_profile_session(
 
     Ok(ConnectedClient {
         handle,
+        peer_disconnect,
         remote_forward_targets,
     })
 }
@@ -1820,6 +1861,7 @@ pub(super) async fn connect_profile_with_optional_proxy(
 
     let (handler, pending_host_key, remote_forward_targets) =
         build_client_handler(profile, known_hosts, event_sender, hop);
+    let peer_disconnect = handler.peer_disconnect.clone();
     let host = profile.host.clone();
     let port = profile.port;
     let proxy = proxy.clone();
@@ -1849,6 +1891,7 @@ pub(super) async fn connect_profile_with_optional_proxy(
 
     Ok(ConnectedClient {
         handle,
+        peer_disconnect,
         remote_forward_targets,
     })
 }
@@ -1869,6 +1912,7 @@ where
 {
     let (handler, pending_host_key, remote_forward_targets) =
         build_client_handler(profile, known_hosts, event_sender, hop);
+    let peer_disconnect = handler.peer_disconnect.clone();
     let host = profile.host.clone();
     let port = profile.port;
     let connect_future = async move {
@@ -1888,6 +1932,7 @@ where
 
     Ok(ConnectedClient {
         handle,
+        peer_disconnect,
         remote_forward_targets,
     })
 }
@@ -1981,6 +2026,28 @@ mod tests {
     use super::*;
     use crate::forwarding::RemoteForwardTarget;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn only_unexpected_transport_loss_retries_a_running_shell() {
+        assert!(shell_transport_lost(false, true, None));
+        assert!(shell_transport_lost(
+            false,
+            true,
+            Some(&Disconnect::ConnectionLost)
+        ));
+        assert!(!shell_transport_lost(
+            false,
+            true,
+            Some(&Disconnect::ByApplication)
+        ));
+        assert!(!shell_transport_lost(
+            false,
+            true,
+            Some(&Disconnect::AuthCancelledByUser)
+        ));
+        assert!(!shell_transport_lost(true, true, None));
+        assert!(!shell_transport_lost(false, false, None));
+    }
 
     fn interactive_test_commands(
         columns: usize,

@@ -549,10 +549,13 @@ impl AppView {
             now,
             cx.reduce_motion(),
         );
+        // A fast refusal still needs the catalog mask. Prompts must be usable immediately.
+        let interrupt_ssh = transition.ssh_open
+            && matches!(transition.to, PrimaryViewKind::Terminal(id)
+            if self.session_tab(id, cx).is_some_and(|tab| tab.needs_attention()
+                || (tab.connection_error() && !self.controllers.session.read(cx).shows_ssh_failure(id))));
         if eased >= 1.0
-            || (transition.ssh_open
-                && matches!(transition.to, PrimaryViewKind::Terminal(id)
-                if self.session_tab(id, cx).is_none_or(|tab| tab.connection_error() || tab.needs_attention())))
+            || interrupt_ssh
             || !self.primary_view_exists(transition.from, cx)
             || !self.primary_view_exists(transition.to, cx)
         {
