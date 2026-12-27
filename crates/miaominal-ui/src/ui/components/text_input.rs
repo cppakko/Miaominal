@@ -15,15 +15,20 @@ use gpui_kit::{
 pub(crate) enum TextInputSurface {
     Low,
     Highest,
+    Editor,
 }
 
 impl TextInputSurface {
-    fn background(self) -> u32 {
+    pub(in crate::ui) fn background(self) -> u32 {
         let roles = miaominal_settings::current_theme().material.roles;
 
         match self {
             Self::Low => roles.surface_container_low,
             Self::Highest => roles.surface_container_highest,
+            Self::Editor if miaominal_settings::current_theme().material.dark => {
+                roles.surface_container_high
+            }
+            Self::Editor => roles.surface_container_lowest,
         }
     }
 }

@@ -1,11 +1,10 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::editor_drawer::{Draft, DraftBaseline};
 use crate::ui::components::forms::{
     localized_secret_placeholder, new_input_state, set_code_editor_input_placeholder,
     set_editor_value, set_input_masked, set_input_placeholder, set_input_value,
 };
-use crate::ui::components::notifications::{
-    ValidationFailure, error_notification, validation_notification,
-};
+use crate::ui::components::notifications::{ValidationFailure, error_notification};
 use crate::ui::components::selection::{ManagedKeySelectItem, ProfileSelectItem, SelectOption};
 use crate::ui::contracts::commands::{AppCommand, DeferredAppCommand, TabOpenRequest};
 use crate::ui::contracts::navigation::{PageEditorSidebarKind, ProfileViewMode};
@@ -126,7 +125,29 @@ fn is_valid_environment_variable_name(name: &str) -> bool {
 pub(in crate::ui) struct HostEditorState {
     pub(in crate::ui) host_editor_open: bool,
     pub(in crate::ui) host_editor_is_new: bool,
+    expanded: Option<EditorSection>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditorSection {
+    Organization,
+    Route,
+    Startup,
+    Terminal,
+}
+
+/// Only the active draft can accept progress or a completion from its own test tab.
+#[derive(Clone)]
+enum HostEditorFeedback {
+    Running {
+        tab: crate::ui::contracts::TabId,
+        started: std::time::Instant,
+        phase: String,
+    },
+    Succeeded(std::time::Duration),
+    Failed(String),
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 enum HostFilter {
     #[default]
@@ -174,6 +195,7 @@ pub(in crate::ui) struct HostsController {
     managed_key_options: RefCell<Vec<ManagedKeySelectItem>>,
     pending_save: RefCell<Option<HostSaveSubmission>>,
     editor_revision: Cell<u64>,
+    baseline: DraftBaseline,
     editor_profile_id: RefCell<Option<String>>,
     profiles: RefCell<Vec<SessionProfile>>,
     proxies: RefCell<Vec<ProxyProfile>>,
@@ -183,6 +205,7 @@ pub(in crate::ui) struct HostsController {
     host_editor_scroll_handle: ScrollHandle,
     panel_forms: HostsPanelForms,
     editor_state: RefCell<HostEditorState>,
+    test_feedback: RefCell<Option<HostEditorFeedback>>,
     catalog_view: RefCell<HostsCatalogViewState>,
     pending_dialogs: RefCell<HostsPendingDialogs>,
     overlay_revisions: RefCell<OverlayRevisionState>,
@@ -227,7 +250,70 @@ fn rebase_host_submission(
     Ok((profile, Some(index)))
 }
 
+impl Draft for HostsController {
+    fn dirty_revision(&self, cx: &App) -> Option<u64> {
+        (self.editor_state().host_editor_open && self.baseline.changed(self.draft_stamp(cx)))
+            .then(|| self.editor_revision.get())
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.close_host_editor(cx)
+    }
+}
+
 impl HostsController {
+    fn draft_stamp(&self, cx: &App) -> u64 {
+        let f = self.host_editor_forms_state().borrow();
+        let values = [
+            &f.name_input,
+            &f.host_input,
+            &f.port_input,
+            &f.username_input,
+            &f.password_input,
+            &f.private_key_input,
+            &f.agent_identity_input,
+            &f.certificate_input,
+            &f.passphrase_input,
+            &f.local_shell_input,
+            &f.local_shell_args_input,
+            &f.local_working_directory_input,
+        ]
+        .map(|input| input.read(cx).value());
+        let env = f
+            .environment_variable_rows
+            .iter()
+            .map(|row| {
+                (
+                    row.name_input.read(cx).value(),
+                    row.value_input.read(cx).value(),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.baseline.stamp((
+            (
+                values,
+                self.group_value(cx),
+                f.tags.read(cx).value(cx),
+                self.session_charset_value(cx),
+            ),
+            (
+                std::mem::discriminant(&f.profile_kind),
+                std::mem::discriminant(&f.shell_type),
+                std::mem::discriminant(&f.editing_auth_method),
+            ),
+            (
+                f.agent_forwarding_enabled,
+                f.telnet_agent_exec_enabled,
+                &f.proxy_jump_profile_ids,
+            ),
+            (
+                f.managed_key_select.read(cx).selected_value(),
+                f.entry_proxy_select.read(cx).selected_value(),
+            ),
+            (env, f.startup_command_input.read(cx).value()),
+        ))
+    }
+
     fn build_forms(
         profiles: &[SessionProfile],
         proxies: &[ProxyProfile],
@@ -672,8 +758,15 @@ impl HostsController {
         let proxy_jump_select = host_editor.proxy_jump_select.clone();
         let entry_proxy_select = host_editor.entry_proxy_select.clone();
         let hosts_filter_input = panel_forms.hosts.filter_input.clone();
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             subscribe_to_change!(group_input),
+            cx.subscribe(
+                &host_editor.charset_select,
+                |controller, _, _: &SelectEvent<SearchableVec<String>>, cx| {
+                    controller.clear_test_feedback();
+                    cx.notify();
+                },
+            ),
             cx.subscribe(
                 &group_select,
                 |controller, _, event: &SelectEvent<SearchableVec<String>>, cx| {
@@ -687,6 +780,8 @@ impl HostsController {
             cx.subscribe(
                 &managed_key_select,
                 |controller, _, event: &SelectEvent<SearchableVec<ManagedKeySelectItem>>, cx| {
+                    controller.clear_test_feedback();
+                    cx.notify();
                     let SelectEvent::Confirm(selected_managed_key_id) = event;
                     if selected_managed_key_id.is_some()
                         && controller.host_editor_forms().editing_auth_method
@@ -709,16 +804,37 @@ impl HostsController {
             ),
             cx.subscribe(
                 &entry_proxy_select,
-                |_controller,
+                |controller,
                  _,
                  event: &SelectEvent<SearchableVec<SelectOption<Option<String>>>>,
                  cx| {
                     let SelectEvent::Confirm(_) = event;
+                    controller.clear_test_feedback();
                     cx.notify();
                 },
             ),
             subscribe_to_change!(hosts_filter_input),
         ];
+        for input in [
+            &host_editor.name_input,
+            &host_editor.local_shell_input,
+            &host_editor.local_shell_args_input,
+            &host_editor.local_working_directory_input,
+            &host_editor.private_key_input,
+            &host_editor.passphrase_input,
+            &host_editor.host_input,
+            &host_editor.port_input,
+            &host_editor.username_input,
+            &host_editor.password_input,
+            &host_editor.certificate_input,
+            &host_editor.agent_identity_input,
+        ] {
+            subscriptions.push(cx.subscribe(input, |owner, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && owner.test_feedback.take().is_some() {
+                    cx.notify();
+                }
+            }));
+        }
         Self {
             catalog_query: args.catalog_query,
             profile_commit: args.profile_commit,
@@ -728,6 +844,7 @@ impl HostsController {
             )),
             pending_save: RefCell::new(None),
             editor_revision: Cell::new(0),
+            baseline: DraftBaseline::default(),
             editor_profile_id: RefCell::new(None),
             services: HostsServices {
                 session_store: args.session_store,
@@ -741,7 +858,9 @@ impl HostsController {
             host_editor_forms: RefCell::new(host_editor),
             host_editor_scroll_handle: ScrollHandle::new(),
             panel_forms,
+            test_feedback: RefCell::default(),
             editor_state: RefCell::new(HostEditorState {
+                expanded: None,
                 host_editor_open: false,
                 host_editor_is_new: false,
             }),
@@ -818,6 +937,7 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn set_auth_method(&self, auth_method: AuthMethod, cx: &mut Context<Self>) {
+        self.clear_test_feedback();
         self.host_editor_forms_mut().editing_auth_method = match auth_method {
             AuthMethod::KeyFile => AuthMethod::ManagedKey,
             _ => auth_method,
@@ -839,6 +959,7 @@ impl HostsController {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
+        self.clear_test_feedback();
         self.host_editor_forms_mut().agent_forwarding_enabled = enabled;
         cx.notify();
     }
@@ -853,6 +974,8 @@ impl HostsController {
         if previous == kind {
             return;
         }
+        self.editor_state.borrow_mut().expanded = None;
+        self.clear_test_feedback();
         self.host_editor_forms_mut().profile_kind = kind;
         // Follow the protocol's well-known port unless the user typed a custom one.
         if let Some(port) = Self::default_port_for_kind(kind) {
@@ -910,6 +1033,7 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn set_shell_type(&self, shell_type: ShellType, cx: &mut Context<Self>) {
+        self.clear_test_feedback();
         self.host_editor_forms_mut().shell_type = shell_type;
         cx.notify();
     }
@@ -1018,6 +1142,7 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn move_selected_proxy_jump_hop_up(&self, cx: &mut Context<Self>) {
+        self.clear_test_feedback();
         let mut forms = self.host_editor_forms_mut();
         let Some(selected_index) = forms.selected_proxy_jump_hop else {
             return;
@@ -1034,6 +1159,7 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn move_selected_proxy_jump_hop_down(&self, cx: &mut Context<Self>) {
+        self.clear_test_feedback();
         let mut forms = self.host_editor_forms_mut();
         let Some(selected_index) = forms.selected_proxy_jump_hop else {
             return;
@@ -1050,6 +1176,7 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn remove_selected_proxy_jump_hop(&self, cx: &mut Context<Self>) {
+        self.clear_test_feedback();
         let mut forms = self.host_editor_forms_mut();
         let Some(selected_index) = forms.selected_proxy_jump_hop else {
             return;
@@ -1142,11 +1269,49 @@ impl HostsController {
         }));
     }
 
-    pub(in crate::ui) fn request_profile_connection_test(
+    pub(in crate::ui) fn clear_test_feedback(&self) {
+        self.test_feedback.take();
+    }
+
+    pub(in crate::ui) fn begin_test_feedback(&self, tab: crate::ui::contracts::TabId) {
+        self.test_feedback
+            .replace(Some(HostEditorFeedback::Running {
+                tab,
+                started: std::time::Instant::now(),
+                phase: i18n::string("session.workspace.connecting_to_host"),
+            }));
+    }
+
+    pub(in crate::ui) fn update_test_feedback(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+        tab_id: crate::ui::contracts::TabId,
+        phase: Option<&str>,
+        result: Option<Result<(), &str>>,
+    ) -> bool {
+        let mut feedback = self.test_feedback.borrow_mut();
+        let Some(HostEditorFeedback::Running {
+            tab,
+            started,
+            phase: current,
+        }) = feedback.as_mut()
+        else {
+            return false;
+        };
+        if *tab != tab_id {
+            return false;
+        }
+        if let Some(result) = result {
+            *feedback = Some(match result {
+                Ok(()) => HostEditorFeedback::Succeeded(started.elapsed()),
+                Err(error) => HostEditorFeedback::Failed(error.to_owned()),
+            });
+        } else if let Some(phase) = phase {
+            *current = phase.to_owned();
+        }
+        true
+    }
+
+    pub(in crate::ui) fn request_profile_connection_test(&self, cx: &mut Context<Self>) {
         match self.read_profile_from_inputs(
             self.current_profile_id(),
             ProfileInputPurpose::ConnectionTest,
@@ -1158,29 +1323,16 @@ impl HostsController {
                 }));
             }
             Err(error) => {
-                if let Some(validation) = error.downcast_ref::<ValidationFailure>() {
-                    let message = validation.message.clone();
-                    cx.emit(AppCommand::Feedback(message.clone()));
-                    crate::ui::components::notifications::push_app_notification(
-                        window,
-                        validation_notification(validation.kind, message),
-                        cx,
-                    );
-                } else {
-                    let message = error.to_string();
-                    cx.emit(AppCommand::Feedback(i18n::string_args(
-                        "profile.messages.test_connection_failed",
-                        &[("message", &message)],
-                    )));
-                    crate::ui::components::notifications::push_app_notification(
-                        window,
-                        error_notification(
-                            i18n::string("profile.messages.test_connection_failed_title"),
-                            message,
-                        ),
-                        cx,
-                    );
-                }
+                let message = error
+                    .downcast_ref::<ValidationFailure>()
+                    .map(|v| {
+                        v.record(cx);
+                        v.message.clone()
+                    })
+                    .unwrap_or_else(|| error.to_string());
+                self.test_feedback
+                    .replace(Some(HostEditorFeedback::Failed(message.clone())));
+                cx.emit(AppCommand::Feedback(message));
                 cx.notify();
             }
         }
@@ -1702,6 +1854,7 @@ impl HostsController {
         self.set_host_editor_state(true, true);
         self.populate_profile_inputs(&profile, managed_key_options, window, cx);
         self.reset_host_editor_scroll();
+        self.baseline.reset(self.draft_stamp(cx));
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::Hosts,
         )));
@@ -1726,6 +1879,7 @@ impl HostsController {
         self.populate_profile_inputs(&profile, managed_key_options, window, cx);
         self.set_host_editor_state(true, false);
         self.reset_host_editor_scroll();
+        self.baseline.reset(self.draft_stamp(cx));
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::Hosts,
         )));
@@ -2459,23 +2613,21 @@ impl HostsController {
     fn report_profile_save_error(
         &self,
         error: anyhow::Error,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(validation) = error.downcast_ref::<ValidationFailure>() {
-            let message = validation.message.clone();
-            cx.emit(AppCommand::Feedback(message.clone()));
-            crate::ui::components::notifications::push_app_notification(
-                window,
-                validation_notification(validation.kind, message),
-                cx,
-            );
+            validation.record(cx);
+            cx.emit(AppCommand::Feedback(validation.message.clone()));
+            self.test_feedback
+                .replace(Some(HostEditorFeedback::Failed(validation.message.clone())));
         } else {
             let message = error.to_string();
-            cx.emit(AppCommand::Feedback(i18n::string_args(
-                "profile.messages.save_failed",
-                &[("message", &message)],
-            )));
+            let message =
+                i18n::string_args("profile.messages.save_failed", &[("message", &message)]);
+            self.test_feedback
+                .replace(Some(HostEditorFeedback::Failed(message.clone())));
+            cx.emit(AppCommand::Feedback(message));
         }
         cx.notify();
     }
@@ -2512,6 +2664,7 @@ impl HostsController {
     }
 
     fn add_proxy_jump_profile(&self, profile_id: &str, cx: &mut Context<Self>) {
+        self.clear_test_feedback();
         let forms = self.host_editor_forms();
         if forms
             .proxy_jump_profile_ids
@@ -2794,6 +2947,8 @@ impl HostsController {
             None
         });
         let mut state = self.editor_state.borrow_mut();
+        self.clear_test_feedback();
+        state.expanded = None;
         state.host_editor_open = open;
         state.host_editor_is_new = is_new;
     }
@@ -3062,7 +3217,7 @@ pub(in crate::ui) struct InitialProfileSelection {
 mod tests {
     use super::*;
     use crate::ui::contracts::{CatalogReader, ProfileCommitOperation, ProfileCommitter};
-    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
     use gpui_kit::{Render, TestAppContext, WindowBounds, WindowOptions, point, px, size};
     use miaominal_secrets::CredentialStore;
     use miaominal_secrets::credential_backend::CredentialBackend;
@@ -3411,6 +3566,135 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn changing_a_host_draft_resets_sections_and_rejects_stale_test_results(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::ui::contracts::TabId;
+        cx.update(gpui_kit::init);
+        let source = Rc::new(CatalogFixture::default());
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(720.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| {
+                    let controller = cx.new(|cx| {
+                        HostsController::new(
+                            test_args(
+                                &source,
+                                vec![
+                                    SessionProfile::blank("alpha", 1),
+                                    SessionProfile::blank("beta", 2),
+                                ],
+                            ),
+                            window,
+                            cx,
+                        )
+                    });
+                    controller.update(cx, |owner, cx| {
+                        owner.open_profile_editor(0, vec![], window, cx)
+                    });
+                    Harness { controller }
+                })
+            },
+        );
+        let controller = cx.update(|cx| harness.read(cx).controller.clone());
+        let (first, second) = (TabId::new(23), TabId::new(24));
+        cx.update_window(handle, |_, window, cx| {
+            for (action, section) in [
+                ("host-editor-organization", EditorSection::Organization),
+                ("host-editor-route", EditorSection::Route),
+                ("host-editor-startup", EditorSection::Startup),
+                ("host-editor-terminal", EditorSection::Terminal),
+            ] {
+                window.render_frame(cx);
+                window.click(action, cx);
+                assert!(controller.read(cx).editor_state().expanded == Some(section));
+                window.render_frame(cx);
+                window.click(action, cx);
+                assert!(controller.read(cx).editor_state().expanded.is_none());
+            }
+            window.render_frame(cx);
+            assert!(window.try_find("host-tag-input").is_none());
+            window.click("host-editor-organization", cx);
+            window.render_frame(cx);
+            assert!(window.find("host-tag-input").visible());
+            assert!(controller.read(cx).dirty_revision(cx).is_none());
+            let host = controller.read(cx);
+            host.begin_test_feedback(first);
+            assert!(!host.update_test_feedback(second, None, Some(Ok(()))));
+            assert!(host.update_test_feedback(first, Some("waiting"), None));
+            assert!(matches!(
+                &*host.test_feedback.borrow(),
+                Some(HostEditorFeedback::Running { phase, .. }) if phase == "waiting"
+            ));
+            controller.update(cx, |owner, cx| {
+                owner.open_profile_editor(1, vec![], window, cx)
+            });
+            let host = controller.read(cx);
+            assert!(host.editor_state().expanded.is_none());
+            assert!(!host.update_test_feedback(first, None, Some(Err("old failure"))));
+            assert!(host.test_feedback.borrow().is_none());
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            let host = controller.read(cx);
+            host.begin_test_feedback(second);
+            assert!(host.update_test_feedback(second, None, Some(Ok(()))));
+            assert!(matches!(
+                *host.test_feedback.borrow(),
+                Some(HostEditorFeedback::Succeeded(_))
+            ));
+            assert!(!host.update_test_feedback(second, None, Some(Err("late"))));
+            host.begin_test_feedback(first);
+            assert!(host.update_test_feedback(first, None, Some(Err("refused"))));
+            assert!(matches!(
+                &*host.test_feedback.borrow(),
+                Some(HostEditorFeedback::Failed(m)) if m == "refused"
+            ));
+            let input = host.host_editor_forms().host_input;
+            let id = ("input", input.entity_id());
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.input("new.example", cx);
+            assert_eq!(window.find(id).value(), Some("new.example"));
+            let name = controller.read(cx).host_editor_forms().name_input;
+            let name_id = ("input", name.entity_id());
+            window.click("drawer-rename", cx);
+            assert_eq!(window.find(name_id).focused(), Some(true));
+            window.input("新名称", cx);
+            assert_eq!(window.find(name_id).value(), Some("新名称"));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|cx| controller.read(cx).test_feedback.borrow().is_none()));
+        cx.update_window(handle, |_, window, cx| {
+            assert!(controller.read(cx).dirty_revision(cx).is_some());
+            window.render_frame(cx);
+            window.click("drawer-close", cx);
+        })
+        .unwrap();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer(&i18n::string("dialogs.common.cancel"));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            assert!(controller.read(cx).editor_state().host_editor_open);
+            window.click("host-editor-cancel", cx);
+        })
+        .unwrap();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer(&i18n::string("editor_drawer.discard"));
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| controller.read(cx).editor_state().host_editor_open));
+    }
+
+    #[gpui_kit::test]
     fn local_profile_editor_accepts_keyboard_input_and_saves_through_pointer(
         cx: &mut TestAppContext,
     ) {
@@ -3456,12 +3740,24 @@ mod tests {
         cx.update_window(window_handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find(shell_id).is_none());
-            let kind = window.find("host-editor-profile-kind-section").bounds();
-            window.click_at(
-                "host-editor-profile-kind-section",
-                point(kind.size.width / 2. + px(80.), px(17.)),
-                cx,
-            );
+            window.click("host-editor-profile-kind-section", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
+            let target = window
+                .find_by_label(&i18n::string("hosts.editor.profile_kinds.local"))
+                .bounds()
+                .center();
+            window.pointer_move(target, None, cx);
+            window.pointer_down(target, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(target, gpui_kit::MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
             assert_eq!(
                 controller.read(cx).host_editor_forms().profile_kind,
                 ProfileKind::Local
@@ -3490,8 +3786,15 @@ mod tests {
             window.click(args_id, cx);
             window.input("--login", cx);
             assert_eq!(window.find(args_id).value(), Some("--login"));
+            assert!(window.try_find("host-tag-input").is_none());
+            window.click("host-editor-organization", cx);
+            window.render_frame(cx);
             window.click("host-tag-input", cx);
             window.input("Local shell", cx);
+            window.click("host-editor-terminal", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("host-tag-input").is_none());
+            assert!(controller.read(cx).editor_state().expanded == Some(EditorSection::Terminal));
             controller
                 .read(cx)
                 .read_profile_save_draft(cx)
@@ -3560,12 +3863,24 @@ mod tests {
         let agent_identity_id = ("input", forms.agent_identity_input.entity_id());
         cx.update_window(window_handle, |_, window, cx| {
             window.render_frame(cx);
-            let kind = window.find("host-editor-profile-kind-section").bounds();
-            window.click_at(
-                "host-editor-profile-kind-section",
-                point(kind.size.width / 2., px(17.)),
-                cx,
-            );
+            window.click("host-editor-profile-kind-section", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
+            let target = window
+                .find_by_label(&i18n::string("hosts.editor.profile_kinds.telnet"))
+                .bounds()
+                .center();
+            window.pointer_move(target, None, cx);
+            window.pointer_down(target, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(target, gpui_kit::MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
             assert_eq!(
                 controller.read(cx).host_editor_forms().profile_kind,
                 ProfileKind::Telnet

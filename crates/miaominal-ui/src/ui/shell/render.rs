@@ -680,9 +680,12 @@ impl AppView {
                 controller.read(cx).render_snippets_page(
                     controller.clone(),
                     move |index, window, cx| {
-                        edit_controller.update(cx, |controller, cx| {
-                            controller.open_existing_snippet_editor(&index, window, cx);
-                        });
+                        crate::ui::features::snippets::SnippetsController::request_snippet_edit(
+                            &edit_controller,
+                            index,
+                            window,
+                            cx,
+                        );
                     },
                     layout,
                     cx,
@@ -1346,9 +1349,9 @@ impl AppView {
                     .render_hosts_editor_sidebar(
                         controller.clone(),
                         connection_test,
-                        move |window, cx| {
+                        move |_, cx| {
                             test_controller.update(cx, |controller, cx| {
-                                controller.request_profile_connection_test(window, cx);
+                                controller.request_profile_connection_test(cx);
                             });
                         },
                         move |window, cx| {
@@ -1416,7 +1419,7 @@ impl AppView {
                 let controller = self.controllers.trusted_hosts.clone();
                 controller
                     .read(cx)
-                    .render_trusted_known_host_sidebar(controller.clone(), window)
+                    .render_trusted_known_host_sidebar(controller.clone(), window, cx)
                     .into_any_element()
             }
         }

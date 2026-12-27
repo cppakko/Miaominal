@@ -100,9 +100,7 @@ impl AppView {
                         move |profile, rule, window, cx| {
                             leave_search(&edit, window, cx, |this, window, cx| {
                                 this.set_sidebar_section(SidebarSection::PortForwarding, cx);
-                                this.controllers.forwarding.update(cx, |controller, cx| {
-                                    controller.edit_port_forward_rule(profile, rule, window, cx)
-                                });
+                                crate::ui::features::forwarding::ForwardingController::request_rule_edit(&this.controllers.forwarding,profile,rule,window,cx);
                             })
                         },
                     )
@@ -180,9 +178,12 @@ impl AppView {
                             .any(|snippet| &snippet.id == id)
                         {
                             self.set_sidebar_section(SidebarSection::Snippets, cx);
-                            self.controllers.snippets.update(cx, |controller, cx| {
-                                controller.open_existing_snippet_editor(id, window, cx)
-                            });
+                            crate::ui::features::snippets::SnippetsController::request_snippet_edit(
+                                &self.controllers.snippets,
+                                id.clone(),
+                                window,
+                                cx,
+                            );
                         }
                     }
                     SearchTarget::Forward { profile, rule } => {
@@ -201,14 +202,7 @@ impl AppView {
                                 });
                         if exists {
                             self.set_sidebar_section(SidebarSection::PortForwarding, cx);
-                            self.controllers.forwarding.update(cx, |controller, cx| {
-                                controller.edit_port_forward_rule(
-                                    profile.clone(),
-                                    rule.clone(),
-                                    window,
-                                    cx,
-                                )
-                            });
+                            crate::ui::features::forwarding::ForwardingController::request_rule_edit(&self.controllers.forwarding,profile.clone(),rule.clone(),window,cx);
                         }
                     }
                     SearchTarget::Trust {

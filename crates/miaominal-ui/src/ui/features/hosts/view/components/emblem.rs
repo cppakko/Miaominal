@@ -87,8 +87,23 @@ impl HostMarker {
     }
 
     pub(super) fn emblem(self, profile: &SessionProfile, size: f32) -> impl IntoElement {
+        self.editor_emblem(
+            profile.is_favorite,
+            profile.is_telnet(),
+            &profile.tags,
+            size,
+        )
+    }
+
+    pub(super) fn editor_emblem(
+        self,
+        favorite: bool,
+        telnet: bool,
+        tags: &[String],
+        size: f32,
+    ) -> impl IntoElement {
         let palette = self.palette();
-        let (fill, ink) = if profile.is_favorite {
+        let (fill, ink) = if favorite {
             (palette.accent, palette.on_accent)
         } else {
             (palette.accent_container, palette.on_accent_container)
@@ -99,15 +114,14 @@ impl HostMarker {
             .size(space(size))
             .justify_center()
             .child(
-                div().absolute().inset_0().child(
-                    self.shape(profile.is_favorite)
-                        .size(space(size))
-                        .text_color(rgb(fill)),
-                ),
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(self.shape(favorite).size(space(size)).text_color(rgb(fill))),
             )
-            .when(profile.is_favorite, |mark| mark.pt(space(2.0)))
+            .when(favorite, |mark| mark.pt(space(2.0)))
             .child(
-                host_glyph(profile)
+                host_glyph(telnet, tags, self)
                     .size(space(size * 0.54))
                     .text_color(rgb(ink)),
             )
@@ -116,11 +130,11 @@ impl HostMarker {
 
 // Only use explicit tags for the role. Neither the host name nor its address
 // needs to follow a convention to get a consistent group marker.
-fn host_glyph(profile: &SessionProfile) -> Icon {
-    if profile.is_telnet() {
+fn host_glyph(telnet: bool, tags: &[String], marker: HostMarker) -> Icon {
+    if telnet {
         return Icon::new(AppIcon::Radio);
     }
-    for tag in &profile.tags {
+    for tag in tags {
         match tag.trim().to_ascii_lowercase().as_str() {
             "database" | "db" | "mysql" | "postgresql" | "postgres" | "数据库" => {
                 return host_icon!("database");
@@ -134,7 +148,7 @@ fn host_glyph(profile: &SessionProfile) -> Icon {
             _ => {}
         }
     }
-    if profile.group.trim().is_empty() {
+    if marker == HostMarker::Ungrouped {
         crate::ui::assets::terminal_icon()
     } else {
         host_icon!("server")

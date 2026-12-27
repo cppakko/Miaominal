@@ -171,6 +171,7 @@ impl AppView {
         let (tab, session) =
             SessionController::build_connection_test_tab(tab_id, &profile, connection.commands);
         self.insert_session_tab(tab.into(), session, cx);
+        self.controllers.hosts.read(cx).begin_test_feedback(tab_id);
         window.blur(cx);
         self.controllers.session.update(cx, |controller, cx| {
             controller.spawn_session_event_loop(tab_id, connection.events, cx);
@@ -1024,6 +1025,30 @@ impl AppView {
             mut should_notify,
         } = outcome;
 
+        let test_finished = matches!(removal, Some(SessionEventTabRemoval::ConnectionTest { .. }));
+        let current_test = if test_finished || tab_status.is_some() {
+            let result =
+                notification
+                    .as_ref()
+                    .filter(|_| test_finished)
+                    .map(|note| match note.tone {
+                        SessionNotificationTone::Success => Ok(()),
+                        SessionNotificationTone::Error => Err(note.message.as_str()),
+                    });
+            self.controllers.hosts.read(cx).update_test_feedback(
+                tab_id,
+                tab_status.as_deref(),
+                result,
+            )
+        } else {
+            false
+        };
+        let editor_visible = self.shell.shell_state.visible_page_editor_sidebar
+            == Some(PageEditorSidebarKind::Hosts)
+            && !self.has_active_session()
+            && self.active_sftp_tab_id().is_none();
+        // An obsolete draft's result belongs in history, never over its replacement.
+        let test_history_only = test_finished && (!current_test || editor_visible);
         if let Some(status) = tab_status
             && let Some(mut tab) = self.workspace.tabs.get_mut(tab_id)
         {
@@ -1039,18 +1064,25 @@ impl AppView {
         }
 
         if let Some(notification) = notification {
-            // The active SSH pane shows both the failure and its details.
-            // Keep the notification in history without a competing toast.
-            if matches!(notification.tone, SessionNotificationTone::Error)
-                && self.workspace.workspace.active_tab == Some(tab_id)
-                && self
-                    .controllers
-                    .session
-                    .read(cx)
-                    .shows_ssh_error_inline(tab_id)
+            // Tests and opening SSH panes render their own result. Preserve history without a toast.
+            if test_history_only
+                || matches!(notification.tone, SessionNotificationTone::Error)
+                    && self.workspace.workspace.active_tab == Some(tab_id)
+                    && self
+                        .controllers
+                        .session
+                        .read(cx)
+                        .shows_ssh_error_inline(tab_id)
             {
-                let entry = error_notification(notification.title, notification.message)
-                    .id1::<AppView>(notification.id);
+                let entry = match notification.tone {
+                    SessionNotificationTone::Success => {
+                        success_notification(notification.title, notification.message)
+                    }
+                    SessionNotificationTone::Error => {
+                        error_notification(notification.title, notification.message)
+                    }
+                }
+                .id1::<AppView>(notification.id);
                 notification_center::record_notification(&entry, cx);
             } else {
                 push_session_notification(
@@ -1070,7 +1102,9 @@ impl AppView {
             Some(SessionEventTabRemoval::ConnectionTest { status_message }) => {
                 let _ = self.remove_tab_metadata_after_controller_close(tab_id, cx);
                 self.prune_closed_tab_references();
-                self.shell.status_message = status_message;
+                if current_test {
+                    self.shell.status_message = status_message;
+                }
                 cx.notify();
                 return;
             }

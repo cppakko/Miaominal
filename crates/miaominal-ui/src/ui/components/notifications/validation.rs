@@ -30,6 +30,14 @@ pub(in crate::ui) struct ValidationFailure {
 }
 
 impl ValidationFailure {
+    /// Keep validation in the notification history when the form displays the error inline.
+    pub(in crate::ui) fn record(&self, cx: &mut App) {
+        record_notification(
+            &validation_notification(self.kind, self.message.clone()),
+            cx,
+        );
+    }
+
     pub(in crate::ui) fn required(message: impl Into<String>) -> Self {
         Self {
             kind: ValidationNotificationKind::RequiredInputMissing,

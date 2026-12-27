@@ -223,7 +223,7 @@ fn main() {
     }
     if matches!(
         scenario.as_str(),
-        "adaptive-cards" | "drawer-cards" | "view-modes"
+        "adaptive-cards" | "drawer-cards" | "view-modes" | "deploy-drawer"
     ) {
         for index in 0..7 {
             profiles[0]
@@ -509,10 +509,10 @@ fn main() {
                                         window.click("host-filter-menu", cx);
                                     }
                                 }
-                                "editor" => window.click("hosts-create-fab", cx),
+                                "editor" | "editor-validation" | "editor-name" => window.click("hosts-create-fab", cx),
                                 "tag-editor" | "tag-editor-input" => window.click("library-host-preview-0:edit", cx),
                                 "forwarding" | "vault-unlock" => window.click("sidebar-forwarding", cx),
-                                "keychain" => window.click("sidebar-keychain", cx),
+                                "keychain" | "deploy-drawer" => window.click("sidebar-keychain", cx),
                                 "snippets" => window.click("sidebar-snippets", cx),
                                 "known-hosts" => window.click("sidebar-known-hosts", cx),
                                 "list" => window.click("hosts-view-mode-list", cx),
@@ -553,8 +553,32 @@ fn main() {
                     cx.background_executor().timer(Duration::from_millis(35)).await;
                     handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
                 }
+                if scenario == "deploy-drawer" {
+                    handle.update(cx, |_,window,cx|window.click("deploy-key-card-0",cx)).unwrap();
+                    for _ in 0..16 {
+                        cx.background_executor().timer(Duration::from_millis(30)).await;
+                        handle.update(cx,|_,window,cx|window.render_frame(cx)).unwrap();
+                    }
+                    handle.update(cx,|_,window,_|assert!(window.find("keychain-editor-footer-deploy").visible())).unwrap();
+                }
+                if scenario == "editor-name" {
+                    handle.update(cx, |_, window, cx| {
+                        window.click("drawer-rename", cx);
+                        window.render_frame(cx);
+                    }).unwrap();
+                }
+                if scenario == "editor-validation" {
+                    handle.update(cx, |_, window, cx| {
+                        // The new draft has no address, so validation must stop before opening a socket.
+                        window.click("host-editor-test-connection",cx);
+                        window.render_frame(cx);
+                        assert!(window.find("host-editor-connection-test-panel").visible());
+                    }).unwrap();
+                }
                 if scenario.starts_with("tag-editor") {
                     handle.update(cx, |_, window, cx| {
+                        window.click("host-editor-organization",cx);
+                        window.render_frame(cx);
                         let field = window.find("host-tag-input").bounds();
                         let area = window.find("host-editor-scroll").bounds();
                         let delta = f32::from(field.center().y - area.center().y).max(0.0);

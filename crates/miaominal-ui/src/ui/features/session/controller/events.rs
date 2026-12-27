@@ -454,7 +454,12 @@ impl SessionController {
                     );
                     // Ready is committed by Connected, after the shell has been confirmed.
                     outcome.should_notify = false;
-                    if matches!(session.connection_state, SessionConnectionState::Connecting)
+                    if is_connection_test
+                        && !matches!(change.phase, SessionPhase::Ready | SessionPhase::Failed)
+                    {
+                        outcome.tab_status = Some(super::SshProgress::stage_label(&change, false));
+                        outcome.should_notify = true;
+                    } else if matches!(session.connection_state, SessionConnectionState::Connecting)
                         && let Some(progress) = &mut session.ssh_progress
                         && matches!(
                             change.phase,
@@ -1346,6 +1351,40 @@ mod tests {
             Ok(SessionCommand::Close)
         ));
         assert!(channels.commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn connection_test_reports_live_hop_and_waits_for_the_final_result() {
+        use miaominal_ssh::{SessionHop, SessionPhaseChange};
+        let (controller, id) = connection_test_controller();
+        let phase = |phase| {
+            controller
+                .apply_session_event(
+                    id,
+                    SessionEvent::Phase(SessionPhaseChange {
+                        phase,
+                        hop: Some(SessionHop::new("jump", 1, 2)),
+                    }),
+                    false,
+                    "ssh",
+                )
+                .unwrap()
+        };
+        let progress = phase(SessionPhase::WaitingForAuthentication);
+        let text = progress.tab_status.unwrap();
+        assert!(text.contains(&i18n::string("session.workspace.authenticating")));
+        assert!(text.contains('1') && text.contains('2'));
+        assert!(
+            progress.should_notify && progress.removal.is_none() && progress.notification.is_none()
+        );
+        for status in [SessionPhase::Ready, SessionPhase::Failed] {
+            let outcome = phase(status);
+            assert!(
+                outcome.tab_status.is_none()
+                    && outcome.removal.is_none()
+                    && outcome.notification.is_none()
+            );
+        }
     }
 
     #[test]

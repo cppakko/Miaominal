@@ -190,11 +190,15 @@ pub(super) struct SshProgress {
 
 impl SshProgress {
     pub(super) fn label(&self) -> String {
-        let label = i18n::string(match self.stage.phase {
-            SessionPhase::Ready if self.reconnecting => {
+        Self::stage_label(&self.stage, self.reconnecting)
+    }
+
+    fn stage_label(stage: &SessionPhaseChange, reconnecting: bool) -> String {
+        let label = i18n::string(match stage.phase {
+            SessionPhase::Ready if reconnecting => {
                 return i18n::string("session.workspace.reconnected");
             }
-            SessionPhase::Failed if self.reconnecting => {
+            SessionPhase::Failed if reconnecting => {
                 return i18n::string("session.workspace.reconnect_failed");
             }
             SessionPhase::Ready => return i18n::string("session.workspace.connected"),
@@ -204,7 +208,7 @@ impl SshProgress {
             SessionPhase::OpeningShell => "session.workspace.opening_shell",
             _ => "session.workspace.connecting_to_host",
         });
-        if let Some(hop) = &self.stage.hop
+        if let Some(hop) = &stage.hop
             && hop.total > 1
         {
             return i18n::string_args(

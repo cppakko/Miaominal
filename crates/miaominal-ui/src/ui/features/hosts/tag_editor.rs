@@ -1,9 +1,9 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::HintedInput;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::forms::{new_input_state, set_input_value};
 use crate::ui::components::group_accent::tag_colors;
 use crate::ui::components::shell_tokens::{ShellColors, space};
-use crate::ui::components::{HintedInput, field_label};
 use crate::ui::i18n;
 use gpui_kit::component::{
     Icon, h_flex,
@@ -284,7 +284,6 @@ impl Render for TagEditor {
             .w_full()
             .min_w_0()
             .gap_2()
-            .child(field_label(i18n::string("hosts.editor.fields.tags"), false))
             .child(field)
             .when(!suggestions.is_empty(), |editor| {
                 editor.child(

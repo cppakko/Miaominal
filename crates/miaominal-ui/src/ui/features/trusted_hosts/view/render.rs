@@ -7,12 +7,13 @@ use crate::ui::components::catalog_card::{
     catalog_card_surface, catalog_card_title,
 };
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
-use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
-    BasicDialogActionTone, EDITOR_FOOTER_ACTION_HEIGHT, badge, basic_dialog_action_button,
-    dock_icon_action_button, editor_button_with_id, editor_footer_actions, icon_button,
-    page_primary_icon_tile, page_section_title,
+    BasicDialogActionTone, badge, basic_dialog_action_button, dock_icon_action_button,
+    editor_footer_actions, icon_button, page_primary_icon_tile, page_section_title,
+};
+use crate::ui::components::{
+    EditorFooterActionTone, TextInputSurface, editor_drawer as drawer, editor_footer_button,
 };
 use crate::ui::features::trusted_hosts::{
     PendingKnownHostDeleteState, TrustedHostFilter, TrustedHostsController,
@@ -273,6 +274,7 @@ fn trusted_detail_panel(
     view: &TrustedKnownHostView,
     path: String,
     focus: gpui_kit::FocusHandle,
+    cx: &App,
 ) -> impl IntoElement {
     let roles = miaominal_settings::current_theme().material.roles;
     let address = view.address();
@@ -349,193 +351,132 @@ fn trusted_detail_panel(
         }
     }
 
-    let header = h_flex()
+    let close = controller.clone();
+    let copy = controller.clone();
+    let copy_addr = controller.clone();
+    let header = drawer::header(
+        page_primary_icon_tile(AppIcon::FingerPrint, 44., 16.),
+        drawer::title(address),
+        drawer::subtitle(view.primary_profile_name()),
+        Some(
+            drawer::icon_action(
+                "known-host-copy-address",
+                AppIcon::Copy,
+                i18n::string("trusted.actions.copy_address"),
+            )
+            .on_click(move |_, _, cx| {
+                copy_addr.update(cx, |owner, cx| {
+                    owner.copy_known_host_address(copy_address_host.clone(), port, cx)
+                })
+            })
+            .into_any_element(),
+        ),
+        move |_, cx| close.update(cx, |owner, cx| owner.close_trusted_known_host_sidebar(cx)),
+    );
+    let fingerprint = h_flex()
         .w_full()
-        .gap_3()
-        .items_center()
-        .child(page_primary_icon_tile(AppIcon::FingerPrint, 48.0, 14.0))
+        .gap_2()
+        .p_3()
+        .rounded(px(14.))
+        .bg(rgb(TextInputSurface::Editor.background()))
         .child(
-            v_flex()
+            div()
                 .flex_1()
-                .min_w(px(0.0))
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(miaominal_settings::FontSize::Subheading.scaled())
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(roles.on_surface))
-                        .child(address.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(miaominal_settings::FontSize::Body.scaled())
-                        .text_color(rgb(roles.on_surface_variant))
-                        .child(view.primary_profile_name()),
-                ),
-        );
-
-    let footer = editor_footer_actions(vec![
-        editor_button_with_id(
-            "known-host-copy-fingerprint",
-            i18n::string("trusted.actions.copy_fingerprint"),
-            false,
-            true,
-            false,
-            {
-                let controller = controller.clone();
-                move |_, cx| {
-                    let fingerprint = copy_fingerprint.clone();
-                    controller.update(cx, |controller, cx| {
-                        controller.copy_known_host_fingerprint(fingerprint, cx);
-                    });
-                }
-            },
+                .min_w_0()
+                .text_size(space(13.))
+                .text_color(rgb(roles.on_surface))
+                .child(view.entry.fingerprint.clone()),
         )
-        .into_any_element(),
-        editor_button_with_id(
-            "known-host-copy-address",
-            i18n::string("trusted.actions.copy_address"),
-            false,
-            true,
-            false,
-            {
-                let controller = controller.clone();
-                move |_, cx| {
-                    let host = copy_address_host.clone();
-                    controller.update(cx, |controller, cx| {
-                        controller.copy_known_host_address(host, port, cx);
-                    });
-                }
-            },
-        )
-        .into_any_element(),
-        div()
-            .id("known-host-delete-detail")
-            .child(icon_button(
-                AppIcon::Trash,
-                EDITOR_FOOTER_ACTION_HEIGHT,
-                12.0,
-                Some(roles.error),
-                Some(roles.on_error),
-                Some(roles.error),
-                move |_, cx| {
-                    let host = remove_host.clone();
-                    controller.update(cx, |controller, cx| {
-                        controller.request_trusted_known_host_removal(host, port, cx);
-                    });
-                },
-            ))
-            .into_any_element(),
-        div()
-            .id("known-host-sidebar-close")
-            .test_support()
-            .child(icon_button(
-                AppIcon::Close,
-                EDITOR_FOOTER_ACTION_HEIGHT,
-                12.0,
-                None,
-                None,
-                Some(roles.outline_variant),
-                move |_, cx| {
-                    close_footer_controller.update(cx, |controller, cx| {
-                        controller.close_trusted_known_host_sidebar(cx);
-                    });
-                },
-            ))
-            .into_any_element(),
-    ]);
-
-    div()
-        .id("known-hosts-detail-sidebar")
-        .test_support()
-        .track_focus(&focus)
-        .on_key_down(move |event, _, cx| {
-            if event.keystroke.key == "escape"
-                && event.keystroke.modifiers == Default::default()
-                && escape_controller
-                    .read(cx)
-                    .pending_known_host_delete()
-                    .is_none()
-            {
-                escape_controller.update(cx, |controller, cx| {
-                    controller.close_trusted_known_host_sidebar(cx);
-                });
-                cx.stop_propagation();
-            }
-        })
-        .w(px(EDITOR_DRAWER_WIDTH))
-        .min_w(px(360.0))
-        .h_full()
-        .rounded(space(ShellMetrics::CARD_RADIUS))
-        .bg(rgb(roles.surface_container))
         .child(
-            v_flex()
-                .size_full()
-                .child(div().px_4().pt_4().pb_3().child(header))
-                .child(
-                    div().flex_1().min_h_0().child(
-                        div().size_full().overflow_y_scrollbar().child(
-                            v_flex()
-                                .w_full()
-                                .px_4()
-                                .gap_5()
-                                .pb_4()
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .flex_wrap()
-                                        .child(badge(
-                                            view.entry.algorithm.clone(),
-                                            roles.surface_container_high,
-                                            roles.on_surface_variant,
-                                        ))
-                                        .child(badge(
-                                            i18n::string_args(
-                                                "trusted.page.port_badge",
-                                                &[("port", &view.entry.port.to_string())],
-                                            ),
-                                            roles.surface_container_high,
-                                            roles.on_surface_variant,
-                                        ))
-                                        .when_some(risk_badge(view), |this, risk| this.child(risk)),
-                                )
-                                .child(
-                                    div()
-                                        .rounded(px(8.0))
-                                        .bg(rgb(roles.surface_container_high))
-                                        .p_4()
-                                        .child(
-                                            v_flex()
-                                                .gap_3()
-                                                .child(detail_row(
-                                                    i18n::string("trusted.details.algorithm"),
-                                                    &view.entry.algorithm,
-                                                ))
-                                                .child(detail_row(
-                                                    i18n::string(
-                                                        "trusted.details.fingerprint_sha256",
-                                                    ),
-                                                    &view.entry.fingerprint,
-                                                ))
-                                                .child(detail_row(
-                                                    i18n::string("trusted.details.file_path"),
-                                                    &path,
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .gap_3()
-                                        .child(page_section_title(i18n::string(
-                                            "trusted.details.linked_profiles",
-                                        )))
-                                        .child(linked_profiles),
-                                ),
-                        ),
-                    ),
-                )
-                .child(div().px_4().pt_3().pb_4().child(footer)),
+            drawer::icon_action(
+                "known-host-copy-fingerprint",
+                AppIcon::Copy,
+                i18n::string("trusted.actions.copy_fingerprint"),
+            )
+            .on_click(move |_, _, cx| {
+                copy.update(cx, |owner, cx| {
+                    owner.copy_known_host_fingerprint(copy_fingerprint.clone(), cx)
+                })
+            }),
+        );
+    let details = v_flex()
+        .w_full()
+        .gap_4()
+        .children(risk_badge(view))
+        .child(drawer::line(
+            i18n::string("trusted.details.algorithm"),
+            view.entry.algorithm.clone(),
+        ))
+        .child(drawer::field(
+            i18n::string("trusted.details.fingerprint_sha256"),
+            fingerprint,
+        ))
+        .child(drawer::field(
+            i18n::string("trusted.details.file_path"),
+            div()
+                .text_size(space(13.))
+                .text_color(rgb(roles.on_surface))
+                .child(path),
+        ))
+        .child(drawer::field(
+            i18n::string("trusted.details.linked_profiles"),
+            linked_profiles,
+        ));
+    let footer = editor_footer_actions(vec![
+        editor_footer_button(
+            "known-host-delete-detail",
+            i18n::string("editor_drawer.remove"),
+            None,
+            EditorFooterActionTone::Destructive,
+            cx,
+            move |_, cx| {
+                controller.update(cx, |owner, cx| {
+                    owner.request_trusted_known_host_removal(remove_host.clone(), port, cx)
+                })
+            },
         )
+        .into_any_element(),
+        div().flex_1().into_any_element(),
+        editor_footer_button(
+            "known-host-sidebar-close",
+            i18n::string("editor_drawer.close"),
+            None,
+            EditorFooterActionTone::Primary,
+            cx,
+            move |_, cx| {
+                close_footer_controller
+                    .update(cx, |owner, cx| owner.close_trusted_known_host_sidebar(cx))
+            },
+        )
+        .into_any_element(),
+    ]);
+    drawer::frame(
+        SharedString::from(format!(
+            "known-host-{}-{}",
+            view.address(),
+            view.entry.fingerprint
+        )),
+        header,
+        drawer::scroll(details),
+        footer,
+    )
+    .id("known-hosts-detail-sidebar")
+    .test_support()
+    .track_focus(&focus)
+    .on_key_down(move |event, _, cx| {
+        if event.keystroke.key == "escape"
+            && event.keystroke.modifiers == Default::default()
+            && escape_controller
+                .read(cx)
+                .pending_known_host_delete()
+                .is_none()
+        {
+            escape_controller.update(cx, |controller, cx| {
+                controller.close_trusted_known_host_sidebar(cx);
+            });
+            cx.stop_propagation();
+        }
+    })
 }
 
 impl TrustedHostsController {
@@ -827,6 +768,7 @@ impl TrustedHostsController {
         &self,
         controller: Entity<Self>,
         window: &mut gpui_kit::Window,
+        cx: &App,
     ) -> impl IntoElement {
         let entries = self.known_hosts_entries().clone();
         let profiles = self.catalog.profiles();
@@ -842,7 +784,7 @@ impl TrustedHostsController {
         );
         selected_trusted_host(&views, selected.as_ref())
             .map(|view| {
-                trusted_detail_panel(controller, view, path, self.details_focus.clone())
+                trusted_detail_panel(controller, view, path, self.details_focus.clone(), cx)
                     .into_any_element()
             })
             .unwrap_or_else(|| {
@@ -856,36 +798,6 @@ impl TrustedHostsController {
                 .into_any_element()
             })
     }
-}
-
-fn detail_row(label: String, value: &str) -> gpui_kit::AnyElement {
-    let material = miaominal_settings::current_theme().material;
-    let roles = material.roles;
-    let text_muted = crate::ui::theme::palette_tone_rgb(
-        material.palettes.neutral_variant,
-        if material.dark { 65 } else { 50 },
-    );
-
-    h_flex()
-        .gap_3()
-        .items_start()
-        .child(
-            div()
-                .w(px(132.0))
-                .text_size(miaominal_settings::FontSize::Input.scaled())
-                .text_color(rgb(text_muted))
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(miaominal_settings::FontSize::Input.scaled())
-                .line_height(miaominal_settings::scaled_line_height(18.0))
-                .text_color(rgb(roles.on_surface))
-                .child(value.to_string()),
-        )
-        .into_any_element()
 }
 
 #[cfg(test)]
