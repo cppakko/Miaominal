@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt as _;
 use gpui_kit::Context;
-use miaominal_ssh::{SessionEvent, SessionEventReceiver};
+use miaominal_ssh::{SessionEvent, SessionEventReceiver, SessionPhase};
 
 use super::{
     AppCommand, SessionConnectionState, SessionController, SessionEventOutcome,
@@ -416,7 +416,22 @@ impl SessionController {
                         change.phase,
                         change.hop.as_ref().map(|hop| hop.label.as_str())
                     );
+                    // Ready is committed by Connected, after the shell has been confirmed.
                     outcome.should_notify = false;
+                    if matches!(session.connection_state, SessionConnectionState::Connecting)
+                        && let Some(progress) = &mut session.ssh_progress
+                        && matches!(
+                            change.phase,
+                            SessionPhase::Connecting
+                                | SessionPhase::WaitingForTrust
+                                | SessionPhase::WaitingForAuthentication
+                                | SessionPhase::OpeningShell
+                        )
+                    {
+                        progress.stage = change;
+                        outcome.tab_status = Some(progress.label());
+                        outcome.should_notify = true;
+                    }
                 }
                 SessionEvent::RequestExpired { request_id } => {
                     log::debug!("ignoring expired session answer for request {request_id}");
@@ -636,6 +651,7 @@ mod tests {
                 rdp: None,
                 terminal: TerminalState::default(),
                 connection_state: SessionConnectionState::Connecting,
+                ssh_progress: None,
                 preserved_history_popup_hidden: false,
                 pending_profile: None,
                 commands: None,
@@ -678,6 +694,7 @@ mod tests {
                 rdp: None,
                 terminal: TerminalState::default(),
                 connection_state: SessionConnectionState::Ready,
+                ssh_progress: None,
                 preserved_history_popup_hidden: false,
                 pending_profile: None,
                 commands: None,
@@ -710,6 +727,88 @@ mod tests {
             .map(|row| row.iter().map(|cell| cell.character).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn ssh_progress_tracks_hops_and_only_finishes_on_connected() {
+        use miaominal_core::profile::SessionProfile;
+        use miaominal_ssh::{SessionHop, SessionPhaseChange};
+
+        let controller = SessionController::new_for_test();
+        let id = TabId::new(1);
+        let (_, tab) = SessionController::build_pending_tab(
+            id,
+            SessionProfile::blank("ssh", 0),
+            TerminalState::default(),
+            false,
+        );
+        controller.insert_tab(id, tab);
+        assert!(controller.is_opening_ssh(id));
+        let phase = |phase, index| {
+            let change = SessionPhaseChange {
+                phase,
+                hop: Some(SessionHop::new("jump", index, 2)),
+            };
+            controller
+                .apply_session_event(id, SessionEvent::Phase(change), false, "ssh")
+                .unwrap()
+        };
+        for (stage, index) in [
+            (SessionPhase::Connecting, 1),
+            (SessionPhase::WaitingForTrust, 1),
+            (SessionPhase::WaitingForAuthentication, 1),
+            (SessionPhase::OpeningShell, 2),
+        ] {
+            let outcome = phase(stage, index);
+            assert!(outcome.should_notify);
+            let session = controller.tab(id).unwrap();
+            let progress = session.ssh_progress.as_ref().unwrap();
+            assert_eq!(progress.stage.phase, stage);
+            assert_eq!(progress.stage.hop.as_ref().unwrap().index, index);
+            assert_eq!(outcome.tab_status, Some(progress.label()));
+            assert!(progress.label().contains(&format!("{index}/2")));
+        }
+        assert!(!phase(SessionPhase::Ready, 2).should_notify);
+        assert!(
+            controller
+                .tab(id)
+                .unwrap()
+                .ssh_progress
+                .as_ref()
+                .unwrap()
+                .connected
+                .is_none()
+        );
+        controller
+            .apply_session_event(id, SessionEvent::Connected("ssh".into()), false, "ssh")
+            .unwrap();
+        assert!(!controller.is_opening_ssh(id));
+        assert!(!phase(SessionPhase::Connecting, 1).should_notify);
+        let mut tab = controller.tab_mut(id).unwrap();
+        let progress = tab.ssh_progress.as_ref().unwrap();
+        assert!(progress.connected.is_some());
+        assert_eq!(
+            progress.label(),
+            i18n::string("session.workspace.connected")
+        );
+        tab.set_connection_state(SessionConnectionState::Connecting);
+        let retry = tab.ssh_progress.as_ref().unwrap();
+        assert_eq!(retry.stage.phase, SessionPhase::Connecting);
+        assert!(retry.stage.hop.is_none() && retry.connected.is_none());
+    }
+
+    #[test]
+    fn telnet_does_not_start_the_ssh_transition() {
+        use miaominal_core::profile::{ProfileKind, SessionProfile};
+        let controller = SessionController::new_for_test();
+        let id = TabId::new(1);
+        let mut profile = SessionProfile::blank("telnet", 0);
+        profile.kind = ProfileKind::Telnet;
+        let (_, tab) =
+            SessionController::build_pending_tab(id, profile, TerminalState::default(), false);
+        controller.insert_tab(id, tab);
+        assert!(!controller.is_opening_ssh(id));
+        assert!(controller.tab(id).unwrap().uses_blocking_placeholder());
     }
 
     #[test]

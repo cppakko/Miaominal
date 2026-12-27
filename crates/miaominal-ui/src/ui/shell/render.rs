@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+use crate::ui::features::session::{SSH_SPREAD, ssh_entry_mask};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
 #[derive(Clone, Copy)]
@@ -105,6 +106,12 @@ impl Render for AppView {
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
         let primary_view_animating = primary_view_transition.animating;
+        let ssh_open = self
+            .workspace
+            .primary_view_transition
+            .is_some_and(|t| t.ssh_open);
+        let show_hosts =
+            ssh_open || desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts);
         // A page transition can render two workspaces. Sample both docks
         // once against the active tab, never against a temporary parked pane.
         let now = Instant::now();
@@ -124,12 +131,11 @@ impl Render for AppView {
         }
         let interface_scale = f32::from(window.rem_size()) / 14.0;
         let viewport = f32::from(window.viewport_size().width) / interface_scale;
-        let management_inset =
-            if desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts) {
-                ShellMetrics::management_inset(viewport)
-            } else {
-                ShellMetrics::CATALOG_INSET
-            };
+        let management_inset = if show_hosts {
+            ShellMetrics::management_inset(viewport)
+        } else {
+            ShellMetrics::CATALOG_INSET
+        };
 
         let search_visible = matches!(desired_primary_view,PrimaryViewKind::Sidebar(section) if section != SidebarSection::Settings);
         self.sync_management_search(search_visible, window, cx);
@@ -180,14 +186,48 @@ impl Render for AppView {
             - 2.0 * management_inset
             - drawer_width / interface_scale)
             .clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
-        let local_width = if desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts)
-            && self.controllers.hosts.read(cx).has_local_terminal()
-        {
+        let local_width = if show_hosts && self.controllers.hosts.read(cx).has_local_terminal() {
             ShellMetrics::local_terminal_width(search_width)
         } else {
             0.0
         };
-        let shell_body = if primary_view_transition.animating {
+        let mut search_bar = (search_visible || ssh_open).then(|| {
+            div()
+                .absolute()
+                .top(space(if ssh_open {
+                    0.0
+                } else {
+                    ShellMetrics::TOPBAR_HEIGHT + ShellMetrics::MANAGEMENT_TOP_INSET
+                }))
+                .left(space(if ssh_open {
+                    management_inset
+                } else {
+                    8.0 + management_inset
+                }))
+                .right(px(((if ssh_open { 0.0 } else { 20.0 }) + management_inset)
+                    * interface_scale
+                    + drawer_width * (1.0 - search_visibility)))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
+                        .mx_auto()
+                        .child(
+                            div()
+                                .w_full()
+                                .when(local_width > 0.0, |row| {
+                                    row.pr(space(
+                                        (local_width + ShellMetrics::SEARCH_GAP)
+                                            * (1.0 - search_visibility),
+                                    ))
+                                })
+                                .child(self.shell.search.clone()),
+                        ),
+                )
+        });
+        let shell_body = if ssh_open {
+            self.render_ssh_open(primary_view_transition, search_bar.take(), window, cx)
+        } else if primary_view_transition.animating {
             self.render_primary_view_transition(primary_view_transition, window, cx)
         } else {
             self.render_primary_view_shell(
@@ -281,7 +321,7 @@ impl Render for AppView {
                     .when(!has_active_sftp_tab, |this| {
                         this.mx(space(8.0))
                             .rounded_t(space(16.0))
-                            .pt(space(if search_visible {
+                            .pt(space(if search_visible || ssh_open {
                                 ShellMetrics::MANAGEMENT_TOP_INSET
                             } else {
                                 12.0
@@ -350,35 +390,7 @@ impl Render for AppView {
                         }),
                 )
             })
-            .when(search_visible, |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .top(space(
-                            ShellMetrics::TOPBAR_HEIGHT + ShellMetrics::MANAGEMENT_TOP_INSET,
-                        ))
-                        .left(space(8.0 + management_inset))
-                        .right(px((20.0 + management_inset) * interface_scale
-                            + drawer_width * (1.0 - search_visibility)))
-                        .child(
-                            div()
-                                .w_full()
-                                .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
-                                .mx_auto()
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .when(local_width > 0.0, |row| {
-                                            row.pr(space(
-                                                (local_width + ShellMetrics::SEARCH_GAP)
-                                                    * (1.0 - search_visibility),
-                                            ))
-                                        })
-                                        .child(self.shell.search.clone()),
-                                ),
-                        ),
-                )
-            })
+            .children(search_bar)
             .child(overlays)
             .into_any_element()
     }
@@ -505,11 +517,17 @@ impl AppView {
             }
             self.workspace.visible_primary_view = Some(desired);
             if self.should_animate_primary_view_transition(from, desired) {
+                let ssh_open = matches!(
+                    (from, desired),
+                    (PrimaryViewKind::Sidebar(SidebarSection::Hosts), PrimaryViewKind::Terminal(id))
+                        if self.controllers.session.read(cx).is_opening_ssh(id)
+                );
                 self.workspace.primary_view_transition = Some(PrimaryViewTransition {
                     from,
                     to: desired,
                     started_at,
-                    duration,
+                    ssh_open,
+                    duration: if ssh_open { SSH_SPREAD } else { duration },
                 });
             } else {
                 self.workspace.primary_view_transition = None;
@@ -532,6 +550,9 @@ impl AppView {
             cx.reduce_motion(),
         );
         if eased >= 1.0
+            || (transition.ssh_open
+                && matches!(transition.to, PrimaryViewKind::Terminal(id)
+                if self.session_tab(id, cx).is_none_or(|tab| tab.connection_error() || tab.needs_attention())))
             || !self.primary_view_exists(transition.from, cx)
             || !self.primary_view_exists(transition.to, cx)
         {
@@ -1085,6 +1106,64 @@ impl AppView {
                     cx,
                 ))
             })
+            .into_any_element()
+    }
+
+    // Keep the catalog, including its search and dock, in its original position
+    // until the mask covers it. A real terminal viewport starts SSH immediately.
+    fn render_ssh_open(
+        &mut self,
+        transition: PrimaryViewTransitionRenderState,
+        search_bar: Option<gpui_kit::Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let surface = PrimarySurfaceRenderState {
+            has_active_session: true,
+            has_active_sftp_tab: false,
+        };
+        let terminal = self.render_primary_view_shell(transition.to, None, surface, window, cx);
+        let editor = self
+            .shell
+            .shell_state
+            .visible_page_editor_sidebar
+            .filter(|kind| page_editor_sidebar_matches_view(*kind, transition.from))
+            .map(|kind| PageEditorSidebarRenderState {
+                kind,
+                visibility: 1.0,
+            });
+        let hosts = self.render_primary_view_shell(transition.from, editor, surface, window, cx);
+        let inset = space(12.0 - ShellMetrics::MANAGEMENT_TOP_INSET);
+        let progress = transition.visibility;
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .child(div().absolute().inset_0().top(inset).flex().child(terminal))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .right(space(12.0))
+                    .flex()
+                    .bg(ShellColors::current().canvas)
+                    .opacity(((1.0 - progress) / 0.1).min(1.0))
+                    .child(hosts)
+                    .children(search_bar),
+            )
+            .child(
+                div().absolute().inset_0().occlude().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .top(inset)
+                        .mx_2()
+                        .overflow_hidden()
+                        .child(ssh_entry_mask(progress)),
+                ),
+            )
             .into_any_element()
     }
 

@@ -344,10 +344,16 @@ impl AppView {
         self.rebind_terminal_focus_reporting(window, cx);
 
         self.restore_active_topbar_sidebar_section(cx);
-        self.shell.status_message = i18n::string_args(
-            "session.messages.opening_tab_for",
-            &[("profile", &profile.name)],
-        );
+        // SSH publishes a live stage in the footer. Keep its context on the
+        // selected host, even after the shell is ready.
+        self.shell.status_message = if profile.is_ssh() {
+            String::new()
+        } else {
+            i18n::string_args(
+                "session.messages.opening_tab_for",
+                &[("profile", &profile.name)],
+            )
+        };
         window.focus(&self.workspace.workspace.active_pane.terminal_focus, cx);
         self.sync_terminal_focus_reporting(window, cx);
         self.sync_session_port_snapshot(cx);

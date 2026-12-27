@@ -3,7 +3,7 @@ use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -21,7 +21,7 @@ use miaominal_services::{
 };
 use miaominal_ssh::{
     HostKeyDecision, HostKeyPrompt, KbiChallenge, SessionCommandSender, SessionConnection,
-    SessionMonitorSnapshot,
+    SessionMonitorSnapshot, SessionPhase, SessionPhaseChange,
 };
 use miaominal_storage::known_hosts_store::KnownHostsStore;
 use miaominal_terminal::TerminalState;
@@ -167,7 +167,53 @@ impl SessionMonitoringState {
     }
 }
 
+/// Times belong to one SSH attempt, even when the pane isn't being painted.
+pub(super) struct SshProgress {
+    pub(super) started: Instant,
+    pub(super) connected: Option<Instant>,
+    pub(super) stage: SessionPhaseChange,
+}
+
+impl SshProgress {
+    pub(super) fn label(&self) -> String {
+        if self.connected.is_some() {
+            return i18n::string("session.workspace.connected");
+        }
+        let label = i18n::string(match self.stage.phase {
+            SessionPhase::WaitingForTrust => "session.workspace.waiting_for_host_key",
+            SessionPhase::WaitingForAuthentication => "session.workspace.authenticating",
+            SessionPhase::OpeningShell => "session.workspace.opening_shell",
+            _ => "session.workspace.connecting_to_host",
+        });
+        if let Some(hop) = &self.stage.hop
+            && hop.total > 1
+        {
+            return i18n::string_args(
+                "session.workspace.connection_hop",
+                &[
+                    ("phase", &label),
+                    ("index", &hop.index.to_string()),
+                    ("total", &hop.total.to_string()),
+                ],
+            );
+        }
+        label
+    }
+
+    pub(super) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            connected: None,
+            stage: SessionPhaseChange {
+                phase: SessionPhase::Connecting,
+                hop: None,
+            },
+        }
+    }
+}
+
 pub(in crate::ui::features::session) struct SessionTabState {
+    pub(super) ssh_progress: Option<SshProgress>,
     pub(in crate::ui::features::session) profile_id: String,
     pub(in crate::ui::features::session) port_forward_rule_id: Option<String>,
     pub(in crate::ui::features::session) rdp: Option<miaominal_services::RdpSessionSnapshot>,
@@ -274,6 +320,15 @@ impl SessionConnectionState {
 
 impl SessionTabState {
     pub(in crate::ui) fn set_connection_state(&mut self, connection_state: SessionConnectionState) {
+        if let Some(progress) = &mut self.ssh_progress {
+            match connection_state {
+                SessionConnectionState::Connecting => *progress = SshProgress::new(),
+                SessionConnectionState::Ready => {
+                    progress.connected.get_or_insert_with(Instant::now);
+                }
+                _ => {}
+            }
+        }
         self.connection_state = connection_state;
         self.preserved_history_popup_hidden = false;
     }
@@ -781,6 +836,7 @@ impl SessionController {
             rdp: None,
             terminal,
             connection_state: SessionConnectionState::Connecting,
+            ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: Some(profile),
             commands: None,
@@ -820,11 +876,15 @@ impl SessionController {
         auto_collect_monitoring: bool,
     ) -> (SessionTabDescriptor, PreparedSessionTab) {
         let title = profile.name.clone();
-        let connection = profile.connection_label();
-        let status = i18n::string_args(
-            "tabs.initial.session_connecting_to",
-            &[("connection", &connection)],
-        );
+        let ssh_progress = profile.is_ssh().then(SshProgress::new);
+        let status = if let Some(progress) = &ssh_progress {
+            progress.label()
+        } else {
+            i18n::string_args(
+                "tabs.initial.session_connecting_to",
+                &[("connection", &profile.connection_label())],
+            )
+        };
         let profile_id = profile.id.clone();
         // Telnet sessions have no SSH sidecars, so they never collect monitoring.
         let (tab_kind, auto_collect_monitoring) = if profile.is_telnet() {
@@ -839,6 +899,7 @@ impl SessionController {
             rdp: None,
             terminal,
             connection_state: SessionConnectionState::Connecting,
+            ssh_progress,
             preserved_history_popup_hidden: false,
             pending_profile: Some(profile),
             commands: None,
@@ -899,6 +960,7 @@ impl SessionController {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Connecting,
+            ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: None,
             commands,
@@ -947,6 +1009,7 @@ impl SessionController {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Connecting,
+            ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: None,
             commands: Some(commands),
@@ -983,6 +1046,13 @@ impl SessionController {
             ),
             session.into(),
         )
+    }
+
+    pub(in crate::ui) fn is_opening_ssh(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id).is_some_and(|tab| {
+            tab.ssh_progress.is_some()
+                && matches!(tab.connection_state, SessionConnectionState::Connecting)
+        })
     }
 
     pub(in crate::ui) fn contains_tab(&self, tab_id: TabId) -> bool {
@@ -2318,6 +2388,7 @@ mod tests {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Ready,
+            ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: None,
             commands: None,

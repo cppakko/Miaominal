@@ -1,7 +1,8 @@
+use super::connection;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
-    BasicDialogConfig, CONTAINER_TRANSITION_DURATION, list_enter_animation,
-    render_basic_dialog_with_config, status_indicator_animation_id, transition_progress,
+    BasicDialogConfig, list_enter_animation, render_basic_dialog_with_config,
+    status_indicator_animation_id,
 };
 use crate::ui::components::icon_button;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
@@ -24,45 +25,6 @@ use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{Context, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
 use miaominal_core::profile::SessionProfile;
-use std::time::Instant;
-
-// Only a pane that painted the connecting screen has anything to fade out.
-// Keep the outgoing text stable even after the tab status changes to connected.
-#[derive(Clone)]
-struct SshConnectingSurface {
-    summary: SharedString,
-    status: SharedString,
-    exit_started: Option<Instant>,
-}
-
-impl SshConnectingSurface {
-    fn frame(
-        window: &mut Window,
-        tab_id: TabId,
-        connecting: Option<Self>,
-        now: Instant,
-    ) -> Option<(Self, f32)> {
-        let id = ("ssh-connecting", tab_id.raw()).into();
-        window.with_global_id(id, |id, window| {
-            window.with_element_state::<Option<Self>, _>(id, |previous, window| {
-                if let Some(surface) = connecting {
-                    return (Some((surface.clone(), 1.0)), Some(surface));
-                }
-                let Some(mut surface) = previous.flatten() else {
-                    return (None, None);
-                };
-                let start = *surface.exit_started.get_or_insert(now);
-                let opacity =
-                    1.0 - transition_progress(start, CONTAINER_TRANSITION_DURATION, now, false);
-                if opacity <= 0.0 {
-                    return (None, None);
-                }
-                window.request_animation_frame();
-                (Some((surface.clone(), opacity)), Some(surface))
-            })
-        })
-    }
-}
 
 struct SessionFailureView {
     title: String,
@@ -156,25 +118,16 @@ impl SessionController {
                     session.connection_state,
                     SessionConnectionState::Connecting | SessionConnectionState::Ready
                 )
-                && !cx.reduce_motion()
+                && let Some(progress) = &session.ssh_progress
             {
-                let connecting =
-                    matches!(session.connection_state, SessionConnectionState::Connecting).then(
-                        || SshConnectingSurface {
-                            summary: session_summary(tab, &session, &self.profiles()).into(),
-                            status: tab.status().to_owned().into(),
-                            exit_started: None,
-                        },
-                    );
-                let (surface, opacity) =
-                    SshConnectingSurface::frame(window, tab.id(), connecting, Instant::now())?;
-                return Some(self.render_session_connecting_surface(
-                    i18n::string("session.workspace.connecting_to_host"),
-                    surface.status,
-                    surface.summary,
+                return connection::render(
+                    tab.id(),
+                    progress,
+                    || session_summary(tab, &session, &self.profiles()),
                     rounded,
-                    opacity,
-                ));
+                    window,
+                    cx,
+                );
             }
             if !session.uses_blocking_placeholder() {
                 return None;
@@ -197,7 +150,6 @@ impl SessionController {
                 tab.status().to_owned().into(),
                 summary.into(),
                 rounded,
-                1.0,
             )),
             SessionConnectionState::Failed { error, status } => {
                 Some(self.render_session_failure_surface(
@@ -407,7 +359,6 @@ impl SessionController {
         status: SharedString,
         summary: SharedString,
         rounded: bool,
-        opacity: f32,
     ) -> gpui_kit::AnyElement {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
@@ -418,7 +369,6 @@ impl SessionController {
 
         div()
             .size_full()
-            .opacity(opacity)
             .when(rounded, |this| this.rounded(px(16.0)))
             .flex()
             .items_center()
@@ -978,52 +928,5 @@ impl SessionController {
                 },
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui_kit::test]
-    fn ssh_exit_is_scoped_to_visible_tabs_and_does_not_replay(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Render, test::TestWindowExt as _};
-        struct Probe {
-            step: usize,
-            now: Instant,
-        }
-        impl Render for Probe {
-            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let now = self.now + CONTAINER_TRANSITION_DURATION * self.step as u32 / 2;
-                let connecting = matches!(self.step, 1 | 6).then(|| SshConnectingSurface {
-                    summary: "host".into(),
-                    status: "connecting".into(),
-                    exit_started: None,
-                });
-                let frame = SshConnectingSurface::frame(window, TabId::new(1), connecting, now);
-                let expected = match self.step {
-                    1 | 2 | 6 => Some(1.0),
-                    3 => Some(0.5),
-                    _ => None,
-                };
-                assert_eq!(frame.map(|(_, opacity)| opacity), expected);
-                assert!(SshConnectingSurface::frame(window, TabId::new(2), None, now).is_none());
-                div()
-            }
-        }
-        cx.update(gpui_kit::init);
-        let (view, cx) = cx.add_window_view(|_, _| Probe {
-            step: 0,
-            now: Instant::now(),
-        });
-        for step in 1..=6 {
-            cx.update(|window, cx| {
-                view.update(cx, |probe, cx| {
-                    probe.step = step;
-                    cx.notify();
-                });
-                window.render_frame(cx);
-            });
-        }
     }
 }

@@ -21,6 +21,7 @@ pub(in crate::ui) use view::canvas::{
     TerminalCanvasHost, TerminalCanvasPrepaint, render_terminal_canvas_for_pane,
     terminal_ime_cursor_bounds,
 };
+pub(in crate::ui) use view::connection::{SSH_SPREAD, ssh_entry_mask};
 
 pub(in crate::ui) use crate::ui::contracts::session::{
     SessionPortSnapshot, SessionPurpose, SessionSidePanelView, TransferredSessionTab,
