@@ -7,7 +7,6 @@ description = "Desktop terminal application with SSH, SFTP, configuration sync, 
 readme = ".github/README.md"
 license.workspace = true
 repository = "https://github.com/cppakko/miaominal"
-homepage = "https://github.com/cppakko/miaominal"
 default-run = "miaominal"
 
 [workspace]
