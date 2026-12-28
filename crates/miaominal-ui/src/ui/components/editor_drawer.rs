@@ -84,7 +84,6 @@ pub(in crate::ui) fn stack() -> Div {
 pub(in crate::ui) fn header(
     icon: impl IntoElement,
     title: impl IntoElement,
-    subtitle: impl IntoElement,
     more: Option<gpui_kit::AnyElement>,
     close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
@@ -92,7 +91,7 @@ pub(in crate::ui) fn header(
         .w_full()
         .gap(space(5.))
         .child(div().flex_shrink_0().mr(space(7.)).child(icon))
-        .child(v_flex().flex_1().min_w_0().child(title).child(subtitle))
+        .child(v_flex().flex_1().min_w_0().child(title))
         .children(more)
         .child(
             icon_action(

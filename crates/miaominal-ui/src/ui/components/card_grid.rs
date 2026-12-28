@@ -63,31 +63,43 @@ impl CatalogLayout {
     }
 
     pub(in crate::ui) fn columns(self) -> CardColumns {
-        self.columns_for(card_grid_columns)
+        let (height, gap) = ShellMetrics::host_grid_metrics(self.viewport_height);
+        self.columns_for(Self::column_count)
+            .with_grid_max_width(ShellMetrics::HOST_CARD_MAX_WIDTH)
+            .with_row_metrics(height, gap, ShellMetrics::HOST_ROW_HEIGHT)
     }
 
-    pub(in crate::ui) fn grid<T: 'static>(
+    pub(in crate::ui) fn column_count(width: f32) -> u16 {
+        let gap = ShellMetrics::CARD_GAP;
+        if width < 2.0 * ShellMetrics::CARD_MIN_WIDTH + gap {
+            return 1;
+        }
+        ((width + gap) / (ShellMetrics::HOST_CARD_MAX_WIDTH + gap)).ceil() as u16
+    }
+
+    pub(in crate::ui) fn cards<T: 'static>(
         self,
         id: &'static str,
+        mode: ProfileViewMode,
         items: Vec<(SharedString, T)>,
-        render: impl Fn(T, &App) -> AnyElement + 'static,
+        render: impl Fn(T, super::catalog_card::CardSize, &App) -> AnyElement + 'static,
     ) -> impl IntoElement {
         lazy_card_collection(
             id,
-            ProfileViewMode::Grid,
-            self.columns(),
-            ShellMetrics::CARD_GAP,
+            mode,
+            if self.width < 440. {
+                let (height, gap) = ShellMetrics::host_grid_metrics(self.viewport_height);
+                self.columns().with_row_metrics(height, gap, 60.)
+            } else {
+                self.columns()
+            },
+            3.0,
             items,
-            move |item, _, _, cx| render(item, cx),
+            move |item, width, height, cx| {
+                render(item, super::catalog_card::CardSize { width, height }, cx)
+            },
         )
     }
-}
-
-fn card_grid_columns(width: f32) -> u16 {
-    let width = width.clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
-    ((width + ShellMetrics::CARD_GAP) / (ShellMetrics::CARD_MIN_WIDTH + ShellMetrics::CARD_GAP))
-        .floor()
-        .max(1.0) as u16
 }
 
 #[cfg(test)]
@@ -96,9 +108,9 @@ mod tests {
 
     #[test]
     fn grid_respects_the_minimum_card_width() {
-        assert_eq!(card_grid_columns(1066.0), 3);
-        assert_eq!(card_grid_columns(720.0), 2);
-        assert_eq!(card_grid_columns(250.0), 1);
+        assert_eq!(CatalogLayout::column_count(1066.0), 3);
+        assert_eq!(CatalogLayout::column_count(720.0), 2);
+        assert_eq!(CatalogLayout::column_count(250.0), 1);
     }
 
     #[test]
@@ -107,9 +119,9 @@ mod tests {
         assert_eq!(layout.wide, 1280.0);
         assert_eq!(layout.width, 1280.0);
         assert_eq!(layout.narrow, 942.0);
-        assert_eq!(card_grid_columns(layout.narrow), 3);
+        assert_eq!(CatalogLayout::column_count(layout.narrow), 3);
         let tiny = CatalogLayout::new(334.0, 468.0, 1.0);
         assert_eq!(tiny.width, 1.0);
-        assert_eq!(card_grid_columns(tiny.narrow), 1);
+        assert_eq!(CatalogLayout::column_count(tiny.narrow), 1);
     }
 }

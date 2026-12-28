@@ -2,24 +2,23 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::animation::render_basic_dialog;
-use crate::ui::components::catalog_card::{
-    card_feedback, catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
-    catalog_card_surface, catalog_card_title,
-};
+use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
     BasicDialogActionTone, badge, basic_dialog_action_button, dock_icon_action_button,
-    editor_footer_actions, icon_button, page_primary_icon_tile, page_section_title,
+    editor_footer_actions, icon_button, page_section_title,
 };
 use crate::ui::components::{
     EditorFooterActionTone, TextInputSurface, editor_drawer as drawer, editor_footer_button,
 };
+use crate::ui::components::{button::Button, view_mode_switcher};
 use crate::ui::features::trusted_hosts::{
     PendingKnownHostDeleteState, TrustedHostFilter, TrustedHostsController,
 };
 use crate::ui::i18n;
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -48,6 +47,16 @@ impl TrustedKnownHostView {
 
     fn is_orphaned(&self) -> bool {
         self.linked_profiles.is_empty()
+    }
+
+    fn mark(&self) -> Mark {
+        if self.duplicate_count > 1 {
+            Mark::Duplicate
+        } else if self.is_orphaned() {
+            Mark::Unlinked
+        } else {
+            Mark::Linked
+        }
     }
 
     fn address(&self) -> String {
@@ -99,6 +108,7 @@ fn trusted_host_matches_filter(view: &TrustedKnownHostView, filter: TrustedHostF
         TrustedHostFilter::Orphaned => view.is_orphaned(),
         TrustedHostFilter::DefaultPort => view.entry.port == 22,
         TrustedHostFilter::CustomPort => view.entry.port != 22,
+        TrustedHostFilter::Duplicate => view.duplicate_count > 1,
     }
 }
 
@@ -120,6 +130,7 @@ fn trusted_filter_label(filter: TrustedHostFilter) -> String {
         TrustedHostFilter::Orphaned => "trusted.filters.orphaned",
         TrustedHostFilter::DefaultPort => "trusted.filters.default_port",
         TrustedHostFilter::CustomPort => "trusted.filters.custom_port",
+        TrustedHostFilter::Duplicate => "trusted.stats.duplicates",
     })
 }
 
@@ -140,48 +151,52 @@ fn trusted_filter_button(
         roles.on_surface_variant
     };
 
-    div()
-        .px_3()
-        .h(px(32.0))
-        .rounded(px(16.0))
+    Button::new(SharedString::from(format!("trusted-filter-{filter:?}")))
+        .ghost()
+        .rounded_full()
+        .px(space(12.))
+        .h(space(32.))
+        .aria_selected(active)
         .bg(rgb(background))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .text_size(miaominal_settings::FontSize::Body.scaled())
+        .text_size(space(13.))
         .text_color(rgb(foreground))
-        .child(trusted_filter_label(filter))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        .when(active, |b| {
+            b.child(Icon::new(AppIcon::Check).size(space(15.)))
+        })
+        .label(trusted_filter_label(filter))
+        .on_click(move |_, _, cx| {
             controller.update(cx, |controller, cx| {
-                controller.set_trusted_host_filter(filter, cx);
+                controller.set_trusted_host_filter(filter, cx)
             });
         })
 }
 
 fn trusted_stat_tile(label: String, value: String, tone: u32) -> impl IntoElement {
     let roles = miaominal_settings::current_theme().material.roles;
-
-    div()
-        .min_w(px(112.0))
-        .rounded(px(8.0))
-        .bg(rgb(roles.surface_container_high))
-        .p_3()
+    h_flex()
+        .flex_1()
+        .min_w(space(90.))
+        .gap(space(6.))
+        .justify_between()
+        .rounded(space(12.))
+        .bg(rgb(roles.surface_container))
+        .px(space(12.))
+        .py(space(8.))
         .child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(miaominal_settings::FontSize::Body.scaled())
-                        .text_color(rgb(roles.on_surface_variant))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(miaominal_settings::FontSize::Subtitle.scaled())
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(tone))
-                        .child(value),
-                ),
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(space(12.))
+                .text_color(rgb(roles.on_surface_variant))
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(space(16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(tone))
+                .child(value),
         )
 }
 
@@ -208,65 +223,105 @@ fn risk_badge(view: &TrustedKnownHostView) -> Option<gpui_kit::AnyElement> {
 fn trusted_host_card(
     controller: Entity<TrustedHostsController>,
     view: TrustedKnownHostView,
+    size: CardSize,
+    cx: &App,
 ) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
     let address = view.address();
-    let select_host = view.entry.host.clone();
-    let select_fingerprint = view.entry.fingerprint.clone();
-    let copy_host = view.entry.host.clone();
-    let port = view.entry.port;
-    let item_id = SharedString::from(format!(
-        "trusted-host-card-{}-{}-{}",
-        view.entry.host.as_str(),
-        view.entry.port,
-        view.entry.fingerprint.as_str()
-    ));
-
-    // One non-wrapping row: chips shrink instead of spilling out of the card.
-    let badges_row = catalog_card_chips()
-        .child(catalog_card_chip(view.entry.algorithm.clone(), None))
-        .child(catalog_card_chip(
-            i18n::string_args("trusted.page.port_badge", &[("port", &port.to_string())]),
-            None,
-        ))
-        .when(view.duplicate_count > 1, |row| {
-            row.child(catalog_card_chip(
-                i18n::string_args(
-                    "trusted.badges.duplicates",
-                    &[("count", &view.duplicate_count.to_string())],
-                ),
-                Some(rgb(roles.error).into()),
+    let profile = view.primary_profile_name();
+    let duplicate = view.duplicate_count > 1;
+    let mark = view.mark();
+    let entry = view.entry;
+    let port = entry.port;
+    let id = format!(
+        "trusted-host-card-{}-{port}-{}",
+        entry.host, entry.fingerprint
+    );
+    let selected = controller
+        .read(cx)
+        .selected
+        .borrow()
+        .as_ref()
+        .is_some_and(|(h, p, f)| *h == entry.host && *p == port && *f == entry.fingerprint);
+    let mut details = card::metadata();
+    let mut tooltip = format!(
+        "{address} · {profile} · {} · {}",
+        entry.algorithm, entry.fingerprint
+    );
+    if duplicate {
+        let roles = miaominal_settings::current_theme().material.roles;
+        let count = i18n::string_args(
+            "trusted.badges.duplicates",
+            &[("count", &view.duplicate_count.to_string())],
+        );
+        tooltip.push_str(&format!(" · {count}"));
+        details = details.child(
+            mark.chip(count)
+                .bg(rgb(roles.error_container))
+                .text_color(rgb(roles.on_error_container))
+                .flex_shrink_0(),
+        );
+    } else {
+        details = details
+            .child(card::reference(
+                if view.linked_profiles.is_empty() {
+                    AppIcon::Computer
+                } else {
+                    AppIcon::FolderSymlink
+                },
+                profile,
             ))
-        });
-
-    card_feedback(catalog_card_surface().id(item_id), None)
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, {
-            let controller = controller.clone();
-            move |_, window, cx| {
-                let host = select_host.clone();
-                let fingerprint = select_fingerprint.clone();
-                controller.update(cx, |controller, cx| {
-                    controller.select_trusted_known_host(host, port, fingerprint, cx);
-                    controller.focus_details(window, cx);
-                });
-            }
-        })
-        .child(catalog_card_content(
-            catalog_card_icon(AppIcon::FingerPrint),
-            catalog_card_title(address).font_weight(FontWeight::MEDIUM),
-            view.linked_profiles
-                .first()
-                .map(|profile| SharedString::from(profile.name.clone())),
-            None,
-            Some(badges_row.into_any_element()),
-        ))
-        .on_mouse_up(MouseButton::Right, move |_, _, cx| {
-            let host = copy_host.clone();
-            controller.update(cx, |controller, cx| {
-                controller.copy_known_host_address(host, port, cx);
+            .child(card::separator());
+    }
+    details = details.child(
+        (if duplicate { Mark::Unlinked } else { mark }).chip(card::algorithm(&entry.algorithm)),
+    );
+    let fingerprint = entry.fingerprint;
+    let host = entry.host;
+    let copy = card::action(
+        format!("{id}:copy"),
+        size,
+        AppIcon::Copy,
+        i18n::string("trusted.actions.copy_fingerprint"),
+        false,
+        cx,
+    )
+    .on_click({
+        let owner = controller.clone();
+        let fp = fingerprint.clone();
+        move |_, _, cx| {
+            owner.update(cx, |this, cx| {
+                this.copy_known_host_fingerprint(fp.clone(), cx)
+            })
+        }
+    });
+    let owner = controller.clone();
+    let copy_host = host.clone();
+    CatalogCard {
+        id: id.into(),
+        size,
+        selected,
+        mark,
+        glyph: Icon::new(AppIcon::FingerPrint),
+        title: address,
+        badge: None,
+        details,
+        tooltip,
+    }
+    .render(
+        card::Tail::Actions(copy.into_any_element()),
+        cx,
+        move |window, cx| {
+            owner.update(cx, |this, cx| {
+                this.select_trusted_known_host(host.clone(), port, fingerprint.clone(), cx);
+                this.focus_details(window, cx);
             });
+        },
+    )
+    .on_mouse_up(MouseButton::Right, move |_, _, cx| {
+        controller.update(cx, |this, cx| {
+            this.copy_known_host_address(copy_host.clone(), port, cx)
         })
+    })
 }
 
 fn trusted_detail_panel(
@@ -355,9 +410,8 @@ fn trusted_detail_panel(
     let copy = controller.clone();
     let copy_addr = controller.clone();
     let header = drawer::header(
-        page_primary_icon_tile(AppIcon::FingerPrint, 44., 16.),
+        view.mark().emblem(Icon::new(AppIcon::FingerPrint), 44.),
         drawer::title(address),
-        drawer::subtitle(view.primary_profile_name()),
         Some(
             drawer::icon_action(
                 "known-host-copy-address",
@@ -589,7 +643,6 @@ impl TrustedHostsController {
         div()
             .size_full()
             .overflow_hidden()
-            .pt_5()
             .child(
                 div()
                     .min_w(px(0.0))
@@ -607,9 +660,27 @@ impl TrustedHostsController {
                             .mx_auto()
                             .px(space(ShellMetrics::CATALOG_INSET))
                             .gap_4()
-                            .child(page_section_title(i18n::string(
-                                "trusted.page.trust_center",
-                            )))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(page_section_title(i18n::string(
+                                        "trusted.page.trust_center",
+                                    )))
+                                    .child(view_mode_switcher(
+                                        "trusted-view-mode",
+                                        self.view_mode,
+                                        {
+                                            let owner = controller.clone();
+                                            move |mode, _, cx| {
+                                                owner.update(cx, |this, cx| {
+                                                    this.view_mode = mode;
+                                                    cx.notify()
+                                                })
+                                            }
+                                        },
+                                    )),
+                            )
                             .child(
                                 h_flex()
                                     .gap_3()
@@ -636,34 +707,20 @@ impl TrustedHostsController {
                                     )),
                             )
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .flex_wrap()
-                                    .child(trusted_filter_button(
-                                        controller.clone(),
+                                h_flex().gap_2().flex_wrap().children(
+                                    [
                                         TrustedHostFilter::All,
-                                        filter == TrustedHostFilter::All,
-                                    ))
-                                    .child(trusted_filter_button(
-                                        controller.clone(),
                                         TrustedHostFilter::Linked,
-                                        filter == TrustedHostFilter::Linked,
-                                    ))
-                                    .child(trusted_filter_button(
-                                        controller.clone(),
                                         TrustedHostFilter::Orphaned,
-                                        filter == TrustedHostFilter::Orphaned,
-                                    ))
-                                    .child(trusted_filter_button(
-                                        controller.clone(),
                                         TrustedHostFilter::DefaultPort,
-                                        filter == TrustedHostFilter::DefaultPort,
-                                    ))
-                                    .child(trusted_filter_button(
-                                        controller.clone(),
                                         TrustedHostFilter::CustomPort,
-                                        filter == TrustedHostFilter::CustomPort,
-                                    )),
+                                        TrustedHostFilter::Duplicate,
+                                    ]
+                                    .into_iter()
+                                    .map(|f| {
+                                        trusted_filter_button(controller.clone(), f, filter == f)
+                                    }),
+                                ),
                             ),
                     )
                     .child(
@@ -710,8 +767,9 @@ impl TrustedHostsController {
                                                 .mx_auto()
                                                 .pb(space(12.0 + layout.nav_clearance))
                                                 .child(
-                                                    layout.grid(
+                                                    layout.cards(
                                                         "trusted-hosts-grid",
+                                                        self.view_mode,
                                                         filtered
                                                             .into_iter()
                                                             .map(|view| {
@@ -725,10 +783,12 @@ impl TrustedHostsController {
                                                                 (SharedString::from(id), view)
                                                             })
                                                             .collect(),
-                                                        move |view, _| {
+                                                        move |view, size, cx| {
                                                             trusted_host_card(
                                                                 controller.clone(),
                                                                 view,
+                                                                size,
+                                                                cx,
                                                             )
                                                             .into_any_element()
                                                         },
@@ -835,6 +895,10 @@ mod tests {
         assert_eq!(views[0].linked_profiles.len(), 1);
         assert_eq!(views[0].linked_profiles[0].name, "Production");
         assert!(!views[0].is_orphaned());
+        assert!(!trusted_host_matches_filter(
+            &views[0],
+            TrustedHostFilter::Duplicate
+        ));
     }
 
     #[test]
@@ -849,6 +913,11 @@ mod tests {
         assert!(views[0].is_orphaned());
         assert_eq!(views[0].duplicate_count, 2);
         assert_eq!(views[1].duplicate_count, 2);
+        assert!(
+            views
+                .iter()
+                .all(|v| trusted_host_matches_filter(v, TrustedHostFilter::Duplicate))
+        );
     }
 
     #[test]

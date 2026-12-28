@@ -379,21 +379,26 @@ impl SnippetsController {
     }
 
     pub(in crate::ui) fn request_selected_snippet_delete(&self, cx: &mut Context<Self>) {
-        let Some(index) = self.selected_snippet() else {
+        let Some(id) = self.editing_snippet_id() else {
             cx.emit(AppCommand::Feedback(i18n::string(
                 "snippets.messages.select_to_delete",
             )));
             return;
         };
-        let Some(snippet) = self.snippets().get(index).cloned() else {
+        self.request_snippet_delete(&id, cx);
+    }
+
+    fn request_snippet_delete(&self, id: &str, cx: &mut Context<Self>) {
+        let snippets = self.snippets.borrow();
+        let Some(snippet) = snippets.iter().find(|s| s.id == id) else {
             cx.emit(AppCommand::Feedback(i18n::string(
                 "snippets.messages.select_to_delete",
             )));
             return;
         };
         self.set_pending_snippet_delete(Some(PendingSnippetDeleteState {
-            snippet_id: snippet.id,
-            snippet_description: snippet.description,
+            snippet_id: snippet.id.clone(),
+            snippet_description: snippet.description.clone(),
         }));
         cx.notify();
     }

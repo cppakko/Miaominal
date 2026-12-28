@@ -12,6 +12,7 @@ impl crate::ui::components::editor_drawer::Draft for KeychainController {
         }
         let forms = &self.forms;
         let changed = match self.editor_mode {
+            KeychainEditorMode::ManagedDetails | KeychainEditorMode::AgentDetails => false,
             KeychainEditorMode::Import => {
                 !forms.name_input.read(cx).value().is_empty()
                     || !forms.import_path_input.read(cx).value().is_empty()
@@ -276,7 +277,10 @@ impl KeychainController {
     }
 
     pub(in crate::ui) fn keychain_selected_deploy_key(&self) -> Option<&ManagedKeyRecord> {
-        self.deploy_key_id.as_deref().and_then(|key_id| {
+        if !self.editor_open || self.editor_mode != KeychainEditorMode::Deploy {
+            return None;
+        }
+        self.editor_item_id.as_deref().and_then(|key_id| {
             self.managed_keys
                 .iter()
                 .find(|key| key.id.as_str() == key_id)
@@ -317,7 +321,7 @@ impl KeychainController {
 
         self.clear_keychain_inputs(window, cx);
         self.editor_mode = KeychainEditorMode::Deploy;
-        self.deploy_key_id = Some(target_key_id);
+        self.editor_item_id = Some(target_key_id);
         self.editor_open = true;
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::Keychain,
@@ -338,7 +342,7 @@ impl KeychainController {
         self.import_picker_task = None;
         self.editor_open = false;
         self.editor_mode = KeychainEditorMode::Import;
-        self.deploy_key_id = None;
+        self.editor_item_id = None;
         self.generation_task = None;
         self.generation_in_progress = false;
         cx.emit(AppCommand::SidebarEditorStateChanged(None));
@@ -357,7 +361,7 @@ impl KeychainController {
         self.generation_in_progress = false;
         self.editor_draft_source = None;
         self.editor_mode = KeychainEditorMode::Import;
-        self.deploy_key_id = None;
+        self.editor_item_id = None;
         set_input_value(&self.forms.name_input, "", window, cx);
         set_input_value(&self.forms.import_path_input, "", window, cx);
         set_editor_value(&self.forms.import_private_key_input, "", window, cx);
@@ -1349,8 +1353,12 @@ impl KeychainController {
         };
         let removed_id = removed.id.clone();
 
-        if self.deploy_key_id.as_deref() == Some(removed.id.as_str()) {
-            self.deploy_key_id = None;
+        if matches!(
+            self.editor_mode,
+            KeychainEditorMode::ManagedDetails | KeychainEditorMode::Deploy
+        ) && self.editor_item_id.as_deref() == Some(removed.id.as_str())
+        {
+            self.editor_item_id = None;
             self.editor_mode = KeychainEditorMode::Import;
             self.editor_open = false;
             cx.emit(AppCommand::SidebarEditorStateChanged(None));

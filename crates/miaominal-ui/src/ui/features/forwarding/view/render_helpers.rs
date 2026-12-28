@@ -7,7 +7,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div, px};
-use miaominal_core::profile::PortForwardRule;
+use miaominal_core::profile::{PortForwardKind, PortForwardRule};
 use std::rc::Rc;
 
 type ForwardRuleEditAction = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
@@ -161,7 +161,13 @@ fn forward_rule_custom_label(rule: &PortForwardRule) -> Option<String> {
 }
 
 pub(super) fn forward_rule_display_label(rule: &PortForwardRule) -> String {
-    forward_rule_custom_label(rule).unwrap_or_else(|| rule_summary(rule))
+    forward_rule_custom_label(rule).unwrap_or_else(|| {
+        if rule.kind == PortForwardKind::Dynamic {
+            format!("{}:{}", rule.listen_host, rule.listen_port)
+        } else {
+            rule_summary(rule)
+        }
+    })
 }
 
 pub(super) fn render_forward_endpoint_editor(

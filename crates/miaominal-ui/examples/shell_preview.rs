@@ -17,13 +17,19 @@ fn assert_catalog_grid(window: &gpui_kit::Window, grid_id: &str, card_ids: &[Str
         width <= 1280.0 * scale + 1.0,
         "{grid_id}: content width must be capped: {width}"
     );
-    let columns = (((width / scale + 12.0) / 276.0).floor().max(1.0)) as usize;
+    let columns = if width / scale < 532.0 {
+        1
+    } else {
+        ((width / scale + 12.0) / 412.0).ceil() as usize
+    };
     // GPUI snaps authored gaps before distributing the grid tracks, then snaps
     // each track's edges. Use that gap rather than accumulating fractional rems.
     let device_scale = window.scale_factor();
     let pixel = 1.0 / device_scale;
     let gap = (12.0 * scale * device_scale - 0.5).ceil() / device_scale;
-    let expected_card_width = (width - (columns - 1) as f32 * gap) / columns as f32;
+    let cap = (400.0 * scale * device_scale - 0.5).ceil() / device_scale;
+    let expected_card_width = ((width - (columns - 1) as f32 * gap) / columns as f32).min(cap);
+    let inset = (width - columns as f32 * expected_card_width - (columns - 1) as f32 * gap) / 2.;
     let first = window
         .find(gpui_kit::SharedString::from(card_ids[0].clone()))
         .bounds();
@@ -41,7 +47,8 @@ fn assert_catalog_grid(window: &gpui_kit::Window, grid_id: &str, card_ids: &[Str
             bounds.left() >= grid.left() - px(pixel) && bounds.right() <= grid.right() + px(pixel),
             "{id}: card overflows its grid"
         );
-        let expected_x = grid.left() + px((index % columns) as f32 * (expected_card_width + gap));
+        let expected_x =
+            grid.left() + px(inset + (index % columns) as f32 * (expected_card_width + gap));
         assert!(
             f32::from(bounds.left() - expected_x).abs() <= pixel,
             "{id}: inconsistent column or gap"
@@ -225,17 +232,29 @@ fn main() {
         scenario.as_str(),
         "adaptive-cards" | "drawer-cards" | "view-modes" | "deploy-drawer"
     ) {
+        use miaominal_core::profile::PortForwardKind;
         for index in 0..7 {
+            let (label, kind, listen_port, target_port) = match index {
+                0 => ("生产数据库".into(), PortForwardKind::Local, 15432, 5432),
+                1 => ("Webhook 调试".into(), PortForwardKind::Remote, 8080, 3000),
+                2 => ("SOCKS 代理".into(), PortForwardKind::Dynamic, 1080, 0),
+                _ => (
+                    format!("{index} · 数据库转发规则名称较长，用于检查自适应省略"),
+                    PortForwardKind::Local,
+                    15432 + index,
+                    5432,
+                ),
+            };
             profiles[0]
                 .port_forwarding_rules
                 .push(miaominal_core::profile::PortForwardRule {
                     id: format!("card-{index}"),
-                    label: format!("{index} · 数据库转发规则名称较长，用于检查自适应省略"),
-                    kind: miaominal_core::profile::PortForwardKind::Local,
+                    label,
+                    kind,
                     listen_host: "127.0.0.1".into(),
-                    listen_port: 15432 + index,
+                    listen_port,
                     target_host: "127.0.0.1".into(),
-                    target_port: 5432,
+                    target_port,
                     enabled: false,
                 });
         }
@@ -244,10 +263,19 @@ fn main() {
         let keys = (0..7)
             .map(|index| miaominal_core::keychain::ManagedKeyRecord {
                 id: format!("card-{index}"),
-                name: format!("{index} · 生产环境部署密钥，检查长名称在卡片内省略"),
+                name: match index {
+                    0 => "0 · 开发环境密钥".into(),
+                    1 => "1 · 运维跳板机".into(),
+                    2 => "2 · CI 发布密钥".into(),
+                    _ => format!("{index} · 生产环境部署密钥，检查长名称在卡片内省略"),
+                },
                 algorithm: "ssh-ed25519".into(),
                 public_key: public_key.into(),
-                source: miaominal_core::keychain::ManagedKeySource::Imported,
+                source: if index % 2 == 0 {
+                    miaominal_core::keychain::ManagedKeySource::Generated
+                } else {
+                    miaominal_core::keychain::ManagedKeySource::Imported
+                },
             })
             .collect::<Vec<_>>();
         miaominal_storage::keychain_store::ManagedKeyStore::with_path(
@@ -261,12 +289,19 @@ fn main() {
                 description: format!("{index} · 检查数据库服务状态与长脚本名称"),
                 package: format!("分组 {index}"),
                 language: "bash".into(),
-                script: "systemctl status database-service --no-pager --full".into(),
+                script: match index {
+                    0 => "df -hT | sort -hr",
+                    1 => "docker ps --size",
+                    2 => "ss -tulnp",
+                    _ => "systemctl status database-service --no-pager --full",
+                }
+                .into(),
             })
             .collect::<Vec<_>>();
         miaominal_storage::config_store::store::SnippetStore::with_path(data.join("snippets.toml"))
             .save(&snippets)
             .unwrap();
+        profiles[1].host = "card-0.example.com".into();
         std::fs::write(
             data.join("known_hosts"),
             (0..7)
@@ -1004,6 +1039,45 @@ fn main() {
                                     window.render_to_image().unwrap().save(output.with_file_name(format!("{page}-{}.png", viewport_width as u32))).unwrap();
                                 }).unwrap();
                             });
+                        }
+                        // Keys and trust records have stable card IDs across both layouts.
+                        if let Some(switcher) = match page {
+                            "sidebar-keychain" => Some("keychain-view-mode"),
+                            "sidebar-known-hosts" => Some("trusted-view-mode"),
+                            _ => None,
+                        } {
+                            cx.update(|cx| {handle.update(cx, |_,window,cx|{
+                                cx.set_reduce_motion(true);
+                                window.click(gpui_kit::SharedString::from(format!("{switcher}-list")),cx);
+                                window.render_frame(cx);
+                                let row=window.find(gpui_kit::SharedString::from(cards[0].clone())).bounds();
+                                assert_eq!(row.size.width,window.find(grid).bounds().size.width);
+                                assert!(row.size.height <= window.rem_size()*4.4);
+                                window.click(gpui_kit::SharedString::from(format!("{switcher}-grid")),cx);
+                                window.render_frame(cx);
+                            }).unwrap()});
+                            if page == "sidebar-keychain" {
+                                // The shell receives drawer changes after the controller update.
+                                for (target, expected, screenshot) in [
+                                    ("managed-key-card-card-0", "key-detail-deploy", "key-details"),
+                                    ("key-detail-deploy", "keychain-editor-footer-deploy", "key-deployment"),
+                                    ("keychain-deploy-footer-cancel", "keychain-create-fab", "key-closed"),
+                                ] {
+                                    handle.update(cx, |_, window, cx| window.click(target, cx)).unwrap();
+                                    for _ in 0..12 {
+                                        cx.background_executor().timer(Duration::from_millis(30)).await;
+                                        handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                                    }
+                                    handle.update(cx, |_, window, _| {
+                                        window.render_to_image().unwrap().save(output.with_file_name(format!("{screenshot}.png"))).unwrap();
+                                        assert!(window.find(expected).visible());
+                                        if expected == "key-detail-deploy" {
+                                            assert!(window.try_find("keychain-editor-footer-deploy").is_none());
+                                        }
+                                    }).unwrap();
+                                }
+                            }
+                            cx.update(|cx| cx.set_reduce_motion(false));
                         }
                         // At the reference viewport, exercise the actual drawer command.
                         cx.update(|cx| { handle.update(cx, |_, window, _| window.resize(size(px(1242.0), px(height)))).unwrap(); });

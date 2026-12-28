@@ -35,16 +35,6 @@ mod layout;
 pub(in crate::ui) use layout::CardColumns;
 use layout::CardLayout;
 
-pub(in crate::ui) fn animated_card_collection(
-    id: &'static str,
-    mode: ProfileViewMode,
-    columns: impl Into<CardColumns>,
-    list_gap: f32,
-    items: Vec<(SharedString, AnyElement)>,
-) -> impl IntoElement {
-    lazy_card_collection(id, mode, columns, list_gap, items, |item, _, _, _| item)
-}
-
 /// Delay building menus, icons and text until the scroll viewport is known.
 /// The collection's full height still drives scrolling and the mode transition.
 pub(in crate::ui) fn lazy_card_collection<T: 'static>(

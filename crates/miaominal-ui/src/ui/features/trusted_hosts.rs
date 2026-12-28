@@ -35,6 +35,7 @@ pub(in crate::ui) enum TrustedHostFilter {
     Orphaned,
     DefaultPort,
     CustomPort,
+    Duplicate,
 }
 
 pub(in crate::ui) struct TrustedHostsController {
@@ -43,6 +44,7 @@ pub(in crate::ui) struct TrustedHostsController {
     catalog: CatalogQueryPort,
     known_hosts_entries: RefCell<Vec<KnownHostEntry>>,
     filter: TrustedHostFilter,
+    view_mode: crate::ui::contracts::navigation::ProfileViewMode,
     selected: RefCell<Option<(String, u16, String)>>,
     details_focus: FocusHandle,
     deleting: Cell<bool>,
@@ -66,6 +68,7 @@ impl TrustedHostsController {
             catalog,
             known_hosts_entries: RefCell::new(entries),
             filter: TrustedHostFilter::All,
+            view_mode: crate::ui::contracts::navigation::ProfileViewMode::Grid,
             selected: RefCell::new(None),
             details_focus: cx.focus_handle(),
             deleting: Cell::new(false),

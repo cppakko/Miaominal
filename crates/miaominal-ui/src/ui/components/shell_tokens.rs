@@ -100,6 +100,7 @@ impl ShellMetrics {
     pub const SEARCH_HEIGHT: f32 = 44.0;
     pub const MANAGEMENT_TOP_INSET: f32 = 8.0;
     pub const SEARCH_GAP: f32 = 8.0;
+    pub const HOST_CARD_MAX_WIDTH: f32 = 400.0;
     pub const HOST_CARD_HEIGHT: f32 = 88.0;
     pub const HOST_CARD_ROW_GAP: f32 = 8.0;
     pub const HOST_ROW_HEIGHT: f32 = 36.0;
@@ -132,14 +133,12 @@ impl ShellMetrics {
     pub const EDITOR_ACTION_HEIGHT: f32 = 40.0;
     pub const EDITOR_ACTION_RADIUS: f32 = 20.0;
     pub const EDITOR_ACTION_ICON_SIZE: f32 = 18.0;
-    /// Standard card height for the other management pages.
-    pub const CARD_HEIGHT: f32 = 88.0;
+    /// Default height before any viewport-specific adjustments.
+    pub const CARD_HEIGHT: f32 = Self::HOST_CARD_HEIGHT;
     pub const CARD_RADIUS: f32 = 20.0;
-    pub const CARD_PADDING: f32 = 12.0;
     pub const CARD_ICON_SIZE: f32 = 40.0;
-    pub const CARD_ICON_RADIUS: f32 = 12.0;
     pub const CARD_CHIP_HEIGHT: f32 = 20.0;
-    pub const CARD_MIN_WIDTH: f32 = 264.0;
+    pub const CARD_MIN_WIDTH: f32 = 260.0;
     pub const CARD_GAP: f32 = 12.0;
     pub const CONTENT_MAX_WIDTH: f32 = 1280.0;
     pub const CATALOG_INSET: f32 = 20.0;

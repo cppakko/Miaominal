@@ -1545,7 +1545,6 @@ favorites = "Favorites"
 [hosts.groups]
 
 [trusted.page]
-port_badge = "Port {port}"
 empty = "No trusted hosts yet."
 empty_detail = "After you connect to an SSH host and verify its key, the trusted fingerprint appears here."
 trust_center = "Trust Center"
@@ -1691,6 +1690,10 @@ generated = "Generated"
 imported = "Imported"
 
 [keychain.card]
+source = "Source"
+storage = "Storage"
+comment = "Comment"
+unavailable = "Key or identity no longer available"
 os_keyring_badge = "OS keyring"
 no_comment = "No comment"
 available_through_ssh_agent = "Available through the local SSH agent."
@@ -1713,7 +1716,6 @@ no_agent_identities_copy = "Start ssh-agent or Pageant, then refresh this page t
 [keychain.editor]
 import_key = "Import key"
 title = "Create Managed Key"
-os_keyring_ready = "OS keyring ready"
 storage_unavailable = "Storage unavailable"
 generate_key = "Generate key"
 generating = "Generating..."
@@ -1996,10 +1998,9 @@ local = "Local"
 remote = "Remote"
 dynamic = "Dynamic (SOCKS5)"
 profile_switching_disabled = "Profile switching is disabled while editing an existing rule."
-edit_tunnel_rule = "Edit Tunnel Rule"
-add_tunnel_rule = "Add Tunnel Rule"
 
 [forwarding.page]
+dynamic = "Dynamic"
 forwarding_rules = "Forwarding Rules"
 
 [forwarding.empty]
@@ -2651,4 +2652,3 @@ stop = "Stop test"
 success = "Connected · {ms} ms"
 remove = "Remove trust"
 copy = "Script copied"
-route_summary = "{name} · {rules} rules · {online} online"

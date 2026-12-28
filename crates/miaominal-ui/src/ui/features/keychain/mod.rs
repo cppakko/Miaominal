@@ -14,8 +14,8 @@ use crate::ui::components::selection::ProfileSelectItem;
 use crate::ui::components::{
     BasicDialogActionTone, SecretTextInputStackOptions, TextInputSurface,
     basic_dialog_action_button, dock_action_button, dock_icon_action_button, editor_footer_actions,
-    field_label, icon_button, md3_select, page_section_title, surface_secret_text_input_stack,
-    surface_text_editor, surface_text_input, surface_text_input_stack,
+    field_label, icon_button, md3_select, surface_secret_text_input_stack, surface_text_editor,
+    surface_text_input, surface_text_input_stack,
 };
 use crate::ui::contracts::catalog::CatalogQueryPort;
 use crate::ui::contracts::commands::{

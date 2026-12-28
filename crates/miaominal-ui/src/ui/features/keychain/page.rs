@@ -1,15 +1,13 @@
 use super::*;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
-use crate::ui::components::catalog_card::{
-    catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon,
-    catalog_card_surface, catalog_card_title,
-};
+use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
 use crate::ui::components::empty_state::EmptyState;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
+use crate::ui::components::view_mode_switcher;
 use crate::ui::components::{EditorFooterActionTone, SegmentedSwitch, editor_footer_button};
 use crate::ui::{
-    components::{editor_drawer as drawer, md3_spinner, page_primary_icon_tile},
+    components::{editor_drawer as drawer, md3_spinner},
     i18n,
 };
 use gpui_kit::TestSupportExt as _;
@@ -64,100 +62,164 @@ impl KeychainController {
     }
 }
 
+fn key_mark(source: ManagedKeySource) -> Mark {
+    match source {
+        ManagedKeySource::Generated => Mark::Primary,
+        ManagedKeySource::Imported => Mark::Green,
+    }
+}
+
+fn show_key(
+    owner: &Entity<KeychainController>,
+    id: &str,
+    mode: KeychainEditorMode,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let current = owner.read(cx);
+    if current.editor_mode == mode && current.editor_item_id.as_deref() == Some(id) {
+        return;
+    }
+    let id = id.to_owned();
+    drawer::guard(owner, window, cx, move |this, window, cx| {
+        if mode == KeychainEditorMode::Deploy {
+            return this.open_keychain_deploy_editor(&id, window, cx);
+        }
+        this.clear_keychain_inputs(window, cx);
+        this.editor_mode = mode;
+        this.editor_item_id = Some(id);
+        this.editor_open = true;
+        cx.emit(AppCommand::SidebarEditorStateChanged(Some(
+            PageEditorSidebarKind::Keychain,
+        )));
+        cx.notify();
+    });
+}
+
 fn managed_key_card(
     key: &ManagedKeyRecord,
     entity: Entity<KeychainController>,
+    size: CardSize,
+    cx: &App,
 ) -> impl IntoElement {
-    let material = miaominal_settings::current_theme().material;
-    let roles = material.roles;
-    let source_label = managed_key_source_label(key.source);
-    let deploy_id = key.id.clone();
-    let rename_id = key.id.clone();
-    let delete_id = key.id.clone();
-    let item_id = SharedString::from(format!("managed-key-card-{}", key.id.as_str()));
-    let context_entity = entity.clone();
-
-    catalog_card_surface()
-        .id(item_id)
-        .test_support()
-        .context_menu(move |menu, _window, _cx| {
-            build_managed_key_context_menu(
-                menu,
-                context_entity.clone(),
-                rename_id.clone(),
-                delete_id.clone(),
-            )
-        })
-        .child(catalog_card_content(
-            catalog_card_icon(AppIcon::Key),
-            catalog_card_title(key.name.clone()),
-            Some(key.algorithm.clone().into()),
-            Some(
-                icon_button(
-                    AppIcon::Upload,
-                    30.0,
-                    10.0,
-                    Some(roles.primary_container),
-                    Some(roles.on_primary_container),
-                    Some(roles.primary),
-                    {
-                        let entity = entity.clone();
-                        move |window, cx| {
-                            if entity.read(cx).deploy_key_id.as_ref() == Some(&deploy_id) {
-                                return;
-                            }
-                            let deploy_id = deploy_id.clone();
-                            drawer::guard(&entity, window, cx, move |this, window, cx| {
-                                this.open_keychain_deploy_editor(&deploy_id, window, cx);
-                            });
-                        }
+    let id = key.id.clone();
+    let item_id = format!("managed-key-card-{id}");
+    let mark = key_mark(key.source);
+    let source = managed_key_source_label(key.source);
+    let icon = match key.source {
+        ManagedKeySource::Generated => AppIcon::Lock,
+        ManagedKeySource::Imported => AppIcon::Upload,
+    };
+    let details = card::metadata()
+        .child(card::reference(icon, source.clone()))
+        .child(card::separator())
+        .child(mark.chip(card::algorithm(&key.algorithm)));
+    let deploy = card::action(
+        format!("deploy-key-{id}"),
+        size,
+        AppIcon::Upload,
+        i18n::string("keychain.deploy.title"),
+        true,
+        cx,
+    )
+    .on_click({
+        let id = id.clone();
+        let owner = entity.clone();
+        move |_, w, cx| show_key(&owner, &id, KeychainEditorMode::Deploy, w, cx)
+    });
+    let menu = {
+        let owner = entity.clone();
+        let id = id.clone();
+        move |menu: PopupMenu| {
+            let deploy_id = id.clone();
+            let deploy_owner = owner.clone();
+            let menu = menu.item(
+                PopupMenuItem::new(i18n::string("keychain.deploy.title")).on_click(
+                    move |_, w, cx| {
+                        show_key(&deploy_owner, &deploy_id, KeychainEditorMode::Deploy, w, cx)
                     },
-                )
-                .id(SharedString::from(format!("deploy-key-{}", key.id)))
-                .test_support()
-                .into_any_element(),
-            ),
-            Some(
-                catalog_card_chips()
-                    .child(catalog_card_chip(source_label, None))
-                    .child(catalog_card_chip(
-                        i18n::string("keychain.card.os_keyring_badge"),
-                        None,
-                    ))
-                    .into_any_element(),
-            ),
-        ))
+                ),
+            );
+            build_managed_key_context_menu(menu, owner.clone(), id.clone(), id.clone())
+        }
+    };
+    let dropdown = menu.clone();
+    let more = card::more(&item_id, size, cx).dropdown_menu(move |m, _, _| dropdown(m));
+    let actions = h_flex().gap(space(2.)).child(deploy).child(more);
+    let owner = entity.read(cx);
+    let selected = matches!(
+        owner.editor_mode,
+        KeychainEditorMode::Deploy | KeychainEditorMode::ManagedDetails
+    ) && owner.editor_item_id.as_ref() == Some(&id);
+    CatalogCard {
+        id: item_id.into(),
+        size,
+        selected,
+        mark,
+        glyph: Icon::new(AppIcon::Key),
+        title: key.name.clone(),
+        badge: None,
+        details,
+        tooltip: format!(
+            "{} · {} · {} · {}",
+            key.name,
+            source,
+            key.algorithm,
+            i18n::string("keychain.card.os_keyring_badge")
+        ),
+    }
+    .render(
+        card::Tail::Actions(actions.into_any_element()),
+        cx,
+        move |w, cx| show_key(&entity, &id, KeychainEditorMode::ManagedDetails, w, cx),
+    )
+    .context_menu(move |m, _, _| menu(m))
 }
 
-fn agent_identity_card(identity: &miaominal_ssh::AgentIdentitySummary) -> impl IntoElement {
-    let comment = if identity.comment.trim().is_empty() {
-        i18n::string("keychain.card.no_comment")
-    } else {
-        identity.comment.clone()
-    };
-    let item_id = SharedString::from(format!(
-        "agent-identity-card-{}",
-        identity.serialized.as_str()
-    ));
+// The Agent kind describes public keys vs certificates. The algorithm is the
+// first field of the OpenSSH record, and only that field belongs in the chip.
+fn agent_algorithm(identity: &miaominal_ssh::AgentIdentitySummary) -> &str {
+    identity
+        .serialized
+        .split_whitespace()
+        .next()
+        .unwrap_or(&identity.kind)
+}
 
-    catalog_card_surface()
-        .id(item_id)
-        .test_support()
-        .child(catalog_card_content(
-            catalog_card_icon(AppIcon::FingerPrint),
-            catalog_card_title(identity.label.clone()),
-            Some(comment.into()),
-            None,
-            Some(
-                catalog_card_chips()
-                    .child(catalog_card_chip(identity.kind.clone(), None))
-                    .child(catalog_card_chip(
-                        i18n::string("keychain.card.available_through_ssh_agent"),
-                        None,
-                    ))
-                    .into_any_element(),
-            ),
-        ))
+fn agent_identity_card(
+    identity: &miaominal_ssh::AgentIdentitySummary,
+    entity: Entity<KeychainController>,
+    size: CardSize,
+    cx: &App,
+) -> impl IntoElement {
+    let id = identity.serialized.clone();
+    let mark = Mark::Tertiary;
+    let owner = entity.read(cx);
+    let selected = owner.editor_mode == KeychainEditorMode::AgentDetails
+        && owner.editor_item_id.as_ref() == Some(&id);
+    CatalogCard {
+        id: format!("agent-identity-card-{id}").into(),
+        size,
+        selected,
+        mark,
+        glyph: Icon::new(AppIcon::FingerPrint),
+        title: identity.label.clone(),
+        badge: None,
+        details: card::metadata()
+            .child(card::reference(AppIcon::FingerPrint, "SSH Agent"))
+            .child(card::separator())
+            .child(mark.chip(card::algorithm(agent_algorithm(identity)))),
+        tooltip: format!(
+            "{} · {} · {} · {}",
+            identity.label,
+            identity.kind,
+            agent_algorithm(identity),
+            i18n::string("keychain.card.available_through_ssh_agent")
+        ),
+    }
+    .render(card::Tail::Indicator(AppIcon::Lock), cx, move |w, cx| {
+        show_key(&entity, &id, KeychainEditorMode::AgentDetails, w, cx)
+    })
 }
 
 impl KeychainController {
@@ -175,35 +237,63 @@ impl KeychainController {
         let show_managed_keys = keychain_page_view == KeychainPageView::ManagedKeys;
         let show_agent_identities = keychain_page_view == KeychainPageView::AgentIdentities;
 
+        // Reserve equal space on both sides so the tabs stay on the catalog centerline.
+        let inset = ShellMetrics::VIEW_MODE_INSET;
+        let mode_width = 2. * ShellMetrics::VIEW_MODE_ITEM_WIDTH + 3. * inset;
+        let gap = 8.;
+        let available = layout.width - 2. * (mode_width + gap);
+        let stacked = available < 260.;
+        let tabs_width = if stacked { layout.width } else { available }.min(332.);
+        let scaled = |value| miaominal_settings::scaled_font_size(value).as_f32();
+        let tabs = SegmentedSwitch::new("keychain-view-tabs")
+            .selected_index(selected_keychain_page_view_index)
+            .width(scaled(tabs_width))
+            .height(scaled(ShellMetrics::VIEW_MODE_ITEM_HEIGHT + 2. * inset))
+            .padding(scaled(inset))
+            .item(i18n::string("keychain.page.managed_keys"))
+            .item(i18n::string("keychain.page.agent_identities"))
+            .on_click({
+                let entity = entity.clone();
+                move |index, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.page_view = match index {
+                            0 => KeychainPageView::ManagedKeys,
+                            _ => KeychainPageView::AgentIdentities,
+                        };
+                        cx.notify();
+                    });
+                }
+            });
+        let mode = view_mode_switcher("keychain-view-mode", self.view_mode, {
+            let owner = entity.clone();
+            move |mode, _, cx| {
+                owner.update(cx, |this, cx| {
+                    this.view_mode = mode;
+                    cx.notify()
+                })
+            }
+        });
+        let controls = if stacked {
+            v_flex()
+                .items_center()
+                .child(tabs)
+                .child(h_flex().w_full().justify_end().child(mode))
+        } else {
+            h_flex()
+                .child(div().flex_1())
+                .child(tabs)
+                .child(h_flex().flex_1().justify_end().child(mode))
+        };
         let header = v_flex()
             .w_full()
-            .gap_6()
+            .flex_shrink_0()
             .px(space(ShellMetrics::CATALOG_INSET))
             .child(
-                h_flex().w_full().justify_center().child(
-                    SegmentedSwitch::new("keychain-view-tabs")
-                        .selected_index(selected_keychain_page_view_index)
-                        .width(
-                            332.0_f32
-                                .min(miaominal_settings::scaled_font_size(layout.width).as_f32()),
-                        )
-                        .height(34.0)
-                        .padding(2.0)
-                        .item(i18n::string("keychain.page.managed_keys"))
-                        .item(i18n::string("keychain.page.agent_identities"))
-                        .on_click({
-                            let entity = entity.clone();
-                            move |index, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.page_view = match index {
-                                        0 => KeychainPageView::ManagedKeys,
-                                        _ => KeychainPageView::AgentIdentities,
-                                    };
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                ),
+                controls
+                    .w_full()
+                    .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
+                    .mx_auto()
+                    .gap(space(gap)),
             );
 
         if show_managed_keys && self.managed_keys.is_empty() {
@@ -212,7 +302,7 @@ impl KeychainController {
                 .min_h_0()
                 .pb(space(layout.nav_clearance))
                 .gap(space(8.0))
-                .child(header.flex_shrink_0())
+                .child(header)
                 .child(
                     div()
                         .id("keychain-empty-region")
@@ -237,7 +327,7 @@ impl KeychainController {
                 .min_h_0()
                 .pb(space(layout.nav_clearance))
                 .gap(space(8.0))
-                .child(header.flex_shrink_0())
+                .child(header)
                 .child(
                     div()
                         .id("keychain-empty-region")
@@ -257,94 +347,56 @@ impl KeychainController {
                 .into_any_element();
         }
 
+        let controller = entity.clone();
+        let cards = if show_managed_keys {
+            let mut items = self.managed_keys.iter().enumerate().collect::<Vec<_>>();
+            items.sort_by_cached_key(|(_, item)| (item.name.to_ascii_lowercase(), &item.id));
+            layout
+                .cards(
+                    "keychain-managed-grid",
+                    self.view_mode,
+                    items
+                        .into_iter()
+                        .map(|(index, item)| (SharedString::from(item.id.clone()), index))
+                        .collect(),
+                    move |index, size, cx| {
+                        let item = &controller.read(cx).managed_keys[index];
+                        managed_key_card(item, controller.clone(), size, cx).into_any_element()
+                    },
+                )
+                .into_any_element()
+        } else {
+            let mut items = self.agent_identities.iter().enumerate().collect::<Vec<_>>();
+            items.sort_by_cached_key(|(_, item)| {
+                (item.label.to_ascii_lowercase(), &item.serialized)
+            });
+            layout
+                .cards(
+                    "keychain-agent-grid",
+                    self.view_mode,
+                    items
+                        .into_iter()
+                        .map(|(index, item)| (SharedString::from(item.serialized.clone()), index))
+                        .collect(),
+                    move |index, size, cx| {
+                        let item = &controller.read(cx).agent_identities[index];
+                        agent_identity_card(item, controller.clone(), size, cx).into_any_element()
+                    },
+                )
+                .into_any_element()
+        };
         let content = v_flex()
             .w_full()
             .min_w_0()
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .gap_6()
             .pb(space(12.0 + layout.nav_clearance))
-            .when(show_managed_keys, |this| {
-                this.child(
-                    v_flex()
-                        .w_full()
-                        .gap_4()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(page_section_title(i18n::string(
-                                    "keychain.page.managed_keys",
-                                ))),
-                        )
-                        .child({
-                            let mut items =
-                                self.managed_keys.iter().enumerate().collect::<Vec<_>>();
-                            items.sort_by_cached_key(|(_, item)| {
-                                (item.name.to_ascii_lowercase(), &item.id)
-                            });
-                            let controller = entity.clone();
-                            layout.grid(
-                                "keychain-managed-grid",
-                                items
-                                    .into_iter()
-                                    .map(|(index, item)| {
-                                        (SharedString::from(item.id.clone()), index)
-                                    })
-                                    .collect(),
-                                move |index, cx| {
-                                    let item = &controller.read(cx).managed_keys[index];
-                                    managed_key_card(item, controller.clone()).into_any_element()
-                                },
-                            )
-                        }),
-                )
-            })
-            .when(show_agent_identities, |this| {
-                this.child(
-                    v_flex()
-                        .w_full()
-                        .gap_4()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(page_section_title(i18n::string(
-                                    "keychain.page.agent_identities",
-                                ))),
-                        )
-                        .child({
-                            let mut items =
-                                self.agent_identities.iter().enumerate().collect::<Vec<_>>();
-                            items.sort_by_cached_key(|(_, item)| {
-                                (item.label.to_ascii_lowercase(), &item.serialized)
-                            });
-                            let controller = entity.clone();
-                            layout.grid(
-                                "keychain-agent-grid",
-                                items
-                                    .into_iter()
-                                    .map(|(index, item)| {
-                                        (SharedString::from(item.serialized.clone()), index)
-                                    })
-                                    .collect(),
-                                move |index, cx| {
-                                    let item = &controller.read(cx).agent_identities[index];
-                                    agent_identity_card(item).into_any_element()
-                                },
-                            )
-                        }),
-                )
-            });
+            .child(cards);
 
         div()
             .size_full()
             .child(
-                v_flex().size_full().gap_6().child(header).child(
+                v_flex().size_full().gap(space(14.)).child(header).child(
                     div().flex_1().w_full().min_h_0().child(
                         div()
                             .size_full()
@@ -414,9 +466,17 @@ impl KeychainController {
         let (mode, key_id) = drawer_presentation(
             "keychain-editor-mode",
             self.editor_open,
-            (self.editor_mode, self.deploy_key_id.clone()),
+            (self.editor_mode, self.editor_item_id.clone()),
             window,
         );
+        if matches!(
+            mode,
+            KeychainEditorMode::ManagedDetails | KeychainEditorMode::AgentDetails
+        ) {
+            return self
+                .key_details(entity, mode, key_id.as_deref().unwrap_or_default(), cx)
+                .into_any_element();
+        }
         let is_deploy_mode = mode == KeychainEditorMode::Deploy;
         let deploy_in_progress = self.deploy_in_progress;
         let selected_deploy_key =
@@ -429,30 +489,21 @@ impl KeychainController {
             .count();
 
         let close = entity.clone();
-        let (name, caption) = if is_deploy_mode {
-            (
-                drawer::title(
-                    selected_deploy_key
-                        .map(|key| key.name.clone())
-                        .unwrap_or_else(|| i18n::string("keychain.deploy.key_missing")),
-                ),
-                drawer::subtitle(i18n::string("keychain.deploy.title")),
+        let name = if is_deploy_mode {
+            drawer::title(
+                selected_deploy_key
+                    .map(|key| key.name.clone())
+                    .unwrap_or_else(|| i18n::string("keychain.deploy.key_missing")),
             )
         } else {
-            (
-                drawer::name(&forms.name_input, i18n::string("keychain.editor.key_name")),
-                drawer::subtitle(i18n::string(if store_available {
-                    "keychain.editor.os_keyring_ready"
-                } else {
-                    "keychain.editor.storage_unavailable"
-                }))
-                .when(!store_available, |label| label.text_color(rgb(roles.error))),
-            )
+            drawer::name(&forms.name_input, i18n::string("keychain.editor.key_name"))
         };
         let header = drawer::header(
-            page_primary_icon_tile(AppIcon::Key, 44., 16.),
+            selected_deploy_key
+                .map(|key| key_mark(key.source))
+                .unwrap_or(Mark::Primary)
+                .emblem(Icon::new(AppIcon::Key), 44.),
             name,
-            caption,
             selected_deploy_key
                 .filter(|key| !key.public_key.trim().is_empty())
                 .map(|key| {
@@ -479,6 +530,12 @@ impl KeychainController {
         );
         let key_details_section = v_flex()
             .gap_3()
+            .when(!store_available, |section| {
+                section.child(
+                    drawer::subtitle(i18n::string("keychain.editor.storage_unavailable"))
+                        .text_color(rgb(roles.error)),
+                )
+            })
             .child(
                 v_flex()
                     .w_full()
@@ -800,6 +857,113 @@ impl KeychainController {
             header,
             drawer::scroll(body),
             drawer::footer_with_error(footer, self.editor_error.clone()),
+        )
+        .id("keychain-editor-sidebar")
+        .into_any_element()
+    }
+
+    fn key_details(
+        &self,
+        entity: Entity<Self>,
+        mode: KeychainEditorMode,
+        id: &str,
+        cx: &App,
+    ) -> impl IntoElement {
+        let mut footer = Vec::new();
+        let mut body = v_flex().gap(space(12.));
+        let (mark, glyph, title) = if let Some(key) = self
+            .managed_keys
+            .iter()
+            .find(|k| mode == KeychainEditorMode::ManagedDetails && k.id == id)
+        {
+            body = body
+                .child(drawer::line(
+                    i18n::string("keychain.card.source"),
+                    managed_key_source_label(key.source),
+                ))
+                .child(drawer::line(
+                    i18n::string("keychain.card.storage"),
+                    i18n::string("keychain.card.os_keyring_badge"),
+                ));
+            let owner = entity.clone();
+            let rename_id = id.to_owned();
+            footer.push(
+                editor_footer_button(
+                    "key-detail-rename",
+                    i18n::string("keychain.menu.rename"),
+                    Some(AppIcon::Edit),
+                    EditorFooterActionTone::Tonal,
+                    cx,
+                    move |w, cx| {
+                        owner.update(cx, |this, cx| {
+                            this.request_managed_key_rename(&rename_id, w, cx)
+                        })
+                    },
+                )
+                .into_any_element(),
+            );
+            footer.push(div().flex_1().into_any_element());
+            let owner = entity.clone();
+            let deploy_id = id.to_owned();
+            footer.push(
+                editor_footer_button(
+                    "key-detail-deploy",
+                    i18n::string("keychain.deploy.deploy_button"),
+                    Some(AppIcon::Upload),
+                    EditorFooterActionTone::Primary,
+                    cx,
+                    move |w, cx| show_key(&owner, &deploy_id, KeychainEditorMode::Deploy, w, cx),
+                )
+                .into_any_element(),
+            );
+            (key_mark(key.source), AppIcon::Key, key.name.clone())
+        } else if let Some(agent) = self
+            .agent_identities
+            .iter()
+            .find(|a| mode == KeychainEditorMode::AgentDetails && a.serialized == id)
+        {
+            let comment = if agent.comment.trim().is_empty() {
+                i18n::string("keychain.card.no_comment")
+            } else {
+                agent.comment.clone()
+            };
+            body = body
+                .child(drawer::line(i18n::string("keychain.card.comment"), comment))
+                .child(drawer::subtitle(i18n::string(
+                    "keychain.card.available_through_ssh_agent",
+                )));
+            (Mark::Tertiary, AppIcon::FingerPrint, agent.label.clone())
+        } else {
+            (
+                Mark::Unlinked,
+                AppIcon::Key,
+                i18n::string("keychain.card.unavailable"),
+            )
+        };
+        if footer.is_empty() {
+            footer.push(
+                editor_footer_button(
+                    "key-detail-close",
+                    i18n::string("editor_drawer.close"),
+                    None,
+                    EditorFooterActionTone::Primary,
+                    cx,
+                    drawer::close_action(entity.clone()),
+                )
+                .into_any_element(),
+            );
+        }
+        let header = drawer::header(
+            mark.emblem(Icon::new(glyph), 44.),
+            drawer::title(title),
+            None,
+            drawer::close_action(entity),
+        );
+        drawer::frame(
+            SharedString::from(format!("key-detail-{id}")),
+            header,
+            drawer::scroll(body),
+            editor_footer_actions(footer),
         )
         .id("keychain-editor-sidebar")
     }

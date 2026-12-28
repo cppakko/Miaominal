@@ -1359,9 +1359,6 @@ mod tests {
         fn has_rule_session(&self, _: &str, _: &str, _: &App) -> bool {
             false
         }
-        fn online_session_count_for_profile(&self, _: &str, _: &App) -> usize {
-            0
-        }
         fn sync_rules(&self, id: &str, rules: &[PortForwardRule], _: &mut App) -> usize {
             self.synced.borrow_mut().push((id.into(), rules.to_vec()));
             0

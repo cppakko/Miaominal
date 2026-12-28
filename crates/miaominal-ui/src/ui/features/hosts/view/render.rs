@@ -192,17 +192,6 @@ fn build_host_context_menu(
         )
 }
 
-fn host_columns(width: f32) -> u16 {
-    // Keep the address and both actions visible even in a narrow two-column grid.
-    if width >= 996.0 {
-        3
-    } else if width >= 532.0 {
-        2
-    } else {
-        1
-    }
-}
-
 fn local_shortcut(
     controller: Entity<HostsController>,
     actions: HostPageActions,
@@ -571,15 +560,10 @@ impl HostsController {
                 )
             })
             .collect();
-        let (card_height, row_gap) = ShellMetrics::host_grid_metrics(layout.viewport_height);
         let collection = lazy_card_collection(
             "library-host",
             catalog.hosts_view_mode,
-            layout.columns_for(host_columns).with_row_metrics(
-                card_height,
-                row_gap,
-                ShellMetrics::HOST_ROW_HEIGHT,
-            ),
+            layout.columns(),
             1.0,
             items,
             move |(index, marker), width, height, cx| {
@@ -1010,9 +994,17 @@ mod tests {
     }
 
     #[test]
-    fn default_window_has_two_host_columns() {
-        assert_eq!(host_columns(652.0), 2);
-        assert_eq!(host_columns(380.0), 1);
-        assert_eq!(host_columns(1280.0), 3);
+    fn host_grid_adds_columns_before_cards_grow_too_wide() {
+        assert_eq!(CatalogLayout::column_count(531.0), 1);
+        assert_eq!(CatalogLayout::column_count(532.0), 2);
+        assert_eq!(CatalogLayout::column_count(652.0), 2);
+        assert_eq!(CatalogLayout::column_count(812.0), 2);
+        assert_eq!(CatalogLayout::column_count(813.0), 3);
+        assert_eq!(CatalogLayout::column_count(1224.0), 3);
+        assert_eq!(CatalogLayout::column_count(1225.0), 4);
+        assert_eq!(
+            CatalogLayout::column_count(ShellMetrics::CONTENT_MAX_WIDTH),
+            4
+        );
     }
 }

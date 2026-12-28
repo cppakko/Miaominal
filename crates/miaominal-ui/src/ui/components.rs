@@ -26,12 +26,8 @@ mod fab_button;
 mod font_family_picker;
 #[path = "components/icon_button.rs"]
 mod icon_button;
-#[path = "components/icon_tile.rs"]
-mod icon_tile;
 #[path = "components/input_hint.rs"]
 mod input_hint;
-#[path = "components/list_item_card.rs"]
-mod list_item_card;
 #[path = "components/md3_select.rs"]
 mod md3_select;
 #[path = "components/md3_spinner.rs"]
@@ -73,11 +69,10 @@ pub(crate) use input_hint::{
     HintedEditor, HintedInput, HintedTextarea, register_code_editor_input_hint,
     register_input_hint, register_textarea_hint,
 };
-pub(crate) use list_item_card::list_item_card;
 pub(crate) use md3_select::{md3_select, md3_select_for_options, md3_select_options_width};
 pub(crate) use md3_spinner::md3_spinner;
 pub(crate) use md3_switch::md3_switch;
-pub(crate) use page_chrome::{page_primary_icon_tile, page_section_title};
+pub(crate) use page_chrome::page_section_title;
 pub(in crate::ui) use page_chrome::{topbar_drag_surface, view_mode_switcher};
 pub(crate) use pill_label::pill_label;
 pub(crate) use search_input::{SearchInputStyle, search_filter_input};
@@ -88,9 +83,7 @@ pub(crate) use text_input::{
     surface_text_editor, surface_text_editor_stack, surface_text_input,
     surface_text_input_action_stack, surface_text_input_stack,
 };
-pub(in crate::ui) use view_mode_motion::{
-    CardColumns, animated_card_collection, lazy_card_collection,
-};
+pub(in crate::ui) use view_mode_motion::{CardColumns, lazy_card_collection};
 
 pub(crate) mod forms;
 pub(crate) mod progress_panel;

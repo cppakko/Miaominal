@@ -9,6 +9,7 @@ pub(in crate::ui) struct CardColumns {
     to: usize,
     progress: f32,
     horizontal: f32,
+    grid_max_width: f32,
     grid_height: f32,
     grid_row_gap: f32,
     list_height: f32,
@@ -38,10 +39,17 @@ impl CardColumns {
             to: to.max(1) as usize,
             progress,
             horizontal,
+            grid_max_width: f32::INFINITY,
             grid_height: ShellMetrics::CARD_HEIGHT,
             grid_row_gap: ShellMetrics::CARD_GAP,
             list_height: ShellMetrics::CARD_HEIGHT,
         }
+    }
+
+    /// Limit each grid card without constraining full-width list rows.
+    pub(in crate::ui) fn with_grid_max_width(mut self, width: f32) -> Self {
+        self.grid_max_width = width;
+        self
     }
 
     /// The scroll extent, culling and hitboxes must use the same animated row height.
@@ -95,6 +103,7 @@ pub(super) struct CardLayout {
     list: Reflow,
     device_scale: f32,
     pub(super) card_height: f32,
+    grid_max_width: f32,
     grid_gap: f32,
     grid_pitch: f32,
     list_pitch: f32,
@@ -132,6 +141,7 @@ impl CardLayout {
             list,
             device_scale,
             card_height: grid_height + (list_height - grid_height) * list.rows,
+            grid_max_width: snap(columns.grid_max_width),
             grid_gap,
             grid_pitch: grid_height + snap(columns.grid_row_gap),
             list_pitch: list_height + snap(list_gap),
@@ -207,7 +217,9 @@ impl CardLayout {
     pub(super) fn horizontal_bounds(&self, index: usize, width: f32) -> (f32, f32) {
         // Snap shared grid edges before subtracting a gap, just like GPUI.
         let edge = |n: usize, col: usize| {
-            let x = col as f32 * (width + self.grid_gap) / n as f32;
+            let span = width + self.grid_gap;
+            let grid = span.min(n as f32 * (self.grid_max_width + self.grid_gap));
+            let x = (span - grid) * 0.5 + col as f32 * grid / n as f32;
             (x * self.device_scale - 0.5).ceil() / self.device_scale
         };
         let wrap = self.wrap_fraction(index);
@@ -266,6 +278,16 @@ mod tests {
     }
 
     #[test]
+    fn capped_grid_centers_single_cards_and_leaves_list_rows_full_width() {
+        let columns = CardColumns::from(1).with_grid_max_width(ShellMetrics::HOST_CARD_MAX_WIDTH);
+        let grid = CardLayout::new(columns, 1, 0.0, 1.0, 1.0, 1.0);
+        assert_eq!(grid.horizontal_bounds(0, 380.0), (0.0, 380.0));
+        assert_eq!(grid.horizontal_bounds(0, 500.0), (50.0, 450.0));
+        let list = CardLayout::new(columns, 1, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(list.horizontal_bounds(0, 500.0), (0.0, 500.0));
+    }
+
+    #[test]
     fn host_grid_preserves_card_heights_and_fits_above_the_dock() {
         for (height, expected, count) in [
             (480.0, 70.0, 6),
@@ -321,7 +343,9 @@ mod tests {
                     let span = (width - 468.0 * progress) * scale;
                     let hosts = |height| {
                         let (card_height, gap) = ShellMetrics::host_grid_metrics(height);
-                        columns.with_row_metrics(card_height, gap, ShellMetrics::HOST_ROW_HEIGHT)
+                        columns
+                            .with_grid_max_width(ShellMetrics::HOST_CARD_MAX_WIDTH)
+                            .with_row_metrics(card_height, gap, ShellMetrics::HOST_ROW_HEIGHT)
                     };
                     for mode in [0.0, 0.05, 0.25, 0.4, 0.43, 0.45, 0.48, 0.5, 0.7, 0.9, 1.0] {
                         for (columns, gap) in [

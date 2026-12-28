@@ -1,24 +1,20 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
-use crate::ui::components::catalog_card::{
-    card_feedback, catalog_card_content, catalog_card_icon, catalog_card_subtitle,
-    catalog_card_surface, catalog_card_title,
-};
+use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
+use crate::ui::components::editor_drawer as drawer;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
-use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
-use crate::ui::components::{CatalogLayout, animated_card_collection};
+use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
     EditorFooterActionTone, SegmentedSwitch, TextInputSurface, dock_action_button,
-    editor_footer_actions, editor_footer_button, list_item_card, md3_select, md3_spinner,
-    md3_switch, page_section_title, view_mode_switcher,
+    editor_footer_actions, editor_footer_button, md3_select, md3_spinner, md3_switch,
+    page_section_title, view_mode_switcher,
 };
-use crate::ui::components::{editor_drawer as drawer, page_primary_icon_tile};
-use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, MouseButton, Window, div, px, rgb};
 use miaominal_core::profile::{PortForwardKind, PortForwardRule, SessionProfile};
@@ -30,9 +26,8 @@ use super::{
         ForwardRuleActions, build_forward_rule_context_menu, forward_rule_display_label,
         render_forward_endpoint_editor,
     },
+    utils::rule_summary,
 };
-
-const FORWARD_RULE_CARD_ACTION_WIDTH: f32 = 52.0;
 
 #[derive(Clone, Copy)]
 struct ForwardRuleConnectionUiState {
@@ -92,26 +87,80 @@ fn render_forward_rule_connection_control(
         .into_any_element()
 }
 
+fn forward_mark(kind: PortForwardKind) -> (Mark, String, Icon) {
+    let (mark, mode, svg): (Mark, _, &'static [u8]) = match kind {
+        PortForwardKind::Local => (
+            Mark::Primary,
+            "forwarding.editor.local",
+            include_bytes!("../../../assets/forward-local.svg"),
+        ),
+        PortForwardKind::Remote => (
+            Mark::Green,
+            "forwarding.editor.remote",
+            include_bytes!("../../../assets/forward-remote.svg"),
+        ),
+        PortForwardKind::Dynamic => (
+            Mark::Tertiary,
+            "forwarding.page.dynamic",
+            include_bytes!("../../../assets/forward-dynamic.svg"),
+        ),
+    };
+    let mode = i18n::string(mode);
+
+    (mark, mode, Icon::default().data(svg))
+}
+
+fn forward_route(rule: &PortForwardRule) -> String {
+    if rule.kind == PortForwardKind::Dynamic {
+        format!("{} · SOCKS5", rule.listen_port)
+    } else {
+        format!("{} → {}", rule.listen_port, rule.target_port)
+    }
+}
+
 fn render_forward_rule_card(
     controller: Entity<ForwardingController>,
     actions: ForwardRuleActions,
     profile: &SessionProfile,
     rule: &PortForwardRule,
-    state: ForwardRuleConnectionUiState,
-    editing: bool,
+    size: CardSize,
+    cx: &App,
 ) -> impl IntoElement {
-    let item_id = format!("forward-rule-card-{}-{}", profile.id, rule.id);
-    let switch_id = format!("forward-rule-switch-{}-{}", profile.id, rule.id);
-    let menu_profile_id = profile.id.clone();
-    let menu_rule_id = rule.id.clone();
-    let menu_listen_host = rule.listen_host.clone();
-    let menu_listen_port = rule.listen_port;
-    let menu_kind = rule.kind;
-    let click_profile_id = profile.id.clone();
-    let click_rule_id = rule.id.clone();
+    let owner = controller.read(cx);
+    let state = ForwardRuleConnectionUiState::from_runtime(
+        owner
+            .port_forward_rule_runtime_state(&profile.id, &rule.id)
+            .as_ref(),
+    );
+    let selected = owner
+        .editing_rule_key()
+        .is_some_and(|(p, r)| p == profile.id && r == rule.id);
+    let id = format!("{}-{}", profile.id, rule.id);
+    let (item_id, switch_id) = if size.list() {
+        (
+            format!("forward-rule-row-{id}"),
+            format!("forward-rule-list-switch-{id}"),
+        )
+    } else {
+        (
+            format!("forward-rule-card-{id}"),
+            format!("forward-rule-switch-{id}"),
+        )
+    };
+    let kind = rule.kind;
+    let (mark, mode, glyph) = forward_mark(kind);
+    let host = profile.connection_label();
     let title = forward_rule_display_label(rule);
-    let click_controller = controller.clone();
-    let menu_controller = controller;
+    let endpoint = if kind == PortForwardKind::Dynamic {
+        format!("{}:{} · SOCKS5", rule.listen_host, rule.listen_port)
+    } else {
+        rule_summary(rule)
+    };
+    let tooltip = format!("{title} · {mode} · {host} · {endpoint}");
+    let details = card::metadata()
+        .child(card::reference(AppIcon::Computer, host))
+        .child(card::separator())
+        .child(card::code(forward_route(rule)).flex_shrink_0());
     let control = render_forward_rule_connection_control(
         actions.clone(),
         profile.id.clone(),
@@ -119,127 +168,38 @@ fn render_forward_rule_card(
         switch_id,
         state,
     );
-
-    card_feedback(
-        catalog_card_surface().id(item_id),
-        editing.then(|| ShellColors::current().selected),
-    )
-    .cursor_pointer()
-    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-        ForwardingController::request_rule_edit(
-            &click_controller,
-            click_profile_id.clone(),
-            click_rule_id.clone(),
-            window,
-            cx,
-        );
+    let (p, r) = (profile.id.clone(), rule.id.clone());
+    let (menu_p, menu_r) = (p.clone(), r.clone());
+    let listen_host = rule.listen_host.clone();
+    let port = rule.listen_port;
+    let menu_owner = controller.clone();
+    CatalogCard {
+        id: item_id.into(),
+        size,
+        selected,
+        mark,
+        glyph,
+        title,
+        badge: Some(mark.chip(mode).flex_shrink_0()),
+        details,
+        tooltip,
+    }
+    .render(card::Tail::Actions(control), cx, move |window, cx| {
+        ForwardingController::request_rule_edit(&controller, p.clone(), r.clone(), window, cx);
     })
-    .context_menu(move |menu, _window, _cx| {
+    .context_menu(move |menu, _, _| {
         build_forward_rule_context_menu(
             menu,
-            menu_controller.clone(),
+            menu_owner.clone(),
             actions.clone(),
-            menu_profile_id.clone(),
-            menu_rule_id.clone(),
+            menu_p.clone(),
+            menu_r.clone(),
             state.session_active,
-            menu_listen_host.clone(),
-            menu_listen_port,
-            menu_kind,
+            listen_host.clone(),
+            port,
+            kind,
         )
     })
-    .child(catalog_card_content(
-        catalog_card_icon(AppIcon::Forward),
-        catalog_card_title(title),
-        Some(profile.name.clone().into()),
-        Some(
-            div()
-                .flex_shrink_0()
-                .w(px(FORWARD_RULE_CARD_ACTION_WIDTH))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(control)
-                .into_any_element(),
-        ),
-        None,
-    ))
-}
-
-fn render_forward_rule_list_row(
-    controller: Entity<ForwardingController>,
-    actions: ForwardRuleActions,
-    profile: &SessionProfile,
-    rule: &PortForwardRule,
-    state: ForwardRuleConnectionUiState,
-    editing: bool,
-) -> impl IntoElement {
-    let item_id = format!("forward-rule-row-{}-{}", profile.id, rule.id);
-    let switch_id = format!("forward-rule-list-switch-{}-{}", profile.id, rule.id);
-    let menu_profile_id = profile.id.clone();
-    let menu_rule_id = rule.id.clone();
-    let menu_listen_host = rule.listen_host.clone();
-    let menu_listen_port = rule.listen_port;
-    let menu_kind = rule.kind;
-    let click_profile_id = profile.id.clone();
-    let click_rule_id = rule.id.clone();
-    let title = forward_rule_display_label(rule);
-    let click_controller = controller.clone();
-    let menu_controller = controller;
-    let control = render_forward_rule_connection_control(
-        actions.clone(),
-        profile.id.clone(),
-        rule.id.clone(),
-        switch_id,
-        state,
-    );
-
-    card_feedback(
-        list_item_card(
-            catalog_card_icon(AppIcon::Forward).into_any_element(),
-            v_flex()
-                .flex_1()
-                .min_w(px(0.0))
-                .justify_center()
-                .child(catalog_card_title(title))
-                .child(catalog_card_subtitle(profile.name.clone()))
-                .into_any_element(),
-            None,
-            Some(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .child(control)
-                    .into_any_element(),
-            ),
-            move |window, cx| {
-                ForwardingController::request_rule_edit(
-                    &click_controller,
-                    click_profile_id.clone(),
-                    click_rule_id.clone(),
-                    window,
-                    cx,
-                );
-            },
-        )
-        .id(item_id),
-        editing.then(|| ShellColors::current().selected),
-    )
-    .cursor_pointer()
-    .context_menu(move |menu, _window, _cx| {
-        build_forward_rule_context_menu(
-            menu,
-            menu_controller.clone(),
-            actions.clone(),
-            menu_profile_id.clone(),
-            menu_rule_id.clone(),
-            state.session_active,
-            menu_listen_host.clone(),
-            menu_listen_port,
-            menu_kind,
-        )
-    })
-    .border_0()
 }
 
 fn route_stop(content: impl IntoElement, first: bool, last: bool) -> impl IntoElement {
@@ -435,32 +395,22 @@ impl ForwardingController {
             window,
         );
         let profiles = self.profiles();
-        let selected_rule_label = editor_state
-            .port_forward_editor_profile_id
-            .as_deref()
-            .zip(editor_state.port_forward_editor_rule_id.as_deref())
-            .and_then(|(profile_id, rule_id)| {
-                profiles
-                    .iter()
-                    .find(|profile| profile.id == profile_id)
-                    .and_then(|profile| {
-                        profile
-                            .port_forwarding_rules
-                            .iter()
-                            .find(|rule| rule.id == rule_id)
-                    })
-            })
-            .map(forward_rule_display_label);
-        let is_editing_rule = selected_rule_label.is_some();
         let selected_rule_target = editor_state
             .port_forward_editor_profile_id
             .as_deref()
             .zip(editor_state.port_forward_editor_rule_id.as_deref())
             .map(|(profile_id, rule_id)| (profile_id.to_string(), rule_id.to_string()));
-        let selected_profile = editor_state
-            .port_forward_editor_profile_id
-            .as_deref()
-            .and_then(|profile_id| profiles.iter().find(|profile| profile.id == profile_id));
+        let is_editing_rule = selected_rule_target
+            .as_ref()
+            .is_some_and(|(profile_id, rule_id)| {
+                profiles.iter().any(|profile| {
+                    profile.id == *profile_id
+                        && profile
+                            .port_forwarding_rules
+                            .iter()
+                            .any(|rule| rule.id == *rule_id)
+                })
+            });
 
         let draft_id = selected_rule_target
             .as_ref()
@@ -479,33 +429,15 @@ impl ForwardingController {
             )
         });
         let close = controller.clone();
-        let subtitle = if let Some(profile) = selected_profile {
-            let active = self
-                .runtime
-                .online_session_count_for_profile(&profile.id, cx)
-                .to_string();
-            i18n::string_args(
-                "editor_drawer.route_summary",
-                &[
-                    ("name", &profile.name),
-                    ("rules", &profile.port_forwarding_rules.len().to_string()),
-                    ("online", &active),
-                ],
-            )
-        } else {
-            i18n::string(if is_editing_rule {
-                "forwarding.editor.edit_tunnel_rule"
-            } else {
-                "forwarding.editor.add_tunnel_rule"
-            })
-        };
         let header = drawer::header(
-            page_primary_icon_tile(AppIcon::Forward, 44., 16.),
+            {
+                let (mark, _, glyph) = forward_mark(editor_state.port_forward_kind);
+                mark.emblem(glyph, 44.)
+            },
             drawer::name(
                 &self.forms.label_input,
                 i18n::string("forwarding.fields.label"),
             ),
-            drawer::subtitle(subtitle),
             more,
             drawer::close_action(close),
         );
@@ -571,11 +503,17 @@ impl ForwardingController {
         let rules_with_profiles: Vec<_> = profiles
             .iter()
             .enumerate()
-            .flat_map(|(profile_index, profile)| {
+            .flat_map(|(p, profile)| {
                 profile
                     .port_forwarding_rules
                     .iter()
-                    .map(move |rule| (profile_index, profile, rule))
+                    .enumerate()
+                    .map(move |(r, rule)| {
+                        (
+                            format!("forward-rule-layout-{}-{}", profile.id, rule.id).into(),
+                            (p, r),
+                        )
+                    })
             })
             .collect();
 
@@ -586,63 +524,25 @@ impl ForwardingController {
             .into_any_element();
         }
 
-        let is_list = self.view_mode.get() == ProfileViewMode::List;
-        let editing_rule_key = self.editing_rule_key();
-        let mut rules = Vec::with_capacity(rules_with_profiles.len());
-
-        for (_profile_index, profile, rule) in rules_with_profiles {
-            let runtime_state = self.port_forward_rule_runtime_state(&profile.id, &rule.id);
-            let state = ForwardRuleConnectionUiState::from_runtime(runtime_state.as_ref());
-            let editing = editing_rule_key
-                .as_ref()
-                .is_some_and(|(profile_id, rule_id)| {
-                    *profile_id == profile.id && *rule_id == rule.id
-                });
-
-            let item = if is_list {
-                render_forward_rule_list_row(
-                    controller.clone(),
-                    actions.clone(),
-                    profile,
-                    rule,
-                    state,
-                    editing,
-                )
-                .into_any_element()
-            } else {
+        let rules = layout.cards(
+            "forwarding-grid",
+            self.view_mode.get(),
+            rules_with_profiles,
+            move |(p, r), size, cx| {
+                let profile = &profiles[p];
                 render_forward_rule_card(
                     controller.clone(),
                     actions.clone(),
                     profile,
-                    rule,
-                    state,
-                    editing,
+                    &profile.port_forwarding_rules[r],
+                    size,
+                    cx,
                 )
                 .into_any_element()
-            };
-            rules.push((
-                format!("forward-rule-layout-{}-{}", profile.id, rule.id).into(),
-                item,
-            ));
-        }
-
-        let rules = animated_card_collection(
-            "forwarding-grid",
-            self.view_mode.get(),
-            layout.columns(),
-            8.0,
-            rules,
+            },
         );
 
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap_4()
-            .child(page_section_title(i18n::string(
-                "forwarding.page.forwarding_rules",
-            )))
-            .child(rules)
-            .into_any_element()
+        rules.into_any_element()
     }
 
     pub(in crate::ui) fn render_forward_page(
@@ -691,7 +591,10 @@ impl ForwardingController {
                     .w_full()
                     .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                     .mx_auto()
-                    .justify_end()
+                    .justify_between()
+                    .child(page_section_title(i18n::string(
+                        "forwarding.page.forwarding_rules",
+                    )))
                     .child(view_mode_switcher(
                         "forwarding-view-mode",
                         self.view_mode.get(),
@@ -714,7 +617,7 @@ impl ForwardingController {
                     .size_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .gap_4()
+                    .gap(space(8.))
                     .child(header)
                     .child(
                         div().flex_1().min_w(px(0.0)).min_h(px(0.0)).child(
@@ -725,7 +628,6 @@ impl ForwardingController {
                                         .min_w_0()
                                         .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                         .mx_auto()
-                                        .pt_5()
                                         .pb(space(12.0 + layout.nav_clearance))
                                         .child(self.render_port_forward_saved_rules(
                                             controller, actions, layout,

@@ -1406,7 +1406,6 @@ no_matches_title = "没有匹配的可信主机"
 no_matches = "当前筛选下没有匹配的可信主机。"
 clear_filter = "重置筛选条件"
 unlinked = "未关联配置"
-port_badge = "端口 {port}"
 empty = "暂无受信任的主机"
 
 [trusted.prompt]
@@ -1546,6 +1545,10 @@ generated = "已生成"
 imported = "已导入"
 
 [keychain.card]
+source = "来源"
+storage = "存储位置"
+comment = "备注"
+unavailable = "此密钥或身份已不可用"
 os_keyring_badge = "系统凭据存储"
 no_comment = "无备注"
 available_through_ssh_agent = "可通过本地 SSH Agent 使用。"
@@ -1568,7 +1571,6 @@ no_agent_identities_copy = "启动 ssh-agent 或 Pageant，然后刷新此页以
 [keychain.editor]
 import_key = "导入密钥"
 title = "创建托管密钥"
-os_keyring_ready = "系统凭据存储已就绪"
 storage_unavailable = "存储不可用"
 generate_key = "生成密钥"
 generating = "正在生成……"
@@ -1852,10 +1854,9 @@ local = "本地"
 remote = "远端"
 dynamic = "动态（SOCKS5）"
 profile_switching_disabled = "编辑现有规则时无法切换主机配置。"
-edit_tunnel_rule = "编辑隧道规则"
-add_tunnel_rule = "添加隧道规则"
 
 [forwarding.page]
+dynamic = "动态"
 forwarding_rules = "转发规则"
 
 [forwarding.empty]
@@ -2652,4 +2653,3 @@ stop = "停止测试"
 success = "连接成功 · {ms} ms"
 remove = "移除信任"
 copy = "脚本已复制"
-route_summary = "{name} · {rules} 条规则 · {online} 个在线会话"

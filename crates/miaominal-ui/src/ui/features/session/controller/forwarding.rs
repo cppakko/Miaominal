@@ -299,11 +299,6 @@ impl crate::ui::contracts::ForwardingRuntime for SessionForwardingRuntime {
                 .has_port_forward_rule_session(profile_id, rule_id)
         })
     }
-    fn online_session_count_for_profile(&self, profile_id: &str, cx: &App) -> usize {
-        self.0.upgrade().map_or(0, |owner| {
-            owner.read(cx).online_session_count_for_profile(profile_id)
-        })
-    }
     fn sync_rules(&self, profile_id: &str, rules: &[PortForwardRule], cx: &mut App) -> usize {
         self.0.upgrade().map_or(0, |owner| {
             owner

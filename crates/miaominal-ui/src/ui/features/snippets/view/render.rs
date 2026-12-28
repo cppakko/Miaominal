@@ -1,190 +1,176 @@
 use crate::ui::assets::AppIcon;
+use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
-use crate::ui::components::catalog_card::{
-    card_feedback, catalog_card_content, catalog_card_icon, catalog_card_subtitle,
-    catalog_card_surface, catalog_card_title,
-};
+use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
+use crate::ui::components::editor_drawer as drawer;
 use crate::ui::components::empty_state::{EmptyState, empty_state_tonal_action};
-use crate::ui::components::group_accent::group_accent_palette;
-use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
-use crate::ui::components::tokens::color_with_alpha;
-use crate::ui::components::{CatalogLayout, animated_card_collection};
+use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{EditorFooterActionTone, editor_footer_button, md3_select};
 use crate::ui::components::{
     TextInputSurface, dock_action_button, editor_footer_actions, field_label, icon_button,
-    list_item_card, page_section_title, surface_text_editor_stack, surface_text_input,
-    view_mode_switcher,
+    page_section_title, surface_text_editor_stack, surface_text_input, view_mode_switcher,
 };
-use crate::ui::components::{editor_drawer as drawer, page_primary_icon_tile};
-use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::snippets::SnippetsController;
 use crate::ui::i18n;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{
+    Icon,
+    menu::{DropdownMenu as _, PopupMenuItem},
+};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, MouseButton, SharedString, Window, div, px, rgb};
+use gpui_kit::{App, Entity, SharedString, Window, div, px, rgb};
 use miaominal_core::snippet::SnippetRecord;
 
 const SNIPPET_EDITOR_HEIGHT: f32 = 288.0;
 
-fn snippets_truncate(value: &str, max_chars: usize) -> String {
-    let chars: Vec<_> = value.chars().collect();
-    if chars.len() <= max_chars {
-        return value.to_string();
-    }
-
-    let visible: String = chars
-        .into_iter()
-        .take(max_chars.saturating_sub(3))
-        .collect();
-    format!("{visible}...")
-}
-
-fn snippet_script_preview(script: &str) -> String {
-    script
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| snippets_truncate(line, 44))
-        .unwrap_or_else(|| i18n::string("snippets.preview.empty"))
+fn script_icon() -> Icon {
+    Icon::default().data(include_bytes!("../../../assets/script.svg"))
 }
 
 fn snippet_package_card(
     title: String,
-    snippet_count: usize,
-    is_selected: bool,
+    count: usize,
+    selected: bool,
+    size: CardSize,
+    cx: &App,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let material = miaominal_settings::current_theme().material;
-    let palette = group_accent_palette(&title, &material);
-    let count = snippet_count.to_string();
-    let count_label = if snippet_count == 1 {
-        i18n::string_args("snippets.package_card.count_one", &[("count", &count)])
+    let count_label = i18n::string_args(
+        if count == 1 {
+            "snippets.package_card.count_one"
+        } else {
+            "snippets.package_card.count_other"
+        },
+        &[("count", &count.to_string())],
+    );
+    let mark = Mark::package(&title);
+    let hint = if selected {
+        AppIcon::Check
     } else {
-        i18n::string_args("snippets.package_card.count_other", &[("count", &count)])
+        AppIcon::Next
     };
-    let item_id = SharedString::from(format!("snippet-package-card-{}", title.as_str()));
-    let icon = miaominal_core::snippet::package_initials(&title)
-        .unwrap_or_else(|| i18n::string("snippets.package_card.fallback_icon"));
+    CatalogCard {
+        id: format!("snippet-package-card-{title}").into(),
+        size,
+        selected,
+        mark,
+        glyph: Icon::new(AppIcon::Folder),
+        tooltip: format!("{title} · {count_label}"),
+        title,
+        badge: None,
+        details: card::metadata().child(count_label),
+    }
+    .render(card::Tail::Indicator(hint), cx, on_click)
+}
 
-    let card = card_feedback(
-        catalog_card_surface().id(item_id),
-        is_selected.then(|| rgb(palette.accent_container).into()),
-    )
-    .cursor_pointer()
-    .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
-        on_click(window, cx);
+fn copy_script(owner: &Entity<SnippetsController>, script: String, cx: &mut App) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(script));
+    owner.update(cx, |_, cx| {
+        cx.emit(crate::ui::contracts::commands::AppCommand::Feedback(
+            i18n::string("editor_drawer.copy"),
+        ))
     });
-    card.child(catalog_card_content(
-        div()
-            .size(px(ShellMetrics::CARD_ICON_SIZE))
-            .flex_shrink_0()
-            .rounded(px(ShellMetrics::CARD_ICON_RADIUS))
-            .bg(if is_selected {
-                rgb(palette.accent)
-            } else {
-                color_with_alpha(palette.accent, 0x28)
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(miaominal_settings::FontSize::Input.scaled())
-            .text_color(rgb(if is_selected {
-                palette.on_accent
-            } else {
-                palette.accent
-            }))
-            .child(icon),
-        catalog_card_title(title).when(is_selected, |title| {
-            title.text_color(rgb(palette.on_accent_container))
-        }),
-        Some(count_label.into()),
-        None,
-        None,
-    ))
 }
 
 fn snippet_command_card(
+    controller: Entity<SnippetsController>,
     snippet: &SnippetRecord,
-    editing: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    selected: bool,
+    size: CardSize,
+    cx: &App,
+    on_open: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
     let preview = snippet
         .script
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())
+        .find(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| i18n::string("snippets.preview.empty"));
-    let item_id = SharedString::from(format!("snippet-card-{}", snippet.id.as_str()));
-
-    card_feedback(
-        catalog_card_surface().id(item_id),
-        editing.then(|| ShellColors::current().selected),
+    let title = snippet.description.clone();
+    let tooltip = [
+        title.as_str(),
+        snippet.package.trim(),
+        snippet.language.trim(),
+        &preview,
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let mark = Mark::package(&snippet.package);
+    let item_id = if size.list() {
+        format!("snippet-row-{}", snippet.id)
+    } else {
+        format!("snippet-card-{}", snippet.id)
+    };
+    let id = snippet.id.clone();
+    let copy = {
+        let controller = controller.clone();
+        let id = id.clone();
+        move |cx: &mut App| {
+            let script = controller
+                .read(cx)
+                .snippets
+                .borrow()
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.script.clone());
+            if let Some(script) = script {
+                copy_script(&controller, script, cx)
+            }
+        }
+    };
+    let shortcut = card::action(
+        format!("snippet-copy-{id}"),
+        size,
+        AppIcon::Copy,
+        i18n::string("workspace.menu.copy"),
+        true,
+        cx,
     )
-    .cursor_pointer()
-    .on_mouse_down(MouseButton::Left, move |_, window: &mut Window, cx| {
-        on_click(window, cx);
-    })
-    .child(catalog_card_content(
-        catalog_card_icon(AppIcon::Notebook),
-        catalog_card_title(snippet.description.clone()),
-        Some(preview.into()),
-        None,
-        None,
-    ))
-}
-
-fn snippet_list_row(
-    snippet: &SnippetRecord,
-    editing: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-    let preview = snippet_script_preview(&snippet.script);
-    let package_label =
-        (!snippet.package.trim().is_empty()).then(|| snippets_truncate(snippet.package.trim(), 20));
-    let language_label =
-        (!snippet.language.trim().is_empty()).then(|| snippet.language.trim().to_string());
-    let item_id = SharedString::from(format!("snippet-row-{}", snippet.id.as_str()));
-
-    card_feedback(
-        list_item_card(
-            catalog_card_icon(AppIcon::Notebook).into_any_element(),
-            v_flex()
-                .flex_1()
-                .min_w(px(0.0))
-                .justify_center()
-                .child(catalog_card_title(snippet.description.clone()))
-                .child(catalog_card_subtitle(preview))
-                .into_any_element(),
-            Some(
-                v_flex()
-                    .items_end()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .when_some(package_label, |this, package| {
-                        this.child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Body.scaled())
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(package),
-                        )
-                    })
-                    .when_some(language_label, |this, language| {
-                        this.child(catalog_card_subtitle(language))
-                    })
-                    .into_any_element(),
-            ),
-            None,
-            move |window, cx| {
-                on_click(window, cx);
-            },
+    .on_click({
+        let copy = copy.clone();
+        move |_, _, cx| copy(cx)
+    });
+    let open = on_open.clone();
+    let more = card::more(&item_id, size, cx).dropdown_menu(move |menu, _, _| {
+        let open = open.clone();
+        let copy = copy.clone();
+        let controller = controller.clone();
+        let id = id.clone();
+        menu.item(
+            PopupMenuItem::new(i18n::string("snippets.editor.edit_title"))
+                .on_click(move |_, w, cx| open(w, cx)),
         )
-        .id(item_id),
-        editing.then(|| ShellColors::current().selected),
-    )
+        .item(
+            PopupMenuItem::new(i18n::string("workspace.menu.copy"))
+                .on_click(move |_, _, cx| copy(cx)),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new(i18n::string("dialogs.snippet_delete.confirm")).on_click(
+                move |_, _, cx| {
+                    controller.update(cx, |owner, cx| owner.request_snippet_delete(&id, cx))
+                },
+            ),
+        )
+    });
+    let actions = h_flex().gap(space(2.)).child(shortcut).child(more);
+    CatalogCard {
+        id: item_id.into(),
+        size,
+        selected,
+        mark,
+        glyph: script_icon(),
+        title,
+        tooltip,
+        badge: None,
+        details: card::metadata().child(card::code(preview)),
+    }
+    .render(card::Tail::Actions(actions.into_any_element()), cx, on_open)
 }
 
 impl SnippetsController {
@@ -196,7 +182,7 @@ impl SnippetsController {
         cx: &App,
     ) -> gpui_kit::AnyElement {
         let catalog_view = self.catalog_view();
-        let snippets = self.snippets().clone();
+        let snippets = self.snippets();
         let editing_snippet_id = self.editing_snippet_id();
         let selected_package_filter = catalog_view.snippets_package_filter.as_deref();
         let mut package_summaries: Vec<_> = snippets
@@ -219,8 +205,9 @@ impl SnippetsController {
             })
             .collect();
 
+        let catalog_empty = snippets.is_empty();
         let mut visible_snippets: Vec<_> = snippets
-            .iter()
+            .into_iter()
             .filter(|snippet| {
                 selected_package_filter
                     .is_none_or(|package| snippet.package.eq_ignore_ascii_case(package))
@@ -234,7 +221,7 @@ impl SnippetsController {
         });
 
         let empty_results = visible_snippets.is_empty();
-        if snippets.is_empty() {
+        if catalog_empty {
             return EmptyState::new(
                 AppIcon::Notebook,
                 i18n::string("snippets.empty.no_snippets_title"),
@@ -246,7 +233,7 @@ impl SnippetsController {
             .into_any_element();
         }
 
-        let is_list = catalog_view.snippets_view_mode == ProfileViewMode::List;
+        let has_groups = !package_summaries.is_empty();
         let header = v_flex()
             .w_full()
             .min_w(px(0.0))
@@ -258,7 +245,12 @@ impl SnippetsController {
                     .min_w(px(0.0))
                     .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                     .mx_auto()
-                    .justify_end()
+                    .justify_between()
+                    .child(page_section_title(i18n::string(if has_groups {
+                        "snippets.page.packages"
+                    } else {
+                        "snippets.page.snippets"
+                    })))
                     .child(view_mode_switcher(
                         "snippets-view-mode",
                         catalog_view.snippets_view_mode,
@@ -278,10 +270,10 @@ impl SnippetsController {
             .min_w(px(0.0))
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .gap_6()
+            .gap(space(18.))
             .when(empty_results, |content| content.h_full().min_h_0())
             .when(!empty_results, |content| content.pb(space(12.0)))
-            .when(!package_summaries.is_empty(), |this| {
+            .when(has_groups, |this| {
                 this.child(
                     v_flex()
                         .w_full()
@@ -289,10 +281,10 @@ impl SnippetsController {
                         .gap_2()
                         .flex_shrink_0()
                         .text_size(miaominal_settings::FontSize::Input.scaled())
-                        .child(page_section_title(i18n::string("snippets.page.packages")))
                         .child(
-                            layout.grid(
+                            layout.cards(
                                 "snippet-packages-grid",
+                                catalog_view.snippets_view_mode,
                                 package_summaries
                                     .into_iter()
                                     .map(|(package, count)| {
@@ -308,12 +300,14 @@ impl SnippetsController {
                                     .collect(),
                                 {
                                     let controller = controller.clone();
-                                    move |(package, count, selected), _| {
+                                    move |(package, count, selected), size, cx| {
                                         let controller = controller.clone();
                                         snippet_package_card(
                                             package.clone(),
                                             count,
                                             selected,
+                                            size,
+                                            cx,
                                             move |_, cx| {
                                                 controller.update(cx, |controller, cx| {
                                                     controller.toggle_snippets_package_filter(
@@ -334,17 +328,11 @@ impl SnippetsController {
                 v_flex()
                     .w_full()
                     .min_w(px(0.0))
-                    .gap_4()
+                    .gap(space(8.))
                     .when(empty_results, |section| section.flex_1().min_h_0())
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_3()
-                            .child(page_section_title(i18n::string("snippets.page.snippets"))),
-                    )
+                    .when(has_groups, |section| {
+                        section.child(page_section_title(i18n::string("snippets.page.snippets")))
+                    })
                     .child(if visible_snippets.is_empty() {
                         let clear_controller = controller.clone();
                         EmptyState::new(
@@ -371,34 +359,30 @@ impl SnippetsController {
                         .min_h_0()
                         .into_any_element()
                     } else {
-                        animated_card_collection(
-                            "snippets-grid",
-                            catalog_view.snippets_view_mode,
-                            layout.columns(),
-                            8.0,
-                            visible_snippets
-                                .into_iter()
-                                .map(|snippet| {
+                        layout
+                            .cards(
+                                "snippets-grid",
+                                catalog_view.snippets_view_mode,
+                                visible_snippets
+                                    .into_iter()
+                                    .map(|s| (format!("snippet-layout-{}", s.id).into(), s))
+                                    .collect(),
+                                move |snippet, size, cx| {
                                     let on_open_existing = on_open_existing.clone();
-                                    let snippet_id = snippet.id.clone();
-                                    let editing =
-                                        editing_snippet_id.as_deref() == Some(snippet_id.as_str());
-                                    let layout_id = format!("snippet-layout-{snippet_id}").into();
-                                    let on_open = move |window: &mut Window, cx: &mut App| {
-                                        on_open_existing(snippet_id.clone(), window, cx);
-                                    };
-                                    let item = if is_list {
-                                        snippet_list_row(snippet, editing, on_open)
-                                            .into_any_element()
-                                    } else {
-                                        snippet_command_card(snippet, editing, on_open)
-                                            .into_any_element()
-                                    };
-                                    (layout_id, item)
-                                })
-                                .collect(),
-                        )
-                        .into_any_element()
+                                    let id = snippet.id.clone();
+                                    let editing = editing_snippet_id.as_ref() == Some(&id);
+                                    snippet_command_card(
+                                        controller.clone(),
+                                        &snippet,
+                                        editing,
+                                        size,
+                                        cx,
+                                        move |window, cx| on_open_existing(id.clone(), window, cx),
+                                    )
+                                    .into_any_element()
+                                },
+                            )
+                            .into_any_element()
                     }),
             );
 
@@ -410,7 +394,7 @@ impl SnippetsController {
                     .size_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .gap_6()
+                    .gap(space(8.))
                     .child(header)
                     .child(
                         div()
@@ -467,11 +451,6 @@ impl SnippetsController {
         );
         let available_packages = Self::collect_available_snippet_packages(&self.snippets.borrow());
         let forms = self.snippets_forms();
-        let editor_title = if is_editing {
-            i18n::string("snippets.editor.edit_title")
-        } else {
-            i18n::string("snippets.editor.create_title")
-        };
 
         let more = is_editing.then(|| {
             let target = controller.clone();
@@ -486,16 +465,11 @@ impl SnippetsController {
         let close = controller.clone();
         let package = self.snippet_package_value(cx);
         let header = drawer::header(
-            page_primary_icon_tile(AppIcon::Notebook, 44., 16.),
+            Mark::package(&package).emblem(script_icon(), 44.),
             drawer::name(
                 &forms.description_input,
                 i18n::string("snippets.editor.action_description"),
             ),
-            drawer::subtitle(if package.is_empty() {
-                editor_title
-            } else {
-                package
-            }),
             more,
             drawer::close_action(close),
         );
@@ -510,12 +484,7 @@ impl SnippetsController {
                 cx,
                 move |_, cx| {
                     let text = script.read(cx).value().to_string();
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-                    copy.update(cx, |_, cx| {
-                        cx.emit(crate::ui::contracts::commands::AppCommand::Feedback(
-                            i18n::string("editor_drawer.copy"),
-                        ))
-                    });
+                    copy_script(&copy, text, cx);
                 },
             )
             .into_any_element(),

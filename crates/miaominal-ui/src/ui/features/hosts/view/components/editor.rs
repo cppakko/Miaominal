@@ -386,7 +386,6 @@ impl HostsController {
                 Some(i18n::string("hosts.editor.fields.label")),
                 i18n::string("editor_drawer.edit_name"),
             ),
-            gpui_kit::Empty,
             more,
             drawer::close_action(close),
         );

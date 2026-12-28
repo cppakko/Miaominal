@@ -30,6 +30,8 @@ pub(in crate::ui) enum KeychainPageView {
 pub(in crate::ui) enum KeychainEditorMode {
     Import,
     Deploy,
+    ManagedDetails,
+    AgentDetails,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +81,7 @@ pub(in crate::ui) struct KeychainController {
     pub(super) secrets: SecretStore,
     pub(super) known_hosts: KnownHostsStore,
     pub(super) local_vault_status: LocalVaultStatus,
+    pub(super) view_mode: crate::ui::contracts::navigation::ProfileViewMode,
     pub(super) page_view: KeychainPageView,
     pub(super) editor_mode: KeychainEditorMode,
     pub(super) editor_open: bool,
@@ -88,7 +91,7 @@ pub(in crate::ui) struct KeychainController {
     pub(super) import_passphrase_visible: bool,
     pub(super) deploy_in_progress: bool,
     pub(super) editor_draft_source: Option<ManagedKeySource>,
-    pub(super) deploy_key_id: Option<String>,
+    pub(super) editor_item_id: Option<String>,
     pub(super) pending_managed_key_delete: Option<PendingManagedKeyDeleteState>,
     pub(super) pending_managed_key_rename: Option<PendingManagedKeyRenameState>,
     pub(super) status_message: String,
@@ -345,6 +348,7 @@ impl KeychainController {
             secrets: args.secrets,
             known_hosts: args.known_hosts,
             local_vault_status: args.local_vault_status,
+            view_mode: crate::ui::contracts::navigation::ProfileViewMode::Grid,
             page_view: KeychainPageView::ManagedKeys,
             editor_mode: KeychainEditorMode::Import,
             editor_open: false,
@@ -354,7 +358,7 @@ impl KeychainController {
             import_passphrase_visible: false,
             deploy_in_progress: false,
             editor_draft_source: None,
-            deploy_key_id: None,
+            editor_item_id: None,
             pending_managed_key_delete: None,
             pending_managed_key_rename: None,
             status_message: String::new(),
@@ -410,7 +414,7 @@ impl KeychainController {
         if self.editor_open {
             self.editor_open = false;
             self.editor_mode = KeychainEditorMode::Import;
-            self.deploy_key_id = None;
+            self.editor_item_id = None;
             cx.emit(AppCommand::SidebarEditorStateChanged(None));
             cx.notify();
         }

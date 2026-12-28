@@ -91,7 +91,7 @@ fn palette(slot: usize, material: &MaterialTheme) -> GroupAccentPalette {
     }
 }
 
-fn fnv1a_slot(name: &str) -> usize {
+pub(super) fn fnv1a_slot(name: &str) -> usize {
     let mut hash: u64 = 14695981039346656037;
     for byte in name.bytes() {
         let b = if byte.is_ascii_uppercase() {

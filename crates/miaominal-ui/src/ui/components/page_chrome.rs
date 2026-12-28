@@ -1,11 +1,10 @@
-use super::icon_tile::{IconTileTone, icon_tile};
 use super::view_mode_motion::view_mode_progress;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::i18n;
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::{
     App, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
     ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -161,13 +160,4 @@ impl RenderOnce for ViewModeSwitcher {
                 }),
             )
     }
-}
-
-pub(crate) fn page_primary_icon_tile(icon: AppIcon, size: f32, corner_radius: f32) -> Div {
-    icon_tile(
-        Icon::new(icon).small(),
-        size,
-        corner_radius,
-        IconTileTone::Primary,
-    )
 }

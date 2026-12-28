@@ -1741,14 +1741,6 @@ impl SessionController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn online_session_count_for_profile(&self, profile_id: &str) -> usize {
-        self.tabs
-            .borrow()
-            .values()
-            .filter(|session| session.profile_id == profile_id && session.commands.is_some())
-            .count()
-    }
-
     fn port_forward_rule_session_id(&self, profile_id: &str, rule_id: &str) -> Option<TabId> {
         self.tabs.borrow().iter().find_map(|(tab_id, session)| {
             (session.profile_id == profile_id
