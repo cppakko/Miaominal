@@ -161,7 +161,7 @@ Bridge 不会把密码或私钥导出到生成的配置，支持连接审批、�
 
 ## 从源码构建
 
-先安装最新稳定版 Rust 工具链（`rustup update stable`）并获取仓库源码，然后在仓库根目录执行以下命令。Rust 1.98.1 无法编译 GPUI Kit 1.0 的桌面依赖。
+先安装最新稳定版 Rust 工具链（`rustup update stable`）并获取仓库源码，然后在仓库根目录执行以下命令。使用 GPUI Kit 1.2 的桌面端已在 Windows 上用 Rust 1.100.1 通过 `cargo check`。
 
 ### macOS 示例
 

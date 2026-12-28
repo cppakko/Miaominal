@@ -49,7 +49,7 @@ futures = "0.3"
 httparse = "1"
 flate2 = "1"
 fs2 = "0.4.3"
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre"] }
 image = { version = "0.25", default-features = false }
 keyring = { version = "4.1.2", features = [
     "apple-native-keyring-store",

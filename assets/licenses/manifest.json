@@ -7223,7 +7223,7 @@
       "copyrights": []
     },
     {
-      "name": "gpui-base@1.0.0",
+      "name": "gpui-base@1.2.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7234,20 +7234,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-base/1.0.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-base/1.2.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-base/1.0.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-base/1.2.0/download!/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-component-macros@1.0.0",
+      "name": "gpui-component-macros@1.2.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7258,20 +7258,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-component-macros/1.0.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-component-macros/1.2.0/download",
       "upstream": null,
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-component-macros/1.0.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-component-macros/1.2.0/download!/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-component@1.0.0",
+      "name": "gpui-component@1.2.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7282,20 +7282,20 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-component/1.0.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-component/1.2.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://crates.io/api/v1/crates/gpui-component/1.0.0/download!/LICENSE-APACHE",
+          "source": "https://crates.io/api/v1/crates/gpui-component/1.2.0/download!/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-kit-assets@1.0.0",
+      "name": "gpui-kit-assets@1.2.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7306,25 +7306,25 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.2.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-LUCIDE",
-          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download!/LICENSE-LUCIDE",
+          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.2.0/download!/LICENSE-LUCIDE",
           "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
         },
         {
           "title": "assets/icons/copyright.svg",
-          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.0.0/download!/assets/icons/copyright.svg",
+          "source": "https://crates.io/api/v1/crates/gpui-kit-assets/1.2.0/download!/assets/icons/copyright.svg",
           "sha256": "c48dd4821477080b092fcf209b3c45314c0405f0b5830a3f84b02ef02d0a7823"
         }
       ],
       "copyrights": []
     },
     {
-      "name": "gpui-kit@1.0.0",
+      "name": "gpui-kit@1.2.0",
       "kind": "cargo",
       "declared_license": "Apache-2.0",
       "targets": [
@@ -7335,18 +7335,18 @@
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
       ],
-      "source": "https://crates.io/api/v1/crates/gpui-kit/1.0.0/download",
+      "source": "https://crates.io/api/v1/crates/gpui-kit/1.2.0/download",
       "upstream": "https://github.com/longbridge/gpui-kit",
       "developers": [],
       "documents": [
         {
           "title": "LICENSE-APACHE",
-          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/418ca9386eed10fc33e1d2bf778fb987180366b5/LICENSE-APACHE",
           "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
         },
         {
           "title": "LICENSE-DOCS.md",
-          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-DOCS.md",
+          "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/418ca9386eed10fc33e1d2bf778fb987180366b5/LICENSE-DOCS.md",
           "sha256": "8a9ccf144b2d5bf5aae56abdc6e723e17e1ba4de1f5d515b3b644288fd4fc16f"
         }
       ],
