@@ -1,7 +1,9 @@
 pub(crate) mod animation;
 pub(in crate::ui) mod button;
+pub(in crate::ui) mod connection;
 pub(crate) mod host_key_prompt;
 pub(in crate::ui) mod profile_icon;
+pub(in crate::ui) mod prompt;
 pub(in crate::ui) mod shell_tokens;
 pub(crate) mod system_file_icons;
 pub(crate) mod tokens;

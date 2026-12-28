@@ -5725,7 +5725,6 @@ dependencies = [
  "rand 0.10.1",
  "reqwest 0.13.4",
  "resvg 0.47.0",
- "rfd",
  "roxmltree 0.21.1",
  "russh",
  "russh-sftp",

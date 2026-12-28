@@ -229,6 +229,10 @@ impl Button {
         self.inner = self.inner.dropdown_caret(value);
         self
     }
+    pub(crate) fn track_focus(mut self, focus: &gpui_kit::FocusHandle) -> Self {
+        self.inner = self.inner.track_focus(focus);
+        self
+    }
     pub(crate) fn tab_stop(mut self, value: bool) -> Self {
         self.inner = self.inner.tab_stop(value);
         self

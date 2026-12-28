@@ -375,6 +375,7 @@ action = "显示引导"
 description = "重新打开首次启动欢迎页，以便导入配置或调整基础偏好。"
 
 [settings.about.data_directory]
+confirm = "更改并退出"
 title = "数据存储"
 description = "选择 Miaominal 保存设置、连接、保险库和聊天记录的位置。"
 label = "数据目录"
@@ -695,6 +696,7 @@ cancel = "取消"
 confirm = "删除"
 
 [dialogs.common]
+close = "关闭"
 cancel = "取消"
 submit = "提交"
 

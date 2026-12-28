@@ -143,8 +143,8 @@ fn open_main_window(cx: &mut App, runtime: TokioHandle) {
                     cx.activate(true);
                 }
                 Err(error) => {
-                    show_startup_error("Miaominal".into(), error.to_string());
-                    cx.quit();
+                    eprintln!("failed to open main window: {error:#}");
+                    miaominal_ui::open_startup_error("Miaominal".into(), error.to_string(), cx);
                 }
             }
         });
@@ -200,12 +200,13 @@ fn activate_main_window(cx: &mut App, runtime: TokioHandle) {
 fn show_startup_error(title: String, message: String) {
     eprintln!("{title}: {message}");
     if ensure_graphical_session().is_ok() {
-        let _ = rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Error)
-            .set_title(&title)
-            .set_description(&message)
-            .set_buttons(rfd::MessageButtons::Ok)
-            .show();
+        // Instance errors happen before the main application's event loop exists.
+        gpui_kit::application()
+            .with_assets(AppAssets)
+            .run(move |cx| {
+                gpui_kit::init(cx);
+                miaominal_ui::open_startup_error(title, message, cx);
+            });
     }
 }
 

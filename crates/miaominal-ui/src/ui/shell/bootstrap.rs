@@ -26,6 +26,9 @@ const fn locale_refresh_domains() -> [LocaleRefreshDomain; 5] {
 fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
     let weak = cx.weak_entity();
     cx.intercept_keystrokes(move |event, window, cx| {
+        if window.has_active_prompt() {
+            return;
+        }
         if let Some(view) = weak.upgrade() {
             view.update(cx, |this, cx| {
                 this.remember_overlay_trigger_focus(window, cx)

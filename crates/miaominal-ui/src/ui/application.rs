@@ -1288,6 +1288,7 @@ pub fn initialize_application_state(runtime: TokioHandle, cx: &mut App) {
     if cx.has_global::<GlobalApplicationState>() {
         return;
     }
+    crate::ui::components::prompt::install(cx);
     let state = cx.new(|_| ApplicationState::load(runtime));
     state.update(cx, |state, cx| state.start_runtime_observers(cx));
     cx.set_global(GlobalApplicationState(state));

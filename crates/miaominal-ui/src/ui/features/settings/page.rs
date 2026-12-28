@@ -2402,73 +2402,53 @@ fn choose_data_directory(window: &Window, cx: &mut App) {
     let dialog = rfd::AsyncFileDialog::new()
         .set_parent(window)
         .set_title(i18n::string("settings.about.data_directory.dialog_title"));
-    cx.spawn(async move |cx| {
-        let Some(folder) = dialog.pick_folder().await else {
-            return;
-        };
-        let path = folder.path().to_path_buf();
-        cx.update(move |cx| {
-            let Some(window_handle) = cx.active_window() else {
+    window
+        .spawn(cx, async move |cx| {
+            let Some(folder) = dialog.pick_folder().await else {
                 return;
             };
-            if let Err(error) = window_handle.update(cx, move |_, window, cx| {
+            let path = folder.path().to_path_buf();
+            if let Err(error) = cx.update(move |window, cx| {
                 request_data_directory_change_confirmation(path, window, cx);
             }) {
                 log::debug!("failed to request data directory confirmation: {error:?}");
             }
-        });
-    })
-    .detach();
+        })
+        .detach();
 }
 
 fn request_data_directory_change_confirmation(
     path: std::path::PathBuf,
-    window: &Window,
+    window: &mut Window,
     cx: &mut App,
 ) {
     let description = i18n::string_args(
         "settings.about.data_directory.confirm_message",
         &[("path", &path.display().to_string())],
     );
-    let dialog = rfd::AsyncMessageDialog::new()
-        .set_parent(window)
-        .set_level(rfd::MessageLevel::Warning)
-        .set_title(i18n::string("settings.about.data_directory.confirm_title"))
-        .set_description(description)
-        .set_buttons(rfd::MessageButtons::YesNo);
-    cx.spawn(async move |cx| {
-        if dialog.show().await != rfd::MessageDialogResult::Yes {
-            return;
-        }
-        cx.update(
-            move |cx| match miaominal_paths::schedule_data_dir_change(path) {
-                Ok(()) => cx.quit(),
-                Err(error) => {
-                    log::warn!("failed to schedule data directory change: {error:#}");
-                    let error = localized_data_directory_change_error(&error);
-                    let notification = error_notification(
-                        i18n::string("settings.about.data_directory.failed_title"),
-                        i18n::string_args(
-                            "settings.about.data_directory.failed",
-                            &[("error", &error)],
-                        ),
-                    );
-                    if let Some(window_handle) = cx.active_window()
-                        && let Err(update_error) = window_handle.update(cx, move |_, window, cx| {
-                            crate::ui::components::notifications::push_app_notification(
-                                window,
-                                notification,
-                                cx,
-                            );
-                        })
-                    {
-                        log::debug!("failed to show data directory change error: {update_error:?}");
-                    }
-                }
-            },
-        );
-    })
-    .detach();
+    crate::ui::components::prompt::confirm(
+        i18n::string("settings.about.data_directory.confirm_title"),
+        Some(description),
+        gpui_kit::PromptButton::ok(i18n::string("settings.about.data_directory.confirm")),
+        window,
+        cx,
+        move |window, cx| match miaominal_paths::schedule_data_dir_change(path) {
+            Ok(()) => cx.quit(),
+            Err(error) => {
+                log::warn!("failed to schedule data directory change: {error:#}");
+                let error = localized_data_directory_change_error(&error);
+                let notification = error_notification(
+                    i18n::string("settings.about.data_directory.failed_title"),
+                    i18n::string_args("settings.about.data_directory.failed", &[("error", &error)]),
+                );
+                crate::ui::components::notifications::push_app_notification(
+                    window,
+                    notification,
+                    cx,
+                );
+            }
+        },
+    );
 }
 
 fn localized_data_directory_change_error(error: &anyhow::Error) -> String {

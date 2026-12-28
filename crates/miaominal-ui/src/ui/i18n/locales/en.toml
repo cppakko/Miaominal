@@ -379,6 +379,7 @@ action = "Show onboarding"
 description = "Reopen the first-run welcome screen to import profiles or adjust basic preferences."
 
 [settings.about.data_directory]
+confirm = "Change and exit"
 title = "Data storage"
 description = "Choose where Miaominal keeps settings, connections, vault data, and chat history."
 label = "Data directory"
@@ -840,6 +841,7 @@ cancel = "Cancel"
 confirm = "Delete"
 
 [dialogs.common]
+close = "Close"
 cancel = "Cancel"
 submit = "Submit"
 

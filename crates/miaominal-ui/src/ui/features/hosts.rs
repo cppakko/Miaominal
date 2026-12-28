@@ -3610,6 +3610,7 @@ mod tests {
     ) {
         use crate::ui::contracts::TabId;
         cx.update(gpui_kit::init);
+        cx.update(crate::ui::components::prompt::install);
         let source = Rc::new(CatalogFixture::default());
         let (handle, harness) = crate::ui::windowing::open_test_window(
             WindowOptions {
@@ -3719,16 +3720,26 @@ mod tests {
             window.click("drawer-close", cx);
         })
         .unwrap();
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer(&i18n::string("dialogs.common.cancel"));
+        cx.update_window(handle, |_, window, cx| {
+            assert!(window.has_active_prompt());
+            window.render_frame(cx);
+            window.click("prompt-action-0", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             assert!(controller.read(cx).editor_state().host_editor_open);
+            assert!(!window.has_active_prompt());
+            window.render_frame(cx);
             window.click("host-editor-cancel", cx);
         })
         .unwrap();
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer(&i18n::string("editor_drawer.discard"));
+        cx.update_window(handle, |_, window, cx| {
+            assert!(window.has_active_prompt());
+            window.render_frame(cx);
+            window.click("prompt-action-1", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert!(!cx.update(|cx| controller.read(cx).editor_state().host_editor_open));
     }

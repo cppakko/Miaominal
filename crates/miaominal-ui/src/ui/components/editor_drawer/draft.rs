@@ -1,7 +1,7 @@
 //! Only explicit UI dismissals and switches ask to discard edits. Successful saves,
 //! catalog refreshes and tab restoration still use the controller directly.
-use crate::ui::i18n;
-use gpui_kit::{App, Context, Entity, PromptButton, PromptLevel, Window};
+use crate::ui::{components::prompt, i18n};
+use gpui_kit::{App, Context, Entity, PromptButton, Window};
 use std::{
     cell::Cell,
     hash::{BuildHasher, Hash, RandomState},
@@ -47,28 +47,19 @@ pub(in crate::ui) fn guard<T: Draft>(
     let Some(revision) = owner.read(cx).dirty_revision(cx) else {
         return owner.update(cx, |this, cx| proceed(this, window, cx));
     };
-    let answer = window.prompt(
-        PromptLevel::Warning,
-        &i18n::string("editor_drawer.discard_question"),
-        None,
-        &[
-            PromptButton::cancel(i18n::string("dialogs.common.cancel")),
-            PromptButton::new(i18n::string("editor_drawer.discard")),
-        ],
-        cx,
-    );
     let owner = owner.downgrade();
-    window
-        .spawn(cx, async move |cx| {
-            if answer.await == Ok(1) {
-                let _ = cx.update(|window, cx| {
-                    let _ = owner.update(cx, |this, cx| {
-                        if this.dirty_revision(cx) == Some(revision) {
-                            proceed(this, window, cx);
-                        }
-                    });
-                });
-            }
-        })
-        .detach();
+    prompt::confirm(
+        i18n::string("editor_drawer.discard_question"),
+        None,
+        PromptButton::new(i18n::string("editor_drawer.discard")),
+        window,
+        cx,
+        move |window, cx| {
+            let _ = owner.update(cx, |this, cx| {
+                if this.dirty_revision(cx) == Some(revision) {
+                    proceed(this, window, cx);
+                }
+            });
+        },
+    );
 }

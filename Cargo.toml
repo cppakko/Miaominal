@@ -124,7 +124,6 @@ notify.workspace = true
 open.workspace = true
 rand.workspace = true
 reqwest.workspace = true
-rfd.workspace = true
 roxmltree.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
