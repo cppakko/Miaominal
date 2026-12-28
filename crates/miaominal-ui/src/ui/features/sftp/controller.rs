@@ -563,9 +563,18 @@ impl Default for SftpLayoutState {
     }
 }
 
+/// One attempt per worker. Directory refreshes reuse the worker and never restart it.
+#[derive(Clone)]
+pub(super) struct SftpOpening {
+    pub(super) started: Instant,
+    pub(super) finished: Option<Instant>,
+    pub(super) summary: SharedString,
+}
+
 #[derive(Clone)]
 pub(in crate::ui) struct SftpTabState {
     connected: bool,
+    pub(super) opening: Option<SftpOpening>,
     pub(in crate::ui) profile_id: String,
     pub(in crate::ui) commands: Option<SftpCommandSender>,
     pub(in crate::ui) local_path: PathBuf,
@@ -604,6 +613,7 @@ impl SftpTabState {
     pub(in crate::ui) fn new(profile: &SessionProfile) -> Self {
         Self {
             connected: false,
+            opening: None,
             profile_id: profile.id.clone(),
             commands: None,
             local_path: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -1869,6 +1879,9 @@ impl SftpController {
             };
 
             tab.pending_remote_refresh_paths.clear();
+            if tab.connected {
+                tab.opening = None;
+            }
             tab.loading_remote = true;
             tab.last_error = None;
             let mut request_error = None;
@@ -1881,6 +1894,7 @@ impl SftpController {
                     Err(error) => {
                         let error = error.to_string();
                         tab.loading_remote = false;
+                        tab.opening = None;
                         tab.last_error = Some(error.clone());
                         request_error = Some(error);
                     }
@@ -3706,6 +3720,15 @@ impl SftpController {
             .or_else(|| self.catalog_query.profile(&profile_id))
     }
 
+    pub(in crate::ui) fn is_opening(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id)
+            .is_some_and(|tab| tab.opening.is_some() && !tab.connected)
+    }
+
+    pub(in crate::ui) fn opening_interrupted(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id).is_none_or(|tab| tab.opening.is_none()) || self.prompt(tab_id).is_some()
+    }
+
     pub(in crate::ui) fn chrome_snapshot(&self, tab_id: TabId) -> Option<SftpTabChromeSnapshot> {
         self.tab(tab_id).map(|tab| SftpTabChromeSnapshot {
             connected: tab.connected,
@@ -3778,10 +3801,16 @@ impl SftpController {
         });
         let profile = Self::resolve_start_profile(profile, owner, owner_profile)?;
         let profiles = self.catalog_query.profiles();
+        let started = Instant::now();
         let connection =
             self.service
                 .start_session(profile.clone(), profiles, self.catalog_query.proxies());
         let mut tab = SftpTabState::new(&profile);
+        tab.opening = Some(SftpOpening {
+            started,
+            finished: None,
+            summary: profile.connection_label().into(),
+        });
         tab.commands = Some(connection.commands);
         self.insert_tab(tab_id, tab);
         self.refresh_local_directory(tab_id, cx);
@@ -3932,6 +3961,9 @@ impl SftpController {
                 {
                     return;
                 }
+                if let Some(opening) = &mut tab.opening {
+                    opening.finished.get_or_insert_with(Instant::now);
+                }
                 tab.connected = true;
                 tab.remote_directory_request_id = None;
                 tab.requested_remote_path = None;
@@ -4027,6 +4059,7 @@ impl SftpController {
                 tab.remote_directory_request_id = None;
                 tab.requested_remote_path = None;
                 tab.loading_remote = false;
+                tab.opening = None;
                 tab_status = Some(i18n::string("session.status.error"));
                 tab.last_error = Some(format!("list_directory: {message}"));
                 tab.last_status = i18n::string_args(
@@ -4162,6 +4195,7 @@ impl SftpController {
                 if context == "list_directory" && tab.remote_directory_request_id.is_some() {
                     return;
                 }
+                tab.opening = None;
                 clear_host_key_prompt = true;
                 tab_status = Some(i18n::string("session.status.error"));
                 if context == "list_directory" {
@@ -4186,6 +4220,7 @@ impl SftpController {
                 clear_host_key_prompt = true;
                 tab_status = Some(i18n::string("session.status.closed"));
                 tab.connected = false;
+                tab.opening = None;
                 tab.commands = None;
                 tab.loading_remote = false;
                 tab.last_status = i18n::string("sftp.messages.session_closed");

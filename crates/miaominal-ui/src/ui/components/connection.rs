@@ -1,5 +1,4 @@
-//! The SSH worker owns progress. The pane only animates stages it actually saw.
-use super::super::controller::SshProgress;
+//! Connection animation shared by workspace and panel openings. The caller owns progress.
 use crate::ui::{assets::AppIcon, contracts::TabId};
 use gpui_kit::component::{IconNamed, h_flex, v_flex};
 use gpui_kit::{
@@ -7,13 +6,97 @@ use gpui_kit::{
     Point, SharedString, Styled, Task, TransformationMatrix, Window, canvas, div, fill, point,
     prelude::*, px, rgb, size,
 };
-use miaominal_ssh::SessionPhase;
 use std::time::{Duration, Instant};
 
-pub(in crate::ui) const SSH_SPREAD: Duration = Duration::from_millis(540);
-const CHECK_HOLD: f32 = 0.58;
-const REVEAL: f32 = 0.38;
+pub(in crate::ui) const WORKSPACE_SPREAD: Duration = Duration::from_millis(540);
 const FAILURE_SETTLED: f32 = 0.64;
+const BADGE_START: Duration = Duration::from_millis(185);
+
+#[derive(Clone, Copy)]
+struct Timing {
+    spread: Duration,
+    hold: f32,
+    reveal: f32,
+}
+
+impl Timing {
+    // The first visible frame must precede completion. Even the fastest
+    // handshake can no longer have an overlay after this upper bound.
+    fn settled(self, finished: Option<Instant>) -> bool {
+        finished.is_some_and(|at| {
+            at.elapsed()
+                >= self.spread + BADGE_START + Duration::from_secs_f32(self.hold + self.reveal)
+        })
+    }
+}
+
+const WORKSPACE: Timing = Timing {
+    spread: WORKSPACE_SPREAD,
+    hold: 0.58,
+    reveal: 0.38,
+};
+
+// A panel has no workspace transition to wait for. Keep the logo spring intact.
+const PANEL: Timing = Timing {
+    spread: Duration::from_millis(160),
+    hold: 0.46,
+    reveal: 0.26,
+};
+
+pub(in crate::ui) struct Progress {
+    started: Instant,
+    finished: Option<Instant>,
+    label: SharedString,
+    failed: bool,
+    retry: bool,
+    timing: Timing,
+    surface: Hsla,
+    key: &'static str,
+}
+
+impl Progress {
+    pub(in crate::ui) fn workspace(
+        started: Instant,
+        finished: Option<Instant>,
+        label: impl FnOnce() -> String,
+        failed: bool,
+        retry: bool,
+    ) -> Option<Self> {
+        if !failed && WORKSPACE.settled(finished) {
+            return None;
+        }
+        Some(Self {
+            started,
+            finished,
+            label: label().into(),
+            failed,
+            retry,
+            timing: WORKSPACE,
+            surface: surface_color(),
+            key: "workspace-connecting",
+        })
+    }
+
+    pub(in crate::ui) fn panel(
+        started: Instant,
+        finished: Option<Instant>,
+        label: impl FnOnce() -> String,
+    ) -> Option<Self> {
+        if PANEL.settled(finished) {
+            return None;
+        }
+        Some(Self {
+            started,
+            finished,
+            label: label().into(),
+            failed: false,
+            retry: false,
+            timing: PANEL,
+            surface: super::shell_tokens::ShellColors::current().canvas,
+            key: "sftp-connecting",
+        })
+    }
+}
 
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -31,6 +114,8 @@ struct Visible {
 }
 
 struct Frame {
+    timing: Timing,
+    surface: Hsla,
     summary: SharedString,
     label: SharedString,
     previous: Option<SharedString>,
@@ -45,19 +130,20 @@ struct Frame {
 impl Visible {
     fn sample(
         previous: Option<Self>,
-        progress: &SshProgress,
+        progress: &Progress,
         summary: impl FnOnce() -> String,
         now: Instant,
         reduced: bool,
     ) -> (Option<Frame>, Option<Self>) {
         let previous = previous.filter(|s| s.attempt == progress.started);
-        let failed = progress.stage.phase == SessionPhase::Failed;
+        let failed = progress.failed;
+        let timing = progress.timing;
         // A failed opening is a persistent page, including in background tabs
-        // and with reduced motion. Only a successful shell reveals a terminal.
+        // and with reduced motion. Only success reveals the content below.
         if !failed && progress.finished.is_some() && (previous.is_none() || reduced) {
             return (None, None);
         }
-        let label = SharedString::from(progress.label());
+        let label = progress.label.clone();
         let mut state = previous.unwrap_or_else(|| Self {
             attempt: progress.started,
             first_frame: if failed { progress.started } else { now },
@@ -81,11 +167,11 @@ impl Visible {
             let start = if progress.retry {
                 at
             } else {
-                at.max(state.first_frame + SSH_SPREAD + Duration::from_millis(185))
+                at.max(state.first_frame + timing.spread + BADGE_START)
             };
             now.saturating_duration_since(start).as_secs_f32()
         });
-        if !failed && outcome_age.is_some_and(|t| t >= CHECK_HOLD + REVEAL) {
+        if !failed && outcome_age.is_some_and(|t| t >= timing.hold + timing.reveal) {
             return (None, None);
         }
         if label != state.label {
@@ -94,7 +180,7 @@ impl Visible {
             state.changed_at = progress.finished.unwrap_or(now);
         }
         let change = if reduced
-            || state.changed_at < state.first_frame + SSH_SPREAD + Duration::from_millis(420)
+            || state.changed_at < state.first_frame + timing.spread + Duration::from_millis(420)
         {
             1.
         } else {
@@ -108,6 +194,8 @@ impl Visible {
             state.previous = None;
         }
         let frame = Frame {
+            timing,
+            surface: progress.surface,
             summary: state.summary.clone(),
             label: state.label.clone(),
             previous: state.previous.clone(),
@@ -125,9 +213,9 @@ impl Visible {
     }
 }
 
-pub(super) fn render(
+pub(in crate::ui) fn render(
     id: TabId,
-    progress: &SshProgress,
+    progress: &Progress,
     summary: impl FnOnce() -> String,
     failure_details: Option<AnyElement>,
     rounded: bool,
@@ -135,13 +223,13 @@ pub(super) fn render(
     cx: &App,
 ) -> Option<AnyElement> {
     let reduced = cx.reduce_motion();
-    let frame = window.with_global_id(("ssh-connecting", id.raw()).into(), |key, window| {
+    let frame = window.with_global_id((progress.key, id.raw()).into(), |key, window| {
         window.with_element_state::<Option<Visible>, _>(key, |prior, window| {
             let (frame, mut visible) =
                 Visible::sample(prior.flatten(), progress, summary, Instant::now(), reduced);
             if let (Some(frame), Some(state)) = (&frame, &mut visible) {
                 if !reduced
-                    && (frame.age < SSH_SPREAD.as_secs_f32() + 0.82
+                    && (frame.age < frame.timing.spread.as_secs_f32() + 0.82
                         || frame.change < 1.
                         || frame
                             .outcome_age
@@ -215,11 +303,11 @@ fn surface_color() -> Hsla {
     rgb(roles.background).into()
 }
 
-pub(in crate::ui) fn ssh_entry_mask(progress: f32) -> impl IntoElement {
+pub(in crate::ui) fn entry_mask(progress: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            paint_entry(bounds, progress, window);
+            paint_entry(bounds, progress, surface_color(), window);
         },
     )
     .size_full()
@@ -233,10 +321,10 @@ fn disc(window: &mut Window, center: Point<Pixels>, r: Pixels, color: Hsla) {
     }
 }
 
-fn paint_entry(bounds: Bounds<Pixels>, progress: f32, window: &mut Window) {
+fn paint_entry(bounds: Bounds<Pixels>, progress: f32, surface: Hsla, window: &mut Window) {
     let center = point(bounds.center().x, bounds.bottom());
     let radius = f32::from(bounds.size.width * 0.5).hypot(bounds.size.height.into());
-    disc(window, center, px(radius * progress), surface_color());
+    disc(window, center, px(radius * progress), surface);
 }
 
 // Even-odd fill cuts a real hole in the overlay: the live terminal is already
@@ -246,6 +334,7 @@ fn paint_exit(
     center: Point<Pixels>,
     progress: f32,
     rounded: bool,
+    surface: Hsla,
     window: &mut Window,
 ) {
     let dx = (center.x - bounds.left()).max(bounds.right() - center.x);
@@ -296,7 +385,7 @@ fn paint_exit(
     path.arc_to(point(radius, radius), px(0.), false, true, left);
     path.close();
     if let Ok(path) = path.build() {
-        window.paint_path(path, surface_color());
+        window.paint_path(path, surface);
     }
 }
 
@@ -337,21 +426,22 @@ impl Frame {
         if self.reduced {
             2.
         } else {
-            self.age - SSH_SPREAD.as_secs_f32()
+            self.age - self.timing.spread.as_secs_f32()
         }
     }
     fn info_age(&self) -> f32 {
         let normal = self.logo_age() - 0.36;
         // A handshake completing halfway through the lift must not move the logo
         // forward by a frame. Fast connections can start lifting with the badge.
-        self.outcome_age
-            .map_or(normal, |age| normal.max(age.min(self.logo_age() - 0.185)))
+        self.outcome_age.map_or(normal, |age| {
+            normal.max(age.min(self.logo_age() - BADGE_START.as_secs_f32()))
+        })
     }
     fn opacity(&self) -> f32 {
         if self.failed {
             return 1.;
         }
-        1. - smooth((self.outcome_age.unwrap_or(0.) - CHECK_HOLD + 0.12) / 0.12)
+        1. - smooth((self.outcome_age.unwrap_or(0.) - self.timing.hold + 0.12) / 0.12)
     }
 
     fn failure_lift(&self) -> f32 {
@@ -536,22 +626,28 @@ impl Frame {
     ) {
         let age = self.logo_age();
         if age < 0. && !self.failed {
-            paint_entry(bounds, smooth(self.age / SSH_SPREAD.as_secs_f32()), window);
-            return;
-        }
-        let badge = layout.center + point(layout.mark * 0.378, layout.mark * 0.344);
-        let elapsed = self.outcome_age.unwrap_or(0.);
-        if !self.failed && elapsed > CHECK_HOLD {
-            paint_exit(
+            paint_entry(
                 bounds,
-                badge,
-                smooth((elapsed - CHECK_HOLD) / REVEAL),
-                rounded,
+                smooth(self.age / self.timing.spread.as_secs_f32()),
+                self.surface,
                 window,
             );
             return;
         }
-        window.paint_quad(fill(bounds, surface_color()).corner_radii(px(if rounded {
+        let badge = layout.center + point(layout.mark * 0.378, layout.mark * 0.344);
+        let elapsed = self.outcome_age.unwrap_or(0.);
+        if !self.failed && elapsed > self.timing.hold {
+            paint_exit(
+                bounds,
+                badge,
+                smooth((elapsed - self.timing.hold) / self.timing.reveal),
+                rounded,
+                self.surface,
+                window,
+            );
+            return;
+        }
+        window.paint_quad(fill(bounds, self.surface).corner_radii(px(if rounded {
             16.
         } else {
             0.
@@ -579,7 +675,15 @@ impl Frame {
         );
         let alpha = self.opacity();
         if w > px(1.) && alpha > 0. {
-            paint_logo(window, cx, center, layout.mark, w, stretch, alpha);
+            paint_logo(
+                window,
+                cx,
+                center,
+                layout.mark,
+                w,
+                stretch,
+                (self.surface, alpha),
+            );
         }
         if elapsed > 0.05 {
             let badge = badge + point(layout.mark * shake, px(0.));
@@ -589,7 +693,7 @@ impl Frame {
                 layout.mark * 0.164,
                 elapsed - 0.05,
                 self.failed,
-                surface_color(),
+                self.surface,
             );
         }
     }
@@ -602,11 +706,11 @@ fn paint_logo(
     mark: Pixels,
     w: Pixels,
     stretch: f32,
-    alpha: f32,
+    (surface, alpha): (Hsla, f32),
 ) {
     // Pre-blend both colors against the same backdrop. Lowering each
     // layer's alpha separately leaks the glyph backing through the SVG.
-    let fade = |color| gpui_kit::Rgba::from(surface_color()).blend(rgb(color).opacity(alpha));
+    let fade = |color| gpui_kit::Rgba::from(surface).blend(rgb(color).opacity(alpha));
     // Keep a single atlas tile per layout. The original SVG silhouette
     // spans 65.8% of its viewBox, with transparent terminal glyphs.
     let side = mark / 0.658;
@@ -634,13 +738,13 @@ fn paint_logo(
     }
 }
 
-pub(super) fn reconnect_failure_mark() -> impl IntoElement {
+pub(in crate::ui) fn reconnect_failure_mark() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, _, window, cx| {
             let mark = bounds.size.width * 0.93;
             let center = bounds.center() - point(mark * 0.04, mark * 0.02);
-            paint_logo(window, cx, center, mark, mark, 1., 1.);
+            paint_logo(window, cx, center, mark, mark, 1., (surface_color(), 1.));
             let roles = miaominal_settings::current_theme().material.roles;
             paint_badge(
                 window,
@@ -706,12 +810,16 @@ fn paint_badge(
 mod tests {
     use super::*;
 
+    fn connecting() -> Progress {
+        Progress::workspace(Instant::now(), None, || "Connecting".into(), false, false).unwrap()
+    }
+
     #[test]
     fn fast_success_skips_unseen_stages_and_freezes_elapsed_time() {
-        let mut progress = SshProgress::new();
+        let mut progress = connecting();
         let start = progress.started;
         let (_, visible) = Visible::sample(None, &progress, || "host".into(), start, false);
-        progress.stage.phase = SessionPhase::Ready;
+        progress.label = "Connected".into();
         progress.finished = Some(start + Duration::from_millis(35));
         let (frame, visible) = Visible::sample(
             visible,
@@ -722,7 +830,7 @@ mod tests {
         );
         let frame = frame.unwrap();
         assert_eq!(frame.elapsed, Duration::from_millis(35));
-        assert_eq!(frame.label.as_ref(), progress.label());
+        assert_eq!(frame.label.as_ref(), progress.label.as_ref());
         assert!(frame.previous.is_none());
         assert!(frame.outcome_age.unwrap() > 0.);
         assert!(!frame.failed);
@@ -739,22 +847,20 @@ mod tests {
     #[test]
     fn failure_stays_on_the_opening_page_with_frozen_elapsed_time() {
         for delay in [35, 4000] {
-            let mut progress = SshProgress::new();
+            let mut progress = connecting();
             let start = progress.started;
             let (_, visible) = Visible::sample(None, &progress, || "host".into(), start, false);
             let elapsed = Duration::from_millis(delay);
             progress.finished = Some(start + elapsed);
-            progress.stage.phase = SessionPhase::Failed;
+            progress.failed = true;
+            progress.label = "Failed".into();
             let now = start + Duration::from_millis(delay.max(725) + 340);
             let (frame, visible) =
                 Visible::sample(visible, &progress, || unreachable!(), now, false);
             let frame = frame.unwrap();
             assert!(frame.failed);
             assert_eq!(frame.elapsed, elapsed);
-            assert_eq!(
-                frame.label.as_ref(),
-                crate::ui::i18n::string("session.workspace.connection_failed")
-            );
+            assert_eq!(frame.label.as_ref(), "Failed");
             assert!(frame.previous.is_none());
             assert_eq!(frame.opacity(), 1.);
             let end = now + Duration::from_secs(10);
@@ -771,8 +877,9 @@ mod tests {
 
     #[test]
     fn immediate_failure_without_a_previous_frame_still_shows_the_error_page() {
-        let mut progress = SshProgress::new();
-        progress.stage.phase = SessionPhase::Failed;
+        let mut progress = connecting();
+        progress.failed = true;
+        progress.label = "Failed".into();
         progress.finished = Some(progress.started);
         let (frame, _) =
             Visible::sample(None, &progress, || "host".into(), progress.started, false);
@@ -781,7 +888,7 @@ mod tests {
 
     #[test]
     fn long_wait_does_not_advance_without_an_event_and_retry_starts_clean() {
-        let mut progress = SshProgress::new();
+        let mut progress = connecting();
         let start = progress.started;
         let now = start + Duration::from_secs(30);
         let (_, visible) = Visible::sample(None, &progress, || "host".into(), start, false);
@@ -789,11 +896,11 @@ mod tests {
         let frame = frame.unwrap();
         assert_eq!(frame.elapsed.as_secs(), 30);
         assert!(frame.outcome_age.is_none());
-        progress.stage.phase = SessionPhase::WaitingForAuthentication;
+        progress.label = "Authenticating".into();
         let (next, visible) = Visible::sample(visible, &progress, || unreachable!(), now, false);
         let next = next.unwrap();
         assert_eq!(next.previous, Some(frame.label));
-        assert_eq!(next.label.as_ref(), progress.label());
+        assert_eq!(next.label.as_ref(), progress.label.as_ref());
         assert_eq!(next.change, 0.);
         progress.started = now;
         let (retry, _) = Visible::sample(visible, &progress, || "retry".into(), now, false);
@@ -805,15 +912,15 @@ mod tests {
 
     #[test]
     fn reduced_motion_opens_the_shell_or_shows_the_static_error_page() {
-        for phase in [SessionPhase::Ready, SessionPhase::Failed] {
-            let mut progress = SshProgress::new();
+        for failed in [false, true] {
+            let mut progress = connecting();
             let now = progress.started;
             let (frame, visible) = Visible::sample(None, &progress, || "host".into(), now, true);
             assert!(frame.unwrap().info_age() > 1.);
-            progress.stage.phase = phase;
+            progress.failed = failed;
             progress.finished = Some(now);
             let (frame, state) = Visible::sample(visible, &progress, || unreachable!(), now, true);
-            if phase == SessionPhase::Failed {
+            if failed {
                 let frame = frame.unwrap();
                 assert_eq!(frame.failure_lift(), 1.);
                 assert!(frame.failed);
@@ -823,12 +930,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn panel_waits_for_the_first_listing_and_skips_unseen_success() {
+        let start = Instant::now();
+        let mut progress = Progress::panel(start, None, || "Connecting SFTP".into()).unwrap();
+        let (_, visible) = Visible::sample(None, &progress, || "host".into(), start, false);
+        let now = start + Duration::from_secs(2);
+        let (frame, visible) = Visible::sample(visible, &progress, || unreachable!(), now, false);
+        assert!(frame.unwrap().outcome_age.is_none());
+        progress.finished = Some(now);
+        progress.label = "Connected".into();
+        let (frame, visible) = Visible::sample(visible, &progress, || unreachable!(), now, false);
+        assert_eq!(frame.unwrap().outcome_age, Some(0.));
+        let end = now + Duration::from_millis(750);
+        let (frame, _) = Visible::sample(visible, &progress, || unreachable!(), end, false);
+        assert!(frame.is_none());
+        let (frame, _) = Visible::sample(None, &progress, || unreachable!(), now, false);
+        assert!(frame.is_none());
+    }
+
     #[gpui_kit::test]
     fn ssh_exit_is_scoped_to_visible_tabs_and_does_not_replay(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Context, Render, test::TestWindowExt as _};
         struct Probe {
             step: usize,
-            progress: SshProgress,
+            progress: Progress,
         }
         impl Render for Probe {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -845,8 +971,8 @@ mod tests {
                     assert_eq!(overlay.is_some(), matches!(self.step, 1 | 2));
                 }
                 // The second tab was already connected when it was first shown.
-                let mut other = SshProgress::new();
-                other.stage.phase = SessionPhase::Ready;
+                let mut other = connecting();
+                other.label = "Connected".into();
                 other.finished = Some(other.started);
                 assert!(
                     super::render(
@@ -866,14 +992,14 @@ mod tests {
         cx.update(gpui_kit::init);
         let (view, cx) = cx.add_window_view(|_, _| Probe {
             step: 0,
-            progress: SshProgress::new(),
+            progress: connecting(),
         });
         for step in 1..=4 {
             cx.update(|window, cx| {
                 view.update(cx, |probe, cx| {
                     probe.step = step;
                     if step == 2 {
-                        probe.progress.stage.phase = SessionPhase::Ready;
+                        probe.progress.label = "Connected".into();
                         probe.progress.finished = Some(Instant::now());
                     }
                     cx.notify();

@@ -1,8 +1,8 @@
 use super::*;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
+use crate::ui::components::connection::{WORKSPACE_SPREAD, entry_mask};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
-use crate::ui::features::session::{SSH_SPREAD, ssh_entry_mask};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
 #[derive(Clone, Copy)]
@@ -106,12 +106,14 @@ impl Render for AppView {
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
         let primary_view_animating = primary_view_transition.animating;
-        let ssh_open = self
+        let connection_open = self
             .workspace
             .primary_view_transition
-            .is_some_and(|t| t.ssh_open);
-        let show_hosts =
-            ssh_open || desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts);
+            .is_some_and(|t| t.connection_open);
+        let leaving_hosts = connection_open
+            && primary_view_transition.from == PrimaryViewKind::Sidebar(SidebarSection::Hosts);
+        let show_hosts = leaving_hosts
+            || desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts);
         // A page transition can render two workspaces. Sample both docks
         // once against the active tab, never against a temporary parked pane.
         let now = Instant::now();
@@ -191,20 +193,21 @@ impl Render for AppView {
         } else {
             0.0
         };
-        let mut search_bar = (search_visible || ssh_open).then(|| {
+        let mut search_bar = (search_visible || leaving_hosts).then(|| {
             div()
                 .absolute()
-                .top(space(if ssh_open {
+                .top(space(if leaving_hosts {
                     0.0
                 } else {
                     ShellMetrics::TOPBAR_HEIGHT + ShellMetrics::MANAGEMENT_TOP_INSET
                 }))
-                .left(space(if ssh_open {
+                .left(space(if leaving_hosts {
                     management_inset
                 } else {
                     8.0 + management_inset
                 }))
-                .right(px(((if ssh_open { 0.0 } else { 20.0 }) + management_inset)
+                .right(px(((if leaving_hosts { 0.0 } else { 20.0 })
+                    + management_inset)
                     * interface_scale
                     + drawer_width * (1.0 - search_visibility)))
                 .child(
@@ -225,8 +228,8 @@ impl Render for AppView {
                         ),
                 )
         });
-        let shell_body = if ssh_open {
-            self.render_ssh_open(primary_view_transition, search_bar.take(), window, cx)
+        let shell_body = if connection_open {
+            self.render_connection_open(primary_view_transition, search_bar.take(), window, cx)
         } else if primary_view_transition.animating {
             self.render_primary_view_transition(primary_view_transition, window, cx)
         } else {
@@ -321,7 +324,7 @@ impl Render for AppView {
                     .when(!has_active_sftp_tab, |this| {
                         this.mx(space(8.0))
                             .rounded_t(space(16.0))
-                            .pt(space(if search_visible || ssh_open {
+                            .pt(space(if search_visible || leaving_hosts {
                                 ShellMetrics::MANAGEMENT_TOP_INSET
                             } else {
                                 12.0
@@ -517,17 +520,28 @@ impl AppView {
             }
             self.workspace.visible_primary_view = Some(desired);
             if self.should_animate_primary_view_transition(from, desired) {
-                let ssh_open = matches!(
-                    (from, desired),
-                    (PrimaryViewKind::Sidebar(SidebarSection::Hosts), PrimaryViewKind::Terminal(id))
-                        if self.controllers.session.read(cx).is_opening_ssh(id)
-                );
+                let connection_open = match (from, desired) {
+                    (
+                        PrimaryViewKind::Sidebar(SidebarSection::Hosts),
+                        PrimaryViewKind::Terminal(id),
+                    ) => self.controllers.session.read(cx).is_opening_ssh(id),
+                    (
+                        PrimaryViewKind::Sidebar(SidebarSection::Hosts)
+                        | PrimaryViewKind::Terminal(_),
+                        PrimaryViewKind::Sftp(id),
+                    ) => self.controllers.sftp.read(cx).is_opening(id),
+                    _ => false,
+                };
                 self.workspace.primary_view_transition = Some(PrimaryViewTransition {
                     from,
                     to: desired,
                     started_at,
-                    ssh_open,
-                    duration: if ssh_open { SSH_SPREAD } else { duration },
+                    connection_open,
+                    duration: if connection_open {
+                        WORKSPACE_SPREAD
+                    } else {
+                        duration
+                    },
                 });
             } else {
                 self.workspace.primary_view_transition = None;
@@ -549,13 +563,20 @@ impl AppView {
             now,
             cx.reduce_motion(),
         );
-        // A fast refusal still needs the catalog mask. Prompts must be usable immediately.
-        let interrupt_ssh = transition.ssh_open
-            && matches!(transition.to, PrimaryViewKind::Terminal(id)
-            if self.session_tab(id, cx).is_some_and(|tab| tab.needs_attention()
-                || (tab.connection_error() && !self.controllers.session.read(cx).shows_ssh_failure(id))));
+        // Prompts and errors must be usable immediately. A quick success still
+        // finishes the spread before the shared logo and check take over.
+        let interrupt_opening = transition.connection_open
+            && match transition.to {
+                PrimaryViewKind::Terminal(id) => self.session_tab(id, cx).is_some_and(|tab| {
+                    tab.needs_attention()
+                        || (tab.connection_error()
+                            && !self.controllers.session.read(cx).shows_ssh_failure(id))
+                }),
+                PrimaryViewKind::Sftp(id) => self.controllers.sftp.read(cx).opening_interrupted(id),
+                PrimaryViewKind::Sidebar(_) => false,
+            };
         if eased >= 1.0
-            || interrupt_ssh
+            || interrupt_opening
             || !self.primary_view_exists(transition.from, cx)
             || !self.primary_view_exists(transition.to, cx)
         {
@@ -1114,20 +1135,20 @@ impl AppView {
             .into_any_element()
     }
 
-    // Keep the catalog, including its search and dock, in its original position
-    // until the mask covers it. A real terminal viewport starts SSH immediately.
-    fn render_ssh_open(
+    // Keep the previous workspace still while the new view starts underneath.
+    fn render_connection_open(
         &mut self,
         transition: PrimaryViewTransitionRenderState,
         search_bar: Option<gpui_kit::Div>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let sftp = matches!(transition.to, PrimaryViewKind::Sftp(_));
         let surface = PrimarySurfaceRenderState {
-            has_active_session: true,
-            has_active_sftp_tab: false,
+            has_active_session: !sftp,
+            has_active_sftp_tab: sftp,
         };
-        let terminal = self.render_primary_view_shell(transition.to, None, surface, window, cx);
+        let incoming = self.render_primary_view_shell(transition.to, None, surface, window, cx);
         let editor = self
             .shell
             .shell_state
@@ -1137,26 +1158,45 @@ impl AppView {
                 kind,
                 visibility: 1.0,
             });
-        let hosts = self.render_primary_view_shell(transition.from, editor, surface, window, cx);
-        let inset = space(12.0 - ShellMetrics::MANAGEMENT_TOP_INSET);
+        let outgoing = self.render_primary_view_shell(transition.from, editor, surface, window, cx);
+        let from_terminal = matches!(transition.from, PrimaryViewKind::Terminal(_));
+        let inset = space(if sftp {
+            0.0
+        } else {
+            12.0 - ShellMetrics::MANAGEMENT_TOP_INSET
+        });
         let progress = transition.visibility;
+        // SFTP owns the entire area between the tab bar and footer. Restore
+        // the old view's outer gutters only on the outgoing layer.
+        let previous = div()
+            .absolute()
+            .inset_0()
+            .when(!from_terminal, |layer| layer.right(space(12.0)))
+            .when(sftp, |layer| {
+                layer.mx(space(8.0)).top(space(if from_terminal {
+                    12.0
+                } else {
+                    ShellMetrics::MANAGEMENT_TOP_INSET
+                }))
+            })
+            .flex()
+            .bg(ShellColors::current().canvas)
+            .child(outgoing)
+            .children(search_bar);
         div()
             .flex_1()
             .w_full()
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .child(div().absolute().inset_0().top(inset).flex().child(terminal))
+            .child(div().absolute().inset_0().top(inset).flex().child(incoming))
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .right(space(12.0))
-                    .flex()
-                    .bg(ShellColors::current().canvas)
+                    .when(sftp, |layer| layer.bg(ShellColors::current().chrome))
                     .opacity(((1.0 - progress) / 0.1).min(1.0))
-                    .child(hosts)
-                    .children(search_bar),
+                    .child(previous),
             )
             .child(
                 div().absolute().inset_0().occlude().child(
@@ -1164,9 +1204,9 @@ impl AppView {
                         .absolute()
                         .inset_0()
                         .top(inset)
-                        .mx_2()
+                        .when(!sftp, |mask| mask.mx_2())
                         .overflow_hidden()
-                        .child(ssh_entry_mask(progress)),
+                        .child(entry_mask(progress)),
                 ),
             )
             .into_any_element()

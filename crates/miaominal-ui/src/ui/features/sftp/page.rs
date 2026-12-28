@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::components::button::{HoverFill, HoverSurface};
+use crate::ui::components::connection;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
 use crate::ui::i18n;
@@ -42,10 +43,59 @@ const SFTP_BREADCRUMB_WIDTH_SAFETY_MARGIN: f32 = 8.0;
 const SFTP_REMOTE_FAVORITES_PANEL_WIDTH: f32 = 220.0;
 const SFTP_REMOTE_FAVORITES_SLIDE_OFFSET: f32 = 24.0;
 
+enum OpeningSurface {
+    Workspace,
+    SidePanel,
+}
+
+impl SftpOpening {
+    fn overlay(
+        &self,
+        id: TabId,
+        surface: OpeningSurface,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let label = || {
+            i18n::string(if self.finished.is_some() {
+                "session.workspace.connected"
+            } else {
+                "tabs.initial.sftp_connecting"
+            })
+        };
+        let progress = match surface {
+            OpeningSurface::Workspace => {
+                connection::Progress::workspace(self.started, self.finished, label, false, false)
+            }
+            OpeningSurface::SidePanel => {
+                connection::Progress::panel(self.started, self.finished, label)
+            }
+        }?;
+        let content = connection::render(
+            id,
+            &progress,
+            || self.summary.to_string(),
+            None,
+            false,
+            window,
+            cx,
+        )?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .child(content)
+                .into_any_element(),
+        )
+    }
+}
+
 #[derive(gpui_kit::IntoElement)]
 struct SftpBrowserTable {
     table: Entity<TableState<SftpBrowserTableDelegate>>,
     has_floating_menu: bool,
+    side_panel_opening: Option<(TabId, SftpOpening)>,
 }
 
 impl gpui_kit::RenderOnce for SftpBrowserTable {
@@ -62,10 +112,25 @@ impl gpui_kit::RenderOnce for SftpBrowserTable {
                 .delegate_mut()
                 .set_scroll_clearance_rows(clearance_rows);
         });
-        DataTable::new(&self.table)
+        let table = DataTable::new(&self.table)
             .with_size(gpui_kit::component::Size::Small)
             .bordered(false)
-            .scrollbar_visible(true, true)
+            .scrollbar_visible(true, true);
+        let Some((id, opening)) = self.side_panel_opening else {
+            return table.into_any_element();
+        };
+        let Some(overlay) = opening.overlay(id, OpeningSurface::SidePanel, window, cx) else {
+            return table.into_any_element();
+        };
+        // Keep the loading table out of the entry mask. Once ready, reveal the
+        // real table through the expanding circle without changing its layout.
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .when(opening.finished.is_some(), |this| this.child(table))
+            .child(overlay)
+            .into_any_element()
     }
 }
 
@@ -2771,6 +2836,7 @@ impl SftpController {
             .child(SftpBrowserTable {
                 table: self.remote_table(),
                 has_floating_menu: true,
+                side_panel_opening: sftp_tab.opening.clone().map(|opening| (tab_id, opening)),
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 if !event.modifiers.shift {
@@ -3084,6 +3150,7 @@ impl SftpController {
             .child(SftpBrowserTable {
                 table: self.local_table(),
                 has_floating_menu: false,
+                side_panel_opening: None,
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 if !event.modifiers.shift {
@@ -3242,6 +3309,7 @@ impl SftpController {
             .child(SftpBrowserTable {
                 table: self.remote_table(),
                 has_floating_menu: false,
+                side_panel_opening: None,
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 if !event.modifiers.shift {
@@ -3430,6 +3498,10 @@ impl SftpController {
                     })),
             );
 
+        let opening = sftp_tab
+            .opening
+            .as_ref()
+            .and_then(|opening| opening.overlay(tab_id, OpeningSurface::Workspace, window, cx));
         div()
             .size_full()
             .relative()
@@ -3560,6 +3632,7 @@ impl SftpController {
                             }),
                     ),
             )
+            .children(opening)
             .into_any_element()
     }
 

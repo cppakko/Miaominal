@@ -1,11 +1,11 @@
 use super::super::controller::{MAX_RECONNECT_ATTEMPTS, SshProgress, reconnect_delay};
-use super::connection;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
     BasicDialogConfig, list_enter_animation, render_basic_dialog_with_config,
     status_indicator_animation_id,
 };
 use crate::ui::components::button::Button;
+use crate::ui::components::connection;
 use crate::ui::components::icon_button;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::tokens::color_with_alpha;
@@ -186,7 +186,13 @@ impl SessionController {
                 };
                 return connection::render(
                     tab.id(),
-                    progress,
+                    &connection::Progress::workspace(
+                        progress.started,
+                        progress.finished,
+                        || progress.label(),
+                        progress.stage.phase == miaominal_ssh::SessionPhase::Failed,
+                        progress.retry,
+                    )?,
                     || session_summary(tab, &session, &self.profiles()),
                     details,
                     rounded,
