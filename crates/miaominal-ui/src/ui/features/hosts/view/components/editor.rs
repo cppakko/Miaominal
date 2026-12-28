@@ -1116,13 +1116,22 @@ impl HostsController {
             .when(
                 !host_editor_is_new
                     && host_editor.original_kind != host_editor.profile_kind
-                    && saved.is_some_and(|p| p.has_stored_password || p.has_stored_passphrase),
+                    && (kind_layout.is_rdp()
+                        || saved.is_some_and(|p| {
+                            p.is_rdp() || p.has_stored_password || p.has_stored_passphrase
+                        })),
                 |body| {
                     body.child(
                         div()
                             .text_sm()
                             .text_color(ShellColors::current().muted)
-                            .child(i18n::string("hosts.editor.protocol_change_hint")),
+                            .child(i18n::string(
+                                if kind_layout.is_rdp() || saved.is_some_and(|p| p.is_rdp()) {
+                                    "hosts.editor.rdp_change_hint"
+                                } else {
+                                    "hosts.editor.protocol_change_hint"
+                                },
+                            )),
                     )
                 },
             )

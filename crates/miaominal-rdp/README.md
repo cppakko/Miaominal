@@ -41,8 +41,10 @@ the entire resolved graph require verification before shipping.
 Select RDP in the host editor for an independent Windows host. The address,
 port, username, optional domain, group and tags are metadata. Qualified usernames
 win over a separate domain. A password uses the host ID's secret store slot.
-Duplicating a host creates a new ID without credentials. Protocol changes clear
-previous credentials. SSH shortcut password reuse requires explicit opt-in.
+Duplicating a host creates a new ID without credentials. Switching into or out
+of RDP allocates a fresh host ID and clears the old credential slots. This
+keeps stale SSH reconnects from reading a desktop password. References to the
+old host need to be updated. SSH shortcut password reuse requires explicit opt-in.
 Clients that cannot accept credentials securely request them themselves.
 
 Until older writers preserve the RDP configuration, standalone RDP hosts and

@@ -133,30 +133,55 @@ impl ProfileService {
                 }
             }
         }
-        let previous_sessions = sessions.clone();
+        // A running SSH forward can retry with an old profile snapshot. Never put
+        // a desktop password into the slot its worker can still read (or vice versa).
+        let retired_id = previous
+            .filter(|old| old.is_rdp() != profile.is_rdp())
+            .map(|old| old.id.clone());
+        let empty = StoredProfileSecrets::default();
+        let destination = if let Some(old_id) = &retired_id {
+            let prefix = if profile.is_rdp() { "rdp" } else { "session" };
+            profile.id = format!("{prefix}-{}", uuid::Uuid::new_v4());
+            profile.last_connected_at = None;
+            if self.secrets.get_profile_secrets(&profile.id)? != empty {
+                return Err(anyhow!("the new host credential slot is already in use"));
+            }
+            self.clear_profile_slots(old_id, &previous_secrets)?;
+            &empty
+        } else {
+            &previous_secrets
+        };
+
         let same_kind = previous.filter(|_| same_protocol);
-        if let Err(error) = self.save_credentials(&mut profile, same_kind, &previous_secrets) {
-            return match self.restore_profile_secrets(&profile.id, &previous_secrets) {
-                Ok(()) => Err(error),
-                Err(rollback_error) => Err(anyhow!(
-                    "failed to save profile credentials: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
-                )),
-            };
+        let mut updated = sessions.clone();
+        let mut selection = previous_selection;
+        let result = self
+            .save_credentials(&mut profile, same_kind, destination)
+            .and_then(|()| {
+                let outcome = self.upsert_profile(&mut updated, &mut selection, profile.clone());
+                self.persist_sessions(&updated)?;
+                Ok(outcome)
+            });
+        match result {
+            Ok(outcome) => {
+                *sessions = updated;
+                *selected_profile = selection;
+                Ok(outcome)
+            }
+            Err(error) => {
+                let cleanup = self.restore_profile_secrets(&profile.id, destination);
+                let restore = match retired_id {
+                    Some(id) => self.restore_profile_secrets(&id, &previous_secrets),
+                    None => Ok(()),
+                };
+                match cleanup.and(restore) {
+                    Ok(()) => Err(error),
+                    Err(rollback_error) => Err(anyhow!(
+                        "failed to save profile: {error:#}; credential rollback also failed: {rollback_error:#}"
+                    )),
+                }
+            }
         }
-
-        let outcome = self.upsert_profile(sessions, selected_profile, profile.clone());
-        if let Err(error) = self.persist_sessions(sessions) {
-            *sessions = previous_sessions;
-            *selected_profile = previous_selection;
-            return match self.restore_profile_secrets(&profile.id, &previous_secrets) {
-                Ok(()) => Err(error),
-                Err(rollback_error) => Err(anyhow!(
-                    "failed to persist profile metadata: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
-                )),
-            };
-        }
-
-        Ok(outcome)
     }
 
     fn save_credentials(
@@ -308,12 +333,17 @@ impl ProfileService {
 
     fn delete_profile_credentials(&self, profile_id: &str) -> Result<StoredProfileSecrets> {
         let previous = self.secrets.get_profile_secrets(profile_id)?;
+        self.clear_profile_slots(profile_id, &previous)?;
+        Ok(previous)
+    }
+
+    fn clear_profile_slots(&self, profile_id: &str, previous: &StoredProfileSecrets) -> Result<()> {
         for (kind, stored) in [
             (SecretKind::Password, previous.password.is_some()),
             (SecretKind::Passphrase, previous.passphrase.is_some()),
         ] {
             if stored && let Err(error) = self.secrets.delete(profile_id, kind) {
-                return match self.restore_profile_secrets(profile_id, &previous) {
+                return match self.restore_profile_secrets(profile_id, previous) {
                     Ok(()) => Err(error),
                     Err(rollback_error) => Err(anyhow!(
                         "failed to delete profile credentials: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
@@ -321,7 +351,7 @@ impl ProfileService {
                 };
             }
         }
-        Ok(previous)
+        Ok(())
     }
 
     /// Delete profile credentials and session metadata under one sync-data
@@ -617,6 +647,77 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(observed_values.lock().expect("values lock").is_empty());
+    }
+
+    #[test]
+    fn desktop_conversion_rotates_credentials_and_rolls_back_both_slots() {
+        let directory = tempfile::tempdir().unwrap();
+        let backend = FailPassphraseBackend::default();
+        let values = backend.values.clone();
+        let secrets = SecretStore::with_credentials(CredentialStore::with_backend(
+            APP_CREDENTIAL_SERVICE,
+            backend,
+        ));
+        let mut ssh = profile("session-1", "Existing");
+        ssh.has_stored_password = true;
+        secrets
+            .set(&ssh.id, SecretKind::Password, "old-password")
+            .unwrap();
+        let mut sessions = vec![ssh.clone()];
+        let mut selected = Some(0);
+        let mut desktop = SessionProfile::blank_rdp(&ssh.id, 1);
+        desktop.host = "desktop.invalid".into();
+        desktop.username = "demo".into();
+        desktop.password = "new-password".into();
+
+        let broken = ProfileService::new(
+            Some(SessionStore::with_path(directory.path().to_path_buf())),
+            secrets.clone(),
+        );
+        assert!(
+            broken
+                .save_profile(&mut sessions, &mut selected, desktop.clone())
+                .is_err()
+        );
+        assert_eq!(sessions, [ssh.clone()]);
+        assert_eq!(values.lock().unwrap().len(), 1);
+        assert_eq!(
+            secrets
+                .get(&ssh.id, SecretKind::Password)
+                .unwrap()
+                .as_deref(),
+            Some("old-password")
+        );
+
+        let store = SessionStore::with_path(directory.path().join("sessions.toml"));
+        let service = ProfileService::new(Some(store), secrets.clone());
+        service
+            .save_profile(&mut sessions, &mut selected, desktop)
+            .unwrap();
+        let desktop_id = sessions[0].id.clone();
+        assert_ne!(desktop_id, ssh.id);
+        assert!(sessions[0].is_rdp() && sessions[0].password.is_empty());
+        assert!(
+            secrets
+                .get(&ssh.id, SecretKind::Password)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            secrets
+                .get(&desktop_id, SecretKind::Password)
+                .unwrap()
+                .as_deref(),
+            Some("new-password")
+        );
+        let mut reverse = ssh;
+        reverse.id = desktop_id.clone();
+        service
+            .save_profile(&mut sessions, &mut selected, reverse)
+            .unwrap();
+        assert_ne!(sessions[0].id, desktop_id);
+        assert!(sessions[0].is_ssh() && !sessions[0].has_stored_password);
+        assert!(values.lock().unwrap().is_empty());
     }
 
     #[test]

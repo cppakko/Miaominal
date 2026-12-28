@@ -2784,3 +2784,4 @@ copy = "脚本已复制"
 
 [hosts.editor]
 protocol_change_hint = "保存后将移除原协议的登录凭据。"
+rdp_change_hint = "切换到 RDP 或从 RDP 切换到其他协议后，主机 ID 会更换，原凭据会移除。请更新对该主机的引用。"

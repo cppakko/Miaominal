@@ -2783,3 +2783,4 @@ copy = "Script copied"
 
 [hosts.editor]
 protocol_change_hint = "Saving will remove the credentials saved for the previous protocol."
+rdp_change_hint = "Switching to or from RDP creates a new host ID and removes the old credentials. Update any links to this host."
