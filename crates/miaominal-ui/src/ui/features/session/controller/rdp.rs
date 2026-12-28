@@ -510,6 +510,45 @@ pub(in crate::ui::features::session) struct OwnedRdpSession {
     id: String,
     profile_kind: ProfileKind,
     prompt_tab: Option<TabId>,
+    // A desktop tab owns this tunnel. The status panel must never control or reuse it.
+    desktop_tunnel: bool,
+}
+
+fn ssh_entry<'a>(
+    profile: &'a SessionProfile,
+    profiles: &'a [SessionProfile],
+) -> Option<&'a SessionProfile> {
+    if profile.is_ssh() {
+        return Some(profile);
+    }
+    let rdp = profile.rdp.as_ref()?;
+    if !profile.is_rdp() || rdp.connection_mode != RdpConnectionMode::SshTunnel {
+        return None;
+    }
+    let id = rdp.ssh_profile_id.as_deref()?;
+    if id.trim().is_empty() || profile.id.eq_ignore_ascii_case(id) {
+        return None;
+    }
+    profiles.iter().find(|p| p.is_ssh() && p.id == id)
+}
+
+fn sync_rdp_prompt(tab: &mut SessionTabState, runtime: &RdpSessionSnapshot) {
+    tab.pending_host_key = None;
+    tab.pending_host_key_request_id = 0;
+    tab.pending_keyboard_interactive = None;
+    tab.pending_keyboard_interactive_request_id = 0;
+    match runtime.prompt() {
+        Some(PortForwardPrompt::HostKey(request)) => {
+            tab.pending_host_key = Some(request.prompt.clone());
+            tab.pending_host_key_request_id = request.request_id;
+        }
+        Some(PortForwardPrompt::KeyboardInteractive(request)) => {
+            tab.pending_keyboard_interactive = Some(request.challenge.clone());
+            tab.pending_keyboard_interactive_request_id = request.request_id;
+        }
+        None => {}
+    }
+    tab.rdp = Some(runtime.clone());
 }
 
 pub(in crate::ui::features::session) fn status(runtime: &RdpSessionSnapshot) -> String {
@@ -717,10 +756,15 @@ impl SessionController {
                 Some("rdp.embedded_unavailable")
             }
             ProfileKind::Rdp
-                if options.mode() == RdpConnectionMode::SshTunnel
-                    || rdp.is_some_and(|r| r.connection_mode == RdpConnectionMode::SshTunnel) =>
+                if options.mode() != rdp.map(|r| r.connection_mode).unwrap_or_default() =>
             {
-                Some("rdp.tunnel_unavailable")
+                Some("rdp.route_changed")
+            }
+            ProfileKind::Rdp
+                if options.mode() == RdpConnectionMode::SshTunnel
+                    && ssh_entry(profile, &profiles).is_none() =>
+            {
+                Some("rdp.ssh_entry_unavailable")
             }
             ProfileKind::Rdp
                 if profile.username.trim().is_empty()
@@ -756,15 +800,42 @@ impl SessionController {
             return false;
         };
         if profile.is_rdp() {
-            // Never inspect SSH routes, key passphrases or proxy credentials for a desktop.
-            return profile.password.is_empty() && profile.has_stored_password;
+            return self.desktop_requires_unlock(profile, &profiles);
         }
         if options.mode() == RdpConnectionMode::Direct {
             return options.reuses_ssh_password()
                 && profile.effective_auth_method() == AuthMethod::Password
                 && self.profile_requires_local_vault_unlock(profile);
         }
-        let mut route = miaominal_ssh::connection::resolve_proxy_jump_profiles(profile, &profiles)
+        self.ssh_route_requires_unlock(profile, &profiles)
+    }
+
+    #[cfg(feature = "embedded-rdp")]
+    pub(in crate::ui) fn rdp_profile_requires_unlock(&self, profile_id: &str) -> bool {
+        let profiles = self.profiles.borrow();
+        self.services.local_vault_status == LocalVaultStatus::Locked
+            && profiles
+                .iter()
+                .find(|p| p.id == profile_id && p.is_rdp())
+                .is_some_and(|profile| self.desktop_requires_unlock(profile, &profiles))
+    }
+
+    fn desktop_requires_unlock(
+        &self,
+        profile: &SessionProfile,
+        profiles: &[SessionProfile],
+    ) -> bool {
+        (profile.password.is_empty() && profile.has_stored_password)
+            || ssh_entry(profile, profiles)
+                .is_some_and(|entry| self.ssh_route_requires_unlock(entry, profiles))
+    }
+
+    fn ssh_route_requires_unlock(
+        &self,
+        profile: &SessionProfile,
+        profiles: &[SessionProfile],
+    ) -> bool {
+        let mut route = miaominal_ssh::connection::resolve_proxy_jump_profiles(profile, profiles)
             .unwrap_or_default();
         route.push(profile.clone());
         route.iter().any(|p| {
@@ -801,11 +872,9 @@ impl SessionController {
             )));
             return;
         };
-        // One tunnel per profile and remote port: another launch opens a client on it
-        // instead of a second SSH connection that would only compete for the same session.
-        if profile.is_ssh()
-            && options.matches_profile_kind(ProfileKind::Ssh)
-            && let Some(existing) = self.reusable_rdp_tunnel(profile_id, &options)
+        // The service revalidates the SSH route and Windows target before reusing a forward.
+        if options.matches_profile_kind(profile.kind)
+            && let Some(existing) = self.reusable_rdp_tunnel(&profile, &options)
         {
             self.reuse_rdp_tunnel(&existing, options, cx);
             return;
@@ -823,32 +892,16 @@ impl SessionController {
                 return;
             }
         };
-        let prompt_tab = (runtime.mode() == RdpConnectionMode::SshTunnel).then(|| {
-            let rule = PortForwardRule {
-                icon: None,
-                is_favorite: false,
-                id: runtime.id().into(),
-                label: "RDP".into(),
-                kind: PortForwardKind::Local,
-                listen_host: runtime.local_host().into(),
-                listen_port: 0,
-                target_host: "127.0.0.1".into(),
-                target_port: runtime.remote_port(),
-                enabled: true,
-            };
-            let (_, prepared) = Self::build_port_forwarding_tab(prompt_tab, &profile, &rule, None);
-            let mut state = prepared.into_payload::<SessionTabState>();
-            state.purpose = SessionPurpose::Rdp;
-            state.port_forward_rule_id = None;
-            state.rdp = Some(runtime.clone());
-            self.insert_tab(prompt_tab, state);
-            prompt_tab
-        });
-        self.rdp_sessions.borrow_mut().push(OwnedRdpSession {
-            id: runtime.id().to_string(),
-            profile_kind: profile.kind,
-            prompt_tab,
-        });
+        if !self.track_rdp_runtime(prompt_tab, &profile, &runtime, false) {
+            self.rdp_service().forget(runtime.id());
+            self.notify_rdp_failure(
+                runtime.id(),
+                runtime.profile_name(),
+                &i18n::string("rdp.ssh_entry_unavailable"),
+                cx,
+            );
+            return;
+        }
         cx.emit(AppCommand::Feedback(i18n::string_args(
             "rdp.launched",
             &[("name", &profile.connection_label())],
@@ -858,27 +911,128 @@ impl SessionController {
         self.apply_rdp_snapshot(&self.rdp_service().snapshot(), cx);
         cx.notify();
     }
-    /// An active tunnel this window launched for the same profile and remote port.
+    fn track_rdp_runtime(
+        &self,
+        prompt_tab: TabId,
+        profile: &SessionProfile,
+        runtime: &RdpSessionSnapshot,
+        desktop_tunnel: bool,
+    ) -> bool {
+        let prompt_tab = if runtime.mode() == RdpConnectionMode::SshTunnel {
+            let profiles = self.profiles.borrow();
+            let Some(entry) = ssh_entry(profile, &profiles) else {
+                return false;
+            };
+            let rule = PortForwardRule {
+                icon: None,
+                is_favorite: false,
+                id: runtime.id().into(),
+                label: "RDP".into(),
+                kind: PortForwardKind::Local,
+                listen_host: runtime.local_host().into(),
+                listen_port: 0,
+                target_host: runtime.remote_host().into(),
+                target_port: runtime.remote_port(),
+                enabled: true,
+            };
+            // Authentication prompts belong to the SSH entry, not the Windows account.
+            let (_, prepared) = Self::build_port_forwarding_tab(prompt_tab, entry, &rule, None);
+            let mut state = prepared.into_payload::<SessionTabState>();
+            state.purpose = SessionPurpose::Rdp;
+            state.port_forward_rule_id = None;
+            sync_rdp_prompt(&mut state, runtime);
+            self.insert_tab(prompt_tab, state);
+            Some(prompt_tab)
+        } else {
+            None
+        };
+        self.rdp_sessions.borrow_mut().push(OwnedRdpSession {
+            id: runtime.id().to_string(),
+            profile_kind: profile.kind,
+            prompt_tab,
+            desktop_tunnel,
+        });
+        true
+    }
+
+    /// Register an SSH prompt payload only. The desktop view owns the tunnel and its status.
+    #[cfg(feature = "embedded-rdp")]
+    pub(in crate::ui) fn track_desktop_tunnel(
+        &self,
+        prompt_tab: TabId,
+        runtime: RdpSessionSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        if !runtime.tunnel_only()
+            || self
+                .rdp_sessions
+                .borrow()
+                .iter()
+                .any(|s| s.id == runtime.id())
+        {
+            return;
+        }
+        let profile = self
+            .profiles
+            .borrow()
+            .iter()
+            .find(|p| p.id == runtime.profile_id() && p.is_rdp())
+            .cloned();
+        let occupied = self.tab(prompt_tab).is_some();
+        if occupied
+            || !profile
+                .is_some_and(|profile| self.track_rdp_runtime(prompt_tab, &profile, &runtime, true))
+        {
+            self.rdp_service().forget(runtime.id());
+            return;
+        }
+        // A prompt can arrive before the owner has registered with the controller.
+        self.apply_rdp_snapshot(&self.rdp_service().snapshot(), cx);
+        cx.emit(AppCommand::RdpSessionsChanged);
+        cx.notify();
+    }
+
+    #[cfg(feature = "embedded-rdp")]
+    pub(in crate::ui) fn forget_desktop_tunnel(&self, id: &str, cx: &mut Context<Self>) {
+        if !self
+            .rdp_sessions
+            .borrow()
+            .iter()
+            .any(|s| s.id == id && s.desktop_tunnel)
+        {
+            return;
+        }
+        self.release_owned_rdp(id);
+        self.rdp_service().forget(id);
+        cx.emit(AppCommand::RdpSessionsChanged);
+        cx.notify();
+    }
+
+    /// An active external tunnel this window launched for the same profile and remote port.
     fn reusable_rdp_tunnel(
         &self,
-        profile_id: &str,
+        profile: &SessionProfile,
         options: &RdpLaunchOptions,
     ) -> Option<RdpSessionSnapshot> {
         if options.mode() != RdpConnectionMode::SshTunnel {
             return None;
         }
         let snapshot = self.rdp_service().snapshot();
-        self.rdp_sessions.borrow().iter().find_map(|session| {
-            snapshot
-                .session(&session.id)
-                .filter(|runtime| {
-                    runtime.profile_id() == profile_id
-                        && runtime.mode() == RdpConnectionMode::SshTunnel
-                        && runtime.remote_port() == options.port()
-                        && runtime.state().is_active()
-                })
-                .cloned()
-        })
+        self.rdp_sessions
+            .borrow()
+            .iter()
+            .filter(|s| !s.desktop_tunnel && s.profile_kind == profile.kind)
+            .find_map(|session| {
+                snapshot
+                    .session(&session.id)
+                    .filter(|runtime| {
+                        runtime.profile_id() == profile.id
+                            && runtime.mode() == RdpConnectionMode::SshTunnel
+                            && runtime.remote_port() == options.port()
+                            && runtime.state().is_active()
+                    })
+                    .cloned()
+            })
     }
     fn reuse_rdp_tunnel(
         &self,
@@ -943,9 +1097,10 @@ impl SessionController {
             .borrow()
             .iter()
             .filter(|session| {
-                snapshot
-                    .session(&session.id)
-                    .is_none_or(|runtime| !runtime.state().is_active())
+                !session.desktop_tunnel
+                    && snapshot
+                        .session(&session.id)
+                        .is_none_or(|runtime| !runtime.state().is_active())
             })
             .map(|session| session.id.clone())
             .collect::<Vec<_>>();
@@ -972,22 +1127,7 @@ impl SessionController {
             if current.revision() == runtime.revision() {
                 continue;
             }
-            tab.pending_host_key = None;
-            tab.pending_host_key_request_id = 0;
-            tab.pending_keyboard_interactive = None;
-            tab.pending_keyboard_interactive_request_id = 0;
-            match runtime.prompt() {
-                Some(PortForwardPrompt::HostKey(request)) => {
-                    tab.pending_host_key = Some(request.prompt.clone());
-                    tab.pending_host_key_request_id = request.request_id;
-                }
-                Some(PortForwardPrompt::KeyboardInteractive(request)) => {
-                    tab.pending_keyboard_interactive = Some(request.challenge.clone());
-                    tab.pending_keyboard_interactive_request_id = request.request_id;
-                }
-                None => {}
-            }
-            tab.rdp = Some(runtime.clone());
+            sync_rdp_prompt(tab, runtime);
         }
         let owned = self.rdp_sessions.borrow().clone();
         let mut changed = false;
@@ -1006,7 +1146,21 @@ impl SessionController {
                 continue;
             }
             changed = true;
+            if session.desktop_tunnel {
+                // Refresh SSH overlays, leaving errors and status to the owning desktop.
+                continue;
+            }
             let was = before.map(RdpSessionSnapshot::state);
+            if session.profile_kind == ProfileKind::Rdp
+                && now.mode() == RdpConnectionMode::SshTunnel
+                && now.local_port().is_some()
+                && before.is_none_or(|old| old.local_port().is_none())
+                && !matches!(was, Some(RdpRuntimeState::Reconnecting))
+            {
+                cx.emit(AppCommand::RdpClientStarted {
+                    profile_id: now.profile_id().to_string(),
+                });
+            }
             if now.client_handed_off() && !before.is_some_and(|b| b.client_handed_off()) {
                 // Nothing may appear on screen; show why where the user is looking.
                 self.rdp_panel_open.set(true);
@@ -1078,6 +1232,7 @@ impl SessionController {
         self.rdp_sessions
             .borrow()
             .iter()
+            .filter(|session| !session.desktop_tunnel)
             .filter_map(|session| snapshot.session(&session.id).cloned())
             .collect()
     }
@@ -1109,7 +1264,7 @@ impl SessionController {
             .rdp_sessions
             .borrow()
             .iter()
-            .find(|session| session.id == id)
+            .find(|session| session.id == id && !session.desktop_tunnel)
             .map(|session| session.profile_kind)
         else {
             return;
@@ -1117,23 +1272,32 @@ impl SessionController {
         let Some(runtime) = self.rdp_service().snapshot().session(id).cloned() else {
             return;
         };
-        if action == RdpAction::Reconnect {
+        if action == RdpAction::Reconnect
+            || (kind == ProfileKind::Rdp && action == RdpAction::Reopen)
+        {
             let options = RdpLaunchOptions::new(
                 runtime.mode(),
                 miaominal_settings::current_settings().rdp_client.clone(),
             )
-            .with_profile_kind(kind);
+            .with_profile_kind(kind)
+            .with_port(runtime.remote_port())
+            .explicit_external();
             if !self.validate_rdp_launch(runtime.profile_id(), &options, cx) {
                 return;
             }
             if self.rdp_requires_unlock(runtime.profile_id(), &options) {
-                cx.emit(AppCommand::vault_unlock(
-                    crate::ui::contracts::commands::DeferredAppCommand::Session(
-                        crate::ui::contracts::commands::SessionDeferredCommand::RestartRdp(
-                            id.to_string(),
-                        ),
-                    ),
-                ));
+                use crate::ui::contracts::commands::{DeferredAppCommand, SessionDeferredCommand};
+                let command = if action == RdpAction::Reopen {
+                    SessionDeferredCommand::OpenRdp {
+                        profile_id: runtime.profile_id().into(),
+                        options,
+                    }
+                } else {
+                    SessionDeferredCommand::RestartRdp(id.to_string())
+                };
+                cx.emit(AppCommand::vault_unlock(DeferredAppCommand::Session(
+                    command,
+                )));
                 return;
             }
         }
@@ -1188,9 +1352,10 @@ impl SessionController {
     fn rdp_has_connections(&self) -> bool {
         let snapshot = self.rdp_service().snapshot();
         self.rdp_sessions.borrow().iter().any(|session| {
-            snapshot
-                .session(&session.id)
-                .is_some_and(|runtime| runtime.active_connections() > 0)
+            !session.desktop_tunnel
+                && snapshot
+                    .session(&session.id)
+                    .is_some_and(|runtime| runtime.active_connections() > 0)
         })
     }
     /// Closing a detached window ends the remote desktops it launched. Tunnels that still

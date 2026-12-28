@@ -606,6 +606,35 @@ mod tests {
     }
 
     #[test]
+    fn desktop_qualification_and_metadata_do_not_expose_credentials() {
+        let mut profile = SessionProfile::blank_rdp("desktop", 1);
+        assert_eq!(profile.port, 3389);
+        let config = profile.rdp.as_mut().unwrap();
+        assert_eq!(config.connection_mode, RdpConnectionMode::Direct);
+        config.domain = "LAB".into();
+        config.open_mode = RdpOpenMode::Embedded;
+        config.connection_mode = RdpConnectionMode::SshTunnel;
+        config.ssh_profile_id = Some("gateway".into());
+        for (account, qualified) in [
+            ("demo", r"LAB\demo"),
+            (r"OTHER\demo", r"OTHER\demo"),
+            ("demo@example.invalid", "demo@example.invalid"),
+        ] {
+            profile.username = account.into();
+            assert_eq!(profile.rdp_username(), qualified);
+        }
+        profile.password = "test-only-value".into();
+        let document = serde_json::to_string(&profile).unwrap();
+        assert!(!document.contains(&profile.password));
+        assert!(!format!("{profile:?}").contains(&profile.password));
+        profile.password.clear();
+        assert_eq!(
+            serde_json::from_str::<SessionProfile>(&document).unwrap(),
+            profile
+        );
+    }
+
+    #[test]
     fn blank_profiles_default_to_ssh_kind() {
         let profile = SessionProfile::blank("session-3", 1);
 

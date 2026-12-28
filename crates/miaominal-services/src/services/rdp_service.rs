@@ -34,6 +34,8 @@ pub struct RdpLaunchOptions {
     mode: RdpConnectionMode,
     reuse_password: bool,
     port: u16,
+    // Set only by launch_tunnel. No external process, idle timer or automatic reconnect.
+    tunnel_only: bool,
     client: RdpClientSettings,
 }
 impl RdpLaunchOptions {
@@ -45,6 +47,7 @@ impl RdpLaunchOptions {
             explicit_external: false,
             mode,
             reuse_password: false,
+            tunnel_only: false,
             port: Self::DEFAULT_PORT,
             client,
         }
@@ -76,23 +79,18 @@ impl RdpLaunchOptions {
         if !profile.is_rdp() {
             bail!("remote desktop requires a saved RDP or SSH host");
         }
-        if !self.explicit_external
-            && profile
-                .rdp
-                .as_ref()
-                .is_some_and(|rdp| rdp.open_mode == RdpOpenMode::Embedded)
-        {
-            bail!("embedded remote desktops are not supported in this version");
+        let rdp = profile.rdp.as_ref();
+        if self.mode != rdp.map(|r| r.connection_mode).unwrap_or_default() {
+            bail!("the RDP connection method changed; open the host again");
         }
-        if self.mode != RdpConnectionMode::Direct
-            || profile
-                .rdp
-                .as_ref()
-                .is_some_and(|rdp| rdp.connection_mode != RdpConnectionMode::Direct)
+        if !self.tunnel_only
+            && !self.explicit_external
+            && rdp.is_some_and(|r| r.open_mode == RdpOpenMode::Embedded)
         {
-            bail!("SSH tunnels for saved RDP hosts are not supported in this version");
+            bail!("this host requires an embedded desktop");
         }
-        if profile.username.trim().is_empty()
+        if !self.tunnel_only
+            && profile.username.trim().is_empty()
             && (profile.has_stored_password || !profile.password.is_empty())
         {
             bail!("a username is required to use an RDP password");
@@ -149,8 +147,10 @@ pub struct RdpSessionSnapshot {
     local_port: Option<u16>,
     /// Loopback address of the tunnel listener; empty for direct connections.
     local_host: String,
-    /// RDP port on the remote side (see [`RdpLaunchOptions::with_port`]).
+    /// Host as reached from the SSH exit (or directly when there is no tunnel).
+    remote_host: String,
     remote_port: u16,
+    tunnel_only: bool,
     active_connections: usize,
     keep_tunnel: bool,
     release_in: Option<u64>,
@@ -184,8 +184,15 @@ impl RdpSessionSnapshot {
     pub fn local_host(&self) -> &str {
         &self.local_host
     }
+    pub fn remote_host(&self) -> &str {
+        &self.remote_host
+    }
     pub fn remote_port(&self) -> u16 {
         self.remote_port
+    }
+    #[cfg(feature = "embedded-rdp")]
+    pub fn tunnel_only(&self) -> bool {
+        self.tunnel_only
     }
     pub fn active_connections(&self) -> usize {
         self.active_connections
@@ -375,6 +382,19 @@ struct Entry {
     control: mpsc::UnboundedSender<Control>,
     commands: Option<SessionCommandSender>,
     forget: bool,
+    stopping: bool,
+}
+impl Entry {
+    fn stop(&mut self) {
+        self.stopping = true;
+        self.snapshot.local_port = None;
+        self.snapshot.prompt = None;
+        self.snapshot.revision += 1;
+        let _ = self.control.send(Control::Stop);
+        if let Some(commands) = &self.commands {
+            let _ = commands.close();
+        }
+    }
 }
 #[derive(Default)]
 struct Catalog {
@@ -426,15 +446,21 @@ impl RdpService {
         let Ok(mut catalog) = self.inner.catalog.write() else {
             return;
         };
-        if let Ok(entries) = self.inner.entries.lock() {
-            for entry in entries.values() {
+        if let Ok(mut entries) = self.inner.entries.lock() {
+            let mut changed = false;
+            for entry in entries.values_mut() {
                 if entry.snapshot.mode == RdpConnectionMode::SshTunnel
                     && entry.snapshot.state.is_active()
+                    && !entry.stopping
                     && route_identity(&entry.snapshot.profile_id, &next).as_ref()
                         != Some(&entry.identity)
                 {
-                    let _ = entry.control.send(Control::Stop);
+                    entry.stop();
+                    changed = true;
                 }
+            }
+            if changed {
+                self.publish(&entries);
             }
         }
         *catalog = next;
@@ -452,6 +478,16 @@ impl RdpService {
     ) -> Result<RdpSessionSnapshot> {
         self.start(uuid::Uuid::new_v4().to_string(), profile_id, options)
     }
+    /// Reserve an independent loopback forward for one embedded desktop. Wait for
+    /// `local_port()` on the subscription, then call `forget` on every exit path.
+    /// A lost SSH transport ends this session; reconnecting requires a new tunnel.
+    #[cfg(feature = "embedded-rdp")]
+    pub fn launch_tunnel(&self, profile_id: &str) -> Result<RdpSessionSnapshot> {
+        let mut options = RdpLaunchOptions::new(RdpConnectionMode::SshTunnel, Default::default())
+            .with_profile_kind(ProfileKind::Rdp);
+        options.tunnel_only = true;
+        self.start(uuid::Uuid::new_v4().to_string(), profile_id, options)
+    }
     pub fn restart(&self, id: &str, client: RdpClientSettings) -> Result<RdpSessionSnapshot> {
         let (profile_id, mut options) = {
             let entries = self
@@ -460,6 +496,9 @@ impl RdpService {
                 .lock()
                 .map_err(|_| anyhow!("RDP state unavailable"))?;
             let entry = entries.get(id).context("RDP session not found")?;
+            if entry.snapshot.tunnel_only {
+                bail!("an embedded desktop requires a new SSH tunnel");
+            }
             if entry.snapshot.state.is_active() {
                 bail!("RDP session is already active");
             }
@@ -486,20 +525,31 @@ impl RdpService {
             .cloned()
             .context("remote desktop host is no longer available")?;
         options.resolve(&profile)?;
-        RdpEndpoint::new(&profile.host, options.port)?;
-        let (identity, profiles, proxies) = if options.mode == RdpConnectionMode::SshTunnel {
-            (
-                route_identity(profile_id, &catalog).context("SSH route is unavailable")?,
-                catalog
+        let endpoint = RdpEndpoint::new(&profile.host, options.port)?;
+        let mut remote_host = endpoint.host().to_owned();
+        let (identity, tunnel) = if options.mode == RdpConnectionMode::SshTunnel {
+            let entry = ssh_entry(&profile, &catalog)
+                .context("select a valid SSH host for the RDP tunnel")?;
+            if profile.is_ssh() {
+                // The SSH shortcut always forwards to the SSH server's own loopback.
+                remote_host = "127.0.0.1".into();
+            }
+            let identity =
+                route_identity(profile_id, &catalog).context("SSH route is unavailable")?;
+            let tunnel = Tunnel {
+                entry: entry.clone(),
+                profiles: catalog
                     .profiles
                     .iter()
                     .filter(|p| p.is_ssh())
                     .cloned()
                     .collect(),
-                catalog.proxies.clone(),
-            )
+                proxies: catalog.proxies.clone(),
+                target_host: remote_host.clone(),
+            };
+            (identity, Some(tunnel))
         } else {
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), None)
         };
         let mut snapshot = RdpSessionSnapshot {
             id: id.clone(),
@@ -509,9 +559,11 @@ impl RdpService {
             state: RdpRuntimeState::Starting,
             local_port: None,
             local_host: String::new(),
+            remote_host,
             remote_port: options.port,
+            tunnel_only: options.tunnel_only,
             active_connections: 0,
-            keep_tunnel: false,
+            keep_tunnel: options.tunnel_only,
             release_in: None,
             reopen_required: false,
             client_handed_off: false,
@@ -537,7 +589,12 @@ impl RdpService {
             }
             generation = entries.get(&id).map_or(1, |entry| entry.generation + 1);
             let last_bound_port = entries.get(&id).and_then(|entry| entry.last_bound_port);
-            requested_port = last_bound_port.unwrap_or_else(|| preferred_port(profile_id));
+            requested_port = if options.tunnel_only {
+                // An embedded desktop never reconnects to a previous listener.
+                0
+            } else {
+                last_bound_port.unwrap_or_else(|| preferred_port(profile_id))
+            };
             listen_host = if options.mode == RdpConnectionMode::SshTunnel {
                 tunnel_listen_host(profile_id, &id, &entries)
             } else {
@@ -559,6 +616,7 @@ impl RdpService {
                     control,
                     commands: None,
                     forget: false,
+                    stopping: false,
                 },
             );
             self.publish(&entries);
@@ -579,8 +637,7 @@ impl RdpService {
                             requested_port,
                             listen_host,
                             profile,
-                            profiles,
-                            proxies,
+                            tunnel,
                             options,
                             receiver,
                         )
@@ -623,34 +680,52 @@ impl RdpService {
         Ok(snapshot)
     }
     pub fn relaunch_client(&self, id: &str) -> Result<()> {
-        self.control(id, Control::Reopen(None))
+        self.reopen_external(id, None)
     }
-    /// Reuses a running tunnel for a new launch request: opens another client with the
-    /// request's client settings and password choice. The request must target the same
-    /// mode and remote port; later restarts keep using the updated options.
+    /// Reuse only an external tunnel still bound to the exact saved route.
     pub fn relaunch_client_with(&self, id: &str, options: RdpLaunchOptions) -> Result<()> {
+        self.reopen_external(id, Some(options))
+    }
+    fn reopen_external(&self, id: &str, mut options: Option<RdpLaunchOptions>) -> Result<()> {
+        let catalog = self
+            .inner
+            .catalog
+            .read()
+            .map_err(|_| anyhow!("RDP catalog unavailable"))?;
         let mut entries = self
             .inner
             .entries
             .lock()
             .map_err(|_| anyhow!("RDP state unavailable"))?;
         let entry = entries.get_mut(id).context("RDP session not found")?;
-        if !entry.snapshot.state.is_active() {
+        if !entry.snapshot.state.is_active() || entry.stopping {
             bail!("RDP session has stopped");
         }
-        if entry.options.mode != RdpConnectionMode::SshTunnel
-            || entry.options.mode != options.mode
-            || entry.options.port != options.port
-            || !options.matches_profile_kind(ProfileKind::Ssh)
-        {
-            bail!("the running RDP session uses a different connection");
+        if entry.snapshot.tunnel_only || entry.options.mode != RdpConnectionMode::SshTunnel {
+            bail!("only external SSH tunnels can reopen clients");
         }
-        let options = options.with_profile_kind(ProfileKind::Ssh);
+        let profile_id = entry.snapshot.profile_id();
+        if route_identity(profile_id, &catalog).as_ref() != Some(&entry.identity) {
+            bail!("the SSH route changed; open the host again");
+        }
+        if let Some(next) = &mut options {
+            let profile = catalog
+                .profiles
+                .iter()
+                .find(|p| p.id == profile_id)
+                .context("remote desktop host is no longer available")?;
+            next.resolve(profile)?;
+            if next.mode != entry.options.mode || next.port != entry.options.port {
+                bail!("the running RDP session uses a different connection");
+            }
+        }
         entry
             .control
-            .send(Control::Reopen(Some(Box::new(options.clone()))))
+            .send(Control::Reopen(options.clone().map(Box::new)))
             .map_err(|_| anyhow!("RDP session has stopped"))?;
-        entry.options = options;
+        if let Some(next) = options {
+            entry.options = next;
+        }
         Ok(())
     }
     pub fn set_keep_tunnel(&self, id: &str, keep: bool) -> Result<()> {
@@ -660,17 +735,21 @@ impl RdpService {
         self.control(id, Control::Stop).is_ok()
     }
     pub fn stop_all(&self) {
-        if let Ok(entries) = self.inner.entries.lock() {
-            for entry in entries.values() {
-                let _ = entry.control.send(Control::Stop);
+        if let Ok(mut entries) = self.inner.entries.lock() {
+            for entry in entries
+                .values_mut()
+                .filter(|e| e.snapshot.state.is_active())
+            {
+                entry.stop();
             }
+            self.publish(&entries);
         }
     }
     pub fn forget(&self, id: &str) {
         if let Ok(mut entries) = self.inner.entries.lock() {
             if let Some(entry) = entries.get_mut(id) {
                 entry.forget = true;
-                let _ = entry.control.send(Control::Stop);
+                entry.stop();
             }
             if entries
                 .get(id)
@@ -682,14 +761,22 @@ impl RdpService {
         }
     }
     fn control(&self, id: &str, control: Control) -> Result<()> {
-        let entries = self
+        let mut entries = self
             .inner
             .entries
             .lock()
             .map_err(|_| anyhow!("RDP state unavailable"))?;
-        let entry = entries.get(id).context("RDP session not found")?;
-        if !entry.snapshot.state.is_active() {
+        let entry = entries.get_mut(id).context("RDP session not found")?;
+        if !entry.snapshot.state.is_active() || entry.stopping {
             bail!("RDP session has stopped");
+        }
+        if matches!(control, Control::Stop) {
+            entry.stop();
+            self.publish(&entries);
+            return Ok(());
+        }
+        if entry.snapshot.tunnel_only {
+            bail!("this tunnel belongs to an embedded desktop");
         }
         entry
             .control
@@ -772,6 +859,14 @@ impl RdpService {
                 .filter(|entry| entry.generation == generation)
         {
             update(entry);
+            if entry.stopping {
+                // A listener or SSH challenge may have arrived while close was pending.
+                entry.snapshot.local_port = None;
+                entry.snapshot.prompt = None;
+                if let Some(commands) = &entry.commands {
+                    let _ = commands.close();
+                }
+            }
             entry.snapshot.revision += 1;
             self.publish(&entries);
         }
@@ -810,8 +905,24 @@ impl RdpService {
             Err(_) => bail!("could not read the saved password"),
         }
     }
+    fn ensure_running(&self, id: &str, generation: u64) -> Result<()> {
+        let entries = self
+            .inner
+            .entries
+            .lock()
+            .map_err(|_| anyhow!("RDP state unavailable"))?;
+        if !entries
+            .get(id)
+            .is_some_and(|entry| entry.generation == generation && !entry.stopping)
+        {
+            bail!("RDP session has stopped");
+        }
+        Ok(())
+    }
     async fn open_client(
         &self,
+        id: &str,
+        generation: u64,
         profile: &SessionProfile,
         options: &RdpLaunchOptions,
         endpoint: RdpEndpoint,
@@ -842,6 +953,7 @@ impl RdpService {
         let kind = profile.kind;
         let rdp = profile.rdp.clone();
         let service = self.clone();
+        let id = id.to_owned();
         self.inner
             .runtime
             .spawn_blocking(move || {
@@ -873,7 +985,7 @@ impl RdpService {
                     {
                         bail!("the remote desktop host changed; open the host again");
                     }
-                    Ok(())
+                    service.ensure_running(&id, generation)
                 };
                 let password = if stored {
                     let _guard = miaominal_secrets::lock_sync_data();
@@ -902,20 +1014,25 @@ impl RdpService {
         requested_port: u16,
         listen_host: String,
         profile: SessionProfile,
-        profiles: Vec<SessionProfile>,
-        proxies: Vec<ProxyProfile>,
+        tunnel: Option<Tunnel>,
         mut options: RdpLaunchOptions,
         mut controls: mpsc::UnboundedReceiver<Control>,
     ) -> Result<()> {
-        let mut connection = if options.mode == RdpConnectionMode::SshTunnel {
+        let mut connection = if let Some(Tunnel {
+            entry: mut tunnel_profile,
+            profiles,
+            proxies,
+            target_host,
+        }) = tunnel
+        {
             // Detect before SSH authentication so a missing client leaves no tunnel.
-            // Direct launches resolve the client only once, in `open_client`.
-            let client_settings = options.client.clone();
-            self.inner
-                .runtime
-                .spawn_blocking(move || miaominal_rdp::resolve_client(&client_settings))
-                .await??;
-            let mut tunnel_profile = profile.clone();
+            if !options.tunnel_only {
+                let client_settings = options.client.clone();
+                self.inner
+                    .runtime
+                    .spawn_blocking(move || miaominal_rdp::resolve_client(&client_settings))
+                    .await??;
+            }
             tunnel_profile.port_forwarding_rules = vec![PortForwardRule {
                 icon: None,
                 is_favorite: false,
@@ -924,7 +1041,7 @@ impl RdpService {
                 kind: PortForwardKind::Local,
                 listen_host: listen_host.clone(),
                 listen_port: requested_port,
-                target_host: "127.0.0.1".into(),
+                target_host,
                 target_port: options.port,
                 enabled: true,
             }];
@@ -934,6 +1051,7 @@ impl RdpService {
                 .read()
                 .map_err(|_| anyhow!("credential store unavailable"))?
                 .clone();
+            self.ensure_running(id, generation)?;
             let connection = miaominal_ssh::start_port_forward_session_with_policy(
                 &self.inner.runtime,
                 tunnel_profile,
@@ -958,7 +1076,7 @@ impl RdpService {
             let mut endpoint = None;
             if options.mode == RdpConnectionMode::Direct {
                 let direct = RdpEndpoint::new(&profile.host, options.port)?;
-                let client = self.open_client(&profile, &options, direct).await?;
+                let client = self.open_client(id, generation, &profile, &options, direct).await?;
                 let message = launch_log(&options, &client);
                 clients.push(client);
                 self.update(id, generation, |entry| {
@@ -989,7 +1107,7 @@ impl RdpService {
                         }
                         if activity.reconnecting { continue; }
                         if let Some(endpoint) = endpoint.clone() {
-                            match self.open_client(&profile, &options, endpoint).await {
+                            match self.open_client(id, generation, &profile, &options, endpoint).await {
                                 Ok(client) => {
                                     let state = client.initial_process_state();
                                     let message = launch_log(&options, &client);
@@ -1022,8 +1140,11 @@ impl RdpService {
                             let previous = endpoint.as_ref().map(RdpEndpoint::port);
                             let next = RdpEndpoint::new(&binding.listen_host, binding.bound_port)?;
                             activity.ready(binding.binding_id, Instant::now());
-                            if clients.is_empty() {
-                                let client = self.open_client(&profile, &options, next.clone()).await?;
+                            if options.tunnel_only && endpoint.is_some() {
+                                break Err(anyhow!("the desktop SSH listener changed"));
+                            }
+                            if !options.tunnel_only && clients.is_empty() {
+                                let client = self.open_client(id, generation, &profile, &options, next.clone()).await?;
                                 let message = launch_log(&options, &client);
                                 clients.push(client);
                                 self.update(id, generation, |entry| {
@@ -1056,6 +1177,11 @@ impl RdpService {
                             }
                         }
                         SessionEvent::PortForwardReconnecting { error, .. } => {
+                            // The embedded engine authenticates one transport. Stop the SSH
+                            // worker while it is still waiting for its first retry.
+                            if options.tunnel_only {
+                                break Err(anyhow!("desktop SSH tunnel disconnected: {error}"));
+                            }
                             activity.reconnecting = true;
                             activity.active = 0;
                             self.update(id, generation, |entry| {
@@ -1085,6 +1211,9 @@ impl RdpService {
                             self.update(id, generation, |entry| append_log(&mut entry.snapshot.log, message));
                         }
                         SessionEvent::PortForwardFailed(failure) => {
+                            if options.tunnel_only {
+                                break Err(anyhow!(failure.message));
+                            }
                             self.update(id, generation, |entry| append_log(&mut entry.snapshot.log, failure.message));
                         }
                         SessionEvent::Error(error) => break Err(anyhow!(error)),
@@ -1092,7 +1221,7 @@ impl RdpService {
                         _ => {}
                     }
                 },
-                _ = ticker.tick() => {
+                _ = ticker.tick(), if !options.tunnel_only => {
                     let mut running = false;
                     let mut untracked = false;
                     let mut handed_off = false;
@@ -1243,15 +1372,48 @@ fn tunnel_listen_host(profile_id: &str, id: &str, entries: &HashMap<String, Entr
         .find(|host| !in_use.contains(host.as_str()))
         .unwrap_or_else(|| "127.0.0.1".into())
 }
+struct Tunnel {
+    entry: SessionProfile,
+    profiles: Vec<SessionProfile>,
+    proxies: Vec<ProxyProfile>,
+    target_host: String,
+}
+
+fn ssh_entry<'a>(target: &'a SessionProfile, catalog: &'a Catalog) -> Option<&'a SessionProfile> {
+    if target.is_ssh() {
+        return Some(target);
+    }
+    let rdp = target.rdp.as_ref()?;
+    if !target.is_rdp() || rdp.connection_mode != RdpConnectionMode::SshTunnel {
+        return None;
+    }
+    let id = rdp.ssh_profile_id.as_deref()?;
+    if id.trim().is_empty() || target.id.eq_ignore_ascii_case(id) {
+        return None;
+    }
+    catalog.profiles.iter().find(|p| p.id == id && p.is_ssh())
+}
+
 fn route_identity(profile_id: &str, catalog: &Catalog) -> Option<Vec<String>> {
-    let profile = catalog
-        .profiles
-        .iter()
-        .find(|p| p.id == profile_id && p.kind == ProfileKind::Ssh)?;
+    let target = catalog.profiles.iter().find(|p| p.id == profile_id)?;
+    let profile = ssh_entry(target, catalog)?;
     let mut route =
         miaominal_ssh::connection::resolve_proxy_jump_profiles(profile, &catalog.profiles).ok()?;
     route.push(profile.clone());
     let mut identity = Vec::new();
+    if target.is_rdp() {
+        // Bind the route to the Windows endpoint and account as well as the SSH chain.
+        identity.push(format!(
+            "{:?}",
+            (
+                &target.id,
+                &target.host,
+                target.port,
+                target.rdp_username(),
+                &target.rdp
+            )
+        ));
+    }
     for profile in route {
         identity.push(format!(
             "{:?}",
@@ -1366,7 +1528,9 @@ mod tests {
             state: RdpRuntimeState::Starting,
             local_port: None,
             local_host: "127.0.0.1".into(),
+            remote_host: "127.0.0.1".into(),
             remote_port: RdpLaunchOptions::DEFAULT_PORT,
+            tunnel_only: false,
             active_connections: 0,
             keep_tunnel: false,
             release_in: None,
@@ -1402,6 +1566,7 @@ mod tests {
                 control,
                 commands: Some(channels.connection.commands.clone()),
                 forget: false,
+                stopping: false,
             },
         );
         assert!(
@@ -1498,6 +1663,37 @@ mod tests {
         assert!(!a.connections(2, 1, 0, Instant::now()));
     }
     #[test]
+    fn desktop_tunnel_requires_a_distinct_ssh_host_and_tracks_both_endpoints() {
+        let mut desktop = SessionProfile::blank_rdp("desktop", 1);
+        desktop.host = "desktop.invalid".into();
+        desktop.port = 3391;
+        let config = desktop.rdp.as_mut().unwrap();
+        config.connection_mode = RdpConnectionMode::SshTunnel;
+        config.ssh_profile_id = Some("entry".into());
+        let mut direct = RdpLaunchOptions::new(RdpConnectionMode::Direct, Default::default());
+        assert!(direct.resolve(&desktop).is_err());
+        let mut tunnel = RdpLaunchOptions::new(RdpConnectionMode::SshTunnel, Default::default())
+            .with_reuse_ssh_password(true);
+        tunnel.resolve(&desktop).unwrap();
+        assert_eq!(tunnel.port(), 3391);
+        assert!(!tunnel.reuses_ssh_password());
+        let mut catalog = Catalog {
+            profiles: vec![desktop],
+            proxies: vec![],
+        };
+        assert!(route_identity("desktop", &catalog).is_none());
+        catalog.profiles.push(SessionProfile::blank("entry", 2));
+        let original = route_identity("desktop", &catalog).unwrap();
+        catalog.profiles[0].port += 1;
+        assert_ne!(route_identity("desktop", &catalog).unwrap(), original);
+        catalog.profiles[0].port -= 1;
+        catalog.profiles[1].host = "another.invalid".into();
+        assert_ne!(route_identity("desktop", &catalog).unwrap(), original);
+        catalog.profiles[1].kind = ProfileKind::Telnet;
+        assert!(route_identity("desktop", &catalog).is_none());
+    }
+
+    #[test]
     fn route_identity_ignores_presentation_but_tracks_connection_changes() {
         let mut profile = SessionProfile::blank("host", 1);
         profile.host = "host".into();
@@ -1524,6 +1720,8 @@ mod tests {
         );
         let (control, mut controls) = mpsc::unbounded_channel();
         let mut entry = test_entry("a", "127.0.0.1", RdpRuntimeState::WaitingForClient);
+        service.replace_catalogs(vec![SessionProfile::blank("profile", 1)], vec![]);
+        entry.identity = route_identity("profile", &service.inner.catalog.read().unwrap()).unwrap();
         entry.control = control;
         service
             .inner
@@ -1566,7 +1764,9 @@ mod tests {
                 state,
                 local_port: None,
                 local_host: listen_host.into(),
+                remote_host: "127.0.0.1".into(),
                 remote_port: RdpLaunchOptions::DEFAULT_PORT,
+                tunnel_only: false,
                 active_connections: 0,
                 keep_tunnel: false,
                 release_in: None,
@@ -1587,6 +1787,7 @@ mod tests {
             control,
             commands: None,
             forget: false,
+            stopping: false,
         }
     }
     #[test]

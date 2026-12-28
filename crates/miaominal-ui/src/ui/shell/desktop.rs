@@ -106,16 +106,34 @@ impl AppView {
             cx.notify();
             return;
         };
-        if profile
-            .rdp
-            .as_ref()
-            .is_some_and(|r| r.connection_mode == miaominal_services::RdpConnectionMode::SshTunnel)
+        if let Some(route) = profile.rdp.as_ref()
+            && route.connection_mode == miaominal_services::RdpConnectionMode::SshTunnel
+            && !route.ssh_profile_id.as_ref().is_some_and(|id| {
+                application_state(cx)
+                    .read(cx)
+                    .catalog_query()
+                    .profile(id)
+                    .is_some_and(|p| p.is_ssh())
+            })
         {
-            self.shell.status_message = i18n::string("rdp.tunnel_unavailable");
+            self.shell.status_message = i18n::string("rdp.ssh_entry_unavailable");
+            super::session::push_session_notification(
+                SessionNotificationTone::Error,
+                i18n::string("rdp.failed_title"),
+                self.shell.status_message.clone(),
+                format!("rdp-route-{profile_id}"),
+                window,
+                cx,
+            );
             cx.notify();
             return;
         }
-        if self.profile_requires_local_vault_unlock(&profile, cx) {
+        if self
+            .controllers
+            .session
+            .read(cx)
+            .rdp_profile_requires_unlock(&profile_id)
+        {
             self.prompt_local_vault_unlock_for_action(
                 DeferredAppCommand::Session(SessionDeferredCommand::EmbeddedRdp {
                     profile_id,
@@ -148,7 +166,12 @@ impl AppView {
             );
             desktop
         };
-        desktop.update(cx, |desktop, cx| desktop.open_profile(profile, window, cx));
+        let session = self.controllers.session.downgrade();
+        let prompt_id = self.workspace.allocate_tab_id();
+        desktop.update(cx, |desktop, cx| {
+            desktop.set_prompt_owner(session, prompt_id);
+            desktop.open_profile(profile, window, cx)
+        });
     }
 
     pub(super) fn reopen_rdp_profile(

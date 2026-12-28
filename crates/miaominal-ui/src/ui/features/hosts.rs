@@ -81,7 +81,8 @@ pub(in crate::ui) struct HostEditorForms {
     automatic_port: Option<u16>,
     pub(in crate::ui) username_input: Entity<InputState>,
     rdp_domain_input: Entity<InputState>,
-    rdp_open_mode: miaominal_core::profile::RdpOpenMode,
+    rdp_route: RdpProfile,
+    original_rdp_route: RdpProfile,
     pub(in crate::ui) password_input: Entity<InputState>,
     pub(in crate::ui) private_key_input: Entity<InputState>,
     pub(in crate::ui) agent_identity_input: Entity<InputState>,
@@ -232,6 +233,7 @@ struct HostSaveSubmission {
     profile: SessionProfile,
     // None when creating a host. Reject edits if another window changed its protocol.
     original_kind: Option<ProfileKind>,
+    original_rdp_route: Option<RdpProfile>,
 }
 
 fn rebase_host_submission(
@@ -264,12 +266,10 @@ fn rebase_host_submission(
     }
     if profile.is_rdp() && current.is_rdp() {
         // A concurrent route change must never convert a tunnel into a direct launch.
-        let draft = profile.rdp.take().unwrap_or_default();
-        profile.rdp = Some(RdpProfile {
-            domain: draft.domain,
-            open_mode: draft.open_mode,
-            ..current.rdp.clone().unwrap_or_default()
-        });
+        let latest = current.rdp.clone().unwrap_or_default();
+        if submission.original_rdp_route.as_ref() != Some(&latest) {
+            anyhow::bail!(i18n::string("rdp.desktop.changed"));
+        }
     }
     profile.is_favorite = submission.favorite_override.unwrap_or(current.is_favorite);
     profile.edit_shortcut = profile.is_ssh() && current.is_ssh() && current.edit_shortcut;
@@ -335,6 +335,9 @@ impl HostsController {
             ),
             (
                 std::mem::discriminant(&f.profile_kind),
+                std::mem::discriminant(&f.rdp_route.connection_mode),
+                std::mem::discriminant(&f.rdp_route.open_mode),
+                &f.rdp_route.ssh_profile_id,
                 std::mem::discriminant(&f.shell_type),
                 std::mem::discriminant(&f.editing_auth_method),
             ),
@@ -659,10 +662,13 @@ impl HostsController {
             automatic_port: Some(automatic_port),
             username_input,
             rdp_domain_input,
-            rdp_open_mode: selected_profile_data
+            rdp_route: selected_profile_data
                 .as_ref()
-                .and_then(|p| p.rdp.as_ref())
-                .map(|r| r.open_mode)
+                .and_then(|p| p.rdp.clone())
+                .unwrap_or_default(),
+            original_rdp_route: selected_profile_data
+                .as_ref()
+                .and_then(|p| p.rdp.clone())
                 .unwrap_or_default(),
             password_input,
             private_key_input,
@@ -1457,6 +1463,8 @@ impl HostsController {
                     editor_revision: self.editor_revision.get(),
                     profile,
                     original_kind,
+                    original_rdp_route: (original_kind == Some(ProfileKind::Rdp))
+                        .then_some(forms.original_rdp_route),
                 };
                 // ProfileService snapshots both credential slots for rollback even
                 // when both inputs are empty or a protocol change clears the slots.
@@ -1878,11 +1886,8 @@ impl HostsController {
         forms.telnet_agent_exec_enabled = profile.telnet_agent_exec;
         forms.profile_kind = profile.kind;
         forms.original_kind = profile.kind;
-        forms.rdp_open_mode = profile
-            .rdp
-            .as_ref()
-            .map(|r| r.open_mode)
-            .unwrap_or_default();
+        forms.rdp_route = profile.rdp.clone().unwrap_or_default();
+        forms.original_rdp_route = forms.rdp_route.clone();
         forms.automatic_port = (profile.port == default_port).then_some(default_port);
     }
 
@@ -1954,7 +1959,8 @@ impl HostsController {
         forms.telnet_agent_exec_enabled = false;
         forms.profile_kind = ProfileKind::Ssh;
         forms.original_kind = ProfileKind::Ssh;
-        forms.rdp_open_mode = Default::default();
+        forms.rdp_route = Default::default();
+        forms.original_rdp_route = Default::default();
         forms.automatic_port = Some(22);
     }
 
@@ -2356,11 +2362,28 @@ impl HostsController {
                 .filter(|&p| p > 0)
                 .ok_or_else(|| ValidationFailure::invalid(i18n::string("rdp.port_invalid")))?;
             let existing = self.profiles();
+            let mut rdp = forms.rdp_route.clone();
+            if rdp.connection_mode == miaominal_core::profile::RdpConnectionMode::SshTunnel {
+                if !rdp.ssh_profile_id.as_ref().is_some_and(|id| {
+                    id != &profile_id && existing.iter().any(|p| p.is_ssh() && p.id == *id)
+                }) {
+                    return Err(ValidationFailure::required(i18n::string(
+                        "rdp.desktop.choose_ssh",
+                    ))
+                    .into());
+                }
+            } else {
+                rdp.ssh_profile_id = None;
+            }
             let existing = existing.iter().find(|p| p.id == profile_id);
-            let rdp = existing
-                .filter(|p| p.is_rdp())
-                .and_then(|p| p.rdp.clone())
-                .unwrap_or_default();
+            if let Some(current) = existing.filter(|p| p.is_rdp()) {
+                let latest = current.rdp.as_ref().cloned().unwrap_or_default();
+                if latest != forms.original_rdp_route {
+                    return Err(
+                        ValidationFailure::invalid(i18n::string("rdp.desktop.changed")).into(),
+                    );
+                }
+            }
             return Ok(SessionProfile {
                 name,
                 group,
@@ -2370,7 +2393,6 @@ impl HostsController {
                 username,
                 rdp: Some(RdpProfile {
                     domain: forms.rdp_domain_input.read(cx).value().trim().to_string(),
-                    open_mode: forms.rdp_open_mode,
                     ..rdp
                 }),
                 has_stored_password: !password.is_empty() || prior_password,
@@ -4223,8 +4245,9 @@ mod tests {
         let mut draft = SessionProfile::blank_rdp("alpha", 1);
         draft.rdp.as_mut().unwrap().domain = "LAB".into();
         draft.rdp.as_mut().unwrap().open_mode = RdpOpenMode::Embedded;
-        let submission = HostSaveSubmission {
+        let mut submission = HostSaveSubmission {
             editor_revision: 0,
+            original_rdp_route: Some(RdpProfile::default()),
             favorite_override: None,
             profile: draft,
             original_kind: Some(ProfileKind::Rdp),
@@ -4237,6 +4260,10 @@ mod tests {
             open_mode: RdpOpenMode::Embedded,
             ..Default::default()
         });
+        assert!(rebase_host_submission(&service, &[latest.clone()], submission.clone()).is_err());
+        submission.original_rdp_route = latest.rdp.clone();
+        submission.profile.rdp = latest.rdp.clone();
+        submission.profile.rdp.as_mut().unwrap().domain = "LAB".into();
         let (saved, _) =
             rebase_host_submission(&service, &[latest.clone()], submission.clone()).unwrap();
         latest.rdp.as_mut().unwrap().domain = "LAB".into();
@@ -4283,6 +4310,7 @@ mod tests {
             &profiles,
             HostSaveSubmission {
                 editor_revision: 0,
+                original_rdp_route: None,
                 favorite_override: None,
                 profile: submitted.clone(),
                 original_kind: Some(ProfileKind::Ssh),
@@ -4304,6 +4332,7 @@ mod tests {
                 &profiles[..1],
                 HostSaveSubmission {
                     editor_revision: 0,
+                    original_rdp_route: None,
                     favorite_override: None,
                     profile: submitted,
                     original_kind: Some(ProfileKind::Ssh)
@@ -4463,6 +4492,7 @@ mod tests {
             &profiles,
             HostSaveSubmission {
                 editor_revision: 0,
+                original_rdp_route: None,
                 favorite_override: None,
                 profile: draft,
                 original_kind: None,

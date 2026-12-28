@@ -35,11 +35,12 @@ pub(super) async fn open(
     mut target: Connection,
     state: &watch::Sender<Status>,
 ) -> Result<(Stream, ConnectionResult), Failure> {
-    let tcp = phase(
-        state,
-        Stage::Transport,
-        TcpStream::connect((target.host.as_str(), target.port)),
-    )
+    let tcp = phase(state, Stage::Transport, async {
+        match target.listener {
+            Some(listener) => TcpStream::connect(listener).await,
+            None => TcpStream::connect((target.host.as_str(), target.port)).await,
+        }
+    })
     .await?;
     let local = tcp
         .local_addr()

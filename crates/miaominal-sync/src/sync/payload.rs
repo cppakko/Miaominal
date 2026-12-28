@@ -1746,6 +1746,29 @@ mod tests {
     }
 
     #[test]
+    fn incoming_credentials_cannot_replace_a_desktop_password_slot() {
+        let mut incoming = sample_plaintext();
+        let local = SessionProfile::blank_rdp("SESSION-1", 1);
+        assert!(incoming.sessions.iter().any(|p| p.id == "session-1"));
+        assert!(
+            incoming
+                .secrets
+                .profile_secrets
+                .iter()
+                .any(|s| s.id == "session-1")
+        );
+        retain_synced_profiles(&mut incoming, &[local]).unwrap();
+        assert!(incoming.sessions.iter().all(|p| p.id != "session-1"));
+        assert!(
+            incoming
+                .secrets
+                .profile_secrets
+                .iter()
+                .all(|s| s.id != "session-1")
+        );
+    }
+
+    #[test]
     fn build_payload_skips_local_terminal_profiles() {
         let root = std::env::temp_dir().join(format!(
             "miaominal-local-profile-payload-{}",

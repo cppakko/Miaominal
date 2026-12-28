@@ -75,6 +75,27 @@ access. Bytes already sent cannot be withdrawn. File transfers are disabled.
 Disconnect returns to the sign-in view for a manual reconnect. Fullscreen acts
 on the current window. These controls require real-window verification.
 
+## SSH transport and lifecycle (P4)
+
+Select **SSH tunnel** and a saved SSH host in the RDP editor. The SSH exit
+opens the Windows host and port using the existing forwarding service, including
+its jump chain, host key checks and interactive authentication. The SSH shortcut
+still targets loopback on that SSH host. Both modes use the SSH profile for
+SSH authentication and the desktop profile for Windows sign-in when present.
+
+Each embedded connection owns a separate ephemeral loopback listener. Only TCP
+uses its address. Strict TLS and CredSSP identify the Windows destination.
+Changing or losing the route stops the forward. A manual reconnect resolves the
+profile and creates a fresh listener. External clients may reuse their own
+matching tunnel and may show a certificate warning because they see the
+loopback address. No certificate bypass is configured. Verify the destination
+independently when using an external client. Tunnel recovery only reports the
+forward's state. It cannot confirm Windows sign-in.
+
+Windows compilation covers the default and optional desktop paths. Direct and
+tunnel connections with both external and embedded clients, concurrent session
+isolation, SSH challenges and cleanup are pending on all three platforms.
+
 ## Measuring on an authorized target
 
 Set `MIAOMINAL_RDP_METRICS=1` before launching to print first paint latency and

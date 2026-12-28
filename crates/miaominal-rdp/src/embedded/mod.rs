@@ -2,6 +2,8 @@
 mod clipboard;
 mod connect;
 mod driver;
+#[cfg(test)]
+mod tests;
 
 pub use clipboard::{ClipboardAction, ClipboardError, ClipboardResult};
 
@@ -14,6 +16,9 @@ use tokio::{
 use zeroize::Zeroizing;
 
 pub struct Connection {
+    // The listener changes only the TCP dial address. Authentication always
+    // names the original Windows server, including after reactivation.
+    listener: Option<std::net::SocketAddr>,
     host: String,
     port: u16,
     username: String,
@@ -42,11 +47,20 @@ impl Connection {
             return Err(Failure::InvalidTarget);
         }
         Ok(Self {
+            listener: None,
             host: host.into(),
             port,
             username: username.into(),
             password,
         })
+    }
+
+    pub fn via_loopback(mut self, address: std::net::SocketAddr) -> Result<Self, Failure> {
+        if !address.ip().is_loopback() || address.port() == 0 {
+            return Err(Failure::Tunnel);
+        }
+        self.listener = Some(address);
+        Ok(self)
     }
 }
 
@@ -66,6 +80,7 @@ pub enum Failure {
     InvalidTarget,
     Credentials,
     Changed,
+    Tunnel,
     At(Stage),
     Timeout(Stage),
     Redirect,

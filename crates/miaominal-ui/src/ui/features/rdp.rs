@@ -5,6 +5,7 @@ mod input;
 mod profile;
 mod surface;
 mod toolbar;
+mod tunnel;
 
 use crate::ui::i18n::{string as tr, string_args};
 use gpui_kit::{
@@ -37,6 +38,9 @@ impl EventEmitter<DesktopEvent> for Desktop {}
 
 pub struct Desktop {
     profile: Option<miaominal_core::profile::SessionProfile>,
+    prompts: Option<tunnel::PromptOwner>,
+    tunnel: Option<tunnel::Tunnel>,
+    preparation: Option<Task<()>>,
     active: bool,
     runtime: Handle,
     host: Entity<InputState>,
@@ -84,7 +88,9 @@ impl Desktop {
                 }
             }),
             cx.on_release(|this, cx| {
+                this.preparation.take();
                 this.session.take();
+                this.close_tunnel(cx);
                 if let Some(screen) = this.screen.take() {
                     cx.drop_image(screen.image, None);
                 }
@@ -102,6 +108,9 @@ impl Desktop {
         window.focus(&host.focus_handle(cx), cx);
         Self {
             profile: None,
+            prompts: None,
+            tunnel: None,
+            preparation: None,
             active: true,
             runtime,
             host,
@@ -246,7 +255,9 @@ impl Desktop {
     fn end(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
         self.generation += 1;
         self.cancel_clipboard();
+        self.preparation.take();
         self.session.take();
+        self.close_tunnel(cx);
         self.pan = ScrollHandle::new();
         self.status = status;
         self.captured = false;
@@ -371,7 +382,9 @@ impl Render for Desktop {
                         this.end(Status::Disconnected, window, cx)
                     }
                 }))
-                .child(if self.session.is_none() {
+                .child(if self.session.is_none() && self.tunnel.is_some() {
+                    tr("rdp.connecting_tunnel")
+                } else if self.session.is_none() {
                     tr("rdp.desktop.preparing")
                 } else {
                     step_text(stage)
@@ -451,6 +464,7 @@ fn error_text(error: Failure) -> String {
         Failure::InvalidTarget => "rdp.desktop.invalid",
         Failure::Credentials => "rdp.desktop.credentials",
         Failure::Changed => "rdp.desktop.changed",
+        Failure::Tunnel => "rdp.desktop.tunnel_error",
         Failure::At(Stage::Transport) => "rdp.desktop.network_error",
         Failure::At(Stage::Negotiating) => "rdp.desktop.security_error",
         Failure::At(Stage::Verifying) => "rdp.desktop.certificate_error",

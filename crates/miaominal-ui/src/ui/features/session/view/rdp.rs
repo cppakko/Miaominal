@@ -493,8 +493,14 @@ impl SessionController {
                 } else {
                     runtime.local_host()
                 };
+                let target = runtime.remote_host();
+                let target = if target.contains(':') {
+                    format!("[{target}]")
+                } else {
+                    target.to_owned()
+                };
                 lines.push(format!(
-                    "{host}:{port} → 127.0.0.1:{}",
+                    "{host}:{port} → {target}:{}",
                     runtime.remote_port()
                 ));
             }

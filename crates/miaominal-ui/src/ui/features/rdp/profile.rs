@@ -78,19 +78,32 @@ impl Desktop {
             window.focus(&self.focus, cx);
         }
         let service = application::rdp_service(cx);
-        cx.spawn_in(window, async move |owner, cx| {
-            let prepared = service.prepare_desktop(&profile, entered).await;
+        let tunnel = match self.open_tunnel(&profile, &service, cx) {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                self.end(Status::Failed(error), window, cx);
+                return;
+            }
+        };
+        let timeout = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(120));
+        self.preparation = Some(cx.spawn_in(window, async move |owner, cx| {
+            let pending = Box::pin(service.prepare_desktop(&profile, entered, tunnel));
+            let prepared = match futures::future::select(pending, Box::pin(timeout)).await {
+                futures::future::Either::Left((request, _)) => request,
+                futures::future::Either::Right(_) => Err(Failure::Timeout(Stage::Transport)),
+            };
             let _ = owner.update_in(cx, |this, window, cx| {
                 if this.generation != generation {
                     return;
                 }
-                match prepared.and_then(|request| service.start_desktop(&profile, request)) {
+                match prepared.and_then(|request| service.start_desktop(request)) {
                     Ok((session, updates)) => this.attach(session, updates, window, cx),
                     Err(error) => this.end(Status::Failed(error), window, cx),
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn first_image(&self, cx: &mut Context<Self>) {
