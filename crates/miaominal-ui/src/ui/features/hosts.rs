@@ -29,7 +29,7 @@ use miaominal_core::{
     keychain::ManagedKeyRecord,
     profile::{
         AuthMethod, DEFAULT_SESSION_CHARSET, ImportIssue, ImportSourceKind, ImportedBatch,
-        ProfileKind, SessionEnvironmentVariable, SessionProfile, ShellType,
+        ProfileIcon, ProfileKind, SessionEnvironmentVariable, SessionProfile, ShellType,
     },
     proxy::ProxyProfile,
 };
@@ -55,8 +55,21 @@ pub(in crate::ui) struct HostEditorEnvironmentVariableRow {
     pub(in crate::ui) value_input: Entity<InputState>,
 }
 
+#[derive(Clone, Default)]
+struct IconDraft {
+    custom: Option<ProfileIcon>,
+    // Keep the last custom combination when comparing it with automatic mode.
+    previous: Option<ProfileIcon>,
+    favorite: Option<bool>,
+    expanded: bool,
+    category: usize,
+    page: usize,
+}
+
 #[derive(Clone)]
 pub(in crate::ui) struct HostEditorForms {
+    icon: IconDraft,
+    icon_search: Entity<InputState>,
     pub(in crate::ui) name_input: Entity<InputState>,
     pub(in crate::ui) group_input: Entity<InputState>,
     pub(in crate::ui) group_select: Entity<SelectState<SearchableVec<String>>>,
@@ -215,6 +228,7 @@ pub(in crate::ui) struct HostsController {
 #[derive(Clone)]
 struct HostSaveSubmission {
     editor_revision: u64,
+    favorite_override: Option<bool>,
     profile: SessionProfile,
     is_new: bool,
 }
@@ -238,7 +252,7 @@ fn rebase_host_submission(
     let current = &profiles[index];
     profile.port_forwarding_rules = current.port_forwarding_rules.clone();
     profile.remote_path_favorites = current.remote_path_favorites.clone();
-    profile.is_favorite = current.is_favorite;
+    profile.is_favorite = submission.favorite_override.unwrap_or(current.is_favorite);
     profile.edit_shortcut = profile.is_ssh() && current.edit_shortcut;
     profile.last_connected_at = current.last_connected_at;
     if profile.password.is_empty() {
@@ -294,6 +308,8 @@ impl HostsController {
                 values,
                 self.group_value(cx),
                 f.tags.read(cx).value(cx),
+                &f.icon.custom,
+                f.icon.favorite,
                 self.session_charset_value(cx),
             ),
             (
@@ -583,6 +599,17 @@ impl HostsController {
             .searchable(true)
         });
         HostEditorForms {
+            icon: IconDraft {
+                custom: selected_profile_data.as_ref().and_then(|p| p.icon.clone()),
+                ..Default::default()
+            },
+            icon_search: new_input_state(
+                i18n::string("hosts.icon.search"),
+                String::new(),
+                false,
+                window,
+                cx,
+            ),
             name_input,
             group_input,
             group_select,
@@ -645,6 +672,7 @@ impl HostsController {
 
         let tag_input = host_editor.tags.read(cx).input.clone();
         for (input, key) in [
+            (&host_editor.icon_search, "hosts.icon.search"),
             (
                 &host_editor.name_input,
                 "placeholders.host_editor.profile_name",
@@ -760,6 +788,16 @@ impl HostsController {
         let hosts_filter_input = panel_forms.hosts.filter_input.clone();
         let mut subscriptions = vec![
             subscribe_to_change!(group_input),
+            cx.observe(&host_editor.tags, |_, _, cx| cx.notify()),
+            cx.subscribe(
+                &host_editor.icon_search,
+                |owner, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        owner.host_editor_forms_mut().icon.page = 0;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe(
                 &host_editor.charset_select,
                 |controller, _, _: &SelectEvent<SearchableVec<String>>, cx| {
@@ -1351,6 +1389,7 @@ impl HostsController {
                         && (!profile.password.is_empty() || !profile.passphrase.is_empty()))
                 {
                     self.pending_save.replace(Some(HostSaveSubmission {
+                        favorite_override: self.host_editor_forms_state().borrow().icon.favorite,
                         editor_revision: self.editor_revision.get(),
                         profile,
                         is_new: self.editor_state().host_editor_is_new,
@@ -1375,6 +1414,7 @@ impl HostsController {
         cx: &mut Context<Self>,
     ) {
         let submission = HostSaveSubmission {
+            favorite_override: self.host_editor_forms_state().borrow().icon.favorite,
             editor_revision: self.editor_revision.get(),
             profile,
             is_new: self.editor_state().host_editor_is_new,
@@ -1675,6 +1715,11 @@ impl HostsController {
     ) {
         self.set_host_password_visibility(false, false, window, cx);
         let forms = self.host_editor_forms();
+        self.host_editor_forms_mut().icon = IconDraft {
+            custom: profile.icon.clone(),
+            ..Default::default()
+        };
+        set_input_value(&forms.icon_search, "", window, cx);
         set_input_value(&forms.name_input, profile.name.clone(), window, cx);
         self.sync_group_controls(&profile.group, window, cx);
         forms.tags.update(cx, |editor, cx| {
@@ -1785,6 +1830,8 @@ impl HostsController {
     ) {
         self.set_host_password_visibility(false, false, window, cx);
         let forms = self.host_editor_forms();
+        self.host_editor_forms_mut().icon = IconDraft::default();
+        set_input_value(&forms.icon_search, "", window, cx);
         set_input_value(&forms.name_input, "", window, cx);
         self.sync_group_controls("", window, cx);
         forms.tags.update(cx, |editor, cx| {
@@ -2346,7 +2393,11 @@ impl HostsController {
                 port_forwarding_rules: existing
                     .map(|profile| profile.port_forwarding_rules.clone())
                     .unwrap_or_default(),
-                is_favorite: existing.is_some_and(|profile| profile.is_favorite),
+                icon: forms.icon.custom.clone(),
+                is_favorite: forms
+                    .icon
+                    .favorite
+                    .unwrap_or_else(|| existing.is_some_and(|profile| profile.is_favorite)),
                 edit_shortcut: false,
                 remote_path_favorites: Vec::new(),
                 local_shell,
@@ -2407,10 +2458,12 @@ impl HostsController {
             profile.entry_proxy_id = entry_proxy_id;
             profile.has_stored_password = has_password || prior_password;
             profile.telnet_agent_exec = forms.telnet_agent_exec_enabled;
+            profile.icon = forms.icon.custom.clone();
             if let Some(existing) = existing {
                 profile.is_favorite = existing.is_favorite;
                 profile.last_connected_at = existing.last_connected_at;
             }
+            profile.is_favorite = forms.icon.favorite.unwrap_or(profile.is_favorite);
             return Ok(profile);
         }
 
@@ -2554,7 +2607,11 @@ impl HostsController {
             port_forwarding_rules: existing
                 .map(|profile| profile.port_forwarding_rules.clone())
                 .unwrap_or_default(),
-            is_favorite: existing.map(|profile| profile.is_favorite).unwrap_or(false),
+            icon: forms.icon.custom.clone(),
+            is_favorite: forms
+                .icon
+                .favorite
+                .unwrap_or_else(|| existing.is_some_and(|profile| profile.is_favorite)),
             edit_shortcut: existing.is_some_and(|profile| profile.edit_shortcut),
             remote_path_favorites: existing
                 .map(|profile| profile.remote_path_favorites.clone())
@@ -3962,6 +4019,7 @@ mod tests {
             &profiles,
             HostSaveSubmission {
                 editor_revision: 0,
+                favorite_override: None,
                 profile: submitted.clone(),
                 is_new: false,
             },
@@ -3982,6 +4040,7 @@ mod tests {
                 &profiles[..1],
                 HostSaveSubmission {
                     editor_revision: 0,
+                    favorite_override: None,
                     profile: submitted,
                     is_new: false
                 }
@@ -4140,6 +4199,7 @@ mod tests {
             &profiles,
             HostSaveSubmission {
                 editor_revision: 0,
+                favorite_override: None,
                 profile: draft,
                 is_new: true,
             },

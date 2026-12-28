@@ -76,6 +76,14 @@ fn default_session_charset() -> String {
     DEFAULT_SESSION_CHARSET.into()
 }
 
+/// Portable identifiers only. Clients can preserve choices they do not render.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct ProfileIcon {
+    pub shape: String,
+    pub color: String,
+    pub glyph: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionProfile {
     pub id: String,
@@ -127,6 +135,9 @@ pub struct SessionProfile {
     pub port_forwarding_rules: Vec<PortForwardRule>,
     #[serde(default)]
     pub is_favorite: bool,
+    /// Absent for automatic icons, including profiles saved by older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<ProfileIcon>,
     /// Use Edit for this SSH host's primary card shortcut instead of SFTP.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edit_shortcut: bool,
@@ -177,6 +188,7 @@ impl SessionProfile {
             has_stored_passphrase: false,
             port_forwarding_rules: Vec::new(),
             is_favorite: false,
+            icon: None,
             edit_shortcut: false,
             remote_path_favorites: Vec::new(),
             local_shell: String::new(),

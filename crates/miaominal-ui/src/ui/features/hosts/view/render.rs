@@ -197,6 +197,7 @@ fn local_shortcut(
     actions: HostPageActions,
     locals: Vec<(String, String, bool)>,
     width: f32,
+    icon: impl IntoElement,
 ) -> impl IntoElement {
     let colors = ShellColors::current();
     let (id, label, favorite) = locals[0].clone();
@@ -235,7 +236,7 @@ fn local_shortcut(
                     &[("name", &label)],
                 ))
                 .tooltip(label.clone())
-                .child(Icon::new(AppIcon::LaptopMinimal).size(space(18.0)))
+                .child(icon)
                 .when(width > 80.0, |b| {
                     b.child(
                         div()
@@ -496,8 +497,33 @@ impl HostsController {
             return empty().into_any_element();
         }
 
+        let editing = self.editing_profile_id();
         let mut body = v_flex().size_full().min_h_0().bg(colors.canvas);
-        if !page.local.is_empty() {
+        if let Some(&first) = page.local.first() {
+            let local = &profiles[first];
+            let local_icon = if editing.as_deref() == Some(local.id.as_str()) {
+                let forms = self.host_editor_forms_state().borrow();
+                let draft = &forms.icon;
+                draft.custom.as_ref().map(|icon| {
+                    HostMarker::Ungrouped.resolve(
+                        Some(icon),
+                        draft.favorite.unwrap_or(local.is_favorite),
+                        false,
+                        &local.tags,
+                    )
+                })
+            } else {
+                local
+                    .icon
+                    .as_ref()
+                    .map(|_| HostMarker::Ungrouped.for_profile(local))
+            };
+            let local_icon = match local_icon {
+                Some(mark) => mark.render(28.).into_any_element(),
+                None => Icon::new(AppIcon::LaptopMinimal)
+                    .size(space(18.))
+                    .into_any_element(),
+            };
             let width = ShellMetrics::local_terminal_width(layout.width);
             let shortcuts = page
                 .local
@@ -526,6 +552,7 @@ impl HostsController {
                                     actions.clone(),
                                     shortcuts,
                                     width,
+                                    local_icon,
                                 ))
                             }),
                     ),
@@ -542,7 +569,6 @@ impl HostsController {
             catalog.hosts_view_mode,
             layout.width,
         );
-        let editing = self.editing_profile_id();
         let group_selected = matches!(page.selected, HostFilter::Group(_));
         let items = page
             .visible
@@ -571,6 +597,12 @@ impl HostsController {
                 let Some(profile) = profiles.get(index) else {
                     return div().into_any_element();
                 };
+                let is_editing = editing.as_deref() == Some(profile.id.as_str());
+                let emblem = if is_editing {
+                    controller.read(cx).draft_emblem(profile.is_favorite, cx)
+                } else {
+                    marker.for_profile(profile)
+                };
                 profile_item(
                     controller.clone(),
                     actions.clone(),
@@ -578,10 +610,10 @@ impl HostsController {
                     HostCardLayout {
                         width,
                         height,
-                        marker,
+                        emblem,
                         group_selected,
                     },
-                    editing.as_deref() == Some(profile.id.as_str()),
+                    is_editing,
                     cx,
                 )
             },

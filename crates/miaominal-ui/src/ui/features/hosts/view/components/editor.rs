@@ -1,4 +1,4 @@
-use super::HostMarker;
+use super::icon_picker;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::{button::Button, editor_drawer as drawer};
@@ -348,18 +348,7 @@ impl HostsController {
                 .selected_profile()
                 .and_then(|index| profiles.get(index))
                 .is_some_and(|p| p.is_favorite);
-        let marker = if group.is_empty() {
-            HostMarker::Ungrouped
-        } else {
-            let distinct = profiles
-                .iter()
-                .filter(|p| !p.is_local())
-                .map(|p| p.group.trim())
-                .take_while(|name| *name != group)
-                .filter(|name| !name.is_empty())
-                .collect::<std::collections::HashSet<_>>();
-            HostMarker::Group(distinct.len())
-        };
+        let emblem = self.draft_emblem(favorite, cx);
         let mut organization_summary = std::iter::once(group.as_str())
             .chain(tags.iter().map(String::as_str))
             .filter(|value| !value.is_empty())
@@ -380,7 +369,7 @@ impl HostsController {
         });
         let close = controller.clone();
         let header = drawer::header(
-            marker.editor_emblem(favorite, kind_layout.is_telnet(), &tags, 44.),
+            icon_picker::trigger(&controller, emblem, host_editor.icon.expanded),
             drawer::name_field(
                 &host_editor.name_input,
                 Some(i18n::string("hosts.editor.fields.label")),
@@ -1122,8 +1111,17 @@ impl HostsController {
                         r.child(terminal_options().pb_3())
                     }),
             );
+        let picker = icon_picker::panel(
+            &controller,
+            &host_editor,
+            emblem,
+            favorite,
+            revision,
+            window,
+            cx,
+        );
         let main = drawer::stack()
-            .child(endpoint)
+            .child(v_flex().w_full().min_w_0().children(picker).child(endpoint))
             .when(kind_layout.shows_credentials(), |body| {
                 body.child(credentials_section())
             })

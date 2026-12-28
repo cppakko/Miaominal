@@ -1,5 +1,5 @@
 use super::badges::HostMetadata;
-use super::emblem::HostMarker;
+use super::emblem::HostEmblem;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::i18n;
@@ -28,7 +28,7 @@ fn visible_tags(tags: &[String]) -> Vec<String> {
 pub(in crate::ui::features::hosts) struct HostCardLayout {
     pub width: f32,
     pub height: f32,
-    pub marker: HostMarker,
+    pub emblem: HostEmblem,
     pub group_selected: bool,
 }
 
@@ -228,7 +228,7 @@ pub(in crate::ui::features::hosts) fn host_card(
         .gap(space(HostCardLayout::GAP))
         .text_color(colors.foreground)
         .when_some(layout.emblem_size(), |row, size| {
-            let mark = layout.marker.emblem(profile, size);
+            let mark = layout.emblem.render(size);
             if group.is_empty() {
                 return row.child(mark);
             }
@@ -349,7 +349,7 @@ mod interaction_tests {
                 HostCardLayout {
                     width: 280.0,
                     height: ShellMetrics::HOST_CARD_HEIGHT,
-                    marker: HostMarker::Group(0),
+                    emblem: super::super::HostMarker::Group(0).for_profile(&self.profile),
                     group_selected: false,
                 },
                 false,
