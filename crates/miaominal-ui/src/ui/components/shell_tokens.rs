@@ -86,17 +86,44 @@ impl ShellMetrics {
         if window_width <= 850.0 { 8.0 } else { 16.0 }
     }
 
-    pub const TOPBAR_HEIGHT: f32 = 56.0;
+    pub const TAB_HEIGHT: f32 = 40.0;
+    pub const TOPBAR_TOP_INSET: f32 = 8.0;
+    pub const TOPBAR_HEIGHT: f32 = Self::TOPBAR_TOP_INSET + Self::TAB_HEIGHT;
     pub const TAB_WIDTH: f32 = 208.0;
     pub const COMPACT_TAB_WIDTH: f32 = 176.0;
-    pub const TAB_HEIGHT: f32 = 48.0;
-    pub const NAV_BAR_HEIGHT: f32 = 72.0;
-    pub const NAV_CONTENT_SAFE_AREA: f32 = 96.0;
+    pub const NAV_BAR_HEIGHT: f32 = 58.0;
+    pub const NAV_PILL_HEIGHT: f32 = 50.0;
     pub const SESSION_PANEL_MENU_CLEARANCE: f32 = 64.0;
-    pub const NAV_INDICATOR_WIDTH: f32 = 56.0;
-    pub const NAV_INDICATOR_HEIGHT: f32 = 40.0;
+    pub const NAV_INDICATOR_WIDTH: f32 = 46.0;
+    pub const NAV_INDICATOR_HEIGHT: f32 = 36.0;
     pub const DOCK_ACTION_ICON_SIZE: f32 = 20.0;
-    pub const SEARCH_HEIGHT: f32 = 56.0;
+    pub const SEARCH_HEIGHT: f32 = 44.0;
+    pub const MANAGEMENT_TOP_INSET: f32 = 8.0;
+    pub const SEARCH_GAP: f32 = 8.0;
+    pub const HOST_CARD_HEIGHT: f32 = 88.0;
+    pub const HOST_CARD_ROW_GAP: f32 = 8.0;
+    pub const HOST_ROW_HEIGHT: f32 = 36.0;
+
+    /// Keep three rows at 480px and four at 600px, with or without tags.
+    pub fn host_grid_metrics(viewport_height: f32) -> (f32, f32) {
+        if viewport_height < 512.0 {
+            (70.0, 6.0)
+        } else if viewport_height < 640.0 {
+            (80.0, 7.0)
+        } else {
+            (Self::HOST_CARD_HEIGHT, Self::HOST_CARD_ROW_GAP)
+        }
+    }
+
+    pub fn local_terminal_width(width: f32) -> f32 {
+        if width < 160.0 {
+            0.0
+        } else if width < 380.0 {
+            74.0
+        } else {
+            156.0
+        }
+    }
     pub const FAB_SIZE: f32 = 56.0;
     pub const FAB_RADIUS: f32 = 16.0;
     pub const FAB_ICON_SIZE: f32 = 24.0;
@@ -105,7 +132,7 @@ impl ShellMetrics {
     pub const EDITOR_ACTION_HEIGHT: f32 = 40.0;
     pub const EDITOR_ACTION_RADIUS: f32 = 20.0;
     pub const EDITOR_ACTION_ICON_SIZE: f32 = 18.0;
-    /// Every catalog card has exactly this height (title + subtitle + chips fit).
+    /// Standard card height for the other management pages.
     pub const CARD_HEIGHT: f32 = 88.0;
     pub const CARD_RADIUS: f32 = 20.0;
     pub const CARD_PADDING: f32 = 12.0;
@@ -121,8 +148,8 @@ impl ShellMetrics {
     pub const MANAGEMENT_CHROME_WIDTH: f32 = 28.0;
     pub const FOOTER_HEIGHT: f32 = 44.0;
     pub const TOOL_SIZE: f32 = 32.0;
-    pub const VIEW_MODE_INSET: f32 = 4.0;
-    pub const VIEW_MODE_ITEM_WIDTH: f32 = 44.0;
-    pub const VIEW_MODE_ITEM_HEIGHT: f32 = 32.0;
-    pub const VIEW_MODE_ICON_SIZE: f32 = 20.0;
+    pub const VIEW_MODE_INSET: f32 = 3.0;
+    pub const VIEW_MODE_ITEM_WIDTH: f32 = 36.0;
+    pub const VIEW_MODE_ITEM_HEIGHT: f32 = 26.0;
+    pub const VIEW_MODE_ICON_SIZE: f32 = 17.0;
 }

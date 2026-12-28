@@ -1,4 +1,5 @@
 use crate::ui::theme::MaterialTheme;
+use gpui_kit::{Hsla, rgb};
 
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct GroupAccentPalette {
@@ -13,7 +14,47 @@ pub(in crate::ui) fn group_accent_palette(
     name: &str,
     material: &MaterialTheme,
 ) -> GroupAccentPalette {
-    let slot = fnv1a_slot(name);
+    palette(fnv1a_slot(name), material)
+}
+
+/// Use the same tag colors in the profile grid and the host editor.
+pub(in crate::ui) fn tag_colors(
+    name: &str,
+    material: &MaterialTheme,
+    surface: Hsla,
+) -> (Hsla, Hsla) {
+    let palette = tag_accent_palette(name, material);
+    let accent: Hsla = rgb(palette.accent).into();
+    if material.dark {
+        (surface.blend(accent.opacity(0.17)), accent)
+    } else {
+        let fill: Hsla = rgb(palette.accent_container).into();
+        let ink: Hsla = rgb(palette.on_accent_container).into();
+        (
+            surface.blend(fill.opacity(0.7)),
+            ink.blend(accent.opacity(0.55)),
+        )
+    }
+}
+
+/// Tags sit side by side. Use the green tonal family in place of the
+/// near-neutral secondary palette to distinguish adjacent badges.
+fn tag_accent_palette(name: &str, material: &MaterialTheme) -> GroupAccentPalette {
+    match fnv1a_slot(name) {
+        1 => {
+            let green = material.extended.success;
+            GroupAccentPalette {
+                accent: green.color,
+                on_accent: green.on_color,
+                accent_container: green.color_container,
+                on_accent_container: green.on_color_container,
+            }
+        }
+        slot => palette(slot, material),
+    }
+}
+
+fn palette(slot: usize, material: &MaterialTheme) -> GroupAccentPalette {
     let roles = material.roles;
 
     match slot {
@@ -58,7 +99,7 @@ fn fnv1a_slot(name: &str) -> usize {
         } else {
             byte
         };
-        if b.is_ascii_alphanumeric() {
+        if b.is_ascii_alphanumeric() || !b.is_ascii() {
             hash ^= b as u64;
             hash = hash.wrapping_mul(1099511628211);
         }

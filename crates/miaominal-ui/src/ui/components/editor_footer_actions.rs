@@ -11,6 +11,7 @@ pub(crate) const EDITOR_FOOTER_ACTION_HEIGHT: f32 = 32.0;
 #[derive(Clone, Copy)]
 pub(crate) enum EditorFooterActionTone {
     Text,
+    Tonal,
     Primary,
     Destructive,
 }
@@ -28,9 +29,12 @@ pub(crate) fn editor_footer_button(
     let foreground = match tone {
         EditorFooterActionTone::Primary => colors.on_primary,
         EditorFooterActionTone::Text => colors.primary,
+        EditorFooterActionTone::Tonal => colors.on_primary_container,
         EditorFooterActionTone::Destructive => colors.danger,
     };
-    let background = if primary {
+    let background = if matches!(tone, EditorFooterActionTone::Tonal) {
+        colors.primary_container
+    } else if primary {
         colors.primary
     } else {
         foreground.opacity(0.0)
@@ -50,16 +54,20 @@ pub(crate) fn editor_footer_button(
             ButtonCustomVariant::new(cx)
                 .color(background)
                 .foreground(foreground)
-                .hover(if primary {
-                    background.blend(foreground.opacity(0.08))
-                } else {
-                    foreground.opacity(0.08)
-                })
-                .active(if primary {
-                    background.blend(foreground.opacity(0.12))
-                } else {
-                    foreground.opacity(0.12)
-                }),
+                .hover(
+                    if primary || matches!(tone, EditorFooterActionTone::Tonal) {
+                        background.blend(foreground.opacity(0.08))
+                    } else {
+                        foreground.opacity(0.08)
+                    },
+                )
+                .active(
+                    if primary || matches!(tone, EditorFooterActionTone::Tonal) {
+                        background.blend(foreground.opacity(0.12))
+                    } else {
+                        foreground.opacity(0.12)
+                    },
+                ),
         )
         .h(space(ShellMetrics::EDITOR_ACTION_HEIGHT))
         .px(space(if primary { 20.0 } else { 16.0 }))

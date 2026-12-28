@@ -1,5 +1,6 @@
+use crate::ui::components::editor_drawer::{Draft, DraftBaseline};
 use crate::ui::components::forms::{new_input_state, set_input_placeholder, set_input_value};
-use crate::ui::components::notifications::{ValidationFailure, validation_notification};
+use crate::ui::components::notifications::ValidationFailure;
 use crate::ui::components::selection::ProfileSelectItem;
 use crate::ui::contracts::commands::{AppCommand, DeferredAppCommand};
 use crate::ui::contracts::navigation::{PageEditorSidebarKind, ProfileViewMode};
@@ -9,7 +10,7 @@ use crate::ui::{
     contracts::{CatalogQueryPort, ForwardingRuntimePort, ProfileCommitPort},
     i18n,
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window};
@@ -182,6 +183,8 @@ pub(in crate::ui) struct ForwardingController {
     pending_delete: RefCell<Option<PendingPortForwardRuleDeleteState>>,
     pending_save: RefCell<Option<ForwardSaveDraft>>,
     editor_revision: Cell<u64>,
+    baseline: DraftBaseline,
+    validation_error: RefCell<Option<String>>,
     overlay_revisions: RefCell<OverlayRevisionState>,
     _subscriptions: Vec<Subscription>,
 }
@@ -197,7 +200,32 @@ pub(in crate::ui) struct ForwardingControllerArgs {
     pub runtime: ForwardingRuntimePort,
 }
 
+impl Draft for ForwardingController {
+    fn dirty_revision(&self, cx: &App) -> Option<u64> {
+        (self.editor_open() && self.baseline.changed(self.draft_stamp(cx)))
+            .then(|| self.editor_revision.get())
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.close_port_forward_rule_editor(cx)
+    }
+}
+
 impl ForwardingController {
+    fn draft_stamp(&self, cx: &App) -> u64 {
+        let forms = &self.forms;
+        let state = self.editor_state();
+        self.baseline.stamp((
+            std::mem::discriminant(&state.port_forward_kind),
+            state.port_forward_editor_profile_id,
+            forms.label_input.read(cx).value(),
+            forms.listen_host_input.read(cx).value(),
+            forms.listen_port_input.read(cx).value(),
+            forms.target_host_input.read(cx).value(),
+            forms.target_port_input.read(cx).value(),
+        ))
+    }
+
     pub(in crate::ui) fn new(
         args: ForwardingControllerArgs,
         window: &mut Window,
@@ -250,7 +278,7 @@ impl ForwardingController {
                 cx,
             ),
         };
-        let subscriptions = vec![cx.subscribe(
+        let mut subscriptions = vec![cx.subscribe(
             &forms.profile_select,
             |controller, _, event: &SelectEvent<SearchableVec<ProfileSelectItem>>, cx| {
                 let SelectEvent::Confirm(profile_id) = event;
@@ -260,6 +288,22 @@ impl ForwardingController {
                 controller.select_port_forward_editor_profile(profile_id.clone(), cx);
             },
         )];
+        for input in [
+            &forms.listen_host_input,
+            &forms.listen_port_input,
+            &forms.target_host_input,
+            &forms.target_port_input,
+        ] {
+            subscriptions.push(
+                cx.subscribe(input, |controller, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && controller.validation_error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }),
+            );
+        }
         Self {
             profile_commit: args.profile_commit,
             catalog,
@@ -279,6 +323,8 @@ impl ForwardingController {
             pending_delete: RefCell::new(None),
             pending_save: RefCell::new(None),
             editor_revision: Cell::new(0),
+            baseline: DraftBaseline::default(),
+            validation_error: RefCell::default(),
             overlay_revisions: RefCell::default(),
             _subscriptions: subscriptions,
         }
@@ -631,17 +677,14 @@ impl ForwardingController {
     fn report_port_forward_rule_save_error(
         &self,
         error: anyhow::Error,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(validation) = error.downcast_ref::<ValidationFailure>() {
-            let message = validation.message.clone();
-            cx.emit(AppCommand::Feedback(message.clone()));
-            crate::ui::components::notifications::push_app_notification(
-                window,
-                validation_notification(validation.kind, message),
-                cx,
-            );
+            validation.record(cx);
+            cx.emit(AppCommand::Feedback(validation.message.clone()));
+            self.validation_error
+                .replace(Some(validation.message.clone()));
         } else {
             let message = error.to_string();
             cx.emit(AppCommand::Feedback(i18n::string_args(
@@ -690,6 +733,7 @@ impl ForwardingController {
         set_input_value(&forms.target_host_input, "", window, cx);
         set_input_value(&forms.target_port_input, "", window, cx);
         self.sync_port_forward_profile_select(profile_id.as_deref(), window, cx);
+        self.baseline.reset(self.draft_stamp(cx));
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::PortForwarding,
         )));
@@ -707,7 +751,26 @@ impl ForwardingController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn edit_port_forward_rule(
+    pub(in crate::ui) fn request_rule_edit(
+        owner: &Entity<Self>,
+        profile_id: String,
+        rule_id: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if owner
+            .read(cx)
+            .editing_rule_key()
+            .is_some_and(|(profile, rule)| profile == profile_id && rule == rule_id)
+        {
+            return;
+        }
+        crate::ui::components::editor_drawer::guard(owner, window, cx, move |this, window, cx| {
+            this.edit_port_forward_rule(profile_id, rule_id, window, cx)
+        });
+    }
+
+    fn edit_port_forward_rule(
         &self,
         profile_id: String,
         rule_id: String,
@@ -764,6 +827,7 @@ impl ForwardingController {
             cx,
         );
         self.sync_port_forward_profile_select(Some(profile.id.as_str()), window, cx);
+        self.baseline.reset(self.draft_stamp(cx));
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::PortForwarding,
         )));
@@ -853,6 +917,7 @@ impl ForwardingController {
         kind: PortForwardKind,
     ) {
         self.pending_save.take();
+        self.validation_error.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
         let mut state = self.editor_state.borrow_mut();
@@ -864,6 +929,7 @@ impl ForwardingController {
 
     pub(in crate::ui) fn clear_port_forward_editor(&self) {
         self.pending_save.take();
+        self.validation_error.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
         let mut state = self.editor_state.borrow_mut();
@@ -874,6 +940,7 @@ impl ForwardingController {
 
     fn set_port_forward_editor_profile_id(&self, profile_id: Option<String>) {
         self.pending_save.take();
+        self.validation_error.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
         self.editor_state
@@ -883,6 +950,7 @@ impl ForwardingController {
 
     fn set_port_forward_kind(&self, kind: PortForwardKind, cx: &mut Context<Self>) {
         self.pending_save.take();
+        self.validation_error.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
         self.editor_state.borrow_mut().port_forward_kind = kind;

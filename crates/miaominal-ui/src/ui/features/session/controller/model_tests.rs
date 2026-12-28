@@ -9,6 +9,7 @@ fn session_state(
         rdp: None,
         terminal: TerminalState::default(),
         connection_state,
+        ssh_progress: None,
         preserved_history_popup_hidden: false,
         pending_profile: None,
         commands: None,

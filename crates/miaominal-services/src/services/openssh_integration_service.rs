@@ -550,12 +550,12 @@ fn readable_alias(profile_name: &str, token: &str) -> String {
     let mut slug = String::new();
     let mut separator = false;
     for character in profile_name.trim().chars() {
-        if character.is_alphanumeric() || matches!(character, '_' | '-') {
+        if character.is_ascii_alphanumeric() || matches!(character, '_' | '-') {
             if separator && !slug.is_empty() {
                 slug.push('-');
             }
             separator = false;
-            slug.extend(character.to_lowercase());
+            slug.push(character.to_ascii_lowercase());
         } else {
             separator = true;
         }
@@ -693,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn bridge_projection_uses_readable_unicode_aliases_and_no_remote_route_directives() {
+    fn bridge_projection_uses_ascii_aliases_and_preserves_unicode_profile_names() {
         let runtime = Runtime::new().unwrap();
         let root = tempfile::tempdir().unwrap();
         let ssh = tempfile::tempdir().unwrap();
@@ -708,7 +708,13 @@ mod tests {
         let config = std::fs::read_to_string(&result.config_path).unwrap();
 
         assert!(config.contains("Host miaominal-production-vps"));
-        assert!(config.contains("Host miaominal-香港-主机"));
+        assert!(config.contains("# Miaominal Profile: 香港 主机"));
+        assert!(
+            config
+                .lines()
+                .filter(|line| line.starts_with("Host "))
+                .all(str::is_ascii)
+        );
         assert!(config.contains("ssh-bridge-helper --endpoint"));
         assert!(config.contains("StrictHostKeyChecking yes"));
         assert!(config.contains("ProxyJump none"));
@@ -919,13 +925,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let ssh = tempfile::tempdir().unwrap();
         let service = service(&runtime, root.path(), ssh.path());
+        let chinese = profile("cn", "香港 主机");
+        let route = SshBridgeRoute::derive(&service.instance_id, &chinese);
+        let alias = format!("miaominal-{}", &route.token[..8]);
         let result = service
             .sync(
                 OpenSshIntegrationMode::Bridge,
-                vec![
-                    profile("prod", "Production VPS"),
-                    profile("cn", "香港 主机"),
-                ],
+                vec![profile("prod", "Production VPS"), chinese],
                 vec![],
             )
             .unwrap();
@@ -935,12 +941,7 @@ mod tests {
             PathBuf::from("ssh")
         };
         let output = std::process::Command::new(&ssh_executable)
-            .args([
-                "-G",
-                "-F",
-                &result.config_path.to_string_lossy(),
-                "miaominal-香港-主机",
-            ])
+            .args(["-G", "-F", &result.config_path.to_string_lossy(), &alias])
             .output();
         let Ok(output) = output else { return };
         assert!(
@@ -1011,7 +1012,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let ssh = tempfile::tempdir().unwrap();
         let service = service(&runtime, root.path(), ssh.path());
-        let jump = profile("jump", "Jump Host");
+        let jump = profile("jump", "Jump 香港 Host");
         let mut target = profile("target", "Production");
         target.auth_method = Some(AuthMethod::KeyFile);
         target.private_key_path = r"C:\Keys\production key".into();

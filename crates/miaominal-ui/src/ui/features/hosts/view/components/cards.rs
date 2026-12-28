@@ -1,172 +1,313 @@
+use super::badges::HostMetadata;
+use super::emblem::HostMarker;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
-use crate::ui::components::catalog_card::{
-    catalog_card_chip, catalog_card_chips, catalog_card_content, catalog_card_icon_content,
-    catalog_card_title,
-};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::i18n;
-use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex};
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::{
+    AnyElement, App, FontWeight, IntoElement, SharedString, TestSupportExt as _, Window, div,
+    prelude::*, rgb,
+};
 use miaominal_core::profile::SessionProfile;
 
 fn visible_tags(tags: &[String]) -> Vec<String> {
     let mut result: Vec<String> = Vec::new();
     for tag in tags
         .iter()
-        .map(|tag| tag.trim())
+        .map(|tag| tag.trim().replace(['\n', '\r'], " "))
         .filter(|tag| !tag.is_empty())
     {
-        if !result.iter().any(|item| item.eq_ignore_ascii_case(tag)) {
-            result.push(tag.to_owned());
+        if !result.iter().any(|item| item.eq_ignore_ascii_case(&tag)) {
+            result.push(tag);
         }
     }
     result
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::ui::features::hosts) struct HostCardLayout {
+    pub width: f32,
+    pub height: f32,
+    pub marker: HostMarker,
+    pub group_selected: bool,
+}
+
+impl HostCardLayout {
+    const GAP: f32 = 8.0;
+    pub(in crate::ui::features::hosts) const ACTION_GAP: f32 = 2.0;
+    pub(in crate::ui::features::hosts) const SHORTCUT_EXTRA_WIDTH: f32 = 8.0;
+
+    pub(in crate::ui::features::hosts) fn split(self) -> bool {
+        self.width >= 232.0
+    }
+
+    pub(in crate::ui::features::hosts) fn action_size(self) -> f32 {
+        if self.is_list() || self.width < 310.0 {
+            32.0
+        } else {
+            36.0
+        }
+    }
+
+    fn padding(self) -> f32 {
+        if self.width < 158.0 {
+            4.0
+        } else if self.is_list() || self.width < 328.0 {
+            8.0
+        } else {
+            10.0
+        }
+    }
+
+    fn emblem_size(self) -> Option<f32> {
+        (self.width >= 186.0).then_some(if self.is_list() {
+            28.0
+        } else {
+            ShellMetrics::CARD_ICON_SIZE
+        })
+    }
+
+    fn text_width(self) -> f32 {
+        let leading = self.emblem_size().map_or(0.0, |size| size + Self::GAP);
+        let actions = if self.split() {
+            2.0 * self.action_size() + Self::SHORTCUT_EXTRA_WIDTH + Self::ACTION_GAP
+        } else {
+            self.action_size()
+        };
+        self.width - 2.0 * self.padding() - leading - actions - Self::GAP
+    }
+
+    fn is_list(self) -> bool {
+        // Switch to a single line before the title and badges would be clipped.
+        self.height < 50.0
+    }
+}
+
+pub(in crate::ui::features::hosts) enum HostCardAction {
+    Connect,
+    FilterGroup,
+}
+
 pub(in crate::ui::features::hosts) fn host_card(
     id: SharedString,
     profile: &SessionProfile,
-    _list: bool,
+    layout: HostCardLayout,
     editing: bool,
-    more: AnyElement,
+    actions: AnyElement,
     cx: &App,
-    on_connect: impl Fn(&mut Window, &mut App) + 'static,
+    on_action: impl Fn(HostCardAction, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
     let colors = ShellColors::current();
-    // The profile open in the editor keeps a persistent selected fill.
-    let surface = if editing {
-        colors.selected
+    let material = miaominal_settings::current_theme().material;
+    let (surface, state_layer) = if editing {
+        (colors.selected, colors.foreground)
+    } else if material.dark {
+        (colors.hover, colors.foreground)
     } else {
-        colors.card
+        (
+            rgb(material.roles.surface_container_lowest).into(),
+            colors.primary,
+        )
     };
-    let (hover, pressed) =
-        crate::ui::components::catalog_card::card_state_layers(editing.then_some(surface));
+    let list = layout.is_list();
+    let radius = if list {
+        14.0
+    } else {
+        ShellMetrics::CARD_RADIUS
+    };
     let tags = visible_tags(&profile.tags);
-    // Groups are optional: an ungrouped host simply has no subtitle.
-    let subtitle: Option<SharedString> = if profile.is_local() {
-        Some(i18n::string("hosts.home.local").into())
-    } else if profile.group.trim().is_empty() {
-        profile.is_telnet().then(|| SharedString::from("Telnet"))
+    let group = profile.group.trim();
+    let address = profile.summary();
+    let (name, mut tooltip) = if profile.name.trim().is_empty() {
+        (profile.host.clone(), address.clone())
     } else {
-        Some(profile.group.clone().into())
+        (
+            profile.name.clone(),
+            format!("{} · {address}", profile.name),
+        )
     };
-    let has_tags = !tags.is_empty();
+    if !group.is_empty() {
+        tooltip.push_str(&format!(" · {group}"));
+    }
+    if !tags.is_empty() {
+        tooltip.push_str(&format!(" · {}", tags.join(", ")));
+    }
+    let connect_label = i18n::string_args("hosts.home.connect_name", &[("name", &name)]);
+    let show_group = !layout.group_selected && !group.is_empty();
     let title = h_flex()
         .min_w_0()
-        .gap(space(4.0))
-        .child(catalog_card_title(profile.name.clone()))
-        .when(profile.is_favorite, |row| {
+        .gap(space(7.0))
+        .overflow_hidden()
+        .when(list, |row| row.flex_1())
+        .when(!list, |row| row.w_full())
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}:name")))
+                .test_support()
+                .min_w_0()
+                .truncate()
+                .text_size(space(if list { 14.0 } else { 15.0 }))
+                .line_height(space(if list { 20.0 } else { 22.0 }))
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
+        )
+        .when(list && show_group && layout.width >= 466.0, |row| {
             row.child(
-                Icon::new(IconName::Star)
-                    .small()
+                div()
+                    .size(space(3.0))
                     .flex_shrink_0()
-                    .text_color(colors.primary),
+                    .rounded_full()
+                    .bg(colors.muted.opacity(0.7)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .max_w(space(88.0))
+                    .truncate()
+                    .text_size(space(12.0))
+                    .line_height(space(18.0))
+                    .text_color(colors.muted)
+                    .child(group.to_owned()),
             )
         });
-    // Reserve room for the overlaid "more" button.
-    let more_spacer = div()
-        .flex_shrink_0()
-        .w(space(ShellMetrics::CARD_ICON_SIZE))
-        .into_any_element();
-    let tags_row = has_tags.then(|| {
-        catalog_card_chips()
-            .children(
-                tags.iter()
-                    .take(2)
-                    .map(|tag| catalog_card_chip(tag.clone(), None)),
-            )
-            .when(tags.len() > 2, |row| {
-                row.child(catalog_card_chip(format!("+{}", tags.len() - 2), None).flex_shrink_0())
+    let has_tags = !tags.is_empty();
+    let metadata = |width| HostMetadata {
+        id: id.clone(),
+        group: (!list && show_group).then(|| group.to_owned()),
+        tags,
+        width,
+        surface,
+    };
+    let content = if list {
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(space(10.0))
+            .child(title)
+            .when(layout.width >= 340.0, |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.muted)
+                        .text_size(space(12.0))
+                        .line_height(space(18.0))
+                        .child(address),
+                )
             })
-            .into_any_element()
-    });
-    let content = catalog_card_content(
-        catalog_card_icon_content(crate::ui::assets::terminal_icon().small()),
-        title,
-        subtitle,
-        Some(more_spacer),
-        tags_row,
-    );
-    let name = profile.name.clone();
-    let tooltip_tags = tags.join(", ");
+            .when(has_tags && layout.width >= 600.0, |row| {
+                let width = (layout.width * 0.22).min(220.0);
+                row.child(div().w(space(width)).flex_shrink_0().child(metadata(width)))
+            })
+    } else {
+        let compact = layout.height < 76.0;
+        let width = layout.text_width();
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .justify_center()
+            .child(title)
+            .when((show_group || has_tags) && width >= 64.0, |column| {
+                column.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .mt(space(if compact { 5.0 } else { 7.0 }))
+                        .child(metadata(width)),
+                )
+            })
+    };
+    let filter = on_action.clone();
+    let row = h_flex()
+        .absolute()
+        .inset_0()
+        .px(space(layout.padding()))
+        .gap(space(HostCardLayout::GAP))
+        .text_color(colors.foreground)
+        .when_some(layout.emblem_size(), |row, size| {
+            let mark = layout.marker.emblem(profile, size);
+            if group.is_empty() {
+                return row.child(mark);
+            }
+            let label = i18n::string_args(
+                if layout.group_selected {
+                    "hosts.menu.clear_group"
+                } else {
+                    "hosts.menu.filter_group"
+                },
+                &[("group", group)],
+            );
+            row.child(
+                Button::new(SharedString::from(format!("{id}:group")))
+                    .ghost()
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .p_0()
+                    .size(space(size))
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .child(mark)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        filter(HostCardAction::FilterGroup, window, cx)
+                    }),
+            )
+        })
+        .child(content)
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}:menu-region")))
+                .flex_shrink_0()
+                .occlude()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation()
+                })
+                .child(actions),
+        );
+
+    // The full-card connection target sits behind its independent controls.
     div()
         .w_full()
         .min_w_0()
+        .h(space(layout.height))
         .relative()
-        .rounded(space(ShellMetrics::CARD_RADIUS))
+        .overflow_hidden()
+        .rounded(space(radius))
         .bg(surface)
         .child(
             Button::new(SharedString::from(format!("{id}:connect")))
                 .ghost()
                 .w_full()
-                .h(space(ShellMetrics::CARD_HEIGHT))
-                .px(space(ShellMetrics::CARD_PADDING))
-                .py_0()
-                .items_center()
-                .rounded(miaominal_settings::scaled_font_size(
-                    ShellMetrics::CARD_RADIUS,
-                ))
+                .h_full()
+                .p_0()
+                .rounded(miaominal_settings::scaled_font_size(radius))
                 .bg(surface)
                 .text_color(colors.foreground)
                 .custom(
                     ButtonCustomVariant::new(cx)
                         .color(surface)
                         .foreground(colors.foreground)
-                        .hover(hover)
-                        .active(pressed),
+                        .hover(surface.blend(state_layer.opacity(0.08)))
+                        .active(surface.blend(state_layer.opacity(0.12))),
                 )
-                .accessibility_label(i18n::string_args(
-                    "hosts.home.connect_name",
-                    &[("name", &name)],
-                ))
-                // Right-click only opens the card's context menu. Without this the
-                // press focuses the button, and the menu restores that focus on
-                // dismiss, leaving a focus ring on the card. It must run in the
-                // capture phase: GPUI sets the pressed fill for any button in the
-                // bubble phase, before a bubble listener could prevent it, so a
-                // right-click would flash the card.
+                .accessibility_label(connect_label)
+                .tooltip(tooltip)
                 .capture_any_mouse_down(|event, window, _| {
                     if event.button == gpui_kit::MouseButton::Right {
                         window.prevent_default()
                     }
                 })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("{id}:tags")))
-                        .w_full()
-                        .min_w_0()
-                        .when(has_tags, |body| {
-                            body.tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tooltip_tags.clone())
-                                    .build(window, cx)
-                            })
-                        })
-                        .child(content),
-                )
                 .on_click(move |event, window, cx| {
-                    // A double/triple-click is one activation, not multiple sessions.
                     if event.click_count() == 1 {
-                        on_connect(window, cx);
+                        on_action(HostCardAction::Connect, window, cx)
                     }
                 }),
         )
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}:menu-region")))
-                .occlude()
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation()
-                })
-                .absolute()
-                .right(space(ShellMetrics::CARD_PADDING))
-                // Centered on the card, like the icon.
-                .top_0()
-                .bottom_0()
-                .flex()
-                .items_center()
-                .child(more),
-        )
+        .child(row)
 }
 
 #[cfg(test)]
@@ -205,14 +346,23 @@ mod interaction_tests {
             host_card(
                 "fixture".into(),
                 &self.profile,
-                false,
+                HostCardLayout {
+                    width: 280.0,
+                    height: ShellMetrics::HOST_CARD_HEIGHT,
+                    marker: HostMarker::Group(0),
+                    group_selected: false,
+                },
                 false,
                 Button::new("fixture-more")
                     .label("More")
                     .on_click(move |_, _, _| more.set(more.get() + 1))
                     .into_any_element(),
                 cx,
-                move |_, _| connects.set(connects.get() + 1),
+                move |action, _, _| {
+                    if matches!(action, HostCardAction::Connect) {
+                        connects.set(connects.get() + 1);
+                    }
+                },
             )
         }
     }
@@ -226,6 +376,7 @@ mod interaction_tests {
             ("", vec!["dev".to_string()]),
             ("Production", vec!["dev".to_string(), "ssh".to_string()]),
         ] {
+            let has_tags = !tags.is_empty();
             let (_, window_cx) = cx.add_window_view(move |window, cx| {
                 let mut profile = SessionProfile::blank("fixture", 0);
                 profile.name = "Fixture host".into();
@@ -240,7 +391,21 @@ mod interaction_tests {
             });
             window_cx.update(|window, cx| {
                 window.render_frame(cx);
-                let height = window.find("fixture:connect").bounds().size.height;
+                let card = window.find("fixture:connect").bounds();
+                let height = card.size.height;
+                let name = window.find("fixture:name").bounds();
+                let label = window.try_find("fixture:group-label").map(|e| e.bounds());
+                let tags = window.try_find("fixture:tags").map(|e| e.bounds());
+                assert_eq!(label.is_some(), !group.is_empty());
+                assert_eq!(tags.is_some(), has_tags);
+                for item in [label, tags].into_iter().flatten() {
+                    assert!(item.top() >= name.bottom());
+                    assert!(item.bottom() <= card.bottom());
+                }
+                if let (Some(label), Some(tags)) = (label, tags) {
+                    assert!(label.right() < tags.left());
+                    assert_eq!(label.center().y, tags.center().y);
+                }
                 if let Some(expected) = expected_height {
                     assert_eq!(
                         height, expected,

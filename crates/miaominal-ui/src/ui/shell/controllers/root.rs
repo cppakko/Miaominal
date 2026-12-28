@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::application::application_state;
+use crate::ui::components::editor_drawer;
 use crate::ui::shell::{
     PageEditorSidebarKind, SettingsDestination, remember_page_editor_sidebar,
     remember_sidebar_section, restored_page_editor_sidebar, restored_sidebar_section,
@@ -576,9 +577,14 @@ impl AppView {
                                 this.controllers.keychain.read(cx).managed_keys(),
                             );
                             this.set_sidebar_section(super::SidebarSection::Hosts, cx);
-                            this.controllers.hosts.update(cx, |controller, cx| {
-                                controller.add_profile(managed_key_options, window, cx);
-                            });
+                            editor_drawer::guard(
+                                &this.controllers.hosts,
+                                window,
+                                cx,
+                                move |controller, window, cx| {
+                                    controller.add_profile(managed_key_options, window, cx);
+                                },
+                            );
                             this.remember_active_page_editor_sidebar(Some(
                                 PageEditorSidebarKind::Hosts,
                             ));
@@ -600,14 +606,13 @@ impl AppView {
                     let entity_for_window = entity.clone();
                     if let Err(error) = window_handle.update(cx, move |_, window, cx| {
                         entity_for_window.update(cx, |this, cx| {
-                            let index = this
+                            if this
                                 .controllers
                                 .hosts
                                 .read(cx)
-                                .profiles()
-                                .iter()
-                                .position(|profile| profile.id == profile_id);
-                            let Some(index) = index else {
+                                .profile_index(&profile_id)
+                                .is_none()
+                            {
                                 this.shell.status_message =
                                     i18n::string("trusted.messages.profile_not_found");
                                 cx.notify();
@@ -621,14 +626,33 @@ impl AppView {
                             } else {
                                 this.set_sidebar_section(super::SidebarSection::Hosts, cx);
                             }
-                            this.controllers.hosts.update(cx, |controller, cx| {
-                                controller.open_profile_editor(
-                                    index,
-                                    managed_key_options,
-                                    window,
-                                    cx,
-                                );
-                            });
+                            if this
+                                .controllers
+                                .hosts
+                                .read(cx)
+                                .editing_profile_id()
+                                .as_ref()
+                                == Some(&profile_id)
+                            {
+                                return;
+                            }
+                            editor_drawer::guard(
+                                &this.controllers.hosts,
+                                window,
+                                cx,
+                                move |controller, window, cx| {
+                                    // A catalog refresh can reorder the list while the prompt is open.
+                                    let Some(index) = controller.profile_index(&profile_id) else {
+                                        return;
+                                    };
+                                    controller.open_profile_editor(
+                                        index,
+                                        managed_key_options,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            );
                             this.remember_active_page_editor_sidebar(Some(
                                 PageEditorSidebarKind::Hosts,
                             ));

@@ -1,14 +1,13 @@
 use super::utils::rule_summary;
-use crate::ui::assets::AppIcon;
 use crate::ui::components::{TextInputSurface, surface_text_input};
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Window, div, px, rgb};
-use miaominal_core::profile::{PortForwardKind, PortForwardRule};
+use gpui_kit::{App, Entity, SharedString, Window, div, px};
+use miaominal_core::profile::PortForwardRule;
 use std::rc::Rc;
 
 type ForwardRuleEditAction = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
@@ -41,9 +40,7 @@ impl ForwardRuleActions {
             edit(profile_id, rule_id, window, cx);
             return;
         }
-        self.controller.update(cx, |controller, cx| {
-            controller.edit_port_forward_rule(profile_id, rule_id, window, cx);
-        });
+        ForwardingController::request_rule_edit(&self.controller, profile_id, rule_id, window, cx);
     }
 
     fn set_connected(&self, profile_id: String, rule_id: String, connected: bool, cx: &mut App) {
@@ -167,65 +164,23 @@ pub(super) fn forward_rule_display_label(rule: &PortForwardRule) -> String {
     forward_rule_custom_label(rule).unwrap_or_else(|| rule_summary(rule))
 }
 
-pub(super) fn route_direction_icon(kind: PortForwardKind) -> AppIcon {
-    match kind {
-        PortForwardKind::Local => AppIcon::Upload,
-        PortForwardKind::Remote => AppIcon::Download,
-        PortForwardKind::Dynamic => AppIcon::Forward,
-    }
-}
-
 pub(super) fn render_forward_endpoint_editor(
     title: impl Into<SharedString>,
     host_input: Entity<InputState>,
     port_input: Entity<InputState>,
 ) -> impl IntoElement {
-    let title = title.into();
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    v_flex()
+    use crate::ui::components::editor_drawer::field;
+    h_flex()
         .w_full()
-        .min_w(px(0.0))
+        .min_w_0()
         .gap_3()
-        .child(
-            div()
-                .text_size(miaominal_settings::FontSize::Body.scaled())
-                .text_color(rgb(roles.on_surface_variant))
-                .child(title),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .gap_2()
-                .flex_wrap()
-                .items_start()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Body.scaled())
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(i18n::string("forwarding.fields.host")),
-                        )
-                        .child(surface_text_input(&host_input, TextInputSurface::Low).large()),
-                )
-                .child(
-                    v_flex()
-                        .w(px(120.0))
-                        .min_w(px(120.0))
-                        .flex_shrink_0()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Body.scaled())
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(i18n::string("forwarding.fields.port")),
-                        )
-                        .child(surface_text_input(&port_input, TextInputSurface::Low).large()),
-                ),
-        )
+        .items_start()
+        .child(div().flex_1().min_w_0().child(field(
+            title.into().to_string(),
+            surface_text_input(&host_input, TextInputSurface::Editor).large(),
+        )))
+        .child(div().w(px(92.)).flex_shrink_0().child(field(
+            i18n::string("forwarding.fields.port"),
+            surface_text_input(&port_input, TextInputSurface::Editor).large(),
+        )))
 }

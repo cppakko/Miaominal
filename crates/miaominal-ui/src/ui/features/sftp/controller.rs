@@ -1026,19 +1026,6 @@ impl SftpController {
         }
     }
 
-    fn focus_path_input_in_active_window(&self, side: SftpBrowserSide, cx: &mut Context<Self>) {
-        let input = match side {
-            SftpBrowserSide::Local => self.local_path_input(),
-            SftpBrowserSide::Remote => self.remote_path_input(),
-        };
-        let Some(window_handle) = cx.active_window() else {
-            return;
-        };
-        let _ = window_handle.update(cx, move |_, window, cx| {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        });
-    }
-
     fn sync_visible_path_input_in_active_window(
         &self,
         tab_id: TabId,
@@ -1058,10 +1045,14 @@ impl SftpController {
             SftpBrowserSide::Local => self.local_path_input(),
             SftpBrowserSide::Remote => self.remote_path_input(),
         };
+        let table = self.remote_table();
         let Some(window_handle) = cx.active_window() else {
             return;
         };
         let _ = window_handle.update(cx, move |_, window, cx| {
+            if side == SftpBrowserSide::Remote && input.focus_handle(cx).is_focused(window) {
+                table.focus_handle(cx).focus(window, cx);
+            }
             input.update(cx, |input, cx| input.set_value(value, window, cx));
         });
     }
@@ -1284,18 +1275,28 @@ impl SftpController {
             table.delegate_mut().set_controller(controller);
         });
 
-        let local_path_subscription =
-            cx.subscribe(&local_path_input, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+        let local_path_subscription = cx.subscribe_in(
+            &local_path_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
                     this.commit_local_path(cx);
+                    if !this.local_path_editing() {
+                        this.local_table().focus_handle(cx).focus(window, cx);
+                    }
                 }
-            });
-        let remote_path_subscription =
-            cx.subscribe(&remote_path_input, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.commit_remote_path(cx);
-                }
-            });
+                InputEvent::Blur => this.end_path_editing(SftpBrowserSide::Local, cx),
+                _ => {}
+            },
+        );
+        let remote_path_subscription = cx.subscribe(
+            &remote_path_input,
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { .. } => this.commit_remote_path(cx),
+                InputEvent::Blur => this.end_path_editing(SftpBrowserSide::Remote, cx),
+                _ => {}
+            },
+        );
         let local_table_subscription = cx.subscribe_in(
             &local_table,
             window,
@@ -1564,48 +1565,49 @@ impl SftpController {
         });
     }
 
-    pub(in crate::ui) fn set_path_editing(
+    pub(super) fn begin_path_editing(
         &mut self,
+        tab_id: TabId,
         side: SftpBrowserSide,
-        editing: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let changed = match side {
-            SftpBrowserSide::Local if self.local_path_editing() != editing => {
-                self.set_local_path_editing(editing);
-                true
-            }
-            SftpBrowserSide::Remote if self.remote_path_editing() != editing => {
-                self.set_remote_path_editing(editing);
-                true
-            }
-            _ => false,
-        };
-        if !changed {
+        let Some(path) = self.tab(tab_id).map(|tab| match side {
+            SftpBrowserSide::Local => Self::display_local_path(&tab.local_path),
+            SftpBrowserSide::Remote => SharedString::from(tab.remote_path.clone()),
+        }) else {
             return;
-        }
-
+        };
+        let local = side == SftpBrowserSide::Local;
+        let (input, editing) = if local {
+            (self.local_path_input(), self.local_path_editing())
+        } else {
+            (self.remote_path_input(), self.remote_path_editing())
+        };
+        self.set_local_path_editing(local);
+        self.set_remote_path_editing(!local);
+        input.update(cx, |input, cx| {
+            // A cancelled draft must never become the next displayed address.
+            if !editing {
+                input.set_value(path, window, cx);
+            }
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
         cx.notify();
-        if editing {
-            let Some(tab_id) = self.browser_tab_id(cx) else {
-                return;
-            };
-            let route = self.ensure_tab_owner_route(tab_id, cx);
-            route
-                .update(cx, |_, cx| {
-                    cx.spawn(async move |route, cx| {
-                        cx.background_executor().timer(Duration::ZERO).await;
-                        let owner = match route.update(cx, |route, _| route.owner.clone()) {
-                            Ok(owner) => owner,
-                            Err(_) => return,
-                        };
-                        let _ = owner.update(cx, |controller, cx| {
-                            controller.focus_path_input_in_active_window(side, cx);
-                        });
-                    })
-                })
-                .detach();
+    }
+
+    pub(super) fn end_path_editing(&self, side: SftpBrowserSide, cx: &mut Context<Self>) {
+        match side {
+            SftpBrowserSide::Local if self.local_path_editing() => {
+                self.set_local_path_editing(false)
+            }
+            SftpBrowserSide::Remote if self.remote_path_editing() => {
+                self.set_remote_path_editing(false)
+            }
+            _ => return,
         }
+        cx.notify();
     }
 
     pub(in crate::ui) fn reset_path_editing(&self) {
@@ -1770,7 +1772,7 @@ impl SftpController {
             return;
         };
 
-        let next_path = if value.is_empty() {
+        let next_path = if value.is_empty() || value == current_path {
             current_path
         } else if value.starts_with('/') {
             value
@@ -2237,11 +2239,13 @@ impl SftpController {
                                     tab.local_selection_anchor = None;
                                 }
                                 drop(tab);
-                                this.sync_visible_path_input_in_active_window(
-                                    tab_id,
-                                    SftpBrowserSide::Local,
-                                    cx,
-                                );
+                                if !this.local_path_editing() {
+                                    this.sync_visible_path_input_in_active_window(
+                                        tab_id,
+                                        SftpBrowserSide::Local,
+                                        cx,
+                                    );
+                                }
                                 this.sync_table_for_side(tab_id, SftpBrowserSide::Local, cx);
                             }
                             Err(error) => {
@@ -3889,6 +3893,7 @@ impl SftpController {
         };
         let mut tab_status = None;
         let mut should_sync_paths = false;
+        let mut remote_path_changed = false;
         let mut refresh_local_directory = None;
         let mut refresh_remote_directory = None;
         let mut subdirectory_listing: Option<(String, Vec<SftpEntry>)> = None;
@@ -3934,6 +3939,7 @@ impl SftpController {
                     "sftp.ui.remote_path_label",
                     &[("path", &path)],
                 ));
+                remote_path_changed = tab.remote_path != path;
                 tab.remote_path = path;
                 tab.remote_entries = entries;
                 tab.selected_remote_path = None;
@@ -4257,9 +4263,14 @@ impl SftpController {
         }
 
         if should_sync_paths {
-            self.sync_visible_path_input_in_active_window(tab_id, SftpBrowserSide::Remote, cx);
             self.sync_table_for_side(tab_id, SftpBrowserSide::Remote, cx);
-            if is_visible_browser_tab {
+            // A background refresh of this folder must not overwrite an unsubmitted draft.
+            if is_visible_browser_tab
+                && (remote_path_changed
+                    || remote_path_submit_pending
+                    || !self.remote_path_editing())
+            {
+                self.sync_visible_path_input_in_active_window(tab_id, SftpBrowserSide::Remote, cx);
                 self.set_remote_path_editing(false);
                 self.set_remote_path_submit_pending(false);
             }

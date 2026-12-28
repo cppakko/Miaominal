@@ -1,17 +1,15 @@
 use super::*;
 use crate::ui::components::button::{HoverFill, HoverSurface};
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
-use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
 use crate::ui::i18n;
+use gpui_kit::TestSupportExt as _;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    ElementExt,
-    breadcrumb::{Breadcrumb, BreadcrumbItem},
-    progress::Progress,
-    table::DataTable,
+    ElementExt, menu::DropdownMenu as _, progress::Progress, table::DataTable,
 };
 
 const SFTP_SPLIT_GAP: f32 = 6.0;
@@ -19,7 +17,6 @@ const SFTP_BROWSER_SPLIT_LINE_WIDTH: f32 = 2.0;
 const SFTP_BROWSER_SPLIT_LINE_INSET: f32 = 12.0;
 const SFTP_PANEL_RADIUS: f32 = 8.0;
 
-const SFTP_ACTION_BUTTON_GAP: f32 = 4.0;
 const SFTP_MIN_SPLIT_FLEX: f32 = 0.05;
 const SFTP_DEFAULT_LOCAL_PANEL_FLEX: f32 = 0.5;
 const SFTP_DEFAULT_BROWSER_AREA_FLEX: f32 = 0.95;
@@ -35,7 +32,12 @@ const SFTP_BREADCRUMB_LABEL_MAX_WIDTH: f32 = 128.0;
 const SFTP_BREADCRUMB_CURRENT_LABEL_MAX_WIDTH: f32 = 172.0;
 const SFTP_BREADCRUMB_ESTIMATED_ASCII_CHAR_WIDTH: f32 = 8.0;
 const SFTP_BREADCRUMB_ESTIMATED_WIDE_CHAR_WIDTH: f32 = 15.0;
-const SFTP_BREADCRUMB_SEPARATOR_WITH_GAPS_WIDTH: f32 = 26.0;
+const SFTP_PATH_HEIGHT: f32 = 32.0;
+const SFTP_PATH_CONTROL_SIZE: f32 = 24.0;
+const SFTP_CRUMB_PADDING: f32 = 6.0;
+const SFTP_PATH_TEXT_INSET: f32 = 12.0;
+const SFTP_CHEVRON_SIZE: f32 = 12.0;
+const SFTP_CRUMB_GAP: f32 = 1.0;
 const SFTP_BREADCRUMB_WIDTH_SAFETY_MARGIN: f32 = 8.0;
 const SFTP_REMOTE_FAVORITES_PANEL_WIDTH: f32 = 220.0;
 const SFTP_REMOTE_FAVORITES_SLIDE_OFFSET: f32 = 24.0;
@@ -433,105 +435,12 @@ fn sftp_drag_selection_overlay_bounds(
     Bounds::from_corners(Point::new(left, top), Point::new(right, bottom))
 }
 
-fn sftp_path_input_shell(input: &Entity<InputState>) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    div()
-        .flex_1()
-        .min_w(px(0.0))
-        .h(px(30.0))
-        .rounded(px(8.0))
-        .bg(rgb(roles.surface_container))
-        .border_1()
-        .border_color(rgb(roles.outline_variant))
-        .px_3()
-        .flex()
-        .items_center()
-        .overflow_hidden()
-        .on_mouse_down(MouseButton::Right, |_, _, cx| {
-            // Preserve the input's native edit menu instead of opening the
-            // surrounding browser section's file commands.
-            cx.stop_propagation();
-        })
-        .child(
-            HintedInput::new(input)
-                .appearance(false)
-                .border_0()
-                .small()
-                .h_full()
-                .w_full(),
-        )
-}
-
-fn sftp_path_button(
-    icon: AppIcon,
-    tooltip: impl Into<SharedString>,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    icon_button_with_tooltip(
-        icon,
-        tooltip,
-        28.0,
-        8.0,
-        Some(roles.surface_container_low),
-        Some(roles.on_surface_variant),
-        Some(roles.outline_variant),
-        on_click,
-    )
-    .flex_shrink_0()
-}
-
 fn sftp_path_tooltip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView {
     let text = text.into();
 
     move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
-}
-
-fn sftp_path_breadcrumb_shell(
-    id: impl Into<ElementId>,
-    content: impl IntoElement,
-    full_path: impl Into<SharedString>,
-    on_resize: impl Fn(Pixels, &mut App) + 'static,
-) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-    let full_path = full_path.into();
-
-    div()
-        .id(id)
-        .flex_1()
-        .min_w(px(0.0))
-        .h(px(30.0))
-        .rounded(px(99.0))
-        .bg(rgb(roles.surface_container))
-        .px_3()
-        .flex()
-        .items_center()
-        .overflow_hidden()
-        .tooltip(sftp_path_tooltip(full_path))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .on_prepaint(move |bounds, _, cx| on_resize(bounds.size.width, cx))
-                .child(content),
-        )
-}
-
-fn sftp_breadcrumb_width_resizer(
-    controller: Entity<SftpController>,
-    tab_id: TabId,
-    side: SftpBrowserSide,
-) -> impl Fn(Pixels, &mut App) + 'static {
-    move |width, cx| {
-        controller.update(cx, |controller, cx| {
-            controller.cache_sftp_breadcrumb_width(tab_id, side, width, cx);
-        });
-    }
 }
 
 fn estimated_sftp_breadcrumb_label_width(label: &str) -> f32 {
@@ -564,14 +473,15 @@ fn estimated_sftp_breadcrumb_width(labels: &[SharedString], indexes: &[Option<us
                 let display_label =
                     sftp_breadcrumb_display_label(labels[*index].as_ref(), is_current);
                 estimated_sftp_breadcrumb_label_width(display_label.as_ref()).min(max_width)
+                    + 2.0 * SFTP_CRUMB_PADDING
             }
-            None => 3.0 * SFTP_BREADCRUMB_ESTIMATED_ASCII_CHAR_WIDTH,
+            None => SFTP_PATH_CONTROL_SIZE,
         })
         .sum::<f32>();
     let separator_count = indexes.len().saturating_sub(1) as f32;
 
     labels_width
-        + separator_count * SFTP_BREADCRUMB_SEPARATOR_WITH_GAPS_WIDTH
+        + separator_count * (SFTP_CHEVRON_SIZE + 2.0 * SFTP_CRUMB_GAP)
         + SFTP_BREADCRUMB_WIDTH_SAFETY_MARGIN
 }
 
@@ -628,18 +538,121 @@ fn sftp_breadcrumb_display_label(label: &str, is_current: bool) -> SharedString 
     truncate_with_ellipsis(label, max_chars).into()
 }
 
-fn sftp_breadcrumb_item(label: SharedString, is_current: bool) -> BreadcrumbItem {
-    let max_width = if is_current {
-        SFTP_BREADCRUMB_CURRENT_LABEL_MAX_WIDTH
-    } else {
-        SFTP_BREADCRUMB_LABEL_MAX_WIDTH
-    };
+fn sftp_path_button(id: &'static str, icon: AppIcon) -> Button {
+    Button::new(id)
+        .ghost()
+        .flex_shrink_0()
+        .rounded_full()
+        .size(space(SFTP_PATH_CONTROL_SIZE))
+        .p_0()
+        .text_color(ShellColors::current().muted)
+        .child(Icon::new(icon).size(space(16.0)))
+}
 
-    BreadcrumbItem::new(label)
-        .min_w(px(0.0))
-        .max_w(px(max_width))
-        .flex_shrink(1.0)
-        .truncate()
+fn sftp_breadcrumb<T: Clone + 'static>(
+    segments: Vec<(T, SharedString)>,
+    available_width: Pixels,
+    navigate: impl Fn(T, &mut App) + Clone + 'static,
+) -> Div {
+    let colors = ShellColors::current();
+    let labels: Vec<_> = segments.iter().map(|(_, label)| label.clone()).collect();
+    let indexes = visible_sftp_breadcrumb_indexes(&labels, available_width);
+    let mut row = h_flex()
+        .w_full()
+        .min_w_0()
+        .gap(space(SFTP_CRUMB_GAP))
+        .text_size(space(ShellTypography::SUPPORTING_SIZE))
+        .line_height(space(ShellTypography::SUPPORTING_LINE_HEIGHT))
+        .overflow_hidden();
+    for (position, index) in indexes.iter().enumerate() {
+        if position > 0 {
+            row = row.child(
+                Icon::new(IconName::ChevronRight)
+                    .size(space(SFTP_CHEVRON_SIZE))
+                    .text_color(colors.muted.opacity(0.72))
+                    .flex_shrink_0(),
+            );
+        }
+        let navigate = navigate.clone();
+        let Some(index) = *index else {
+            // The root stays visible. List the hidden parents nearest first.
+            let Some(&Some(next)) = indexes.get(position + 1) else {
+                continue;
+            };
+            let hidden = segments[1..next].to_vec();
+            let tooltip = i18n::string("sftp.tooltips.show_parent_folders");
+            row = row.child(
+                div()
+                    .id("sftp-parents")
+                    .test_support()
+                    .flex_shrink_0()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        sftp_path_button("sftp-parent-menu", AppIcon::MoreHorizontal)
+                            .accessibility_label(tooltip.clone())
+                            .tooltip(tooltip)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for (path, label) in hidden.iter().rev() {
+                                    let path = path.clone();
+                                    let navigate = navigate.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(label.clone())
+                                            .on_click(move |_, _, cx| navigate(path.clone(), cx)),
+                                    );
+                                }
+                                menu.scrollable(true)
+                            }),
+                    ),
+            );
+            continue;
+        };
+        let (target, label) = &segments[index];
+        let current = index + 1 == segments.len();
+        let max_width = if current {
+            SFTP_BREADCRUMB_CURRENT_LABEL_MAX_WIDTH
+        } else {
+            SFTP_BREADCRUMB_LABEL_MAX_WIDTH
+        };
+        let crumb = h_flex()
+            .id(("sftp-crumb", index))
+            .role(if current {
+                gpui_kit::Role::ListItem
+            } else {
+                gpui_kit::Role::Link
+            })
+            .aria_label(label.clone())
+            .h(space(SFTP_PATH_CONTROL_SIZE))
+            .min_w_0()
+            .max_w(space(max_width + 2.0 * SFTP_CRUMB_PADDING))
+            .px(space(SFTP_CRUMB_PADDING))
+            .rounded_full()
+            .text_color(if current {
+                colors.foreground
+            } else {
+                colors.muted
+            })
+            .when(current, |item| item.font_weight(FontWeight::MEDIUM))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(sftp_breadcrumb_display_label(label, current)),
+            );
+        if current {
+            row = row.child(crumb.test_support());
+        } else {
+            let target = target.clone();
+            row = row.child(
+                HoverSurface::new(crumb, colors.hover.opacity(0.0), colors.hover)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        navigate(target.clone(), cx);
+                    }),
+            );
+        }
+    }
+    row
 }
 
 fn local_sftp_breadcrumb_label(path: &Path) -> SharedString {
@@ -648,162 +661,233 @@ fn local_sftp_breadcrumb_label(path: &Path) -> SharedString {
         .unwrap_or_else(|| SftpController::display_local_path(path))
 }
 
-fn build_local_sftp_breadcrumb(
-    path: &Path,
-    controller: Entity<SftpController>,
-    tab_id: TabId,
-    available_width: Pixels,
-) -> Breadcrumb {
-    let mut breadcrumb = Breadcrumb::new().w_full().min_w(px(0.0)).overflow_hidden();
-    let mut ancestors: Vec<PathBuf> = path
-        .ancestors()
-        .map(|ancestor| ancestor.to_path_buf())
-        .collect();
-    ancestors.reverse();
-    let labels: Vec<_> = ancestors
-        .iter()
-        .map(|ancestor| local_sftp_breadcrumb_label(ancestor))
-        .collect();
-    let visible_indexes = visible_sftp_breadcrumb_indexes(&labels, available_width);
-
-    for visible_index in visible_indexes {
-        let Some(index) = visible_index else {
-            breadcrumb = breadcrumb.child(
-                BreadcrumbItem::new("...")
-                    .disabled(true)
-                    .flex_shrink_0()
-                    .truncate(),
-            );
-            continue;
-        };
-
-        let Some(ancestor) = ancestors.get(index) else {
-            continue;
-        };
-
-        let raw_label = &labels[index];
-        let is_current = ancestor.as_path() == path;
-        let label = sftp_breadcrumb_display_label(raw_label.as_ref(), is_current);
-        let item = sftp_breadcrumb_item(label, is_current);
-        let item = if is_current {
-            item.disabled(true)
-        } else {
-            let click_controller = controller.clone();
-            let target = ancestor.clone();
-            item.on_click(move |_, _, cx| {
-                let target = target.clone();
-                click_controller.update(cx, |controller, cx| {
-                    controller.navigate_local_to_path(tab_id, target.clone(), cx);
-                });
-            })
-        };
-        breadcrumb = breadcrumb.child(item);
+fn remote_sftp_segments(path: &str) -> Vec<(String, SharedString)> {
+    let root = if path.starts_with('/') { "/" } else { "." };
+    let mut accumulated = root.to_string();
+    let mut segments = vec![(accumulated.clone(), root.into())];
+    for segment in path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+    {
+        accumulated = SftpController::join_remote_path(&accumulated, segment);
+        segments.push((accumulated.clone(), segment.to_string().into()));
     }
-
-    breadcrumb
+    segments
 }
 
-fn build_remote_sftp_breadcrumb(
-    path: &str,
+fn sftp_location_shortcut(key: &gpui_kit::Keystroke) -> bool {
+    let m = key.modifiers;
+    !m.shift
+        && match key.key.as_str() {
+            "l" => !m.alt && (m.control || m.platform),
+            "d" => m.alt && !m.control && !m.platform,
+            _ => false,
+        }
+}
+
+fn sftp_list_key_down(
     controller: Entity<SftpController>,
     tab_id: TabId,
-    available_width: Pixels,
-) -> Breadcrumb {
-    let trimmed = path.trim();
-    let current_path = if trimmed.is_empty() { "." } else { trimmed };
-    let mut segments: Vec<(String, SharedString)> = Vec::new();
-
-    if current_path == "/" {
-        segments.push(("/".into(), "/".into()));
-    } else if current_path == "." {
-        segments.push((".".into(), ".".into()));
-    } else if current_path.starts_with('/') {
-        segments.push(("/".into(), "/".into()));
-        let mut accumulated = "/".to_string();
-        for segment in current_path
-            .trim_matches('/')
-            .split('/')
-            .filter(|segment| !segment.is_empty())
-        {
-            accumulated = SftpController::join_remote_path(&accumulated, segment);
-            segments.push((accumulated.clone(), segment.to_string().into()));
+    side: SftpBrowserSide,
+) -> impl Fn(&gpui_kit::KeyDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        let key = &event.keystroke;
+        let modifiers = key.modifiers;
+        if controller.read(cx).has_inline_rename(tab_id) {
+            return;
         }
-    } else {
-        let mut accumulated = ".".to_string();
-        segments.push((accumulated.clone(), ".".into()));
-        for segment in current_path
-            .split('/')
-            .filter(|segment| !segment.is_empty() && *segment != ".")
+        if sftp_location_shortcut(key) {
+            controller.update(cx, |owner, cx| {
+                owner.begin_path_editing(tab_id, side, window, cx)
+            });
+        } else if key.key == "up"
+            && modifiers.alt
+            && !modifiers.shift
+            && !modifiers.control
+            && !modifiers.platform
         {
-            accumulated = SftpController::join_remote_path(&accumulated, segment);
-            segments.push((accumulated.clone(), segment.to_string().into()));
+            controller.update(cx, |owner, cx| match side {
+                SftpBrowserSide::Local => owner.navigate_local_up(tab_id, cx),
+                SftpBrowserSide::Remote => owner.navigate_remote_up(tab_id, cx),
+            });
+        } else if key.key == "f5" && modifiers == Default::default() {
+            controller.update(cx, |owner, cx| owner.refresh_sftp_side(tab_id, side, cx));
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+}
+
+impl SftpController {
+    fn refresh_sftp_side(&mut self, tab_id: TabId, side: SftpBrowserSide, cx: &mut Context<Self>) {
+        match side {
+            SftpBrowserSide::Local => self.refresh_local_directory(tab_id, cx),
+            SftpBrowserSide::Remote => {
+                let path = self.tab(tab_id).map(|tab| tab.remote_path.clone());
+                if let Some(path) = path {
+                    self.request_remote_directory(tab_id, path, cx);
+                }
+            }
         }
     }
 
-    let mut breadcrumb = Breadcrumb::new().w_full().min_w(px(0.0)).overflow_hidden();
-    let labels: Vec<_> = segments.iter().map(|(_, label)| label.clone()).collect();
-    let visible_indexes = visible_sftp_breadcrumb_indexes(&labels, available_width);
-
-    for visible_index in visible_indexes {
-        let Some(index) = visible_index else {
-            breadcrumb = breadcrumb.child(
-                BreadcrumbItem::new("...")
-                    .disabled(true)
-                    .flex_shrink_0()
-                    .truncate(),
-            );
-            continue;
+    fn sftp_path_bar(
+        &self,
+        controller: Entity<Self>,
+        tab_id: TabId,
+        tab: &SftpTabState,
+        side: SftpBrowserSide,
+    ) -> AnyElement {
+        let colors = ShellColors::current();
+        let bar = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .h(space(SFTP_PATH_HEIGHT))
+            .rounded_full()
+            .bg(colors.navigation)
+            .overflow_hidden();
+        let editing = match side {
+            SftpBrowserSide::Local => self.local_path_editing(),
+            SftpBrowserSide::Remote => self.remote_path_editing(),
         };
+        if editing {
+            let (input, table) = match side {
+                SftpBrowserSide::Local => (self.local_path_input(), self.local_table()),
+                SftpBrowserSide::Remote => (self.remote_path_input(), self.remote_table()),
+            };
+            let cancel = move |window: &mut Window, cx: &mut App| {
+                controller.update(cx, |owner, cx| owner.end_path_editing(side, cx));
+                table.focus_handle(cx).focus(window, cx);
+            };
+            let cancel_outside = cancel.clone();
+            let outside_input = input.clone();
+            return bar
+                .on_mouse_down_out(move |_, window, cx| {
+                    // Blank space in the table does not take focus on its own.
+                    if outside_input.focus_handle(cx).is_focused(window)
+                        || !outside_input.read(cx).has_selection_focus(window, cx)
+                    {
+                        cancel_outside(window, cx);
+                    }
+                })
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_action(move |_: &gpui_kit::component::input::Escape, window, cx| {
+                    cancel(window, cx);
+                    cx.stop_propagation();
+                })
+                .child(
+                    HintedInput::new(&input)
+                        .appearance(false)
+                        .border_0()
+                        .small()
+                        .text_metrics(
+                            miaominal_settings::scaled_font_size(ShellTypography::SUPPORTING_SIZE),
+                            miaominal_settings::scaled_line_height(
+                                ShellTypography::SUPPORTING_LINE_HEIGHT,
+                            ),
+                        )
+                        .text_color(colors.foreground)
+                        .hint_color(colors.muted)
+                        .hint_left(miaominal_settings::scaled_font_size(SFTP_PATH_TEXT_INSET))
+                        .focus_ring(px(999.0))
+                        .rounded_full()
+                        .p_0()
+                        .px(space(SFTP_PATH_TEXT_INSET))
+                        .h(space(SFTP_PATH_HEIGHT))
+                        .w_full(),
+                )
+                .on_key_down(move |event, window, cx| {
+                    if sftp_location_shortcut(&event.keystroke) {
+                        input.update(cx, |state, cx| state.select_all(window, cx));
+                        cx.stop_propagation();
+                    }
+                })
+                .into_any_element();
+        }
 
-        let Some((target_path, raw_label)) = segments.get(index) else {
-            continue;
+        let navigation = controller.clone();
+        let (id, path, crumbs, refresh_label) = match side {
+            SftpBrowserSide::Local => {
+                let mut segments: Vec<_> = tab
+                    .local_path
+                    .ancestors()
+                    .map(|p| (p.to_path_buf(), local_sftp_breadcrumb_label(p)))
+                    .collect();
+                segments.reverse();
+                (
+                    "local-sftp-path",
+                    Self::display_local_path(&tab.local_path),
+                    sftp_breadcrumb(
+                        segments,
+                        tab.layout.local_breadcrumb_width,
+                        move |target, cx| {
+                            navigation.update(cx, |owner, cx| {
+                                owner.navigate_local_to_path(tab_id, target, cx)
+                            });
+                        },
+                    ),
+                    "sftp.tooltips.refresh_local",
+                )
+            }
+            SftpBrowserSide::Remote => (
+                "remote-sftp-path",
+                SharedString::from(tab.remote_path.clone()),
+                sftp_breadcrumb(
+                    remote_sftp_segments(&tab.remote_path),
+                    tab.layout.remote_breadcrumb_width,
+                    move |target, cx| {
+                        navigation.update(cx, |owner, cx| {
+                            owner.request_remote_directory(tab_id, target, cx)
+                        });
+                    },
+                ),
+                "sftp.tooltips.refresh_remote",
+            ),
         };
-
-        let is_current = target_path == current_path;
-        let label = sftp_breadcrumb_display_label(raw_label.as_ref(), is_current);
-        let item = sftp_breadcrumb_item(label, is_current);
-        let item = if is_current {
-            item.disabled(true)
-        } else {
-            let click_controller = controller.clone();
-            let target = target_path.clone();
-            item.on_click(move |_, _, cx| {
-                let target = target.clone();
-                click_controller.update(cx, |controller, cx| {
-                    controller.request_remote_directory(tab_id, target.clone(), cx);
-                });
-            })
-        };
-        breadcrumb = breadcrumb.child(item);
+        let resize = controller.clone();
+        let edit = controller.clone();
+        let refresh_label = i18n::string(refresh_label);
+        bar.pr(space((SFTP_PATH_HEIGHT - SFTP_PATH_CONTROL_SIZE) / 2.0))
+            .child(
+                h_flex()
+                    .id((id, tab_id.raw()))
+                    .role(gpui_kit::Role::Navigation)
+                    .aria_label(path.clone())
+                    .test_support()
+                    .tooltip(sftp_path_tooltip(path))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl(space(SFTP_PATH_TEXT_INSET - SFTP_CRUMB_PADDING))
+                    .pr(space(SFTP_PATH_TEXT_INSET))
+                    .cursor_text()
+                    .overflow_hidden()
+                    .on_click(move |_, window, cx| {
+                        edit.update(cx, |owner, cx| {
+                            owner.begin_path_editing(tab_id, side, window, cx)
+                        });
+                    })
+                    .child(crumbs.on_prepaint(move |bounds, window, cx| {
+                        // The width estimate uses the same 14px reference scale as space().
+                        let width = px(bounds.size.width / space(1.0).to_pixels(window.rem_size()));
+                        resize.update(cx, |owner, cx| {
+                            owner.cache_sftp_breadcrumb_width(tab_id, side, width, cx)
+                        });
+                    })),
+            )
+            .child(
+                sftp_path_button("sftp-refresh", AppIcon::Rotate)
+                    .tab_stop(false)
+                    .accessibility_label(refresh_label.clone())
+                    .tooltip(refresh_label)
+                    .on_click(move |_, _, cx| {
+                        controller.update(cx, |owner, cx| owner.refresh_sftp_side(tab_id, side, cx))
+                    }),
+            )
+            .into_any_element()
     }
-
-    breadcrumb
-}
-
-fn sftp_path_bar(
-    path_content: impl IntoElement,
-    show_edit_button: bool,
-    on_up: impl Fn(&mut Window, &mut App) + 'static,
-    on_edit: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .min_w(px(0.0))
-        .items_center()
-        .gap(px(SFTP_ACTION_BUTTON_GAP))
-        .child(path_content)
-        .child(sftp_path_button(
-            AppIcon::CornerLeftUp,
-            i18n::string("sftp.tooltips.go_up"),
-            move |window, cx| on_up(window, cx),
-        ))
-        .when(show_edit_button, |this| {
-            this.child(sftp_path_button(
-                AppIcon::Edit,
-                i18n::string("sftp.tooltips.edit_path"),
-                move |window, cx| on_edit(window, cx),
-            ))
-        })
 }
 
 fn sftp_panel_card() -> Div {
@@ -814,25 +898,6 @@ fn sftp_panel_card() -> Div {
         .min_w(px(0.0))
         .min_h(px(0.0))
         .overflow_hidden()
-}
-
-fn sftp_toolbar_button(
-    icon: AppIcon,
-    tooltip: impl Into<SharedString>,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    icon_button_with_tooltip(
-        icon,
-        tooltip,
-        28.0,
-        8.0,
-        Some(roles.surface_container_low),
-        Some(roles.on_surface_variant),
-        Some(roles.outline_variant),
-        on_click,
-    )
 }
 
 fn sftp_panel_meta_label(item_count: usize, selected_count: usize) -> impl IntoElement {
@@ -945,7 +1010,7 @@ enum SftpPanelJoin {
     Left,
 }
 
-struct SftpBrowserSection<P, T, C, M> {
+struct SftpBrowserSection<P, C, M> {
     section_id: ElementId,
     join: SftpPanelJoin,
     title: SharedString,
@@ -954,16 +1019,14 @@ struct SftpBrowserSection<P, T, C, M> {
     item_count: usize,
     selected_count: usize,
     path_bar: P,
-    toolbar: T,
     content: C,
     table: Entity<TableState<SftpBrowserTableDelegate>>,
     menu_builder: M,
 }
 
-fn sftp_browser_section<P, T, C, M>(section: SftpBrowserSection<P, T, C, M>) -> impl IntoElement
+fn sftp_browser_section<P, C, M>(section: SftpBrowserSection<P, C, M>) -> impl IntoElement
 where
     P: IntoElement,
-    T: IntoElement,
     C: IntoElement,
     M: for<'a, 'b, 'c> Fn(PopupMenu, &'a mut Window, &'b mut Context<'c, PopupMenu>) -> PopupMenu
         + 'static,
@@ -978,7 +1041,6 @@ where
         item_count,
         selected_count,
         path_bar,
-        toolbar,
         content,
         table,
         menu_builder,
@@ -1059,16 +1121,7 @@ where
                             )
                             .child(sftp_panel_meta_label(item_count, selected_count)),
                     )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap(px(SFTP_ACTION_BUTTON_GAP))
-                            .child(path_bar)
-                            .child(toolbar),
-                    ),
+                    .child(path_bar),
             ),
         )
         .child(
@@ -2580,99 +2633,12 @@ impl SftpController {
         let roles = material.roles;
         let extended = material.extended;
 
-        let remote_path_bar = if self.remote_path_editing() {
-            let up_controller = controller.clone();
-            sftp_path_bar(
-                sftp_path_input_shell(&self.remote_path_input()),
-                false,
-                move |_window, cx| {
-                    up_controller.update(cx, |controller, cx| {
-                        controller.navigate_remote_up(tab_id, cx);
-                    });
-                },
-                |_window, _cx| {},
-            )
-            .into_any_element()
-        } else {
-            let breadcrumb_controller = controller.clone();
-            let up_controller = controller.clone();
-            let edit_controller = controller.clone();
-            sftp_path_bar(
-                sftp_path_breadcrumb_shell(
-                    SharedString::from(format!("session-remote-sftp-path-{tab_id}")),
-                    build_remote_sftp_breadcrumb(
-                        &sftp_tab.remote_path,
-                        breadcrumb_controller,
-                        tab_id,
-                        sftp_tab.layout.remote_breadcrumb_width,
-                    ),
-                    sftp_tab.remote_path.clone(),
-                    sftp_breadcrumb_width_resizer(
-                        controller.clone(),
-                        tab_id,
-                        SftpBrowserSide::Remote,
-                    ),
-                ),
-                true,
-                move |_window, cx| {
-                    up_controller.update(cx, |controller, cx| {
-                        controller.navigate_remote_up(tab_id, cx);
-                    });
-                },
-                move |_window, cx| {
-                    edit_controller.update(cx, |controller, cx| {
-                        controller.set_path_editing(SftpBrowserSide::Remote, true, cx);
-                    });
-                },
-            )
-            .into_any_element()
-        };
-
-        let remote_toolbar = h_flex()
-            .items_center()
-            .gap(px(SFTP_ACTION_BUTTON_GAP))
-            .child(sftp_toolbar_button(
-                AppIcon::Rotate,
-                i18n::string("sftp.tooltips.refresh_remote"),
-                {
-                    let controller = controller.clone();
-                    move |_window, cx| {
-                        let path = controller
-                            .read(cx)
-                            .tab(tab_id)
-                            .map(|tab| tab.remote_path.clone())
-                            .unwrap_or_else(|| ".".into());
-                        controller.update(cx, |controller, cx| {
-                            controller.request_remote_directory(tab_id, path, cx);
-                        });
-                    }
-                },
-            ))
-            .child(sftp_toolbar_button(
-                AppIcon::Plus,
-                i18n::string("sftp.tooltips.create_directory"),
-                {
-                    let controller = controller.clone();
-                    move |window, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.begin_create_directory(tab_id, window, cx);
-                        });
-                    }
-                },
-            ))
-            .child(sftp_toolbar_button(
-                AppIcon::Download,
-                i18n::string("sftp.tooltips.download_selected"),
-                {
-                    let controller = controller.clone();
-                    move |window, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.queue_download_selected(tab_id, true, window, cx);
-                        });
-                    }
-                },
-            ))
-            .into_any_element();
+        let remote_path_bar = self.sftp_path_bar(
+            controller.clone(),
+            tab_id,
+            sftp_tab,
+            SftpBrowserSide::Remote,
+        );
 
         let table_row_height = gpui_kit::component::Size::Small.table_row_height();
         let remote_table_bounds = Rc::new(RefCell::new(None));
@@ -2683,6 +2649,11 @@ impl SftpController {
         let remote_list = div()
             .id(("sftp-remote-table-wrap", tab_id.raw()))
             .group("sftp-remote-drop")
+            .on_key_down(sftp_list_key_down(
+                controller.clone(),
+                tab_id,
+                SftpBrowserSide::Remote,
+            ))
             .relative()
             .flex_1()
             .min_w(px(0.0))
@@ -2878,7 +2849,6 @@ impl SftpController {
             item_count: sftp_tab.remote_entries.len(),
             selected_count: remote_selected_count,
             path_bar: remote_path_bar,
-            toolbar: remote_toolbar,
             content: remote_list,
             table: self.remote_table(),
             menu_builder: {
@@ -2975,92 +2945,10 @@ impl SftpController {
         let progress_center_visible = progress_center_visibility > 0.0;
         let progress_center_footer_flex = (1.0 - browser_area_flex) * progress_center_visibility;
         let browser_panel_flex = 1.0 - progress_center_footer_flex;
-        let local_path_bar = if self.local_path_editing() {
-            let up_controller = entity.clone();
-            sftp_path_bar(
-                sftp_path_input_shell(&self.local_path_input()),
-                false,
-                move |_window, cx| {
-                    up_controller.update(cx, |controller, cx| {
-                        controller.navigate_local_up(tab_id, cx);
-                    });
-                },
-                |_window, _cx| {},
-            )
-            .into_any_element()
-        } else {
-            let breadcrumb_controller = entity.clone();
-            let up_controller = entity.clone();
-            let edit_controller = entity.clone();
-            sftp_path_bar(
-                sftp_path_breadcrumb_shell(
-                    SharedString::from(format!("local-sftp-path-{tab_id}")),
-                    build_local_sftp_breadcrumb(
-                        &sftp_tab.local_path,
-                        breadcrumb_controller,
-                        tab_id,
-                        sftp_tab.layout.local_breadcrumb_width,
-                    ),
-                    SftpController::display_local_path(&sftp_tab.local_path),
-                    sftp_breadcrumb_width_resizer(entity.clone(), tab_id, SftpBrowserSide::Local),
-                ),
-                true,
-                move |_window, cx| {
-                    up_controller.update(cx, |controller, cx| {
-                        controller.navigate_local_up(tab_id, cx);
-                    });
-                },
-                move |_window, cx| {
-                    edit_controller.update(cx, |controller, cx| {
-                        controller.set_path_editing(SftpBrowserSide::Local, true, cx);
-                    });
-                },
-            )
-            .into_any_element()
-        };
-        let remote_path_bar = if self.remote_path_editing() {
-            let up_controller = entity.clone();
-            sftp_path_bar(
-                sftp_path_input_shell(&self.remote_path_input()),
-                false,
-                move |_window, cx| {
-                    up_controller.update(cx, |controller, cx| {
-                        controller.navigate_remote_up(tab_id, cx);
-                    });
-                },
-                |_window, _cx| {},
-            )
-            .into_any_element()
-        } else {
-            let breadcrumb_controller = entity.clone();
-            let up_controller = entity.clone();
-            let edit_controller = entity.clone();
-            sftp_path_bar(
-                sftp_path_breadcrumb_shell(
-                    SharedString::from(format!("remote-sftp-path-{tab_id}")),
-                    build_remote_sftp_breadcrumb(
-                        &sftp_tab.remote_path,
-                        breadcrumb_controller,
-                        tab_id,
-                        sftp_tab.layout.remote_breadcrumb_width,
-                    ),
-                    sftp_tab.remote_path.clone(),
-                    sftp_breadcrumb_width_resizer(entity.clone(), tab_id, SftpBrowserSide::Remote),
-                ),
-                true,
-                move |_window, cx| {
-                    up_controller.update(cx, |controller, cx| {
-                        controller.navigate_remote_up(tab_id, cx);
-                    });
-                },
-                move |_window, cx| {
-                    edit_controller.update(cx, |controller, cx| {
-                        controller.set_path_editing(SftpBrowserSide::Remote, true, cx);
-                    });
-                },
-            )
-            .into_any_element()
-        };
+        let local_path_bar =
+            self.sftp_path_bar(entity.clone(), tab_id, &sftp_tab, SftpBrowserSide::Local);
+        let remote_path_bar =
+            self.sftp_path_bar(entity.clone(), tab_id, &sftp_tab, SftpBrowserSide::Remote);
 
         let table_row_height = gpui_kit::component::Size::Small.table_row_height();
         let local_table_bounds = Rc::new(RefCell::new(None));
@@ -3072,83 +2960,13 @@ impl SftpController {
         let local_selected_count = sftp_tab.selected_local_paths.len();
         let remote_selected_count = sftp_tab.selected_remote_paths.len();
 
-        let local_toolbar = h_flex()
-            .items_center()
-            .gap(px(SFTP_ACTION_BUTTON_GAP))
-            .child(sftp_toolbar_button(
-                AppIcon::Rotate,
-                i18n::string("sftp.tooltips.refresh_local"),
-                {
-                    let controller = entity.clone();
-                    move |_window, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.refresh_local_directory(tab_id, cx);
-                        });
-                    }
-                },
-            ))
-            .child(sftp_toolbar_button(
-                AppIcon::Upload,
-                i18n::string("sftp.tooltips.upload_selected"),
-                {
-                    let controller = entity.clone();
-                    move |_window, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.queue_upload_selected(tab_id, cx);
-                        });
-                    }
-                },
-            ))
-            .into_any_element();
-
-        let remote_toolbar = h_flex()
-            .items_center()
-            .gap(px(SFTP_ACTION_BUTTON_GAP))
-            .child(sftp_toolbar_button(
-                AppIcon::Rotate,
-                i18n::string("sftp.tooltips.refresh_remote"),
-                {
-                    let controller = entity.clone();
-                    move |_window, cx| {
-                        let path = controller
-                            .read(cx)
-                            .tab(tab_id)
-                            .map(|tab| tab.remote_path.clone())
-                            .unwrap_or_else(|| ".".into());
-                        controller.update(cx, |controller, cx| {
-                            controller.request_remote_directory(tab_id, path, cx);
-                        });
-                    }
-                },
-            ))
-            .child(sftp_toolbar_button(
-                AppIcon::Plus,
-                i18n::string("sftp.tooltips.create_directory"),
-                {
-                    let controller = entity.clone();
-                    move |window, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.begin_create_directory(tab_id, window, cx);
-                        });
-                    }
-                },
-            ))
-            .child(sftp_toolbar_button(
-                AppIcon::Download,
-                i18n::string("sftp.tooltips.download_selected"),
-                {
-                    let controller = entity.clone();
-                    move |window, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.queue_download_selected(tab_id, false, window, cx);
-                        });
-                    }
-                },
-            ))
-            .into_any_element();
-
         let local_list = div()
             .id(("sftp-local-table-wrap", tab_id.raw()))
+            .on_key_down(sftp_list_key_down(
+                entity.clone(),
+                tab_id,
+                SftpBrowserSide::Local,
+            ))
             .relative()
             .flex_1()
             .min_w(px(0.0))
@@ -3302,6 +3120,11 @@ impl SftpController {
         let remote_list = div()
             .id(("sftp-remote-table-wrap", tab_id.raw()))
             .group("sftp-remote-drop")
+            .on_key_down(sftp_list_key_down(
+                entity.clone(),
+                tab_id,
+                SftpBrowserSide::Remote,
+            ))
             .relative()
             .flex_1()
             .min_w(px(0.0))
@@ -3538,7 +3361,6 @@ impl SftpController {
                         item_count: sftp_tab.local_entries.len(),
                         selected_count: local_selected_count,
                         path_bar: local_path_bar,
-                        toolbar: local_toolbar,
                         content: local_list,
                         table: self.local_table(),
                         menu_builder: {
@@ -3583,7 +3405,6 @@ impl SftpController {
                         item_count: sftp_tab.remote_entries.len(),
                         selected_count: remote_selected_count,
                         path_bar: remote_path_bar,
-                        toolbar: remote_toolbar,
                         content: remote_list,
                         table: self.remote_table(),
                         menu_builder: {

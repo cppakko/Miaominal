@@ -15,7 +15,29 @@ use std::time::Instant;
 const DOCK_ACTION_SPRING: SpringConfig = SpringConfig::new(800.0, 51.0, 1.0);
 /// Settling tolerance in logical pixels.
 const DOCK_ACTION_SPRING_EPSILON: f32 = 0.5;
-const NAV_GAP: f32 = 8.0;
+#[derive(Clone, Copy)]
+struct NavigationLayout {
+    item_width: f32,
+    gap: f32,
+}
+
+impl NavigationLayout {
+    fn for_window(window: &Window) -> Self {
+        let width = f32::from(window.viewport_size().width) * 14.0 / f32::from(window.rem_size());
+        if width < 620.0 {
+            Self {
+                item_width: ShellMetrics::NAV_INDICATOR_HEIGHT,
+                gap: 2.0,
+            }
+        } else {
+            Self {
+                item_width: ShellMetrics::NAV_INDICATOR_WIDTH,
+                gap: 6.0,
+            }
+        }
+    }
+}
+
 const DOCK_ACTION_ENTER_OFFSET: f32 = 8.0;
 /// Longest step, in seconds, the dock spring takes between two renders.
 const DOCK_ACTION_MAX_FRAME_DELTA: f32 = 1.0 / 30.0;
@@ -79,16 +101,23 @@ impl DockActionMotion {
                 velocity: 0.0,
             }),
             (Some(state), Some(target)) => {
-                let state = DOCK_ACTION_SPRING.step(state, target, elapsed);
+                // Centering the dock moves every hitbox by half the slot's
+                // width change. Keep a fast click on the same destination
+                // through pointer move, press and release even on slow frames.
+                let mut next = DOCK_ACTION_SPRING.step(state, target, elapsed);
+                let step = ShellMetrics::NAV_INDICATOR_HEIGHT * 0.4;
+                next.position = next
+                    .position
+                    .clamp(state.position - step, state.position + step);
                 if reduce_motion
-                    || DOCK_ACTION_SPRING.is_settled(state, target, DOCK_ACTION_SPRING_EPSILON)
+                    || DOCK_ACTION_SPRING.is_settled(next, target, DOCK_ACTION_SPRING_EPSILON)
                 {
                     Some(SpringState {
                         position: target,
                         velocity: 0.0,
                     })
                 } else {
-                    Some(state)
+                    Some(next)
                 }
             }
         };
@@ -119,6 +148,7 @@ impl DockActionMotion {
 fn sidebar_item(
     section: SidebarSection,
     is_selected: bool,
+    layout: NavigationLayout,
     cx: &App,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -141,7 +171,7 @@ fn sidebar_item(
         .aria_selected(is_selected)
         .accessibility_label(section.title())
         .tooltip(section.title())
-        .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
+        .w(space(layout.item_width))
         .h(space(ShellMetrics::NAV_INDICATOR_HEIGHT))
         .rounded_full()
         .custom(
@@ -159,6 +189,7 @@ fn sidebar_item(
 struct NavigationIndicator {
     motion: TransitionState<f32>,
     selected: usize,
+    layout: NavigationLayout,
 }
 
 impl RenderOnce for NavigationIndicator {
@@ -168,16 +199,15 @@ impl RenderOnce for NavigationIndicator {
             .motion
             .sample(self.selected as f32, policy, window, cx)
             .value;
+        let layout = self.layout;
         let scale = window.scale_factor();
         let snap = |units| {
             (f32::from(space(units).to_pixels(window.rem_size())) * scale - 0.5).ceil() / scale
         };
         div()
             .absolute()
-            .left(px(
-                position * (snap(ShellMetrics::NAV_INDICATOR_WIDTH) + snap(NAV_GAP))
-            ))
-            .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
+            .left(px(position * (snap(layout.item_width) + snap(layout.gap))))
+            .w(space(layout.item_width))
             .h(space(ShellMetrics::NAV_INDICATOR_HEIGHT))
             .rounded_full()
             .bg(ShellColors::current().selected)
@@ -191,8 +221,10 @@ pub(in crate::ui::shell) fn render_sidebar(
     app: &AppView,
     command_source: Entity<SettingsController>,
     primary_action: Option<DockAction>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
+    let layout = NavigationLayout::for_window(window);
     let colors = ShellColors::current();
     let sections = SidebarSection::all()
         .into_iter()
@@ -218,11 +250,11 @@ pub(in crate::ui::shell) fn render_sidebar(
                 .occlude()
                 .max_w_full()
                 .min_w_0()
-                .h(space(64.0))
+                .h(space(ShellMetrics::NAV_PILL_HEIGHT))
                 .items_center()
                 .rounded(space(999.0))
                 .bg(colors.navigation_bar)
-                .p(space(8.0))
+                .p(space(5.0))
                 .child(
                     h_flex()
                         .min_w_0()
@@ -235,22 +267,24 @@ pub(in crate::ui::shell) fn render_sidebar(
                                 .h_full()
                                 .flex_none()
                                 .items_center()
-                                .gap(space(NAV_GAP))
+                                .gap(space(layout.gap))
                                 .child(NavigationIndicator {
                                     motion,
                                     selected: selected_index,
+                                    layout,
                                 })
                                 .children(sections.map(move |section| {
                                     let entity = command_source.clone();
                                     div()
-                                        .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
-                                        .h(space(48.0))
+                                        .w(space(layout.item_width))
+                                        .h_full()
                                         .flex_shrink_0()
                                         .flex()
                                         .items_center()
                                         .child(sidebar_item(
                                             section,
                                             selected == section,
+                                            layout,
                                             cx,
                                             move |_, cx| {
                                                 entity.update(cx, |controller, cx| {

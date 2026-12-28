@@ -295,7 +295,13 @@ impl EmptyState {
     }
 
     pub fn build_page(self) -> Div {
-        scrollable_empty_page(self.build().min_h_0().p_0())
+        let inline = self.size == EmptyStateSize::Inline;
+        scrollable_empty_page(
+            self.build()
+                .min_h_0()
+                .p_0()
+                .when(inline, |page| page.h_full().flex().items_center()),
+        )
     }
 
     fn build_compact(self, on_surface: u32, on_surface_variant: u32, palette: TonePalette) -> Div {

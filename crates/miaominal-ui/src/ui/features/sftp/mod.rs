@@ -11,7 +11,7 @@ use crate::ui::components::overlay_target::OverlayTarget;
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
     BasicDialogActionTone, BasicDialogHeaderAlignment, BasicDialogIcon, HintedInput, badge,
-    basic_dialog_action_button, card_surface, icon_button_with_tooltip,
+    basic_dialog_action_button, card_surface,
 };
 use crate::ui::contracts::commands::AppCommand;
 use crate::ui::contracts::navigation::SidebarSection;

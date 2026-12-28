@@ -9,7 +9,7 @@ use crate::ui::components::empty_state::EmptyState;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{EditorFooterActionTone, SegmentedSwitch, editor_footer_button};
 use crate::ui::{
-    components::{SectionCard, md3_spinner},
+    components::{editor_drawer as drawer, md3_spinner, page_primary_icon_tile},
     i18n,
 };
 use gpui_kit::TestSupportExt as _;
@@ -103,12 +103,18 @@ fn managed_key_card(
                     {
                         let entity = entity.clone();
                         move |window, cx| {
-                            entity.update(cx, |this, cx| {
+                            if entity.read(cx).deploy_key_id.as_ref() == Some(&deploy_id) {
+                                return;
+                            }
+                            let deploy_id = deploy_id.clone();
+                            drawer::guard(&entity, window, cx, move |this, window, cx| {
                                 this.open_keychain_deploy_editor(&deploy_id, window, cx);
                             });
                         }
                     },
                 )
+                .id(SharedString::from(format!("deploy-key-{}", key.id)))
+                .test_support()
                 .into_any_element(),
             ),
             Some(
@@ -204,7 +210,8 @@ impl KeychainController {
             return v_flex()
                 .size_full()
                 .min_h_0()
-                .gap_6()
+                .pb(space(layout.nav_clearance))
+                .gap(space(8.0))
                 .child(header.flex_shrink_0())
                 .child(
                     div()
@@ -218,6 +225,7 @@ impl KeychainController {
                                 i18n::string("keychain.empty.no_managed_keys_title"),
                             )
                             .description(i18n::string("keychain.empty.no_managed_keys_copy"))
+                            .size(layout.empty_state_size)
                             .build_page(),
                         ),
                 )
@@ -227,7 +235,8 @@ impl KeychainController {
             return v_flex()
                 .size_full()
                 .min_h_0()
-                .gap_6()
+                .pb(space(layout.nav_clearance))
+                .gap(space(8.0))
                 .child(header.flex_shrink_0())
                 .child(
                     div()
@@ -241,6 +250,7 @@ impl KeychainController {
                                 i18n::string("keychain.empty.no_agent_identities_title"),
                             )
                             .description(i18n::string("keychain.empty.no_agent_identities_copy"))
+                            .size(layout.empty_state_size)
                             .build_page(),
                         ),
                 )
@@ -253,7 +263,7 @@ impl KeychainController {
             .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
             .mx_auto()
             .gap_6()
-            .pb(space(112.0))
+            .pb(space(12.0 + layout.nav_clearance))
             .when(show_managed_keys, |this| {
                 this.child(
                     v_flex()
@@ -374,7 +384,12 @@ impl KeychainController {
                 i18n::string("keychain.editor.title"),
                 cx,
                 move |window, cx| {
-                    entity.update(cx, |this, cx| this.open_keychain_editor(window, cx));
+                    drawer::guard(
+                        &entity,
+                        window,
+                        cx,
+                        KeychainController::open_keychain_editor,
+                    );
                 },
             ))
             .into_any_element()
@@ -412,171 +427,168 @@ impl KeychainController {
             .iter()
             .filter(|profile| Self::keychain_profile_supports_deploy(profile))
             .count();
-        let header = h_flex()
-            .w_full()
-            .items_start()
-            .justify_between()
+
+        let close = entity.clone();
+        let (name, caption) = if is_deploy_mode {
+            (
+                drawer::title(
+                    selected_deploy_key
+                        .map(|key| key.name.clone())
+                        .unwrap_or_else(|| i18n::string("keychain.deploy.key_missing")),
+                ),
+                drawer::subtitle(i18n::string("keychain.deploy.title")),
+            )
+        } else {
+            (
+                drawer::name(&forms.name_input, i18n::string("keychain.editor.key_name")),
+                drawer::subtitle(i18n::string(if store_available {
+                    "keychain.editor.os_keyring_ready"
+                } else {
+                    "keychain.editor.storage_unavailable"
+                }))
+                .when(!store_available, |label| label.text_color(rgb(roles.error))),
+            )
+        };
+        let header = drawer::header(
+            page_primary_icon_tile(AppIcon::Key, 44., 16.),
+            name,
+            caption,
+            selected_deploy_key
+                .filter(|key| !key.public_key.trim().is_empty())
+                .map(|key| {
+                    let public_key = key.public_key.trim().to_owned();
+                    let owner = entity.clone();
+                    drawer::icon_action(
+                        "keychain-copy-public",
+                        AppIcon::Copy,
+                        i18n::string("editor_drawer.copy_public"),
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            public_key.clone(),
+                        ));
+                        owner.update(cx, |_, cx| {
+                            cx.emit(AppCommand::Feedback(i18n::string(
+                                "editor_drawer.copied_public",
+                            )))
+                        });
+                    })
+                    .into_any_element()
+                }),
+            drawer::close_action(close),
+        );
+        let key_details_section = v_flex()
             .gap_3()
             .child(
-                v_flex().flex_1().gap_1().child(
-                    div()
-                        .text_size(miaominal_settings::FontSize::PageTitle.scaled())
-                        .text_color(rgb(roles.on_surface))
-                        .child(if is_deploy_mode {
-                            i18n::string("keychain.deploy.title")
-                        } else {
-                            i18n::string("keychain.editor.title")
-                        }),
-                ),
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(field_label(
+                        i18n::string("keychain.editor.import_private_key_file"),
+                        false,
+                    ))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w(px(0.0)).child(
+                                    surface_text_input(
+                                        &forms.import_path_input,
+                                        TextInputSurface::Editor,
+                                    )
+                                    .large(),
+                                ),
+                            )
+                            .child(icon_button(
+                                AppIcon::Folder,
+                                30.0,
+                                10.0,
+                                None,
+                                None,
+                                Some(roles.outline_variant),
+                                {
+                                    let entity = entity.clone();
+                                    move |window, cx| {
+                                        if !store_available {
+                                            return;
+                                        }
+
+                                        entity.update(cx, |this, cx| {
+                                            this.open_import_file_picker(window, cx);
+                                        });
+                                    }
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(miaominal_settings::FontSize::Body.scaled())
+                            .line_height(miaominal_settings::scaled_line_height(18.0))
+                            .text_color(rgb(text_muted))
+                            .child(i18n::string("keychain.editor.choose_private_key_file_copy")),
+                    ),
             )
-            .child(badge(
-                if is_deploy_mode {
-                    i18n::string("keychain.deploy.badge")
-                } else if store_available {
-                    i18n::string("keychain.editor.os_keyring_ready")
-                } else {
-                    i18n::string("keychain.editor.storage_unavailable")
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(field_label(
+                        i18n::string("keychain.editor.or_paste_private_key"),
+                        false,
+                    ))
+                    .child(surface_text_editor(
+                        &forms.import_private_key_input,
+                        114.0,
+                        TextInputSurface::Editor,
+                    )),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(field_label(
+                        i18n::string("keychain.editor.or_paste_public_key"),
+                        false,
+                    ))
+                    .child(surface_text_editor(
+                        &forms.import_public_key_input,
+                        114.0,
+                        TextInputSurface::Editor,
+                    )),
+            )
+            .child(surface_secret_text_input_stack(
+                i18n::string("keychain.editor.import_passphrase"),
+                forms.import_passphrase_input.clone(),
+                SecretTextInputStackOptions {
+                    surface: TextInputSurface::Editor,
+                    size: gpui_kit::component::Size::Large,
+                    required: false,
+                    disabled: self.generation_in_progress,
+                    trailing: None,
+                    reveal_icon: if self.import_passphrase_visible() {
+                        AppIcon::EyeOff
+                    } else {
+                        AppIcon::Eye
+                    },
                 },
-                if is_deploy_mode {
-                    roles.primary_container
-                } else if store_available {
-                    roles.surface_container_high
-                } else {
-                    roles.surface_container_highest
-                },
-                if is_deploy_mode {
-                    roles.on_primary_container
-                } else if store_available {
-                    roles.on_surface_variant
-                } else {
-                    roles.error
+                {
+                    let entity = entity.clone();
+                    move |window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.toggle_import_passphrase_visibility(window, cx);
+                        });
+                    }
                 },
             ));
-
-        let key_details_section = SectionCard::new(
-            AppIcon::Key,
-            i18n::string("keychain.editor.details"),
-            v_flex()
-                .gap_3()
-                .child(surface_text_input_stack(
-                    i18n::string("keychain.editor.key_name"),
-                    forms.name_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                ))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(field_label(
-                            i18n::string("keychain.editor.import_private_key_file"),
-                            false,
-                        ))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div().flex_1().min_w(px(0.0)).child(
-                                        surface_text_input(
-                                            &forms.import_path_input,
-                                            TextInputSurface::Low,
-                                        )
-                                        .large(),
-                                    ),
-                                )
-                                .child(icon_button(
-                                    AppIcon::Folder,
-                                    30.0,
-                                    10.0,
-                                    None,
-                                    None,
-                                    Some(roles.outline_variant),
-                                    {
-                                        let entity = entity.clone();
-                                        move |window, cx| {
-                                            if !store_available {
-                                                return;
-                                            }
-
-                                            entity.update(cx, |this, cx| {
-                                                this.open_import_file_picker(window, cx);
-                                            });
-                                        }
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Body.scaled())
-                                .line_height(miaominal_settings::scaled_line_height(18.0))
-                                .text_color(rgb(text_muted))
-                                .child(i18n::string(
-                                    "keychain.editor.choose_private_key_file_copy",
-                                )),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(field_label(
-                            i18n::string("keychain.editor.or_paste_private_key"),
-                            false,
-                        ))
-                        .child(surface_text_editor(
-                            &forms.import_private_key_input,
-                            188.0,
-                            TextInputSurface::Low,
-                        )),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(field_label(
-                            i18n::string("keychain.editor.or_paste_public_key"),
-                            false,
-                        ))
-                        .child(surface_text_editor(
-                            &forms.import_public_key_input,
-                            188.0,
-                            TextInputSurface::Low,
-                        )),
-                )
-                .child(surface_secret_text_input_stack(
-                    i18n::string("keychain.editor.import_passphrase"),
-                    forms.import_passphrase_input.clone(),
-                    SecretTextInputStackOptions {
-                        surface: TextInputSurface::Low,
-                        size: gpui_kit::component::Size::Large,
-                        required: false,
-                        disabled: self.generation_in_progress,
-                        trailing: None,
-                        reveal_icon: if self.import_passphrase_visible() {
-                            AppIcon::EyeOff
-                        } else {
-                            AppIcon::Eye
-                        },
-                    },
-                    {
-                        let entity = entity.clone();
-                        move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.toggle_import_passphrase_visibility(window, cx);
-                            });
-                        }
-                    },
-                )),
-        );
 
         let deploy_profile_select = md3_select(&forms.deploy_profile_select)
             .large()
             .w_full()
             .rounded(px(14.0))
             .border_0()
-            .bg(rgb(roles.surface_container_low))
+            .bg(rgb(TextInputSurface::Editor.background()))
             .icon(IconName::Search)
             .cleanable(true)
             .search_placeholder(i18n::string("keychain.deploy.search_profiles"))
@@ -586,118 +598,64 @@ impl KeychainController {
                 i18n::string("keychain.deploy.select_profile")
             });
 
-        let deploy_section = SectionCard::new(
-            AppIcon::Upload,
-            i18n::string("keychain.deploy.section"),
-            v_flex()
-                .gap_4()
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(field_label(
-                            i18n::string("keychain.deploy.selected_key"),
-                            false,
-                        ))
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .gap_2()
-                                .p_3()
-                                .rounded(px(16.0))
-                                .bg(rgb(roles.surface_container_low))
-                                .when_some(selected_deploy_key, |this, key| {
-                                    this.child(
-                                        div()
-                                            .text_size(
-                                                miaominal_settings::FontSize::Heading.scaled(),
-                                            )
-                                            .text_color(rgb(roles.on_surface))
-                                            .child(key.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(miaominal_settings::FontSize::Body.scaled())
-                                            .text_color(rgb(text_muted))
-                                            .child(key.summary()),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .flex_wrap()
-                                            .child(badge(
-                                                managed_key_source_label(key.source),
-                                                roles.surface_container_high,
-                                                roles.on_surface_variant,
-                                            ))
-                                            .child(badge(
-                                                key.algorithm.clone(),
-                                                roles.surface_container_high,
-                                                roles.on_surface_variant,
-                                            )),
-                                    )
-                                })
-                                .when(selected_deploy_key.is_none(), |this| {
-                                    this.child(
-                                        div()
-                                            .text_size(miaominal_settings::FontSize::Input.scaled())
-                                            .text_color(rgb(text_muted))
-                                            .child(i18n::string("keychain.deploy.key_missing")),
-                                    )
-                                }),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(field_label(i18n::string("keychain.deploy.profile"), true))
-                        .child(deploy_profile_select)
-                        .when(deployable_profile_count == 0, |this| {
-                            this.child(
-                                div()
-                                    .text_size(miaominal_settings::FontSize::Body.scaled())
-                                    .line_height(miaominal_settings::scaled_line_height(18.0))
-                                    .text_color(rgb(text_muted))
-                                    .child(i18n::string("keychain.deploy.no_profiles_copy")),
-                            )
-                        }),
-                )
-                .child(surface_text_input_stack(
-                    i18n::string("keychain.deploy.location"),
-                    forms.deploy_location_input.clone(),
-                    TextInputSurface::Low,
-                    true,
+        let deploy_section = v_flex()
+            .gap_3()
+            .when_some(selected_deploy_key, |section, key| {
+                section.child(drawer::line(
+                    managed_key_source_label(key.source),
+                    key.algorithm.clone(),
                 ))
-                .child(surface_text_input_stack(
-                    i18n::string("keychain.deploy.filename"),
-                    forms.deploy_filename_input.clone(),
-                    TextInputSurface::Low,
-                    true,
-                ))
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Body.scaled())
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(i18n::string("keychain.deploy.command")),
-                        )
-                        .child(surface_text_editor(
-                            &forms.deploy_command_input,
-                            176.0,
-                            TextInputSurface::Low,
-                        ))
-                        .child(
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(field_label(i18n::string("keychain.deploy.profile"), true))
+                    .child(deploy_profile_select)
+                    .when(deployable_profile_count == 0, |this| {
+                        this.child(
                             div()
                                 .text_size(miaominal_settings::FontSize::Body.scaled())
                                 .line_height(miaominal_settings::scaled_line_height(18.0))
                                 .text_color(rgb(text_muted))
-                                .child(i18n::string("keychain.deploy.command_copy")),
-                        ),
-                ),
-        );
+                                .child(i18n::string("keychain.deploy.no_profiles_copy")),
+                        )
+                    }),
+            )
+            .child(surface_text_input_stack(
+                i18n::string("keychain.deploy.location"),
+                forms.deploy_location_input.clone(),
+                TextInputSurface::Editor,
+                true,
+            ))
+            .child(surface_text_input_stack(
+                i18n::string("keychain.deploy.filename"),
+                forms.deploy_filename_input.clone(),
+                TextInputSurface::Editor,
+                true,
+            ))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(miaominal_settings::FontSize::Body.scaled())
+                            .text_color(rgb(roles.on_surface_variant))
+                            .child(i18n::string("keychain.deploy.command")),
+                    )
+                    .child(surface_text_editor(
+                        &forms.deploy_command_input,
+                        132.0,
+                        TextInputSurface::Editor,
+                    ))
+                    .child(
+                        div()
+                            .text_size(miaominal_settings::FontSize::Body.scaled())
+                            .line_height(miaominal_settings::scaled_line_height(18.0))
+                            .text_color(rgb(text_muted))
+                            .child(i18n::string("keychain.deploy.command_copy")),
+                    ),
+            );
 
         let generate_disabled = !store_available || generation_in_progress;
         let generate_button = editor_footer_button(
@@ -750,20 +708,14 @@ impl KeychainController {
 
         let import_footer = editor_footer_actions(vec![
             generate_button.into_any_element(),
+            div().flex_1().into_any_element(),
             editor_footer_button(
                 "keychain-editor-footer-cancel",
                 i18n::string("dialogs.common.cancel"),
-                Some(AppIcon::Close),
+                None,
                 EditorFooterActionTone::Text,
                 cx,
-                {
-                    let entity = entity.clone();
-                    move |_, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.close_keychain_editor(cx);
-                        });
-                    }
-                },
+                drawer::close_action(entity.clone()),
             )
             .into_any_element(),
             editor_footer_button(
@@ -794,17 +746,10 @@ impl KeychainController {
             editor_footer_button(
                 "keychain-deploy-footer-cancel",
                 i18n::string("dialogs.common.cancel"),
-                Some(AppIcon::Close),
+                None,
                 EditorFooterActionTone::Text,
                 cx,
-                {
-                    let entity = entity.clone();
-                    move |_, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.close_keychain_editor(cx);
-                        });
-                    }
-                },
+                drawer::close_action(entity.clone()),
             )
             .into_any_element(),
             if deploy_in_progress {
@@ -828,9 +773,9 @@ impl KeychainController {
                     cx,
                     {
                         let entity = entity.clone();
-                        move |window, cx| {
+                        move |_, cx| {
                             entity.update(cx, |this, cx| {
-                                this.deploy_managed_key(window, cx);
+                                this.deploy_managed_key(cx);
                             });
                         }
                     },
@@ -841,38 +786,21 @@ impl KeychainController {
             },
         ]);
 
-        div()
-            .id("keychain-editor-sidebar")
-            .w(px(EDITOR_DRAWER_WIDTH))
-            .min_w(px(360.0))
-            .h_full()
-            .rounded(space(ShellMetrics::CARD_RADIUS))
-            .bg(rgb(roles.surface_container))
-            .child(
-                v_flex()
-                    .size_full()
-                    .child(div().px_4().pt_4().pb_3().child(header))
-                    .child(
-                        div().flex_1().min_h_0().child(
-                            div().size_full().overflow_y_scrollbar().child(
-                                v_flex()
-                                    .w_full()
-                                    .px_4()
-                                    .gap_3()
-                                    .pb_4()
-                                    .child(if is_deploy_mode {
-                                        deploy_section.into_any_element()
-                                    } else {
-                                        key_details_section.into_any_element()
-                                    }),
-                            ),
-                        ),
-                    )
-                    .child(div().px_4().pt_3().pb_4().child(if is_deploy_mode {
-                        deploy_footer.into_any_element()
-                    } else {
-                        import_footer.into_any_element()
-                    })),
-            )
+        let (body, footer) = if is_deploy_mode {
+            (deploy_section, deploy_footer)
+        } else {
+            (key_details_section, import_footer)
+        };
+        drawer::frame(
+            gpui_kit::SharedString::from(
+                selected_deploy_key
+                    .map(|key| format!("deploy-{}", key.id))
+                    .unwrap_or_else(|| "import-key".into()),
+            ),
+            header,
+            drawer::scroll(body),
+            drawer::footer_with_error(footer, self.editor_error.clone()),
+        )
+        .id("keychain-editor-sidebar")
     }
 }

@@ -9,7 +9,9 @@ pub(in crate::ui) struct CardColumns {
     to: usize,
     progress: f32,
     horizontal: f32,
-    collapsing_prefix: usize,
+    grid_height: f32,
+    grid_row_gap: f32,
+    list_height: f32,
 }
 
 impl From<u16> for CardColumns {
@@ -36,36 +38,29 @@ impl CardColumns {
             to: to.max(1) as usize,
             progress,
             horizontal,
-            collapsing_prefix: 0,
+            grid_height: ShellMetrics::CARD_HEIGHT,
+            grid_row_gap: ShellMetrics::CARD_GAP,
+            list_height: ShellMetrics::CARD_HEIGHT,
         }
     }
 
-    /// The compact grid can omit leading shortcuts. Keep the original keys
-    /// for the remaining cards while they move into their new slots.
-    pub(in crate::ui) fn with_collapsing_prefix(mut self, count: usize) -> Self {
-        self.collapsing_prefix = count;
+    /// The scroll extent, culling and hitboxes must use the same animated row height.
+    pub(in crate::ui) fn with_row_metrics(mut self, grid: f32, row_gap: f32, list: f32) -> Self {
+        self.grid_height = grid;
+        self.grid_row_gap = row_gap;
+        self.list_height = list;
         self
     }
 
-    fn opacity(self, index: usize) -> f32 {
-        if index < self.collapsing_prefix {
-            // Fade the departing cards early, before their neighbours pass over them.
-            (1.0 - self.progress * 5.0).max(0.0)
-        } else {
-            1.0
-        }
-    }
-
     fn interpolate(self, index: usize, t: f32, value: impl Fn(usize, usize) -> f32) -> f32 {
-        let target = index.saturating_sub(self.collapsing_prefix);
         if t >= 1.0 {
-            return value(self.to, target);
+            return value(self.to, index);
         }
         let start = value(self.from, index);
-        if t <= 0.0 || (self.from == self.to && target == index) {
+        if t <= 0.0 || self.from == self.to {
             return start;
         }
-        start + (value(self.to, target) - start) * t
+        start + (value(self.to, index) - start) * t
     }
 }
 
@@ -101,7 +96,8 @@ pub(super) struct CardLayout {
     device_scale: f32,
     pub(super) card_height: f32,
     grid_gap: f32,
-    list_gap: f32,
+    grid_pitch: f32,
+    list_pitch: f32,
 }
 
 impl CardLayout {
@@ -114,31 +110,36 @@ impl CardLayout {
         device_scale: f32,
     ) -> Self {
         let snap = |value: f32| (value * scale * device_scale - 0.5).ceil() / device_scale;
+        let mut list = Reflow::staged(progress);
+        if count <= 1 {
+            list = Reflow {
+                rows: progress,
+                tracks: progress,
+            };
+        } else if list_gap < 8.0 {
+            // Compact rows have only a pixel of clearance. Finish splitting
+            // the rows before widening the cards into adjacent columns.
+            let remaining = (1.0 - progress / Reflow::SLIDE_START).max(0.0);
+            list.rows = 1.0 - remaining * remaining;
+        }
+        let grid_height = snap(columns.grid_height);
+        let list_height = snap(columns.list_height);
+        let grid_gap = snap(ShellMetrics::CARD_GAP);
         Self {
             columns,
             count,
             grid: Self::grid_motion(columns, count),
-            list: if count <= 1 {
-                Reflow {
-                    rows: progress,
-                    tracks: progress,
-                }
-            } else {
-                Reflow::staged(progress)
-            },
+            list,
             device_scale,
-            card_height: snap(ShellMetrics::CARD_HEIGHT),
-            grid_gap: snap(ShellMetrics::CARD_GAP),
-            list_gap: snap(list_gap),
+            card_height: grid_height + (list_height - grid_height) * list.rows,
+            grid_gap,
+            grid_pitch: grid_height + snap(columns.grid_row_gap),
+            list_pitch: list_height + snap(list_gap),
         }
     }
 
     pub(super) fn overscan(&self) -> f32 {
-        self.card_height + self.grid_gap.max(self.list_gap)
-    }
-
-    pub(super) fn retires(&self, index: usize) -> bool {
-        index < self.columns.collapsing_prefix
+        self.grid_pitch.max(self.list_pitch)
     }
 
     fn grid_motion(columns: CardColumns, count: usize) -> Reflow {
@@ -146,7 +147,6 @@ impl CardLayout {
         // width monotonic even when the full library needs to wrap.
         if columns.from > columns.to
             && count > columns.to
-            && columns.collapsing_prefix == 0
             && columns.progress > 0.0
             && columns.progress < 1.0
         {
@@ -167,7 +167,7 @@ impl CardLayout {
     // each card has a separate row.
     fn wrap_fraction(&self, index: usize) -> f32 {
         let c = self.columns;
-        if c.from <= c.to || c.collapsing_prefix != 0 || c.progress <= 0.0 || c.progress >= 1.0 {
+        if c.from <= c.to || c.progress <= 0.0 || c.progress >= 1.0 {
             return 0.0;
         }
         let last = ((index / c.to + 1) * c.to).min(self.count) - 1;
@@ -180,7 +180,7 @@ impl CardLayout {
     pub(super) fn opacity(&self, index: usize) -> f32 {
         let wrap = self.wrap_fraction(index);
         if wrap == 0.0 {
-            return self.columns.opacity(index);
+            return 1.0;
         }
         let leaving = (1.0 - self.columns.progress / Reflow::SLIDE_START).max(0.0);
         let entering = ((self.grid.tracks - 0.4) / 0.6).clamp(0.0, 1.0);
@@ -188,34 +188,19 @@ impl CardLayout {
     }
 
     pub(super) fn height(&self) -> f32 {
-        let count = self.count;
-        let height = |rows: usize, gap: f32| {
-            rows as f32 * self.card_height + rows.saturating_sub(1) as f32 * gap
-        };
-        let grid = self.columns.interpolate(count, self.grid.rows, |n, count| {
-            height(count.div_ceil(n), self.grid_gap)
-        });
-        grid + (height(count, self.list_gap) - grid) * self.list.rows
-    }
-
-    // Retiring shortcuts move as one strip with the first local terminal.
-    // Otherwise they would all converge on its destination as they fade.
-    fn anchor(&self, index: usize) -> usize {
-        if self.columns.progress == 0.0 {
-            index
+        if self.count == 0 {
+            0.0
         } else {
-            index.max(self.columns.collapsing_prefix)
+            self.top(self.count - 1) + self.card_height
         }
     }
 
     pub(super) fn top(&self, index: usize) -> f32 {
-        let anchor = self.anchor(index);
         let row = self
             .columns
-            .interpolate(anchor, self.grid.rows, |n, i| (i / n) as f32);
-        let offset = (index / self.columns.from) as f32 - (anchor / self.columns.from) as f32;
-        let grid = (row + offset) * (self.card_height + self.grid_gap);
-        let list = index as f32 * (self.card_height + self.list_gap);
+            .interpolate(index, self.grid.rows, |n, i| (i / n) as f32);
+        let grid = row * self.grid_pitch;
+        let list = index as f32 * self.list_pitch;
         grid + (list - grid) * self.list.rows
     }
 
@@ -227,9 +212,8 @@ impl CardLayout {
         };
         let wrap = self.wrap_fraction(index);
         let fold = wrap * ((self.columns.progress - Reflow::SLIDE_START) / 0.15).clamp(0.0, 1.0);
-        let anchor = self.anchor(index);
         let boundary = |offset| {
-            self.columns.interpolate(anchor, self.grid.tracks, |n, i| {
+            self.columns.interpolate(index, self.grid.tracks, |n, i| {
                 if fold != 0.0 && n == self.columns.from {
                     edge(n, i % n + offset) * (1.0 - fold)
                 } else {
@@ -239,9 +223,6 @@ impl CardLayout {
         };
         let left = boundary(0);
         let right = boundary(1) - self.grid_gap;
-        let offset = (index % self.columns.from) as f32 - (anchor % self.columns.from) as f32;
-        let shift = offset * (right - left + self.grid_gap);
-        let (left, right) = (left + shift, right + shift);
         (
             left * (1.0 - self.list.tracks),
             right + (width - right) * self.list.tracks,
@@ -285,34 +266,42 @@ mod tests {
     }
 
     #[test]
-    fn retiring_shortcuts_move_local_cards_and_collapse_empty_rows_on_the_same_timeline() {
-        let layout = |progress: f32, prefix, count| {
-            CardLayout::new(
-                CardColumns::between(2, 1, 800.0, 332.0, progress).with_collapsing_prefix(prefix),
-                count,
-                0.0,
-                12.0,
-                1.0,
-                2.0,
-            )
-        };
-        for p in [0.0, 0.1, 0.5, 0.9, 1.0, 0.5, 0.0] {
-            let grid = layout(p, 3, 4);
-            let width = 800.0 - p * 468.0;
-            let (left, right) = grid.horizontal_bounds(3, width);
-            assert!((left - 406.0 * (1.0 - p)).abs() < 0.5);
-            assert!((right - width).abs() < 0.5);
-            assert!((grid.top(3) - (100.0 - 100.0 * p)).abs() < 0.001);
-            assert_eq!(grid.columns.opacity(3), 1.0);
-            assert!((grid.height() - (188.0 - 100.0 * p)).abs() < 0.001);
-            assert!((layout(p, 3, 3).height() - (188.0 - 188.0 * p)).abs() < 0.001);
+    fn host_grid_preserves_card_heights_and_fits_above_the_dock() {
+        for (height, expected, count) in [
+            (480.0, 70.0, 6),
+            (512.0, 80.0, 6),
+            (600.0, 80.0, 8),
+            (640.0, 88.0, 8),
+        ] {
+            let (card_height, gap) = ShellMetrics::host_grid_metrics(height);
+            let columns = CardColumns::from(2).with_row_metrics(
+                card_height,
+                gap,
+                ShellMetrics::HOST_ROW_HEIGHT,
+            );
+            let layout = CardLayout::new(columns, count, 0.0, 1.0, 1.0, 1.0);
+            assert_eq!(layout.card_height, expected);
+            assert_eq!(layout.top(count - 1) + expected, layout.height());
+            // The search, filters, dock and window chrome occupy 258px.
+            assert!(layout.height() <= height - 258.0);
         }
-        assert_eq!(layout(0.0, 2, 3).columns.opacity(1), 1.0);
-        assert_eq!(layout(0.1, 2, 3).columns.opacity(1), 0.5);
-        assert_eq!(layout(0.2, 2, 3).columns.opacity(1), 0.0);
-        // Moving items within a single row must work even at equal column counts.
-        let columns = CardColumns::between(4, 4, 1260.0, 1000.0, 0.5).with_collapsing_prefix(2);
-        assert_eq!(columns.interpolate(2, 0.5, |_, i| i as f32), 1.0);
+    }
+
+    #[test]
+    fn compact_rows_have_matching_hitboxes_and_scroll_extents() {
+        let columns = CardColumns::from(3).with_row_metrics(
+            ShellMetrics::HOST_CARD_HEIGHT,
+            ShellMetrics::HOST_CARD_ROW_GAP,
+            ShellMetrics::HOST_ROW_HEIGHT,
+        );
+        for p in [0.0, 0.25, 0.5, 0.75, 1.0, 0.75, 0.25, 0.0] {
+            let layout = CardLayout::new(columns, 6, p, 1.0, 1.0, 1.0);
+            assert!((layout.height() - layout.top(5) - layout.card_height).abs() < 0.01);
+            if p == 1.0 {
+                assert_eq!(layout.top(1), 37.0);
+                assert_eq!(layout.height(), 221.0);
+            }
+        }
     }
 
     #[test]
@@ -330,41 +319,39 @@ mod tests {
                     let progress = step as f32 / 100.0;
                     let columns = CardColumns::between(from, to, width, width - 468.0, progress);
                     let span = (width - 468.0 * progress) * scale;
-                    for mode in [0.0, 0.05, 0.25, 0.4, 0.45, 0.48, 0.5, 0.7, 0.9, 1.0] {
-                        let layout = CardLayout::new(columns, 13, mode, 8.0, scale, device_scale);
-                        let mut previous = Vec::new();
-                        for i in 0..layout.count {
-                            let y = layout.top(i);
-                            assert!(y + layout.card_height <= layout.height() + 0.01);
-                            if layout.opacity(i) == 0.0 {
-                                continue;
+                    let hosts = |height| {
+                        let (card_height, gap) = ShellMetrics::host_grid_metrics(height);
+                        columns.with_row_metrics(card_height, gap, ShellMetrics::HOST_ROW_HEIGHT)
+                    };
+                    for mode in [0.0, 0.05, 0.25, 0.4, 0.43, 0.45, 0.48, 0.5, 0.7, 0.9, 1.0] {
+                        for (columns, gap) in [
+                            (columns, 8.0),
+                            (hosts(480.0), 1.0),
+                            (hosts(512.0), 1.0),
+                            (hosts(640.0), 1.0),
+                        ] {
+                            let layout =
+                                CardLayout::new(columns, 13, mode, gap, scale, device_scale);
+                            let mut previous = Vec::new();
+                            for i in 0..layout.count {
+                                let y = layout.top(i);
+                                assert!(y + layout.card_height <= layout.height() + 0.01);
+                                if layout.opacity(i) == 0.0 {
+                                    continue;
+                                }
+                                let (left, right) = layout.horizontal_bounds(i, span);
+                                assert!(left >= -0.5 && right <= span + 0.5 && left < right);
+                                for &(j, x1, x2, top) in &previous {
+                                    assert!(
+                                        top + layout.card_height <= y || x2 <= left || right <= x1,
+                                        "cards {j} and {i} overlap at {from} -> {to}, drawer {progress}, list {mode}"
+                                    );
+                                }
+                                previous.push((i, left, right, y));
                             }
-                            let (left, right) = layout.horizontal_bounds(i, span);
-                            assert!(left >= -0.5 && right <= span + 0.5 && left < right);
-                            for &(j, x1, x2, top) in &previous {
-                                assert!(
-                                    top + layout.card_height <= y || x2 <= left || right <= x1,
-                                    "cards {j} and {i} overlap at {from} -> {to}, drawer {progress}, list {mode}"
-                                );
-                            }
-                            previous.push((i, left, right, y));
                         }
                     }
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn fading_recent_shortcuts_stay_clear_of_the_local_terminal() {
-        for p in [0.0, 0.05, 0.1, 0.15, 0.2] {
-            let columns = CardColumns::between(4, 2, 1068.0, 600.0, p).with_collapsing_prefix(2);
-            let layout = CardLayout::new(columns, 3, 0.0, 12.0, 1.0, 2.0);
-            let width = 1068.0 - p * 468.0;
-            for i in 0..2 {
-                let (_, right) = layout.horizontal_bounds(i, width);
-                let (next, _) = layout.horizontal_bounds(i + 1, width);
-                assert!((next - right - 12.0).abs() < 0.001);
             }
         }
     }

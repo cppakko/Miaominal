@@ -19,6 +19,7 @@ pub(crate) struct PrimaryViewTransition {
     pub(crate) to: PrimaryViewKind,
     pub(crate) started_at: Instant,
     pub(crate) duration: Duration,
+    pub(crate) ssh_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

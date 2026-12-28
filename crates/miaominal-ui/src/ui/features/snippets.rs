@@ -1,8 +1,9 @@
+use crate::ui::components::editor_drawer::{Draft, DraftBaseline};
 use crate::ui::components::forms::{
     new_input_state, set_code_editor_input_placeholder, set_editor_value, set_input_placeholder,
     set_input_value,
 };
-use crate::ui::components::notifications::{ValidationFailure, validation_notification};
+use crate::ui::components::notifications::ValidationFailure;
 use crate::ui::contracts::commands::AppCommand;
 use crate::ui::contracts::navigation::{PageEditorSidebarKind, ProfileViewMode};
 use crate::ui::contracts::overlay::{OverlayRevisionState, OverlaySnapshot};
@@ -71,6 +72,8 @@ pub(in crate::ui) struct SnippetsController {
     editor_open: Cell<bool>,
     pending_save: RefCell<Option<SnippetSaveSubmission>>,
     editor_revision: Cell<u64>,
+    baseline: DraftBaseline,
+    validation_error: RefCell<Option<String>>,
     pending_delete: RefCell<Option<PendingSnippetDeleteState>>,
     pending_variable_run: RefCell<Option<PendingSnippetVariableRun>>,
     catalog_view: RefCell<SnippetsCatalogViewState>,
@@ -79,7 +82,27 @@ pub(in crate::ui) struct SnippetsController {
 }
 impl EventEmitter<AppCommand> for SnippetsController {}
 
+impl Draft for SnippetsController {
+    fn dirty_revision(&self, cx: &App) -> Option<u64> {
+        (self.editor_open() && self.baseline.changed(self.draft_stamp(cx)))
+            .then(|| self.editor_revision.get())
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.close_snippets_editor(cx)
+    }
+}
+
 impl SnippetsController {
+    fn draft_stamp(&self, cx: &App) -> u64 {
+        let forms = self.snippets_forms();
+        self.baseline.stamp((
+            forms.description_input.read(cx).value(),
+            self.snippet_package_value(cx),
+            forms.script_input.read(cx).value(),
+        ))
+    }
+
     pub(in crate::ui) fn new(
         catalog: SnippetCatalogPort,
         store: Option<SnippetStore>,
@@ -139,6 +162,26 @@ impl SnippetsController {
             cx,
         );
         let subscriptions = vec![
+            cx.subscribe(
+                &forms.description_input,
+                |controller, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && controller.validation_error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &forms.script_input,
+                |controller, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && controller.validation_error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe(&workspace_filter_input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -168,6 +211,8 @@ impl SnippetsController {
             editor_open: Cell::new(false),
             pending_save: RefCell::new(None),
             editor_revision: Cell::new(0),
+            baseline: DraftBaseline::default(),
+            validation_error: RefCell::default(),
             pending_delete: RefCell::new(None),
             pending_variable_run: RefCell::new(None),
             catalog_view: RefCell::new(SnippetsCatalogViewState {
@@ -535,6 +580,7 @@ impl SnippetsController {
         self.set_selected_snippet(None);
         self.clear_snippet_inputs(window, cx);
         self.set_snippets_editor_open(true);
+        self.baseline.reset(self.draft_stamp(cx));
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::Snippets,
         )));
@@ -544,7 +590,21 @@ impl SnippetsController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn open_existing_snippet_editor(
+    pub(in crate::ui) fn request_snippet_edit(
+        owner: &Entity<Self>,
+        id: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if owner.read(cx).editing_snippet_id().as_ref() == Some(&id) {
+            return;
+        }
+        crate::ui::components::editor_drawer::guard(owner, window, cx, move |this, window, cx| {
+            this.open_existing_snippet_editor(&id, window, cx)
+        });
+    }
+
+    fn open_existing_snippet_editor(
         &self,
         snippet_id: &str,
         window: &mut Window,
@@ -565,6 +625,7 @@ impl SnippetsController {
         self.editor_id.replace(Some(snippet.id.clone()));
         self.populate_snippet_inputs(&snippet, window, cx);
         self.set_snippets_editor_open(true);
+        self.baseline.reset(self.draft_stamp(cx));
         cx.emit(AppCommand::SidebarEditorStateChanged(Some(
             PageEditorSidebarKind::Snippets,
         )));
@@ -677,17 +738,14 @@ impl SnippetsController {
     fn report_snippet_save_error(
         &self,
         error: anyhow::Error,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(validation) = error.downcast_ref::<ValidationFailure>() {
-            let message = validation.message.clone();
-            cx.emit(AppCommand::Feedback(message.clone()));
-            crate::ui::components::notifications::push_app_notification(
-                window,
-                validation_notification(validation.kind, message),
-                cx,
-            );
+            validation.record(cx);
+            cx.emit(AppCommand::Feedback(validation.message.clone()));
+            self.validation_error
+                .replace(Some(validation.message.clone()));
         } else {
             cx.emit(AppCommand::Feedback(i18n::string_args(
                 "snippets.messages.save_failed",
@@ -707,6 +765,7 @@ impl SnippetsController {
     }
 
     fn advance_editor_revision(&self) {
+        self.validation_error.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
     }

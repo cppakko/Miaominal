@@ -13,8 +13,8 @@ use miaominal_core::proxy::{ProxyAuthMode, ProxyProfile};
 use miaominal_secrets::{SecretKind, SecretStore};
 use miaominal_storage::KnownHostsStore;
 use russh::{Channel, Disconnect, client};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Builds a complete authenticated SSH route from a persisted Miaominal profile.
@@ -159,7 +159,8 @@ impl ProfileConnector {
         let target_hop =
             SessionHop::new(remote_label.clone(), total_hops as u32, total_hops as u32);
 
-        let (session, remote_forward_targets) = if let Some(first_hop) = proxy_jump_profiles.first()
+        let (session, remote_forward_targets, peer_disconnect) = if let Some(first_hop) =
+            proxy_jump_profiles.first()
         {
             interaction
                 .status(format!(
@@ -177,6 +178,7 @@ impl ProfileConnector {
 
             let ConnectedClient {
                 handle: mut current_session,
+                peer_disconnect: mut current_disconnect,
                 remote_forward_targets: mut current_remote_forward_targets,
             } = interaction
                 .connect_profile_with_optional_proxy(
@@ -260,6 +262,7 @@ impl ProfileConnector {
 
                 let ConnectedClient {
                     handle: mut next_session,
+                    peer_disconnect: next_disconnect,
                     remote_forward_targets: next_remote_forward_targets,
                 } = interaction
                     .connect_profile_stream(
@@ -286,10 +289,15 @@ impl ProfileConnector {
 
                 jump_sessions.push(current_session);
                 current_session = Arc::new(next_session);
+                current_disconnect = next_disconnect;
                 current_remote_forward_targets = next_remote_forward_targets;
             }
 
-            (current_session, current_remote_forward_targets)
+            (
+                current_session,
+                current_remote_forward_targets,
+                current_disconnect,
+            )
         } else {
             interaction
                 .status(format!("Connecting to {remote_label}"))
@@ -299,6 +307,7 @@ impl ProfileConnector {
                 .await?;
             let ConnectedClient {
                 handle: mut session,
+                peer_disconnect,
                 remote_forward_targets,
             } = interaction
                 .connect_profile_with_optional_proxy(
@@ -322,13 +331,14 @@ impl ProfileConnector {
             interaction
                 .authenticate(&mut session, profile, &self.secrets, target_hop.clone())
                 .await?;
-            (Arc::new(session), remote_forward_targets)
+            (Arc::new(session), remote_forward_targets, peer_disconnect)
         };
 
         Ok(ConnectedSshRoute::new(
             session,
             Vec::new(),
             remote_forward_targets,
+            peer_disconnect,
             jump_sessions,
             target_hop,
         ))
@@ -428,6 +438,7 @@ impl ConnectorInteraction<'_> {
             Self::Bridge => {
                 let (handler, remote_forward_targets) =
                     build_strict_client_handler(profile, known_hosts);
+                let peer_disconnect = handler.peer_disconnect.clone();
                 let handle = if let Some(proxy) = proxy {
                     let transport = crate::transport::connect_via_proxy(
                         proxy,
@@ -442,6 +453,7 @@ impl ConnectorInteraction<'_> {
                 };
                 Ok(ConnectedClient {
                     handle,
+                    peer_disconnect,
                     remote_forward_targets,
                 })
             }
@@ -480,10 +492,12 @@ impl ConnectorInteraction<'_> {
             Self::Bridge => {
                 let (handler, remote_forward_targets) =
                     build_strict_client_handler(profile, known_hosts);
+                let peer_disconnect = handler.peer_disconnect.clone();
                 let handle =
                     connection::connect_profile_stream(profile, transport, config, handler).await?;
                 Ok(ConnectedClient {
                     handle,
+                    peer_disconnect,
                     remote_forward_targets,
                 })
             }
@@ -497,6 +511,7 @@ pub struct ConnectedSshRoute {
     pub(super) session: Arc<client::Handle<ClientHandler>>,
     pub(super) configured_port_forward_rules: Vec<PortForwardRule>,
     pub(super) remote_forward_targets: RemoteForwardTargets,
+    pub(super) peer_disconnect: Arc<OnceLock<Disconnect>>,
     pub(super) jump_sessions: Vec<Arc<client::Handle<ClientHandler>>>,
     pub(super) target_hop: SessionHop,
     pub(super) cleanup: RouteCleanup,
@@ -507,6 +522,7 @@ impl ConnectedSshRoute {
         session: Arc<client::Handle<ClientHandler>>,
         configured_port_forward_rules: Vec<PortForwardRule>,
         remote_forward_targets: RemoteForwardTargets,
+        peer_disconnect: Arc<OnceLock<Disconnect>>,
         jump_sessions: Vec<Arc<client::Handle<ClientHandler>>>,
         target_hop: SessionHop,
     ) -> Self {
@@ -515,6 +531,7 @@ impl ConnectedSshRoute {
             session,
             configured_port_forward_rules,
             remote_forward_targets,
+            peer_disconnect,
             jump_sessions,
             target_hop,
             cleanup,

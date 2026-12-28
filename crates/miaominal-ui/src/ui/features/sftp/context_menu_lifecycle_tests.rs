@@ -43,19 +43,38 @@ impl SessionQuerySource for Sources {
     }
 }
 
-struct RemotePanelHarness {
+struct SftpPanelHarness {
+    split: bool,
     controller: Entity<SftpController>,
     _subscription: Subscription,
 }
 
-impl Render for RemotePanelHarness {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().flex().flex_col().child(
-            self.controller
-                .read(cx)
-                .render_remote_browser_panel(self.controller.clone(), TAB)
-                .expect("fixture remote SFTP tab"),
-        )
+impl Render for SftpPanelHarness {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.split {
+            return self.controller.update(cx, |owner, cx| {
+                owner.render_sftp_page_content(
+                    cx.entity(),
+                    TAB,
+                    &[TAB],
+                    Some(TAB),
+                    SidebarSection::Hosts,
+                    window,
+                    cx,
+                )
+            });
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                self.controller
+                    .read(cx)
+                    .render_remote_browser_panel(self.controller.clone(), TAB)
+                    .expect("fixture remote SFTP tab"),
+            )
+            .into_any_element()
     }
 }
 
@@ -68,6 +87,10 @@ struct Fixture<'a> {
 }
 
 fn fixture(cx: &mut TestAppContext) -> Fixture<'_> {
+    panel_fixture(cx, false)
+}
+
+fn panel_fixture(cx: &mut TestAppContext, split: bool) -> Fixture<'_> {
     cx.update(gpui_kit::init);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -117,7 +140,8 @@ fn fixture(cx: &mut TestAppContext) -> Fixture<'_> {
             owner.sync_path_inputs_for_tab(TAB, window, cx);
         });
         output.replace(Some(controller.clone()));
-        let view = cx.new(|cx| RemotePanelHarness {
+        let view = cx.new(|cx| SftpPanelHarness {
+            split,
             _subscription: cx.observe(&controller, |_, _, cx| cx.notify()),
             controller,
         });
@@ -314,6 +338,9 @@ fn sftp_controller_path_input_right_click_keeps_input_commands_reachable(cx: &mu
                 .is_none(),
             "path input must not be replaced by the SFTP file menu"
         );
+        // Only the drawn fallback opens a menu in a headless test window.
+        // On macOS and Windows Escape now cancels the address edit itself.
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         window.press("escape", cx);
         window.input("-draft", cx);
     });
@@ -328,5 +355,252 @@ fn sftp_controller_path_input_right_click_keeps_input_commands_reachable(cx: &mu
                 .contains("-draft")
         );
         assert_eq!(owner.tab(TAB).unwrap().remote_path, "/files");
+    });
+}
+
+fn click_label(cx: &mut VisualTestContext, label: &str) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let target = window.find_by_label(label).bounds().center();
+        window.pointer_move(target, None, cx);
+        window.pointer_down(target, MouseButton::Left, cx);
+        window.pointer_up(target, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn click_address_blank(cx: &mut VisualTestContext, path: &str) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        // The center of a long address can be a clickable parent directory.
+        let bounds = window.find_by_label(path).bounds();
+        let target = point(bounds.right() - px(5.0), bounds.center().y);
+        window.pointer_move(target, None, cx);
+        window.pointer_down(target, MouseButton::Left, cx);
+        window.pointer_up(target, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn sftp_address_click_selects_full_path_and_escape_discards_the_draft(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    let input = controller.read_with(cx, |owner, _| owner.remote_path_input());
+    click_address_blank(cx, "/files");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        assert_eq!(input.read(cx).selected_text().to_string(), "/files");
+        window.input("/draft", cx);
+        assert_eq!(input.read(cx).value(), "/draft");
+        window.press("escape", cx);
+    });
+    cx.run_until_parked();
+    controller.read_with(cx, |owner, _| {
+        assert!(!owner.remote_path_editing());
+        assert_eq!(owner.tab(TAB).unwrap().remote_path, "/files");
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-l", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        assert_eq!(input.read(cx).selected_text().to_string(), "/files");
+        window.input("/draft2", cx);
+        window.click("table", cx);
+    });
+    cx.run_until_parked();
+    controller.read_with(cx, |owner, _| {
+        assert!(!owner.remote_path_editing());
+        assert_eq!(owner.tab(TAB).unwrap().remote_path, "/files");
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_address_parent_click_navigates_without_editing(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    click_label(cx, "/");
+    controller.read_with(cx, |owner, _| {
+        assert!(owner.tab(TAB).unwrap().loading_remote);
+        assert!(!owner.remote_path_editing());
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_address_enter_waits_for_the_remote_listing(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    click_label(cx, "files");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.input("/new", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    controller.update(cx, |owner, cx| {
+        assert!(owner.remote_path_submit_pending());
+        assert!(owner.remote_path_editing());
+        assert_eq!(owner.tab(TAB).unwrap().remote_path, "/files");
+        owner.handle_event(
+            TAB,
+            SftpEvent::DirectoryListing {
+                request_id: None,
+                path: "/new".into(),
+                entries: vec![],
+            },
+            cx,
+        );
+        assert!(!owner.remote_path_editing());
+        assert_eq!(owner.tab(TAB).unwrap().remote_path, "/new");
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_address_collapsed_parents_open_a_navigation_menu(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    controller.update(cx, |owner, cx| {
+        owner.tab_mut(TAB).unwrap().remote_path =
+            format!("/first-hidden/{}/last", "deep-directory/".repeat(15));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("sftp-parents", cx);
+    });
+    cx.run_until_parked();
+    click_label(cx, "first-hidden");
+    controller.read_with(cx, |owner, _| {
+        assert!(owner.tab(TAB).unwrap().loading_remote);
+        assert!(!owner.remote_path_editing());
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_address_split_panels_switch_focus_and_commit_a_relative_local_path(
+    cx: &mut TestAppContext,
+) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = panel_fixture(cx, true);
+    let base = _directory.path().canonicalize().unwrap();
+    let target = base.join("new folder");
+    std::fs::create_dir(&target).unwrap();
+    controller.update(cx, |owner, cx| {
+        owner.tab_mut(TAB).unwrap().local_path = base.clone();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let path = SftpController::display_local_path(&base);
+    click_address_blank(cx, "/files");
+    click_address_blank(cx, &path);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let owner = controller.read(cx);
+        assert!(!owner.remote_path_editing());
+        assert!(owner.local_path_editing());
+        let input = owner.local_path_input();
+        assert_eq!(input.read(cx).selected_text().to_string(), path.as_ref());
+        window.input("new folder", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    controller.read_with(cx, |owner, _| {
+        assert!(!owner.local_path_editing());
+        assert_eq!(owner.tab(TAB).unwrap().local_path, target);
+        assert_eq!(owner.tab(TAB).unwrap().remote_path, "/files");
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.press("alt-up", cx);
+    });
+    cx.run_until_parked();
+    controller.read_with(cx, |owner, _| {
+        assert_eq!(owner.tab(TAB).unwrap().local_path, base);
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_address_refresh_keeps_unsubmitted_input(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    click_address_blank(cx, "/files");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.input("/draft", cx);
+    });
+    controller.update(cx, |owner, cx| {
+        owner.handle_event(
+            TAB,
+            SftpEvent::DirectoryListing {
+                request_id: None,
+                path: "/files".into(),
+                entries: vec![],
+            },
+            cx,
+        );
+        assert!(owner.remote_path_editing());
+        assert_eq!(owner.remote_path_input().read(cx).value(), "/draft");
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_address_controls_share_a_center_line(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    let bar = cx.update(|window, cx| {
+        window.render_frame(cx);
+        let bar = window.find_by_label("/files").bounds();
+        let root = window.find_by_label("/").bounds();
+        let current = window.find_by_label("files").bounds();
+        let refresh = window
+            .find_by_label(&i18n::string("sftp.tooltips.refresh_remote"))
+            .bounds();
+        for bounds in [root, current, refresh] {
+            assert!((bounds.center().y - bar.center().y).abs() <= px(1.0));
+        }
+        bar
+    });
+    click_address_blank(cx, "/files");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let input = controller.read(cx).remote_path_input();
+        let editor = input.read(cx).input_bounds();
+        let inset = crate::ui::components::shell_tokens::space(12.0).to_pixels(window.rem_size());
+        assert!((editor.left() - bar.left() - inset).abs() <= px(1.0));
+        assert!((editor.center().y - bar.center().y).abs() <= px(1.0));
     });
 }

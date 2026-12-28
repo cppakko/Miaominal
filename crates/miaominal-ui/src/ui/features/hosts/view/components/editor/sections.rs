@@ -73,14 +73,6 @@ impl HostEditorKindLayout {
         !self.is_local()
     }
 
-    pub(super) fn port_label_key(self) -> &'static str {
-        if self.is_telnet() {
-            "hosts.editor.fields.telnet_port"
-        } else {
-            "hosts.editor.fields.ssh_port"
-        }
-    }
-
     pub(super) fn shows_credentials(self) -> bool {
         !self.is_local()
     }
@@ -155,7 +147,6 @@ mod tests {
         assert!(layout.shows_group());
         assert!(layout.shows_test_connection());
         assert!(!layout.shows_terminal_section());
-        assert_eq!(layout.port_label_key(), "hosts.editor.fields.ssh_port");
     }
 
     #[test]
@@ -191,7 +182,6 @@ mod tests {
         assert!(!layout.shows_shell_type());
         assert!(!layout.shows_test_connection());
         assert!(!layout.shows_terminal_section());
-        assert_eq!(layout.port_label_key(), "hosts.editor.fields.telnet_port");
     }
 
     #[test]

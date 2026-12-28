@@ -18,6 +18,7 @@ pub use crate::data::{
     TerminalCursorStyle, TerminalKeyBindings, TerminalRightClickBehavior, ThemeId,
     WEB_SEARCH_MAX_RESULTS_MAX, WEB_SEARCH_MAX_RESULTS_MIN, WebSearchConfig, WebSearchProviderKind,
     WindowCloseBehavior, ai_provider_kind_label, default_font_fallbacks, default_font_family,
+    default_interface_font_family,
 };
 
 impl AppLanguage {
@@ -428,7 +429,7 @@ mod tests {
 
         settings.sanitize();
 
-        assert_eq!(settings.font_family, default_font_family());
+        assert_eq!(settings.font_family, default_interface_font_family());
         assert_eq!(settings.terminal_font_family, default_font_family());
         assert_eq!(settings.interface_font_size, FONT_SIZE_MIN);
         assert_eq!(settings.terminal_font_size, FONT_SIZE_MAX);
@@ -445,7 +446,7 @@ mod tests {
 
         settings.sanitize();
 
-        assert_eq!(settings.font_family, default_font_family());
+        assert_eq!(settings.font_family, default_interface_font_family());
     }
 
     #[test]
@@ -457,7 +458,7 @@ mod tests {
 
         settings.sanitize();
 
-        assert_eq!(settings.font_family, default_font_family());
+        assert_eq!(settings.font_family, default_interface_font_family());
     }
 
     #[test]

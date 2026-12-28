@@ -6,18 +6,16 @@ use crate::ui::components::catalog_card::{
 };
 use crate::ui::components::empty_state::{EmptyState, empty_state_tonal_action};
 use crate::ui::components::group_accent::group_accent_palette;
-use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{CatalogLayout, animated_card_collection};
-use crate::ui::components::{
-    EditorFooterActionTone, SectionCard, editor_footer_button, md3_select,
-};
+use crate::ui::components::{EditorFooterActionTone, editor_footer_button, md3_select};
 use crate::ui::components::{
     TextInputSurface, dock_action_button, editor_footer_actions, field_label, icon_button,
     list_item_card, page_section_title, surface_text_editor_stack, surface_text_input,
-    surface_text_input_stack, view_mode_switcher,
+    view_mode_switcher,
 };
+use crate::ui::components::{editor_drawer as drawer, page_primary_icon_tile};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::snippets::SnippetsController;
 use crate::ui::i18n;
@@ -28,7 +26,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, MouseButton, SharedString, Window, div, px, rgb};
 use miaominal_core::snippet::SnippetRecord;
 
-const SNIPPET_EDITOR_HEIGHT: f32 = 240.0;
+const SNIPPET_EDITOR_HEIGHT: f32 = 288.0;
 
 fn snippets_truncate(value: &str, max_chars: usize) -> String {
     let chars: Vec<_> = value.chars().collect();
@@ -242,7 +240,9 @@ impl SnippetsController {
                 i18n::string("snippets.empty.no_snippets_title"),
             )
             .description(i18n::string("snippets.empty.no_snippets"))
+            .size(layout.empty_state_size)
             .build_page()
+            .pb(space(layout.nav_clearance))
             .into_any_element();
         }
 
@@ -280,7 +280,7 @@ impl SnippetsController {
             .mx_auto()
             .gap_6()
             .when(empty_results, |content| content.h_full().min_h_0())
-            .when(!empty_results, |content| content.pb(space(112.0)))
+            .when(!empty_results, |content| content.pb(space(12.0)))
             .when(!package_summaries.is_empty(), |this| {
                 this.child(
                     v_flex()
@@ -423,6 +423,7 @@ impl SnippetsController {
                                 div().size_full().overflow_y_scrollbar().child(
                                     div()
                                         .px(space(ShellMetrics::CATALOG_INSET))
+                                        .pb(space(layout.nav_clearance))
                                         .when(empty_results, |body| body.h_full())
                                         .child(content),
                                 ),
@@ -455,10 +456,13 @@ impl SnippetsController {
         cx: &App,
     ) -> impl IntoElement {
         let roles = miaominal_settings::current_theme().material.roles;
-        let is_editing = drawer_presentation(
+        let (is_editing, revision) = drawer_presentation(
             "snippet-editor-mode",
             self.editor_open(),
-            self.selected_snippet().is_some(),
+            (
+                self.selected_snippet().is_some(),
+                self.editor_revision.get(),
+            ),
             window,
         );
         let available_packages = Self::collect_available_snippet_packages(&self.snippets.borrow());
@@ -468,55 +472,63 @@ impl SnippetsController {
         } else {
             i18n::string("snippets.editor.create_title")
         };
-        let header = h_flex().w_full().items_start().gap_4().child(
-            v_flex().flex_1().gap_1().child(
-                div()
-                    .text_size(miaominal_settings::FontSize::PageTitle.scaled())
-                    .text_color(rgb(roles.on_surface))
-                    .child(editor_title),
-            ),
-        );
 
-        let mut footer_actions = Vec::new();
-        if is_editing {
-            footer_actions.push(
-                editor_footer_button(
-                    "snippets-editor-delete",
-                    i18n::string("dialogs.snippet_delete.confirm"),
-                    Some(AppIcon::Trash),
-                    EditorFooterActionTone::Destructive,
-                    cx,
-                    {
-                        let controller = controller.clone();
-                        move |_, cx| {
-                            controller.update(cx, |controller, cx| {
-                                controller.request_selected_snippet_delete(cx);
-                            });
-                        }
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        footer_actions.push(
+        let more = is_editing.then(|| {
+            let target = controller.clone();
+            drawer::more(
+                "snippets-editor-delete",
+                i18n::string("dialogs.snippet_delete.confirm"),
+                move |cx| {
+                    target.update(cx, |owner, cx| owner.request_selected_snippet_delete(cx));
+                },
+            )
+        });
+        let close = controller.clone();
+        let package = self.snippet_package_value(cx);
+        let header = drawer::header(
+            page_primary_icon_tile(AppIcon::Notebook, 44., 16.),
+            drawer::name(
+                &forms.description_input,
+                i18n::string("snippets.editor.action_description"),
+            ),
+            drawer::subtitle(if package.is_empty() {
+                editor_title
+            } else {
+                package
+            }),
+            more,
+            drawer::close_action(close),
+        );
+        let script = forms.script_input.clone();
+        let copy = controller.clone();
+        let footer = editor_footer_actions(vec![
             editor_footer_button(
-                "snippets-editor-cancel",
-                i18n::string("snippets.editor.cancel"),
-                Some(AppIcon::Close),
-                EditorFooterActionTone::Text,
+                "snippets-editor-copy",
+                i18n::string("workspace.menu.copy"),
+                Some(AppIcon::Copy),
+                EditorFooterActionTone::Tonal,
                 cx,
-                {
-                    let controller = controller.clone();
-                    move |_, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.close_snippets_editor(cx);
-                        });
-                    }
+                move |_, cx| {
+                    let text = script.read(cx).value().to_string();
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                    copy.update(cx, |_, cx| {
+                        cx.emit(crate::ui::contracts::commands::AppCommand::Feedback(
+                            i18n::string("editor_drawer.copy"),
+                        ))
+                    });
                 },
             )
             .into_any_element(),
-        );
-        footer_actions.push(
+            div().flex_1().into_any_element(),
+            editor_footer_button(
+                "snippets-editor-cancel",
+                i18n::string("snippets.editor.cancel"),
+                None,
+                EditorFooterActionTone::Text,
+                cx,
+                drawer::close_action(controller.clone()),
+            )
+            .into_any_element(),
             editor_footer_button(
                 "snippets-editor-save",
                 i18n::string("snippets.editor.save"),
@@ -526,129 +538,71 @@ impl SnippetsController {
                 on_save,
             )
             .into_any_element(),
-        );
-        let footer = editor_footer_actions(footer_actions);
-
-        div()
-            .id("snippets-editor-sidebar")
-            .w(px(EDITOR_DRAWER_WIDTH))
-            .min_w(px(360.0))
-            .h_full()
-            .rounded(space(ShellMetrics::CARD_RADIUS))
-            .bg(rgb(roles.surface_container))
+        ]);
+        let packages = v_flex()
+            .w_full()
+            .gap_2()
+            .child(field_label(i18n::string("snippets.editor.package"), false))
             .child(
-                v_flex()
-                    .size_full()
-                    .child(div().px_4().pt_4().pb_3().child(header))
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2()
                     .child(
-                        div().flex_1().min_h_0().child(
-                            div().size_full().overflow_y_scrollbar().child(
-                                v_flex()
-                                    .w_full()
-                                    .px_4()
-                                    .gap_3()
-                                    .pb_4()
-                                    .child(SectionCard::new(
-                                        AppIcon::Notebook,
-                                        i18n::string("snippets.editor.general"),
-                                        v_flex()
-                                            .w_full()
-                                            .gap_4()
-                                            .child(
-                                                div()
-                                                    .text_size(miaominal_settings::FontSize::Input.scaled())
-                                                    .line_height(miaominal_settings::scaled_line_height(18.0))
-                                                    .text_color(rgb(roles.on_surface_variant))
-                                                    .child(i18n::string(
-                                                        "snippets.editor.description",
-                                                    )),
-                                            )
-                                            .child(surface_text_input_stack(
-                                                i18n::string(
-                                                    "snippets.editor.action_description",
-                                                ),
-                                                forms.description_input.clone(),
-                                                TextInputSurface::Low,
-                                                true,
-                                            ))
-                                            .child(
-                                                v_flex()
-                                                    .w_full()
-                                                    .gap_2()
-                                                    .child(field_label(
-                                                        i18n::string("snippets.editor.package"),
-                                                        false,
-                                                    ))
-                                                    .child(
-                                                        h_flex()
-                                                            .w_full()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .child(
-                                                                md3_select(&forms.package_select)
-                                                                    .large()
-                                                                    .w_full()
-                                                                    .rounded(px(14.0))
-                                                                    .border_0()
-                                                                    .bg(rgb(roles.surface_container_low))
-                                                                    .cleanable(true)
-                                                                    .placeholder(
-                                                                        if available_packages.is_empty() {
-                                                                            i18n::string(
-                                                                                "snippets.editor.no_existing_packages",
-                                                                            )
-                                                                        } else {
-                                                                            i18n::string(
-                                                                                "snippets.editor.select_existing_package",
-                                                                            )
-                                                                        },
-                                                                    )
-                                                                    .disabled(
-                                                                        available_packages.is_empty(),
-                                                                    ),
-                                                            )
-                                                            .child(icon_button(
-                                                                AppIcon::Plus,
-                                                                30.0,
-                                                                99.0,
-                                                                None,
-                                                                None,
-                                                                Some(roles.outline_variant),
-                                                                {
-                                                                    let controller = controller.clone();
-                                                                    move |window, cx| {
-                                                                        controller.update(cx, |controller, cx| {
-                                                                            controller.begin_new_snippet_package(
-                                                                                window,
-                                                                                cx,
-                                                                            );
-                                                                        });
-                                                                    }
-                                                                },
-                                                            )),
-                                                    )
-                                                    .when(forms.creating_new_package, |this| {
-                                                        this.child(
-                                                            surface_text_input(
-                                                                &forms.package_input,
-                                                                TextInputSurface::Low,
-                                                            )
-                                                            .large(),
-                                                        )
-                                                    }),
-                                            )
-                                            .child(surface_text_editor_stack(
-                                                i18n::string("snippets.editor.script"),
-                                                forms.script_input.clone(),
-                                                SNIPPET_EDITOR_HEIGHT,
-                                                TextInputSurface::Low,
-                                                true,
-                                            )),
-                                    )),
-                            ),
-                        ),
+                        md3_select(&forms.package_select)
+                            .large()
+                            .w_full()
+                            .rounded(px(14.0))
+                            .border_0()
+                            .bg(rgb(TextInputSurface::Editor.background()))
+                            .cleanable(true)
+                            .placeholder(if available_packages.is_empty() {
+                                i18n::string("snippets.editor.no_existing_packages")
+                            } else {
+                                i18n::string("snippets.editor.select_existing_package")
+                            })
+                            .disabled(available_packages.is_empty()),
                     )
-                    .child(div().px_4().py_4().child(footer)),
+                    .child(icon_button(
+                        AppIcon::Plus,
+                        30.0,
+                        99.0,
+                        None,
+                        None,
+                        Some(roles.outline_variant),
+                        {
+                            let controller = controller.clone();
+                            move |window, cx| {
+                                controller.update(cx, |controller, cx| {
+                                    controller.begin_new_snippet_package(window, cx);
+                                });
+                            }
+                        },
+                    )),
             )
+            .when(forms.creating_new_package, |this| {
+                this.child(
+                    surface_text_input(&forms.package_input, TextInputSurface::Editor).large(),
+                )
+            });
+        let contents = v_flex()
+            .w_full()
+            .gap_4()
+            .child(surface_text_editor_stack(
+                i18n::string("snippets.editor.script"),
+                forms.script_input.clone(),
+                SNIPPET_EDITOR_HEIGHT,
+                TextInputSurface::Editor,
+                true,
+            ))
+            .child(packages);
+        let footer = drawer::footer_with_error(footer, self.validation_error.borrow().clone());
+        drawer::frame(
+            ("snippet-draft", revision as usize),
+            header,
+            drawer::scroll(contents),
+            footer,
+        )
+        .id("snippets-editor-sidebar")
     }
 }

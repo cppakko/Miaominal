@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+use crate::ui::features::session::{SSH_SPREAD, ssh_entry_mask};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
 #[derive(Clone, Copy)]
@@ -64,7 +65,7 @@ struct ShellBodyRenderState {
 }
 
 const PRIMARY_VIEW_GUTTER: f32 = 8.0;
-const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(33);
+const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(24);
 const NAVIGATION_HIDDEN_OFFSET: f32 = 8.0;
 const NAVIGATION_INTERACTION_THRESHOLD: f32 = 0.05;
 /// The first 40% of drawer travel takes about 110ms on the eased timeline.
@@ -105,6 +106,12 @@ impl Render for AppView {
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
         let primary_view_animating = primary_view_transition.animating;
+        let ssh_open = self
+            .workspace
+            .primary_view_transition
+            .is_some_and(|t| t.ssh_open);
+        let show_hosts =
+            ssh_open || desired_primary_view == PrimaryViewKind::Sidebar(SidebarSection::Hosts);
         // A page transition can render two workspaces. Sample both docks
         // once against the active tab, never against a temporary parked pane.
         let now = Instant::now();
@@ -123,13 +130,21 @@ impl Render for AppView {
             window.request_animation_frame();
         }
         let interface_scale = f32::from(window.rem_size()) / 14.0;
-        let management_inset = ShellMetrics::management_inset(
-            f32::from(window.viewport_size().width) / interface_scale,
-        );
+        let viewport = f32::from(window.viewport_size().width) / interface_scale;
+        let management_inset = if show_hosts {
+            ShellMetrics::management_inset(viewport)
+        } else {
+            ShellMetrics::CATALOG_INSET
+        };
 
         let search_visible = matches!(desired_primary_view,PrimaryViewKind::Sidebar(section) if section != SidebarSection::Settings);
         self.sync_management_search(search_visible, window, cx);
         let search_open = search_visible && self.shell.search.read(cx).is_open();
+        let search_visibility = if search_visible {
+            self.shell.search.read(cx).results_visibility(window, cx)
+        } else {
+            0.0
+        };
         let overlays = self.render_window_overlays(bottom_popup_viewport_height, window, cx);
 
         let current_page_editor_sidebar = if has_active_session || has_active_sftp_tab {
@@ -164,7 +179,55 @@ impl Render for AppView {
                     cx.reduce_motion(),
                 )
             };
-        let shell_body = if primary_view_transition.animating {
+        let drawer_width =
+            page_editor_sidebar.map_or(0.0, |sidebar| EDITOR_DRAWER_WIDTH * sidebar.visibility);
+        let search_width = (viewport
+            - ShellMetrics::MANAGEMENT_CHROME_WIDTH
+            - 2.0 * management_inset
+            - drawer_width / interface_scale)
+            .clamp(1.0, ShellMetrics::CONTENT_MAX_WIDTH);
+        let local_width = if show_hosts && self.controllers.hosts.read(cx).has_local_terminal() {
+            ShellMetrics::local_terminal_width(search_width)
+        } else {
+            0.0
+        };
+        let mut search_bar = (search_visible || ssh_open).then(|| {
+            div()
+                .absolute()
+                .top(space(if ssh_open {
+                    0.0
+                } else {
+                    ShellMetrics::TOPBAR_HEIGHT + ShellMetrics::MANAGEMENT_TOP_INSET
+                }))
+                .left(space(if ssh_open {
+                    management_inset
+                } else {
+                    8.0 + management_inset
+                }))
+                .right(px(((if ssh_open { 0.0 } else { 20.0 }) + management_inset)
+                    * interface_scale
+                    + drawer_width * (1.0 - search_visibility)))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
+                        .mx_auto()
+                        .child(
+                            div()
+                                .w_full()
+                                .when(local_width > 0.0, |row| {
+                                    row.pr(space(
+                                        (local_width + ShellMetrics::SEARCH_GAP)
+                                            * (1.0 - search_visibility),
+                                    ))
+                                })
+                                .child(self.shell.search.clone()),
+                        ),
+                )
+        });
+        let shell_body = if ssh_open {
+            self.render_ssh_open(primary_view_transition, search_bar.take(), window, cx)
+        } else if primary_view_transition.animating {
             self.render_primary_view_transition(primary_view_transition, window, cx)
         } else {
             self.render_primary_view_shell(
@@ -258,7 +321,11 @@ impl Render for AppView {
                     .when(!has_active_sftp_tab, |this| {
                         this.mx(space(8.0))
                             .rounded_t(space(16.0))
-                            .pt(space(12.0))
+                            .pt(space(if search_visible || ssh_open {
+                                ShellMetrics::MANAGEMENT_TOP_INSET
+                            } else {
+                                12.0
+                            }))
                             .when(!has_active_session, |this| this.pr(space(12.0)))
                     })
                     .child(shell_body),
@@ -295,48 +362,35 @@ impl Render for AppView {
                 .absolute()
                 .size_0(),
             )
-            .when(search_open, |root| {
+            .when(search_open || search_visibility > 0.0, |root| {
                 let search = self.shell.search.clone();
+                let opacity = if miaominal_settings::current_theme().material.dark {
+                    0.40
+                } else {
+                    0.24
+                };
                 root.child(
                     div()
                         .id("management-search-scrim")
                         .test_support()
                         .absolute()
                         .inset_0()
-                        .occlude()
-                        .bg(ShellColors::current().scrim.opacity(
-                            if miaominal_settings::current_theme().material.dark {
-                                0.40
-                            } else {
-                                0.24
-                            },
-                        ))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            search.update(cx, |search, cx| search.release_focus(window, cx));
-                            cx.stop_propagation();
-                        })
-                        .on_scroll(|_, _, cx| cx.stop_propagation()),
+                        .bg(ShellColors::current()
+                            .scrim
+                            .opacity(opacity * search_visibility))
+                        .when(search_open, |scrim| {
+                            scrim
+                                .occlude()
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    search
+                                        .update(cx, |search, cx| search.release_focus(window, cx));
+                                    cx.stop_propagation();
+                                })
+                                .on_scroll(|_, _, cx| cx.stop_propagation())
+                        }),
                 )
             })
-            .when(search_visible, |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .top(space(84.0))
-                        .left(space(management_inset))
-                        .right(px((20.0 + management_inset) * interface_scale
-                            + page_editor_sidebar.map_or(0.0, |sidebar| {
-                                EDITOR_DRAWER_WIDTH * sidebar.visibility
-                            })))
-                        .child(
-                            div()
-                                .w_full()
-                                .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
-                                .mx_auto()
-                                .child(self.shell.search.clone()),
-                        ),
-                )
-            })
+            .children(search_bar)
             .child(overlays)
             .into_any_element()
     }
@@ -463,11 +517,17 @@ impl AppView {
             }
             self.workspace.visible_primary_view = Some(desired);
             if self.should_animate_primary_view_transition(from, desired) {
+                let ssh_open = matches!(
+                    (from, desired),
+                    (PrimaryViewKind::Sidebar(SidebarSection::Hosts), PrimaryViewKind::Terminal(id))
+                        if self.controllers.session.read(cx).is_opening_ssh(id)
+                );
                 self.workspace.primary_view_transition = Some(PrimaryViewTransition {
                     from,
                     to: desired,
                     started_at,
-                    duration,
+                    ssh_open,
+                    duration: if ssh_open { SSH_SPREAD } else { duration },
                 });
             } else {
                 self.workspace.primary_view_transition = None;
@@ -489,7 +549,13 @@ impl AppView {
             now,
             cx.reduce_motion(),
         );
+        // A fast refusal still needs the catalog mask. Prompts must be usable immediately.
+        let interrupt_ssh = transition.ssh_open
+            && matches!(transition.to, PrimaryViewKind::Terminal(id)
+            if self.session_tab(id, cx).is_some_and(|tab| tab.needs_attention()
+                || (tab.connection_error() && !self.controllers.session.read(cx).shows_ssh_failure(id))));
         if eased >= 1.0
+            || interrupt_ssh
             || !self.primary_view_exists(transition.from, cx)
             || !self.primary_view_exists(transition.to, cx)
         {
@@ -525,7 +591,7 @@ impl AppView {
         });
         let viewport = f32::from(window.viewport_size().width) / reference_scale;
         let inset = if section == SidebarSection::Hosts {
-            ShellMetrics::management_inset(viewport) + 4.0
+            ShellMetrics::management_inset(viewport)
         } else {
             ShellMetrics::CATALOG_INSET
         };
@@ -533,6 +599,15 @@ impl AppView {
             viewport - ShellMetrics::MANAGEMENT_CHROME_WIDTH - inset * 2.0,
             EDITOR_DRAWER_WIDTH / reference_scale,
             editor_sidebar_visibility,
+        )
+        .with_bottom_navigation()
+        .with_viewport_height(
+            f32::from(window.viewport_size().height) / reference_scale
+                - if section == SidebarSection::Keychain {
+                    42.0
+                } else {
+                    0.0
+                },
         );
         match section {
             SidebarSection::Hosts => {
@@ -573,7 +648,6 @@ impl AppView {
                     },
                     layout,
                     inset,
-                    cx,
                 )
             }
             SidebarSection::Keychain => {
@@ -606,9 +680,12 @@ impl AppView {
                 controller.read(cx).render_snippets_page(
                     controller.clone(),
                     move |index, window, cx| {
-                        edit_controller.update(cx, |controller, cx| {
-                            controller.open_existing_snippet_editor(&index, window, cx);
-                        });
+                        crate::ui::features::snippets::SnippetsController::request_snippet_edit(
+                            &edit_controller,
+                            index,
+                            window,
+                            cx,
+                        );
                     },
                     layout,
                     cx,
@@ -647,7 +724,17 @@ impl AppView {
                             .size_full()
                             .min_h_0()
                             .when(section != SidebarSection::Settings, |panel| {
-                                panel.pt(space(88.0))
+                                let local_row = section == SidebarSection::Hosts
+                                    && self.controllers.hosts.read(cx).has_local_terminal();
+                                panel.pt(space(if local_row {
+                                    0.0
+                                } else {
+                                    ShellMetrics::SEARCH_HEIGHT + ShellMetrics::SEARCH_GAP
+                                }))
+                            })
+                            // Settings owns two independent scrollers with no shared content tail.
+                            .when(section == SidebarSection::Settings, |panel| {
+                                panel.pb(space(ShellMetrics::NAV_BAR_HEIGHT))
                             })
                             .child(panel)
                             .into_any_element()
@@ -880,9 +967,14 @@ impl AppView {
                         .then(|| self.bottom_navigation_action(view, cx))
                         .flatten();
                     this.child(
-                        self.render_bottom_navigation(navigation_visibility, primary_action, cx)
-                            .right(px(EDITOR_DRAWER_WIDTH * drawer_progress))
-                            .overflow_hidden(),
+                        self.render_bottom_navigation(
+                            navigation_visibility,
+                            primary_action,
+                            window,
+                            cx,
+                        )
+                        .right(px(EDITOR_DRAWER_WIDTH * drawer_progress))
+                        .overflow_hidden(),
                     )
                 },
             )
@@ -893,6 +985,7 @@ impl AppView {
         &self,
         visibility: f32,
         primary_action: Option<layout::sidebar::DockAction>,
+        window: &Window,
         cx: &App,
     ) -> gpui_kit::Div {
         let visibility = visibility.clamp(0.0, 1.0);
@@ -909,6 +1002,7 @@ impl AppView {
                 self,
                 self.controllers.settings.clone(),
                 primary_action,
+                window,
                 cx,
             ))
     }
@@ -1017,6 +1111,64 @@ impl AppView {
                     cx,
                 ))
             })
+            .into_any_element()
+    }
+
+    // Keep the catalog, including its search and dock, in its original position
+    // until the mask covers it. A real terminal viewport starts SSH immediately.
+    fn render_ssh_open(
+        &mut self,
+        transition: PrimaryViewTransitionRenderState,
+        search_bar: Option<gpui_kit::Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let surface = PrimarySurfaceRenderState {
+            has_active_session: true,
+            has_active_sftp_tab: false,
+        };
+        let terminal = self.render_primary_view_shell(transition.to, None, surface, window, cx);
+        let editor = self
+            .shell
+            .shell_state
+            .visible_page_editor_sidebar
+            .filter(|kind| page_editor_sidebar_matches_view(*kind, transition.from))
+            .map(|kind| PageEditorSidebarRenderState {
+                kind,
+                visibility: 1.0,
+            });
+        let hosts = self.render_primary_view_shell(transition.from, editor, surface, window, cx);
+        let inset = space(12.0 - ShellMetrics::MANAGEMENT_TOP_INSET);
+        let progress = transition.visibility;
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .child(div().absolute().inset_0().top(inset).flex().child(terminal))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .right(space(12.0))
+                    .flex()
+                    .bg(ShellColors::current().canvas)
+                    .opacity(((1.0 - progress) / 0.1).min(1.0))
+                    .child(hosts)
+                    .children(search_bar),
+            )
+            .child(
+                div().absolute().inset_0().occlude().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .top(inset)
+                        .mx_2()
+                        .overflow_hidden()
+                        .child(ssh_entry_mask(progress)),
+                ),
+            )
             .into_any_element()
     }
 
@@ -1162,6 +1314,7 @@ impl AppView {
                     this.child(self.render_bottom_navigation(
                         sidebar_visibility,
                         primary_action,
+                        window,
                         cx,
                     ))
                 },
@@ -1196,9 +1349,9 @@ impl AppView {
                     .render_hosts_editor_sidebar(
                         controller.clone(),
                         connection_test,
-                        move |window, cx| {
+                        move |_, cx| {
                             test_controller.update(cx, |controller, cx| {
-                                controller.request_profile_connection_test(window, cx);
+                                controller.request_profile_connection_test(cx);
                             });
                         },
                         move |window, cx| {
@@ -1266,7 +1419,7 @@ impl AppView {
                 let controller = self.controllers.trusted_hosts.clone();
                 controller
                     .read(cx)
-                    .render_trusted_known_host_sidebar(controller.clone(), window)
+                    .render_trusted_known_host_sidebar(controller.clone(), window, cx)
                     .into_any_element()
             }
         }

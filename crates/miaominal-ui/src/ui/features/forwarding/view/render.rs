@@ -5,20 +5,20 @@ use crate::ui::components::catalog_card::{
     catalog_card_surface, catalog_card_title,
 };
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
-use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::components::{CatalogLayout, animated_card_collection};
 use crate::ui::components::{
-    EditorFooterActionTone, SectionCard, SegmentedSwitch, TextInputSurface, badge,
-    dock_action_button, editor_footer_actions, editor_footer_button, list_item_card, md3_select,
-    md3_spinner, md3_switch, page_section_title, surface_text_input_stack, view_mode_switcher,
+    EditorFooterActionTone, SegmentedSwitch, TextInputSurface, dock_action_button,
+    editor_footer_actions, editor_footer_button, list_item_card, md3_select, md3_spinner,
+    md3_switch, page_section_title, view_mode_switcher,
 };
+use crate::ui::components::{editor_drawer as drawer, page_primary_icon_tile};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, MouseButton, Window, div, px, rgb};
 use miaominal_core::profile::{PortForwardKind, PortForwardRule, SessionProfile};
@@ -28,7 +28,7 @@ use super::{
     components::{forwarding_empty_state, forwarding_section},
     render_helpers::{
         ForwardRuleActions, build_forward_rule_context_menu, forward_rule_display_label,
-        render_forward_endpoint_editor, route_direction_icon,
+        render_forward_endpoint_editor,
     },
 };
 
@@ -126,12 +126,13 @@ fn render_forward_rule_card(
     )
     .cursor_pointer()
     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-        let controller = click_controller.clone();
-        let profile_id = click_profile_id.clone();
-        let rule_id = click_rule_id.clone();
-        controller.update(cx, |controller, cx| {
-            controller.edit_port_forward_rule(profile_id.clone(), rule_id.clone(), window, cx);
-        });
+        ForwardingController::request_rule_edit(
+            &click_controller,
+            click_profile_id.clone(),
+            click_rule_id.clone(),
+            window,
+            cx,
+        );
     })
     .context_menu(move |menu, _window, _cx| {
         build_forward_rule_context_menu(
@@ -212,17 +213,13 @@ fn render_forward_rule_list_row(
                     .into_any_element(),
             ),
             move |window, cx| {
-                let controller = click_controller.clone();
-                let profile_id = click_profile_id.clone();
-                let rule_id = click_rule_id.clone();
-                controller.update(cx, |controller, cx| {
-                    controller.edit_port_forward_rule(
-                        profile_id.clone(),
-                        rule_id.clone(),
-                        window,
-                        cx,
-                    );
-                });
+                ForwardingController::request_rule_edit(
+                    &click_controller,
+                    click_profile_id.clone(),
+                    click_rule_id.clone(),
+                    window,
+                    cx,
+                );
             },
         )
         .id(item_id),
@@ -245,81 +242,90 @@ fn render_forward_rule_list_row(
     .border_0()
 }
 
+fn route_stop(content: impl IntoElement, first: bool, last: bool) -> impl IntoElement {
+    let roles = miaominal_settings::current_theme().material.roles;
+    div()
+        .w_full()
+        .relative()
+        .pl(px(28.))
+        .when(!first, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .left(px(7.))
+                    .top(px(-16.))
+                    .h(space(55.))
+                    .w(px(2.))
+                    .bg(rgb(roles.outline_variant)),
+            )
+        })
+        .when(!last, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .left(px(7.))
+                    .top(space(49.))
+                    .bottom(px(-16.))
+                    .w(px(2.))
+                    .bg(rgb(roles.outline_variant)),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .left(px(2.))
+                .top(space(38.))
+                .size(px(12.))
+                .rounded_full()
+                .border_2()
+                .border_color(rgb(roles.primary))
+                .bg(rgb(if last {
+                    roles.primary
+                } else {
+                    roles.surface_container
+                })),
+        )
+        .child(content)
+}
+
 impl ForwardingController {
     fn render_port_forward_rule_composer(
         &self,
         controller: Entity<Self>,
         profiles: &[SessionProfile],
-        selected_profile: Option<&SessionProfile>,
+
         kind: PortForwardKind,
         is_editing_rule: bool,
-        cx: &App,
     ) -> gpui_kit::AnyElement {
         let forms = self.forms.clone();
         let material = miaominal_settings::current_theme().material;
-        let roles = material.roles;
         let text_muted = crate::ui::theme::palette_tone_rgb(
             material.palettes.neutral_variant,
             if material.dark { 65 } else { 50 },
         );
-        let profile_badge = selected_profile
-            .map(|profile| format!("{} rules", profile.port_forwarding_rules.len()));
-        let online_badge = selected_profile.map(|profile| {
-            format!(
-                "{} online",
-                self.runtime
-                    .online_session_count_for_profile(&profile.id, cx)
-            )
-        });
         let forward_kind_selected_index = match kind {
             PortForwardKind::Local => 0,
             PortForwardKind::Remote => 1,
             PortForwardKind::Dynamic => 2,
         };
         let is_dynamic = kind == PortForwardKind::Dynamic;
-        let (
-            top_title,
-            top_host_input,
-            top_port_input,
-            bottom_title,
-            _bottom_copy,
-            bottom_host_input,
-            bottom_port_input,
-        ) = match kind {
+        let (listen_title, destination_title) = match kind {
             PortForwardKind::Local => (
-                i18n::string("forwarding.editor.listen_locally"),
-                forms.listen_host_input.clone(),
-                forms.listen_port_input.clone(),
-                i18n::string("forwarding.editor.destination_behind_ssh_host"),
-                i18n::string("forwarding.editor.forward_connections_copy"),
-                forms.target_host_input.clone(),
-                forms.target_port_input.clone(),
+                "forwarding.editor.listen_locally",
+                Some("forwarding.editor.destination_behind_ssh_host"),
             ),
             PortForwardKind::Remote => (
-                i18n::string("forwarding.editor.destination_on_this_machine"),
-                forms.target_host_input.clone(),
-                forms.target_port_input.clone(),
-                i18n::string("forwarding.editor.expose_on_ssh_host"),
-                i18n::string("forwarding.editor.ask_selected_host_copy"),
-                forms.listen_host_input.clone(),
-                forms.listen_port_input.clone(),
+                "forwarding.editor.expose_on_ssh_host",
+                Some("forwarding.editor.destination_on_this_machine"),
             ),
-            PortForwardKind::Dynamic => (
-                i18n::string("forwarding.editor.listen_socks5_locally"),
-                forms.listen_host_input.clone(),
-                forms.listen_port_input.clone(),
-                String::new(),
-                String::new(),
-                forms.target_host_input.clone(),
-                forms.target_port_input.clone(),
-            ),
+            PortForwardKind::Dynamic => ("forwarding.editor.listen_socks5_locally", None),
         };
         let profile_select = md3_select(&forms.profile_select)
             .large()
             .w_full()
             .rounded(px(14.0))
             .border_0()
-            .bg(rgb(roles.surface_container_low))
+            .bg(rgb(TextInputSurface::Editor.background()))
             .icon(IconName::Search)
             .cleanable(!is_editing_rule)
             .search_placeholder(i18n::string("forwarding.editor.search_host_profiles"))
@@ -331,8 +337,8 @@ impl ForwardingController {
             .disabled(profiles.is_empty() || is_editing_rule);
         let forward_kind_tabs = SegmentedSwitch::new("port-forward-editor-kind")
             .selected_index(forward_kind_selected_index)
-            .width(340.0)
-            .height(34.0)
+            .width(drawer::CONTENT_WIDTH)
+            .height(38.0)
             .padding(2.0)
             .item(i18n::string("forwarding.editor.local"))
             .item(i18n::string("forwarding.editor.remote"))
@@ -352,121 +358,47 @@ impl ForwardingController {
                 }
             });
 
-        SectionCard::new(
-            AppIcon::Forward,
-            i18n::string("forwarding.editor.rule_configuration"),
-            v_flex()
-                .gap_4()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .flex_wrap()
-                                .when_some(profile_badge, |this, copy| {
-                                    this.child(badge(
-                                        copy,
-                                        roles.surface_container_high,
-                                        roles.on_surface_variant,
-                                    ))
-                                })
-                                .when_some(online_badge, |this, copy| {
-                                    this.child(badge(
-                                        copy,
-                                        roles.surface_container_low,
-                                        roles.on_surface_variant,
-                                    ))
-                                }),
-                        ),
-                )
-                .child(surface_text_input_stack(
-                    i18n::string("forwarding.fields.label"),
-                    forms.label_input.clone(),
-                    TextInputSurface::Low,
-                    false,
-                ))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .gap_4()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_size(miaominal_settings::FontSize::Body.scaled())
-                                        .text_color(rgb(roles.on_surface_variant))
-                                        .child(i18n::string("forwarding.fields.mode")),
-                                )
-                                .child(forward_kind_tabs),
-                        )
-                        .child(render_forward_endpoint_editor(
-                            top_title,
-                            top_host_input,
-                            top_port_input,
-                        ))
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .min_w(px(0.0))
-                                .gap_2()
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .size(px(28.0))
-                                                .rounded(px(9.0))
-                                                .bg(rgb(roles.surface_container_low))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_color(rgb(roles.on_surface_variant))
-                                                .child(
-                                                    Icon::new(route_direction_icon(kind)).small(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(
-                                                    miaominal_settings::FontSize::Body.scaled(),
-                                                )
-                                                .text_color(rgb(roles.on_surface_variant))
-                                                .child(i18n::string(
-                                                    "forwarding.fields.ssh_host_profile",
-                                                )),
-                                        ),
-                                )
-                                .child(profile_select)
-                                .when(is_editing_rule, |this| {
-                                    this.child(
-                                        div()
-                                            .text_size(miaominal_settings::FontSize::Body.scaled())
-                                            .text_color(rgb(text_muted))
-                                            .child(i18n::string(
-                                                "forwarding.editor.profile_switching_disabled",
-                                            )),
-                                    )
-                                }),
-                        )
-                        .when(!is_dynamic, |this| {
-                            this.child(render_forward_endpoint_editor(
-                                bottom_title,
-                                bottom_host_input,
-                                bottom_port_input,
-                            ))
-                        }),
-                ),
+        let host = drawer::field(
+            i18n::string("forwarding.fields.ssh_host_profile"),
+            profile_select,
         )
-        .into_any_element()
+        .when(is_editing_rule, |field| {
+            field.child(
+                div()
+                    .text_size(space(12.))
+                    .text_color(rgb(text_muted))
+                    .child(i18n::string("forwarding.editor.profile_switching_disabled")),
+            )
+        });
+        v_flex()
+            .w_full()
+            .gap(space(14.))
+            .child(drawer::field(
+                i18n::string("forwarding.fields.mode"),
+                forward_kind_tabs,
+            ))
+            .child(route_stop(
+                render_forward_endpoint_editor(
+                    i18n::string(listen_title),
+                    forms.listen_host_input.clone(),
+                    forms.listen_port_input.clone(),
+                ),
+                true,
+                false,
+            ))
+            .child(route_stop(host, false, is_dynamic))
+            .when_some(destination_title, |row, title| {
+                row.child(route_stop(
+                    render_forward_endpoint_editor(
+                        i18n::string(title),
+                        forms.target_host_input.clone(),
+                        forms.target_port_input.clone(),
+                    ),
+                    false,
+                    true,
+                ))
+            })
+            .into_any_element()
     }
 
     /// The page's create command, docked into the bottom navigation bar.
@@ -495,7 +427,6 @@ impl ForwardingController {
         window: &mut Window,
         cx: &App,
     ) -> impl IntoElement {
-        let roles = miaominal_settings::current_theme().material.roles;
         let state = self.editor_state();
         let editor_state = drawer_presentation(
             "forward-editor-selection",
@@ -531,77 +462,62 @@ impl ForwardingController {
             .as_deref()
             .and_then(|profile_id| profiles.iter().find(|profile| profile.id == profile_id));
 
-        let header = h_flex()
-            .w_full()
-            .items_start()
-            .justify_between()
-            .gap_3()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(miaominal_settings::FontSize::PageTitle.scaled())
-                            .text_color(rgb(roles.on_surface))
-                            .child(if is_editing_rule {
-                                i18n::string("forwarding.editor.edit_tunnel_rule")
-                            } else {
-                                i18n::string("forwarding.editor.add_tunnel_rule")
-                            }),
-                    )
-                    .when_some(selected_rule_label, |this, label| {
-                        this.child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Input.scaled())
-                                .text_color(rgb(roles.on_surface))
-                                .child(label),
-                        )
-                    }),
-            );
-
+        let draft_id = selected_rule_target
+            .as_ref()
+            .map(|(profile, rule)| format!("forwarding-{profile}-{rule}"))
+            .unwrap_or_else(|| "new-forwarding".into());
+        let more = selected_rule_target.map(|(profile_id, rule_id)| {
+            let owner = controller.clone();
+            drawer::more(
+                "forwarding-editor-delete",
+                i18n::string("forwarding.actions.delete_rule"),
+                move |cx| {
+                    owner.update(cx, |this, cx| {
+                        this.request_port_forward_rule_removal(&profile_id, &rule_id, cx)
+                    })
+                },
+            )
+        });
+        let close = controller.clone();
+        let subtitle = if let Some(profile) = selected_profile {
+            let active = self
+                .runtime
+                .online_session_count_for_profile(&profile.id, cx)
+                .to_string();
+            i18n::string_args(
+                "editor_drawer.route_summary",
+                &[
+                    ("name", &profile.name),
+                    ("rules", &profile.port_forwarding_rules.len().to_string()),
+                    ("online", &active),
+                ],
+            )
+        } else {
+            i18n::string(if is_editing_rule {
+                "forwarding.editor.edit_tunnel_rule"
+            } else {
+                "forwarding.editor.add_tunnel_rule"
+            })
+        };
+        let header = drawer::header(
+            page_primary_icon_tile(AppIcon::Forward, 44., 16.),
+            drawer::name(
+                &self.forms.label_input,
+                i18n::string("forwarding.fields.label"),
+            ),
+            drawer::subtitle(subtitle),
+            more,
+            drawer::close_action(close),
+        );
         let mut footer_actions = Vec::new();
-        if let Some((profile_id, rule_id)) = selected_rule_target {
-            footer_actions.push(
-                editor_footer_button(
-                    "forwarding-editor-delete",
-                    i18n::string("forwarding.actions.delete_rule"),
-                    Some(AppIcon::Trash),
-                    EditorFooterActionTone::Destructive,
-                    cx,
-                    {
-                        let controller = controller.clone();
-                        move |_, cx| {
-                            let profile_id = profile_id.clone();
-                            let rule_id = rule_id.clone();
-                            controller.update(cx, |controller, cx| {
-                                controller.request_port_forward_rule_removal(
-                                    &profile_id,
-                                    &rule_id,
-                                    cx,
-                                );
-                            })
-                        }
-                    },
-                )
-                .into_any_element(),
-            );
-        }
         footer_actions.push(
             editor_footer_button(
                 "forwarding-editor-cancel",
                 i18n::string("forwarding.actions.cancel"),
-                Some(AppIcon::Close),
+                None,
                 EditorFooterActionTone::Text,
                 cx,
-                {
-                    let controller = controller.clone();
-                    move |_, cx| {
-                        controller.update(cx, |controller, cx| {
-                            controller.close_port_forward_rule_editor(cx);
-                        });
-                    }
-                },
+                drawer::close_action(controller.clone()),
             )
             .into_any_element(),
         );
@@ -622,44 +538,27 @@ impl ForwardingController {
         );
         let footer = editor_footer_actions(footer_actions);
 
-        div()
-            .id("port-forward-editor-sidebar")
-            .w(px(EDITOR_DRAWER_WIDTH))
-            .min_w(px(360.0))
-            .h_full()
-            .rounded(space(ShellMetrics::CARD_RADIUS))
-            .bg(rgb(roles.surface_container))
-            .child(
-                v_flex()
-                    .size_full()
-                    .child(div().px_4().pt_4().pb_3().child(header))
-                    .child(div().flex_1().min_h_0().child(if profiles.is_empty() {
-                        EmptyState::new(
-                            AppIcon::Computer,
-                            i18n::string("forwarding.empty.no_hosts_available_title"),
-                        )
-                        .description(i18n::string("forwarding.empty.no_hosts_available"))
-                        .size(EmptyStateSize::Panel)
-                        .build_page()
-                        .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .overflow_y_scrollbar()
-                            .child(v_flex().w_full().px_4().pb_4().gap_3().child(
-                                self.render_port_forward_rule_composer(
-                                    controller.clone(),
-                                    &profiles,
-                                    selected_profile,
-                                    editor_state.port_forward_kind,
-                                    is_editing_rule,
-                                    cx,
-                                ),
-                            ))
-                            .into_any_element()
-                    }))
-                    .child(div().px_4().pt_3().pb_4().child(footer)),
+        let body = if profiles.is_empty() {
+            EmptyState::new(
+                AppIcon::Computer,
+                i18n::string("forwarding.empty.no_hosts_available_title"),
             )
+            .description(i18n::string("forwarding.empty.no_hosts_available"))
+            .size(EmptyStateSize::Panel)
+            .build_page()
+            .into_any_element()
+        } else {
+            drawer::scroll(self.render_port_forward_rule_composer(
+                controller,
+                &profiles,
+                editor_state.port_forward_kind,
+                is_editing_rule,
+            ))
+            .into_any_element()
+        };
+        let footer = drawer::footer_with_error(footer, self.validation_error.borrow().clone());
+        drawer::frame(gpui_kit::SharedString::from(draft_id), header, body, footer)
+            .id("port-forward-editor-sidebar")
     }
 
     fn render_port_forward_saved_rules(
@@ -765,7 +664,9 @@ impl ForwardingController {
                 i18n::string("forwarding.empty.no_host_profiles_title"),
             )
             .description(i18n::string("forwarding.empty.no_host_profiles"))
+            .size(layout.empty_state_size)
             .build_page()
+            .pb(space(layout.nav_clearance))
             .into_any_element();
         }
 
@@ -775,7 +676,9 @@ impl ForwardingController {
                 i18n::string("forwarding.empty.no_rules_title"),
             )
             .description(i18n::string("forwarding.empty.no_rules"))
+            .size(layout.empty_state_size)
             .build_page()
+            .pb(space(layout.nav_clearance))
             .into_any_element();
         }
 
@@ -823,7 +726,7 @@ impl ForwardingController {
                                         .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
                                         .mx_auto()
                                         .pt_5()
-                                        .pb(space(112.0))
+                                        .pb(space(12.0 + layout.nav_clearance))
                                         .child(self.render_port_forward_saved_rules(
                                             controller, actions, layout,
                                         )),

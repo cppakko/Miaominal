@@ -5,6 +5,39 @@ use miaominal_services::KeychainService;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+impl crate::ui::components::editor_drawer::Draft for KeychainController {
+    fn dirty_revision(&self, cx: &App) -> Option<u64> {
+        if !self.editor_open {
+            return None;
+        }
+        let forms = &self.forms;
+        let changed = match self.editor_mode {
+            KeychainEditorMode::Import => {
+                !forms.name_input.read(cx).value().is_empty()
+                    || !forms.import_path_input.read(cx).value().is_empty()
+                    || forms.import_private_key_input.read(cx).text().len() > 0
+                    || forms.import_public_key_input.read(cx).text().len() > 0
+                    || !forms.import_passphrase_input.read(cx).value().is_empty()
+            }
+            KeychainEditorMode::Deploy => {
+                forms.deploy_profile_select.read(cx).selected_value()
+                    != self.initial_deploy_profile.as_ref()
+                    || forms.deploy_location_input.read(cx).value()
+                        != KEYCHAIN_DEPLOY_DEFAULT_LOCATION
+                    || forms.deploy_filename_input.read(cx).value()
+                        != KEYCHAIN_DEPLOY_DEFAULT_FILENAME
+                    || forms.deploy_command_input.read(cx).value()
+                        != KEYCHAIN_DEPLOY_DEFAULT_COMMAND
+            }
+        };
+        changed.then_some(self.editor_revision)
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.close_keychain_editor(cx)
+    }
+}
+
 fn keychain_managed_key_noun(count: usize) -> String {
     i18n::string(if count == 1 {
         "keychain.messages.managed_key_noun_one"
@@ -133,6 +166,21 @@ impl KeychainController {
             AuthMethod::ManagedKey => !profile.managed_key_id.trim().is_empty(),
             AuthMethod::Agent | AuthMethod::KeyboardInteractive => false,
         }
+    }
+
+    fn report_editor_error(
+        &mut self,
+        kind: ValidationNotificationKind,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.status_message = message.clone();
+        self.editor_error = Some(message.clone());
+        crate::ui::components::notifications::record_notification(
+            &validation_notification(kind, message),
+            cx,
+        );
+        cx.notify();
     }
 
     fn notify_validation_failure_in_window(
@@ -336,6 +384,13 @@ impl KeychainController {
             cx,
         );
         self.sync_keychain_deploy_profile_select(None, window, cx);
+        self.initial_deploy_profile = self
+            .forms
+            .deploy_profile_select
+            .read(cx)
+            .selected_value()
+            .cloned();
+        self.editor_error = None;
     }
 
     pub(in crate::ui) fn set_managed_key_import_file_path(
@@ -344,6 +399,7 @@ impl KeychainController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editor_error = None;
         self.editor_draft_source = Some(ManagedKeySource::Imported);
         set_input_value(
             &self.forms.import_path_input,
@@ -781,7 +837,7 @@ impl KeychainController {
         if self.import_task.is_some() {
             return;
         }
-        let Some(request) = self.build_managed_key_import_request(window, cx) else {
+        let Some(request) = self.build_managed_key_import_request(cx) else {
             return;
         };
         if self.local_vault_status == LocalVaultStatus::Locked {
@@ -795,9 +851,9 @@ impl KeychainController {
 
     fn build_managed_key_import_request(
         &mut self,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<ManagedKeyImportRequest> {
+        self.editor_error = None;
         let import_path = self
             .forms
             .import_path_input
@@ -826,8 +882,7 @@ impl KeychainController {
             .trim()
             .to_string();
         if import_path.is_empty() && private_key.trim().is_empty() {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::RequiredInputMissing,
                 i18n::string("keychain.messages.import_private_key_required"),
                 cx,
@@ -990,7 +1045,11 @@ impl KeychainController {
                     "keychain.messages.import_failed",
                     &[("error", &error.to_string())],
                 );
-                if let Some(window) = window {
+                if self
+                    .editor_matches_revision(request.editor_revision(), KeychainEditorMode::Import)
+                {
+                    self.report_editor_error(ValidationNotificationKind::InvalidInput, message, cx);
+                } else if let Some(window) = window {
                     self.notify_validation_failure_in_window(
                         window,
                         ValidationNotificationKind::InvalidInput,
@@ -1006,17 +1065,13 @@ impl KeychainController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn deploy_managed_key(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::ui) fn deploy_managed_key(&mut self, cx: &mut Context<Self>) {
+        self.editor_error = None;
         let Some((key_summary, key_public_key)) = self
             .keychain_selected_deploy_key()
             .map(|key| (key.summary(), key.public_key.trim().to_string()))
         else {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::RequiredInputMissing,
                 i18n::string("keychain.deploy.key_missing"),
                 cx,
@@ -1025,8 +1080,7 @@ impl KeychainController {
         };
 
         if key_public_key.is_empty() {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::InvalidInput,
                 i18n::string("keychain.messages.deploy_public_key_missing"),
                 cx,
@@ -1041,8 +1095,7 @@ impl KeychainController {
             .selected_value()
             .cloned()
         else {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::RequiredInputMissing,
                 i18n::string("keychain.messages.deploy_profile_required"),
                 cx,
@@ -1058,8 +1111,7 @@ impl KeychainController {
             .trim()
             .to_string();
         if location.is_empty() {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::RequiredInputMissing,
                 i18n::string("keychain.messages.deploy_location_required"),
                 cx,
@@ -1075,8 +1127,7 @@ impl KeychainController {
             .trim()
             .to_string();
         if filename.is_empty() {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::RequiredInputMissing,
                 i18n::string("keychain.messages.deploy_filename_required"),
                 cx,
@@ -1103,8 +1154,7 @@ impl KeychainController {
             .find(|profile| profile.id == selected_profile_id)
             .cloned()
         else {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::InvalidInput,
                 i18n::string("keychain.messages.deploy_profile_not_found"),
                 cx,
@@ -1113,8 +1163,7 @@ impl KeychainController {
         };
 
         if !Self::keychain_profile_supports_deploy(&profile) {
-            self.notify_validation_failure_in_window(
-                window,
+            self.report_editor_error(
                 ValidationNotificationKind::InvalidInput,
                 i18n::string("keychain.messages.deploy_profile_unsupported"),
                 cx,

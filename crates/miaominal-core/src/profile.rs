@@ -127,6 +127,9 @@ pub struct SessionProfile {
     pub port_forwarding_rules: Vec<PortForwardRule>,
     #[serde(default)]
     pub is_favorite: bool,
+    /// Use Edit for this SSH host's primary card shortcut instead of SFTP.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edit_shortcut: bool,
     #[serde(default)]
     pub remote_path_favorites: Vec<String>,
     #[serde(default)]
@@ -174,6 +177,7 @@ impl SessionProfile {
             has_stored_passphrase: false,
             port_forwarding_rules: Vec::new(),
             is_favorite: false,
+            edit_shortcut: false,
             remote_path_favorites: Vec::new(),
             local_shell: String::new(),
             local_shell_args: String::new(),
@@ -531,6 +535,25 @@ mod tests {
         let profile: SessionProfile =
             serde_json::from_value(value).expect("legacy profile should deserialize");
         assert_eq!(profile.entry_proxy_id, None);
+    }
+
+    #[test]
+    fn edit_shortcut_is_opt_in_and_survives_reload() {
+        let mut profile = SessionProfile::blank("shortcut", 1);
+        let legacy = serde_json::to_value(&profile).unwrap();
+        assert!(legacy.get("edit_shortcut").is_none());
+        assert!(
+            !serde_json::from_value::<SessionProfile>(legacy)
+                .unwrap()
+                .edit_shortcut
+        );
+        profile.edit_shortcut = true;
+        let saved = serde_json::to_value(profile).unwrap();
+        assert!(
+            serde_json::from_value::<SessionProfile>(saved)
+                .unwrap()
+                .edit_shortcut
+        );
     }
 
     #[test]

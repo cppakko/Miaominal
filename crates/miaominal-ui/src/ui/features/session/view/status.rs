@@ -1,15 +1,20 @@
+use super::super::controller::{MAX_RECONNECT_ATTEMPTS, SshProgress, reconnect_delay};
+use super::connection;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
-    BasicDialogConfig, CONTAINER_TRANSITION_DURATION, list_enter_animation,
-    render_basic_dialog_with_config, status_indicator_animation_id, transition_progress,
+    BasicDialogConfig, list_enter_animation, render_basic_dialog_with_config,
+    status_indicator_animation_id,
 };
+use crate::ui::components::button::Button;
 use crate::ui::components::icon_button;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
     BasicDialogActionTone, BasicDialogHeaderAlignment, BasicDialogIcon, basic_dialog_action_button,
 };
-use crate::ui::components::{fab_icon_button, md3_spinner};
+use crate::ui::components::{
+    EditorFooterActionTone, editor_footer_button, fab_icon_button, md3_spinner,
+};
 use crate::ui::contracts::workspace::TabKindTag;
 use crate::ui::contracts::{AppCommand, SessionTabDescriptor, TabId, TabOpenRequest};
 use crate::ui::features::session::{
@@ -22,47 +27,10 @@ use gpui_kit::Window;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit::{Context, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
+use gpui_kit::{Context, FontWeight, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
 use miaominal_core::profile::SessionProfile;
-use std::time::Instant;
 
-// Only a pane that painted the connecting screen has anything to fade out.
-// Keep the outgoing text stable even after the tab status changes to connected.
-#[derive(Clone)]
-struct SshConnectingSurface {
-    summary: SharedString,
-    status: SharedString,
-    exit_started: Option<Instant>,
-}
-
-impl SshConnectingSurface {
-    fn frame(
-        window: &mut Window,
-        tab_id: TabId,
-        connecting: Option<Self>,
-        now: Instant,
-    ) -> Option<(Self, f32)> {
-        let id = ("ssh-connecting", tab_id.raw()).into();
-        window.with_global_id(id, |id, window| {
-            window.with_element_state::<Option<Self>, _>(id, |previous, window| {
-                if let Some(surface) = connecting {
-                    return (Some((surface.clone(), 1.0)), Some(surface));
-                }
-                let Some(mut surface) = previous.flatten() else {
-                    return (None, None);
-                };
-                let start = *surface.exit_started.get_or_insert(now);
-                let opacity =
-                    1.0 - transition_progress(start, CONTAINER_TRANSITION_DURATION, now, false);
-                if opacity <= 0.0 {
-                    return (None, None);
-                }
-                window.request_animation_frame();
-                (Some((surface.clone(), opacity)), Some(surface))
-            })
-        })
-    }
-}
+mod reconnect;
 
 struct SessionFailureView {
     title: String,
@@ -72,6 +40,19 @@ struct SessionFailureView {
     profile_id: String,
     purpose: SessionPurpose,
     tab_id: TabId,
+}
+
+// The worker joins anyhow contexts with ": ". Promote the final cause for
+// single-line failures without splitting host:port, IPv6 or multiline output.
+fn opening_error_lines(error: &str) -> (&str, Option<&str>) {
+    if !error.contains('\n')
+        && let Some((context, cause)) = error.rsplit_once(": ")
+        && context.contains("failed")
+        && !cause.trim().is_empty()
+    {
+        return (cause, Some(context));
+    }
+    (error, None)
 }
 
 pub(crate) fn session_summary(
@@ -97,6 +78,39 @@ pub(crate) fn session_summary(
     }
 
     tab.title().to_owned()
+}
+
+fn copy_error_button(
+    id: SharedString,
+    original_error: SharedString,
+    weak: gpui_kit::WeakEntity<SessionController>,
+) -> Button {
+    let roles = miaominal_settings::current_theme().material.roles;
+    let copy_label = SharedString::from(i18n::string("session.workspace.copy_error"));
+    Button::new(id)
+        .ghost()
+        .size(space(32.))
+        .rounded_full()
+        .self_center()
+        .flex_shrink_0()
+        .p_0()
+        .accessibility_label(copy_label.clone())
+        .tooltip(copy_label)
+        .child(
+            Icon::new(AppIcon::Copy)
+                .size(space(16.))
+                .text_color(rgb(roles.on_surface_variant)),
+        )
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                original_error.to_string(),
+            ));
+            let _ = weak.update(cx, |_, cx| {
+                cx.emit(AppCommand::Feedback(i18n::string(
+                    "session.workspace.error_copied",
+                )));
+            });
+        })
 }
 
 impl SessionController {
@@ -130,6 +144,12 @@ impl SessionController {
             session.pending_profile = Some(profile);
             session.set_connection_state(SessionConnectionState::Connecting);
             session.reconnect_attempt = 0;
+            if let Some(progress) = &session.ssh_progress {
+                cx.emit(AppCommand::TabStatusChanged {
+                    tab_id,
+                    status: progress.label(),
+                });
+            }
             if write_marker {
                 session.terminal.push_text(&format!(
                     "{}\r\n",
@@ -152,29 +172,27 @@ impl SessionController {
             let session = self.tab(tab.id())?;
             if tab.kind() == TabKindTag::Session
                 && session.purpose == SessionPurpose::Terminal
-                && matches!(
-                    session.connection_state,
-                    SessionConnectionState::Connecting | SessionConnectionState::Ready
-                )
-                && !cx.reduce_motion()
+                && let Some(progress) = &session.ssh_progress
             {
-                let connecting =
-                    matches!(session.connection_state, SessionConnectionState::Connecting).then(
-                        || SshConnectingSurface {
-                            summary: session_summary(tab, &session, &self.profiles()).into(),
-                            status: tab.status().to_owned().into(),
-                            exit_started: None,
-                        },
-                    );
-                let (surface, opacity) =
-                    SshConnectingSurface::frame(window, tab.id(), connecting, Instant::now())?;
-                return Some(self.render_session_connecting_surface(
-                    i18n::string("session.workspace.connecting_to_host"),
-                    surface.status,
-                    surface.summary,
+                if progress.reconnecting {
+                    return self.render_ssh_reconnect(tab.id(), &session, progress, window, cx);
+                }
+                let details = match &session.connection_state {
+                    SessionConnectionState::Connecting | SessionConnectionState::Ready => None,
+                    SessionConnectionState::Failed { error, .. } if session.shows_ssh_failure() => {
+                        Some(self.opening_error_details(tab.id(), &session.profile_id, error, cx))
+                    }
+                    _ => return None,
+                };
+                return connection::render(
+                    tab.id(),
+                    progress,
+                    || session_summary(tab, &session, &self.profiles()),
+                    details,
                     rounded,
-                    opacity,
-                ));
+                    window,
+                    cx,
+                );
             }
             if !session.uses_blocking_placeholder() {
                 return None;
@@ -197,7 +215,6 @@ impl SessionController {
                 tab.status().to_owned().into(),
                 summary.into(),
                 rounded,
-                1.0,
             )),
             SessionConnectionState::Failed { error, status } => {
                 Some(self.render_session_failure_surface(
@@ -241,6 +258,102 @@ impl SessionController {
         }
     }
 
+    fn opening_error_details(
+        &self,
+        tab_id: TabId,
+        profile_id: &str,
+        error: &str,
+        cx: &Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        use gpui_kit::component::scroll::ScrollableElement;
+        let roles = miaominal_settings::current_theme().material.roles;
+        let retry_owner = cx.entity().downgrade();
+        let available = self.profiles().iter().any(|p| p.id == profile_id);
+        let profile_id = profile_id.to_owned();
+
+        let copy = copy_error_button(
+            SharedString::from(format!("ssh-copy-error-{tab_id}")),
+            error.to_owned().into(),
+            cx.entity().downgrade(),
+        );
+        let retry = editor_footer_button(
+            SharedString::from(format!("session-reconnect-{tab_id}")),
+            i18n::string("session.workspace.retry"),
+            Some(AppIcon::Rotate),
+            EditorFooterActionTone::Primary,
+            cx,
+            move |_, cx| {
+                let _ = retry_owner.update(cx, |controller, cx| {
+                    if controller.shows_ssh_failure(tab_id) {
+                        controller.reconnect_session_tab(tab_id, &profile_id, false, cx);
+                    }
+                });
+            },
+        )
+        .flex_shrink_0()
+        .min_w(space(104.))
+        .disabled(!available);
+
+        let (cause, context) = opening_error_lines(error);
+        let message = v_flex()
+            .w_full()
+            .gap(space(3.))
+            .text_left()
+            .child(
+                div()
+                    .w_full()
+                    .text_size(space(14.))
+                    .line_height(space(21.))
+                    .text_color(rgb(roles.on_surface))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(cause.to_owned()),
+            )
+            .when_some(context, |this, context| {
+                this.child(
+                    div()
+                        .w_full()
+                        .text_size(space(13.))
+                        .line_height(space(19.))
+                        .text_color(rgb(roles.on_surface_variant))
+                        .child(context.to_owned()),
+                )
+            });
+        v_flex()
+            .w_full()
+            .max_w(space(416.))
+            .min_w_0()
+            .min_h_0()
+            .items_center()
+            .gap(space(18.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_h_0()
+                    .items_stretch()
+                    .pl(space(16.))
+                    .pr(space(10.))
+                    .rounded(space(14.))
+                    .bg(rgb(roles.surface_container))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h(space(56.))
+                            .justify_center()
+                            .h_auto()
+                            .pr(space(10.))
+                            .py(space(12.))
+                            .max_h(space(128.))
+                            .overflow_y_scrollbar()
+                            .id(("ssh-error-message", tab_id.raw()))
+                            .child(message),
+                    )
+                    .child(copy),
+            )
+            .child(retry)
+            .into_any_element()
+    }
+
     pub(crate) fn render_session_history_banner(
         &self,
         tab: &SessionTabDescriptor,
@@ -250,6 +363,26 @@ impl SessionController {
             let session = self.tab(tab.id())?;
             if !session.preserves_terminal_history() {
                 return None;
+            }
+            if !session.preserved_history_popup_hidden()
+                && let SessionConnectionState::Failed { error, .. } = &session.connection_state
+                && let Some(progress) = session.ssh_progress.as_ref().filter(|p| p.reconnecting)
+            {
+                let profiles = self.profiles();
+                return Some(
+                    reconnect::Notice {
+                        tab_id: tab.id(),
+                        owner: cx.entity().downgrade(),
+                        profile_id: profiles
+                            .iter()
+                            .find(|p| p.id == session.profile_id)
+                            .map(|p| p.id.clone()),
+                        summary: session_summary(tab, &session, &profiles),
+                        error: error.clone().into(),
+                        finished: progress.finished,
+                    }
+                    .into_any_element(),
+                );
             }
             (
                 session_summary(tab, &session, &self.profiles()),
@@ -407,7 +540,6 @@ impl SessionController {
         status: SharedString,
         summary: SharedString,
         rounded: bool,
-        opacity: f32,
     ) -> gpui_kit::AnyElement {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
@@ -418,7 +550,6 @@ impl SessionController {
 
         div()
             .size_full()
-            .opacity(opacity)
             .when(rounded, |this| this.rounded(px(16.0)))
             .flex()
             .items_center()
@@ -467,6 +598,152 @@ impl SessionController {
             .into_any_element()
     }
 
+    // Only the pill intercepts clicks. History stays scrollable and selectable
+    // while the controller blocks writes until the shell is ready again.
+    fn render_ssh_reconnect(
+        &self,
+        tab_id: TabId,
+        session: &SessionTabState,
+        progress: &SshProgress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let material = miaominal_settings::current_theme().material;
+        let roles = material.roles;
+        let reduced = cx.reduce_motion();
+        let mut opacity = 1.;
+        let (label, ready) = match session.connection_state {
+            SessionConnectionState::Reconnecting { attempt, .. } => {
+                let seconds = reconnect_delay(attempt)
+                    .as_secs()
+                    .saturating_sub(progress.started.elapsed().as_secs())
+                    .max(1);
+                let retry = i18n::string_args(
+                    "session.workspace.retry_in",
+                    &[("seconds", &seconds.to_string())],
+                );
+                (
+                    format!(
+                        "{} · {retry}",
+                        i18n::string("session.workspace.interrupted")
+                    ),
+                    false,
+                )
+            }
+            SessionConnectionState::Connecting => (progress.label(), false),
+            SessionConnectionState::Ready => {
+                let age = progress.finished?.elapsed().as_secs_f32();
+                if age >= 1.6 {
+                    return None;
+                }
+                if !reduced {
+                    opacity = ((1.6 - age) / 0.24).min(1.);
+                }
+                window.request_animation_frame();
+                (progress.label(), true)
+            }
+            _ => return None,
+        };
+        let accent = if !ready {
+            roles.primary
+        } else if material.dark {
+            0x83e8be
+        } else {
+            0x147555
+        };
+        let mut pill = h_flex()
+            .max_w_full()
+            .h(space(44.))
+            .pl(space(16.))
+            .pr(space(if ready { 16. } else { 6. }))
+            .gap(space(10.))
+            .rounded_full()
+            .shadow_md()
+            .bg(rgb(roles.surface_container_highest))
+            .text_color(rgb(roles.on_surface))
+            .text_size(miaominal_settings::FontSize::Input.scaled())
+            .when(!ready, |this| this.occlude())
+            .child(if ready || reduced {
+                Icon::new(if ready {
+                    AppIcon::Check
+                } else {
+                    AppIcon::Rotate
+                })
+                .size(space(18.))
+                .text_color(rgb(accent))
+                .into_any_element()
+            } else {
+                md3_spinner(18.).ease(gpui_kit::linear).into_any_element()
+            })
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .when(!ready, |this| {
+                        // Reserve space for the longest countdown so the cancel target
+                        // stays under the pointer when the next phase arrives.
+                        this.w(space(match i18n::current_language() {
+                            miaominal_settings::AppLanguage::English => 220.,
+                            miaominal_settings::AppLanguage::SimplifiedChinese => 136.,
+                        }))
+                    })
+                    .truncate()
+                    .child(LiveRegion::new(
+                        SharedString::from(format!("ssh-reconnect-label-{tab_id}")),
+                        label,
+                    )),
+            );
+        if !ready {
+            let attempt = session.reconnect_attempt;
+            let stop = SharedString::from(i18n::string("session.workspace.stop_reconnect"));
+            let weak = cx.entity().downgrade();
+            pill = pill
+                .when(attempt > 0, |this| {
+                    this.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(roles.on_surface_variant))
+                            .child(format!("{attempt}/{MAX_RECONNECT_ATTEMPTS}")),
+                    )
+                })
+                .child(
+                    Button::new(SharedString::from(format!("ssh-cancel-reconnect-{tab_id}")))
+                        .ghost()
+                        .rounded_full()
+                        .size(space(32.))
+                        .p_0()
+                        .accessibility_label(stop.clone())
+                        .tooltip(stop)
+                        .child(Icon::new(AppIcon::Close).size(space(16.)))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |controller, cx| {
+                                controller.cancel_ssh_reconnect(tab_id, cx)
+                            });
+                        }),
+                );
+        }
+        let overlay = div()
+            .absolute()
+            .bottom(space(20.))
+            .left(space(8.))
+            .right(space(8.))
+            .flex()
+            .justify_center()
+            .opacity(opacity)
+            .child(pill);
+        if reduced {
+            return Some(overlay.into_any_element());
+        }
+        Some(
+            overlay
+                .with_animation(
+                    status_indicator_animation_id(format!("ssh-recover-{tab_id}-{ready}")),
+                    list_enter_animation(),
+                    move |this, t| this.opacity(opacity * t).bottom(space(14. + 6. * t)),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_session_reconnecting_surface(
         &self,
         summary: String,
@@ -476,7 +753,6 @@ impl SessionController {
         rounded: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        const MAX_RECONNECT_ATTEMPTS: u32 = 10;
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let text_muted = crate::ui::theme::palette_tone_rgb(
@@ -983,47 +1259,21 @@ impl SessionController {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::opening_error_lines;
 
-    #[gpui_kit::test]
-    fn ssh_exit_is_scoped_to_visible_tabs_and_does_not_replay(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Render, test::TestWindowExt as _};
-        struct Probe {
-            step: usize,
-            now: Instant,
-        }
-        impl Render for Probe {
-            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let now = self.now + CONTAINER_TRANSITION_DURATION * self.step as u32 / 2;
-                let connecting = matches!(self.step, 1 | 6).then(|| SshConnectingSurface {
-                    summary: "host".into(),
-                    status: "connecting".into(),
-                    exit_started: None,
-                });
-                let frame = SshConnectingSurface::frame(window, TabId::new(1), connecting, now);
-                let expected = match self.step {
-                    1 | 2 | 6 => Some(1.0),
-                    3 => Some(0.5),
-                    _ => None,
-                };
-                assert_eq!(frame.map(|(_, opacity)| opacity), expected);
-                assert!(SshConnectingSurface::frame(window, TabId::new(2), None, now).is_none());
-                div()
-            }
-        }
-        cx.update(gpui_kit::init);
-        let (view, cx) = cx.add_window_view(|_, _| Probe {
-            step: 0,
-            now: Instant::now(),
-        });
-        for step in 1..=6 {
-            cx.update(|window, cx| {
-                view.update(cx, |probe, cx| {
-                    probe.step = step;
-                    cx.notify();
-                });
-                window.render_frame(cx);
-            });
+    #[test]
+    fn failure_details_preserve_addresses_and_unstructured_errors() {
+        let context = "failed to connect via jump: failed to establish TCP connection to [::1]:22";
+        let cause = "Connection refused (os error 61)";
+        let error = format!("{context}: {cause}");
+        assert_eq!(opening_error_lines(&error), (cause, Some(context)));
+        for message in [
+            "server rejected the interactive shell request",
+            "failed to connect to [::1]:22",
+            "failed to load private key: /home/test/key\nline 3: invalid format",
+            "Host key: SHA256:example",
+        ] {
+            assert_eq!(opening_error_lines(message), (message, None));
         }
     }
 }

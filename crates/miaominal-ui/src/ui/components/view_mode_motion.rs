@@ -42,7 +42,7 @@ pub(in crate::ui) fn animated_card_collection(
     list_gap: f32,
     items: Vec<(SharedString, AnyElement)>,
 ) -> impl IntoElement {
-    lazy_card_collection(id, mode, columns, list_gap, items, |item, _| item)
+    lazy_card_collection(id, mode, columns, list_gap, items, |item, _, _, _| item)
 }
 
 /// Delay building menus, icons and text until the scroll viewport is known.
@@ -53,7 +53,7 @@ pub(in crate::ui) fn lazy_card_collection<T: 'static>(
     columns: impl Into<CardColumns>,
     list_gap: f32,
     items: Vec<(SharedString, T)>,
-    render_item: impl Fn(T, &App) -> AnyElement + 'static,
+    render_item: impl Fn(T, f32, f32, &App) -> AnyElement + 'static,
 ) -> impl IntoElement {
     AnimatedCardCollection {
         id,
@@ -66,7 +66,7 @@ pub(in crate::ui) fn lazy_card_collection<T: 'static>(
 }
 
 #[derive(IntoElement)]
-struct AnimatedCardCollection<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> {
+struct AnimatedCardCollection<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> {
     id: &'static str,
     mode: ProfileViewMode,
     columns: CardColumns,
@@ -78,7 +78,7 @@ struct AnimatedCardCollection<T: 'static, F: Fn(T, &App) -> AnyElement + 'static
 #[derive(Default)]
 struct FocusedCard(Option<SharedString>);
 
-impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<T, F> {
+impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> AnimatedCardCollection<T, F> {
     fn prepaint_cards(
         self,
         layout: CardLayout,
@@ -99,9 +99,6 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
         let mut visible = Vec::new();
         for (index, (id, data)) in self.items.into_iter().enumerate() {
             let opacity = layout.opacity(index);
-            if opacity == 0.0 && layout.retires(index) {
-                continue;
-            }
             let y = layout.top(index);
             // Keep small groups intact. Preserve both Tab entry points and
             // the focused card's neighbours even after a long wheel scroll.
@@ -116,6 +113,7 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
             let (left, right) = layout.horizontal_bounds(index, bounds.size.width.into());
             let width = px((right - left).max(1.0));
             let height = px(layout.card_height);
+            let scale = f32::from(window.rem_size()) / 14.0;
             let mut item = div()
                 .id(id.clone())
                 .test_support()
@@ -123,7 +121,12 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
                 .w(width)
                 .h(height)
                 .min_w_0()
-                .child((self.render_item)(data, cx))
+                .child((self.render_item)(
+                    data,
+                    f32::from(width) / scale,
+                    layout.card_height / scale,
+                    cx,
+                ))
                 .into_any_element();
             // A wrapping card still owns its keyboard focus at zero opacity.
             // An empty clip removes its hitboxes while the pointer can see through it.
@@ -148,7 +151,7 @@ impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> AnimatedCardCollection<
     }
 }
 
-impl<T: 'static, F: Fn(T, &App) -> AnyElement + 'static> RenderOnce
+impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> RenderOnce
     for AnimatedCardCollection<T, F>
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -218,7 +221,7 @@ mod tests {
                     CardColumns::between(3, 2, 1020.0, 552.0, p),
                     12.0,
                     (0..6).map(|i| (format!("card-{i}").into(), i)).collect(),
-                    move |i, _| {
+                    move |i, _, _, _| {
                         let clicked = clicked.clone();
                         Button::new(SharedString::from(format!("button-{i}")))
                             .w_full()
@@ -295,7 +298,7 @@ mod tests {
                             (0..60)
                                 .map(|index| (format!("card-{index}").into(), index))
                                 .collect(),
-                            move |index, _| {
+                            move |index, _, _, _| {
                                 built.set(built.get() + 1);
                                 Button::new(SharedString::from(format!("target-{index}")))
                                     .w_full()

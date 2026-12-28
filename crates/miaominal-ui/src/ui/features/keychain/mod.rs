@@ -1,5 +1,4 @@
 //! Keychain feature: retained state, views and workflow under one owner.
-use crate::ui::components::metrics::EDITOR_DRAWER_WIDTH;
 use crate::ui::components::overlay_target::OverlayTarget;
 
 use crate::ui::assets::AppIcon;
@@ -13,7 +12,7 @@ use crate::ui::components::notifications::{
 };
 use crate::ui::components::selection::ProfileSelectItem;
 use crate::ui::components::{
-    BasicDialogActionTone, SecretTextInputStackOptions, TextInputSurface, badge,
+    BasicDialogActionTone, SecretTextInputStackOptions, TextInputSurface,
     basic_dialog_action_button, dock_action_button, dock_icon_action_button, editor_footer_actions,
     field_label, icon_button, md3_select, page_section_title, surface_secret_text_input_stack,
     surface_text_editor, surface_text_input, surface_text_input_stack,

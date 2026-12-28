@@ -1,4 +1,6 @@
-use super::{CardColumns, lazy_card_collection, shell_tokens::ShellMetrics};
+use super::{
+    CardColumns, empty_state::EmptyStateSize, lazy_card_collection, shell_tokens::ShellMetrics,
+};
 use crate::ui::contracts::navigation::ProfileViewMode;
 use gpui_kit::{AnyElement, App, IntoElement, SharedString};
 
@@ -9,7 +11,11 @@ pub(in crate::ui) struct CatalogLayout {
     wide: f32,
     narrow: f32,
     pub(in crate::ui) width: f32,
+    pub(in crate::ui) viewport_height: f32,
     pub(in crate::ui) visibility: f32,
+    /// Reserve this at the end of scrollable content so rows can pass behind the dock.
+    pub(in crate::ui) nav_clearance: f32,
+    pub(in crate::ui) empty_state_size: EmptyStateSize,
 }
 
 impl CatalogLayout {
@@ -19,19 +25,31 @@ impl CatalogLayout {
             wide: bounded(full_width),
             narrow: bounded(full_width - drawer_width),
             width: bounded(full_width - drawer_width * visibility),
+            viewport_height: f32::INFINITY,
             visibility,
+            nav_clearance: 0.0,
+            empty_state_size: EmptyStateSize::Page,
         }
     }
 
-    /// Follow the drawer only when its two resting layouts straddle the breakpoint.
-    pub(in crate::ui) fn compact_progress(self, breakpoint: f32) -> f32 {
-        if self.wide < breakpoint {
-            1.0
-        } else if self.narrow >= breakpoint {
-            0.0
+    pub(in crate::ui) fn with_bottom_navigation(mut self) -> Self {
+        self.nav_clearance = ShellMetrics::NAV_BAR_HEIGHT * (1.0 - self.visibility);
+        self
+    }
+
+    /// Logical viewport height after subtracting page-specific controls.
+    pub(in crate::ui) fn with_viewport_height(mut self, height: f32) -> Self {
+        self.viewport_height = height;
+        self.empty_state_size = if height < 360.0 {
+            EmptyStateSize::Inline
+        } else if height < 460.0 {
+            EmptyStateSize::Compact
+        } else if height < 560.0 {
+            EmptyStateSize::Panel
         } else {
-            self.visibility
-        }
+            EmptyStateSize::Page
+        };
+        self
     }
 
     pub(in crate::ui) fn columns_for(self, count: impl Fn(f32) -> u16) -> CardColumns {
@@ -60,7 +78,7 @@ impl CatalogLayout {
             self.columns(),
             ShellMetrics::CARD_GAP,
             items,
-            render,
+            move |item, _, _, cx| render(item, cx),
         )
     }
 }

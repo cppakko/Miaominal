@@ -82,6 +82,8 @@ pub(in crate::ui) struct KeychainController {
     pub(super) page_view: KeychainPageView,
     pub(super) editor_mode: KeychainEditorMode,
     pub(super) editor_open: bool,
+    pub(super) editor_error: Option<String>,
+    initial_deploy_profile: Option<String>,
     pub(super) generation_in_progress: bool,
     pub(super) import_passphrase_visible: bool,
     pub(super) deploy_in_progress: bool,
@@ -294,6 +296,45 @@ impl KeychainController {
         cx: &mut Context<Self>,
     ) -> Self {
         let forms = Self::build_forms(&catalog, window, cx);
+        use gpui_kit::component::input::InputEvent;
+        for field in [
+            &forms.name_input,
+            &forms.import_path_input,
+            &forms.import_passphrase_input,
+            &forms.deploy_location_input,
+            &forms.deploy_filename_input,
+        ] {
+            cx.subscribe(field, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && this.editor_error.take().is_some() {
+                    cx.notify()
+                }
+            })
+            .detach();
+        }
+        for field in [
+            &forms.import_private_key_input,
+            &forms.import_public_key_input,
+            &forms.deploy_command_input,
+        ] {
+            cx.subscribe(field, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && this.editor_error.take().is_some() {
+                    cx.notify()
+                }
+            })
+            .detach();
+        }
+        cx.subscribe(
+            &forms.deploy_profile_select,
+            |this,
+             _,
+             _: &gpui_kit::component::select::SelectEvent<SearchableVec<ProfileSelectItem>>,
+             cx| {
+                if this.editor_error.take().is_some() {
+                    cx.notify()
+                }
+            },
+        )
+        .detach();
         Self {
             forms,
             managed_keys: args.managed_keys,
@@ -307,6 +348,8 @@ impl KeychainController {
             page_view: KeychainPageView::ManagedKeys,
             editor_mode: KeychainEditorMode::Import,
             editor_open: false,
+            editor_error: None,
+            initial_deploy_profile: None,
             generation_in_progress: false,
             import_passphrase_visible: false,
             deploy_in_progress: false,

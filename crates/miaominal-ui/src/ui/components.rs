@@ -17,6 +17,7 @@ pub(in crate::ui) mod catalog_card;
 mod dialog;
 #[path = "components/editor_button.rs"]
 mod editor_button;
+pub(in crate::ui) mod editor_drawer;
 #[path = "components/editor_footer_actions.rs"]
 mod editor_footer_actions;
 #[path = "components/fab_button.rs"]
@@ -43,8 +44,6 @@ mod page_chrome;
 mod pill_label;
 #[path = "components/search_input.rs"]
 mod search_input;
-#[path = "components/section_card.rs"]
-mod section_card;
 #[path = "components/segmented_switch.rs"]
 mod segmented_switch;
 #[path = "components/setting_field_with_reset_action.rs"]
@@ -63,8 +62,7 @@ pub(crate) use dialog::{
 };
 pub(crate) use editor_button::{editor_button, editor_button_with_id};
 pub(crate) use editor_footer_actions::{
-    EDITOR_FOOTER_ACTION_HEIGHT, EditorFooterActionTone, editor_footer_actions,
-    editor_footer_button,
+    EditorFooterActionTone, editor_footer_actions, editor_footer_button,
 };
 pub(crate) use fab_button::{dock_action_button, dock_icon_action_button, fab_icon_button};
 pub(crate) use font_family_picker::{
@@ -83,7 +81,6 @@ pub(crate) use page_chrome::{page_primary_icon_tile, page_section_title};
 pub(in crate::ui) use page_chrome::{topbar_drag_surface, view_mode_switcher};
 pub(crate) use pill_label::pill_label;
 pub(crate) use search_input::{SearchInputStyle, search_filter_input};
-pub(crate) use section_card::SectionCard;
 pub(crate) use segmented_switch::SegmentedSwitch;
 pub(crate) use setting_field_with_reset_action::setting_field_with_reset_action;
 pub(crate) use text_input::{
