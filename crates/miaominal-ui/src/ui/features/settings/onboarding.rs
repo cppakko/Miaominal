@@ -2198,6 +2198,9 @@ fn onboarding_shift_right_click_control(
     entity: Entity<SettingsController>,
 ) -> AnyElement {
     md3_switch("onboarding-shift-right-click-menu")
+        .accessibility_label(i18n::string(
+            "settings.key_bindings.shift_right_click.label",
+        ))
         .checked(enabled)
         .on_click(move |enabled, _, cx| {
             entity.update(cx, |this, cx| {

@@ -1543,6 +1543,9 @@ impl SettingsController {
                     )
                     .child(
                         md3_switch("proxy-config-popup-resolve-dns")
+                            .accessibility_label(i18n::string(
+                                "settings.proxies.fields.resolve_dns",
+                            ))
                             .checked(resolve_dns)
                             .on_click(move |_, _, cx| {
                                 controller_dns.update(cx, |controller, cx| {

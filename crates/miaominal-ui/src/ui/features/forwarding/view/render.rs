@@ -7,9 +7,9 @@ use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::profile_icon::{IconPicker, ProfileEmblem};
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
-    EditorFooterActionTone, SegmentedSwitch, TextInputSurface, dock_action_button,
-    editor_footer_actions, editor_footer_button, md3_select, md3_spinner, md3_switch,
-    page_section_title, view_mode_switcher,
+    EditorFooterActionTone, SWITCH_HEIGHT, SWITCH_WIDTH, SegmentedSwitch, TextInputSurface,
+    dock_action_button, editor_footer_actions, editor_footer_button, md3_select, md3_spinner,
+    md3_switch, page_section_title, view_mode_switcher,
 };
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
@@ -67,8 +67,8 @@ fn render_forward_rule_connection_control(
         })
         .child(if state.connecting {
             div()
-                .min_w(px(44.0))
-                .min_h(px(24.0))
+                .w(space(SWITCH_WIDTH))
+                .h(space(SWITCH_HEIGHT))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -77,6 +77,7 @@ fn render_forward_rule_connection_control(
         } else {
             md3_switch(switch_id)
                 .checked(state.connected)
+                .accessibility_label(i18n::string("forwarding.tooltips.toggle_rule"))
                 .tooltip(i18n::string("forwarding.tooltips.toggle_rule"))
                 .on_click(move |enabled, _window, cx| {
                     let profile_id = profile_id.clone();

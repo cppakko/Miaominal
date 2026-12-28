@@ -74,7 +74,7 @@ pub(crate) use input_hint::{
 };
 pub(crate) use md3_select::{md3_select, md3_select_for_options, md3_select_options_width};
 pub(crate) use md3_spinner::md3_spinner;
-pub(crate) use md3_switch::md3_switch;
+pub(crate) use md3_switch::{SWITCH_HEIGHT, SWITCH_WIDTH, md3_switch};
 pub(crate) use page_chrome::page_section_title;
 pub(in crate::ui) use page_chrome::{topbar_drag_surface, view_mode_switcher};
 pub(crate) use pill_label::pill_label;

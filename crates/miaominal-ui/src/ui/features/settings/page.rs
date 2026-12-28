@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::{
     SegmentedSwitch, editor_button_with_id, font_family_picker, md3_select, md3_select_for_options,
-    md3_spinner,
+    md3_spinner, md3_switch,
 };
 use crate::ui::i18n;
 use gpui_kit::component::{
@@ -66,6 +66,29 @@ pub(super) enum SettingsGroupId {
     Onboarding,
     DataDirectory,
     Reset,
+}
+
+fn switch_setting(
+    controller: &Entity<SettingsController>,
+    label: &'static str,
+    value: fn(&SettingsController) -> bool,
+    set_value: fn(&mut SettingsController, bool, &mut Context<SettingsController>),
+) -> SettingItem {
+    let title = SharedString::from(i18n::string(label));
+    let controller = controller.clone();
+    SettingItem::new(
+        title.clone(),
+        SettingField::render(move |options, _, cx| {
+            let controller = controller.clone();
+            md3_switch(label)
+                .accessibility_label(title.clone())
+                .checked(value(controller.read(cx)))
+                .disabled(options.is_disabled())
+                .on_click(move |checked, _, cx| {
+                    controller.update(cx, |this, cx| set_value(this, *checked, cx));
+                })
+        }),
+    )
 }
 
 struct NamedSettingPage {
@@ -320,27 +343,20 @@ fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
                 .title(i18n::string("settings.appearance.theme_group.title"))
                 .description(i18n::string("settings.appearance.theme_group.description"))
                 .items(vec![
-                    SettingItem::new(
-                        i18n::string("settings.appearance.dark_mode.label"),
-                        SettingField::switch(
-                            {
-                                let entity = entity.clone();
-                                move |cx: &App| entity.read(cx).settings().theme_id == ThemeId::Dark
-                            },
-                            {
-                                let entity = entity.clone();
-                                move |enabled: bool, cx: &mut App| {
-                                    entity.update(cx, |this, cx| {
-                                        let theme_id = if enabled {
-                                            ThemeId::Dark
-                                        } else {
-                                            ThemeId::Light
-                                        };
-                                        this.set_theme(theme_id, cx);
-                                    });
-                                }
-                            },
-                        ),
+                    switch_setting(
+                        &entity,
+                        "settings.appearance.dark_mode.label",
+                        |this| this.settings().theme_id == ThemeId::Dark,
+                        |this, enabled, cx| {
+                            this.set_theme(
+                                if enabled {
+                                    ThemeId::Dark
+                                } else {
+                                    ThemeId::Light
+                                },
+                                cx,
+                            )
+                        },
                     )
                     .description(i18n::string("settings.appearance.dark_mode.description")),
                     SettingItem::new(
@@ -529,27 +545,13 @@ fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
                 "settings.connections.monitor_group.description",
             ))
             .items(vec![
-                SettingItem::new(
-                    i18n::string("settings.connections.auto_collect_monitoring.label"),
-                    SettingField::switch(
-                        {
-                            let entity = settings.clone();
-                            move |cx: &App| {
-                                entity.read(cx).settings().auto_collect_session_monitoring
-                            }
-                        },
-                        {
-                            let entity = settings.clone();
-                            move |enabled: bool, cx: &mut App| {
-                                entity.update(cx, |controller, cx| {
-                                    controller.emit(
-                                        AppCommand::SessionMonitoringPreferenceChanged(enabled),
-                                        cx,
-                                    );
-                                });
-                            }
-                        },
-                    ),
+                switch_setting(
+                    &settings,
+                    "settings.connections.auto_collect_monitoring.label",
+                    |this| this.settings().auto_collect_session_monitoring,
+                    |this, enabled, cx| {
+                        this.emit(AppCommand::SessionMonitoringPreferenceChanged(enabled), cx);
+                    },
                 )
                 .description(i18n::string(
                     "settings.connections.auto_collect_monitoring.description",
@@ -2796,19 +2798,11 @@ fn agent_safety_settings_group(settings: Entity<SettingsController>) -> SettingG
         .title(i18n::string("settings.agent_safety.group.title"))
         .description(i18n::string("settings.agent_safety.group.description"))
         .item(
-            SettingItem::new(
-                i18n::string("settings.agent_safety.auto_approve_dangerous.label"),
-                SettingField::switch(
-                    {
-                        let settings = settings.clone();
-                        move |cx: &App| settings.read(cx).settings().agent_auto_approve_dangerous
-                    },
-                    move |enabled: bool, cx: &mut App| {
-                        settings.update(cx, |controller, cx| {
-                            controller.set_agent_auto_approve_dangerous(enabled, cx);
-                        });
-                    },
-                ),
+            switch_setting(
+                &settings,
+                "settings.agent_safety.auto_approve_dangerous.label",
+                |this| this.settings().agent_auto_approve_dangerous,
+                SettingsController::set_agent_auto_approve_dangerous,
             )
             .description(i18n::string(
                 "settings.agent_safety.auto_approve_dangerous.description",
@@ -2821,22 +2815,11 @@ fn web_search_settings_group(settings: Entity<SettingsController>) -> SettingGro
         .title(i18n::string("settings.web_search.group.title"))
         .description(i18n::string("settings.web_search.group.description"))
         .items(vec![
-            SettingItem::new(
-                i18n::string("settings.web_search.enabled.label"),
-                SettingField::switch(
-                    {
-                        let settings = settings.clone();
-                        move |cx: &App| settings.read(cx).settings().web_search.enabled
-                    },
-                    {
-                        let settings = settings.clone();
-                        move |enabled: bool, cx: &mut App| {
-                            settings.update(cx, |controller, cx| {
-                                controller.set_web_search_enabled(enabled, cx);
-                            });
-                        }
-                    },
-                ),
+            switch_setting(
+                &settings,
+                "settings.web_search.enabled.label",
+                |this| this.settings().web_search.enabled,
+                SettingsController::set_web_search_enabled,
             )
             .description(i18n::string("settings.web_search.enabled.description")),
             SettingItem::new(
@@ -3018,22 +3001,11 @@ fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
                     "settings.key_bindings.mouse_group.description",
                 ))
                 .items(vec![
-                    SettingItem::new(
-                        i18n::string("settings.key_bindings.free_type_mode.label"),
-                        SettingField::switch(
-                            {
-                                let entity = entity.clone();
-                                move |cx: &App| entity.read(cx).settings().terminal_free_type_mode
-                            },
-                            {
-                                let entity = entity.clone();
-                                move |enabled: bool, cx: &mut App| {
-                                    entity.update(cx, |this, cx| {
-                                        this.set_terminal_free_type_mode(enabled, cx);
-                                    });
-                                }
-                            },
-                        ),
+                    switch_setting(
+                        &entity,
+                        "settings.key_bindings.free_type_mode.label",
+                        |this| this.settings().terminal_free_type_mode,
+                        SettingsController::set_terminal_free_type_mode,
                     )
                     .description(i18n::string(
                         "settings.key_bindings.free_type_mode.description",
@@ -3045,29 +3017,11 @@ fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
                     .description(i18n::string(
                         "settings.key_bindings.right_click.description",
                     )),
-                    SettingItem::new(
-                        i18n::string("settings.key_bindings.shift_right_click.label"),
-                        SettingField::switch(
-                            {
-                                let entity = entity.clone();
-                                move |cx: &App| {
-                                    entity
-                                        .read(cx)
-                                        .settings()
-                                        .terminal_shift_right_click_context_menu
-                                }
-                            },
-                            {
-                                let entity = entity.clone();
-                                move |enabled: bool, cx: &mut App| {
-                                    entity.update(cx, |this, cx| {
-                                        this.set_terminal_shift_right_click_context_menu(
-                                            enabled, cx,
-                                        );
-                                    });
-                                }
-                            },
-                        ),
+                    switch_setting(
+                        &entity,
+                        "settings.key_bindings.shift_right_click.label",
+                        |this| this.settings().terminal_shift_right_click_context_menu,
+                        SettingsController::set_terminal_shift_right_click_context_menu,
                     )
                     .description(i18n::string(
                         "settings.key_bindings.shift_right_click.description",
@@ -3854,22 +3808,11 @@ fn sync_auto_sync_group(settings: Entity<SettingsController>) -> SettingGroup {
         .title(i18n::string("settings.sync.auto_sync_group.title"))
         .description(i18n::string("settings.sync.auto_sync_group.description"))
         .items(vec![
-            SettingItem::new(
-                i18n::string("settings.sync.auto_sync.label"),
-                SettingField::switch(
-                    {
-                        let entity = settings.clone();
-                        move |cx: &App| entity.read(cx).auto_sync_enabled()
-                    },
-                    {
-                        let entity = settings.clone();
-                        move |enabled: bool, cx: &mut App| {
-                            entity.update(cx, |controller, cx| {
-                                controller.set_auto_sync_enabled(enabled, cx);
-                            });
-                        }
-                    },
-                ),
+            switch_setting(
+                &settings,
+                "settings.sync.auto_sync.label",
+                SettingsController::auto_sync_enabled,
+                SettingsController::set_auto_sync_enabled,
             )
             .description(i18n::string("settings.sync.auto_sync.description")),
             SettingItem::new(
