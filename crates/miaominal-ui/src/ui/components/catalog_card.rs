@@ -28,6 +28,15 @@ impl CardSize {
     pub fn list(self) -> bool {
         self.height < 64.
     }
+    pub fn emblem_size(self) -> f32 {
+        if self.list() {
+            28.
+        } else if self.width < 284. {
+            34.
+        } else {
+            ShellMetrics::CARD_ICON_SIZE
+        }
+    }
     fn action_size(self) -> f32 {
         if self.list() || self.width < 328. {
             32.
@@ -220,8 +229,7 @@ pub(in crate::ui) struct CatalogCard {
     pub id: SharedString,
     pub size: CardSize,
     pub selected: bool,
-    pub mark: Mark,
-    pub glyph: Icon,
+    pub emblem: Div,
     pub title: String,
     pub badge: Option<Div>,
     pub details: Div,
@@ -279,18 +287,7 @@ impl CatalogCard {
             .inset_0()
             .px(space(if list || size.width < 328. { 8. } else { 10. }))
             .gap(space(if compact { 6. } else { 8. }))
-            .when(size.width >= 186., |r| {
-                r.child(self.mark.emblem(
-                    self.glyph,
-                    if list {
-                        28.
-                    } else if compact {
-                        34.
-                    } else {
-                        ShellMetrics::CARD_ICON_SIZE
-                    },
-                ))
-            })
+            .when(size.width >= 186., |r| r.child(self.emblem))
             .child(content.flex_1().min_w_0().overflow_hidden())
             .child(match tail {
                 Tail::Indicator(icon) => Icon::new(icon)
@@ -385,8 +382,7 @@ mod tests {
                     id: "sample".into(),
                     size,
                     selected: false,
-                    mark: Mark::Primary,
-                    glyph: Icon::new(AppIcon::Key),
+                    emblem: Mark::Primary.emblem(Icon::new(AppIcon::Key), size.emblem_size()),
                     title: "Long title with multiple words".into(),
                     badge: None,
                     details: metadata().child(code("A long first line that must truncate")),

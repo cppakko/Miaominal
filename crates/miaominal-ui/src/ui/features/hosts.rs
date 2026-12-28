@@ -5,6 +5,7 @@ use crate::ui::components::forms::{
     set_editor_value, set_input_masked, set_input_placeholder, set_input_value,
 };
 use crate::ui::components::notifications::{ValidationFailure, error_notification};
+use crate::ui::components::profile_icon::{IconDraft, IconEditor, subscribe_search};
 use crate::ui::components::selection::{ManagedKeySelectItem, ProfileSelectItem, SelectOption};
 use crate::ui::contracts::commands::{AppCommand, DeferredAppCommand, TabOpenRequest};
 use crate::ui::contracts::navigation::{PageEditorSidebarKind, ProfileViewMode};
@@ -29,7 +30,7 @@ use miaominal_core::{
     keychain::ManagedKeyRecord,
     profile::{
         AuthMethod, DEFAULT_SESSION_CHARSET, ImportIssue, ImportSourceKind, ImportedBatch,
-        ProfileIcon, ProfileKind, SessionEnvironmentVariable, SessionProfile, ShellType,
+        ProfileKind, SessionEnvironmentVariable, SessionProfile, ShellType,
     },
     proxy::ProxyProfile,
 };
@@ -55,15 +56,10 @@ pub(in crate::ui) struct HostEditorEnvironmentVariableRow {
     pub(in crate::ui) value_input: Entity<InputState>,
 }
 
-#[derive(Clone, Default)]
-struct IconDraft {
-    custom: Option<ProfileIcon>,
-    // Keep the last custom combination when comparing it with automatic mode.
-    previous: Option<ProfileIcon>,
-    favorite: Option<bool>,
-    expanded: bool,
-    category: usize,
-    page: usize,
+impl IconEditor for HostsController {
+    fn icon_draft_mut(&self) -> RefMut<'_, IconDraft> {
+        RefMut::map(self.host_editor_forms_mut(), |forms| &mut forms.icon)
+    }
 }
 
 #[derive(Clone)]
@@ -599,10 +595,7 @@ impl HostsController {
             .searchable(true)
         });
         HostEditorForms {
-            icon: IconDraft {
-                custom: selected_profile_data.as_ref().and_then(|p| p.icon.clone()),
-                ..Default::default()
-            },
+            icon: IconDraft::new(selected_profile_data.as_ref().and_then(|p| p.icon.clone())),
             icon_search: new_input_state(
                 i18n::string("hosts.icon.search"),
                 String::new(),
@@ -789,15 +782,7 @@ impl HostsController {
         let mut subscriptions = vec![
             subscribe_to_change!(group_input),
             cx.observe(&host_editor.tags, |_, _, cx| cx.notify()),
-            cx.subscribe(
-                &host_editor.icon_search,
-                |owner, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        owner.host_editor_forms_mut().icon.page = 0;
-                        cx.notify();
-                    }
-                },
-            ),
+            subscribe_search(&host_editor.icon_search, cx),
             cx.subscribe(
                 &host_editor.charset_select,
                 |controller, _, _: &SelectEvent<SearchableVec<String>>, cx| {
@@ -1715,10 +1700,7 @@ impl HostsController {
     ) {
         self.set_host_password_visibility(false, false, window, cx);
         let forms = self.host_editor_forms();
-        self.host_editor_forms_mut().icon = IconDraft {
-            custom: profile.icon.clone(),
-            ..Default::default()
-        };
+        self.host_editor_forms_mut().icon = IconDraft::new(profile.icon.clone());
         set_input_value(&forms.icon_search, "", window, cx);
         set_input_value(&forms.name_input, profile.name.clone(), window, cx);
         self.sync_group_controls(&profile.group, window, cx);
@@ -4004,6 +3986,8 @@ mod tests {
         latest.has_stored_password = true;
         latest.has_stored_passphrase = true;
         latest.port_forwarding_rules = vec![PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "newer".into(),
             label: "Newer rule".into(),
             kind: PortForwardKind::Local,

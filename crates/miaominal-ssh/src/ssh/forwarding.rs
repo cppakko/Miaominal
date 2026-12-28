@@ -568,6 +568,17 @@ pub(super) async fn sync_port_forward_rules(
     .await
 }
 
+// Rule IDs are matched by the caller. Cosmetic edits must not rebind a live listener.
+fn same_forward_config(active: &PortForwardRule, desired: &PortForwardRule) -> bool {
+    active.kind == desired.kind
+        && active.label == desired.label
+        && active.listen_host == desired.listen_host
+        && active.listen_port == desired.listen_port
+        && active.target_host == desired.target_host
+        && active.target_port == desired.target_port
+        && active.enabled == desired.enabled
+}
+
 pub(super) async fn sync_port_forward_rules_with_policy(
     session: &Arc<client::Handle<ClientHandler>>,
     desired_rules: &[PortForwardRule],
@@ -594,7 +605,7 @@ pub(super) async fn sync_port_forward_rules_with_policy(
     let local_to_stop: Vec<_> = active_local_forwards
         .iter()
         .filter_map(|(rule_id, active)| match desired_local.get(rule_id) {
-            Some(desired_rule) if active.rule == *desired_rule => None,
+            Some(desired_rule) if same_forward_config(&active.rule, desired_rule) => None,
             Some(_) | None => Some(rule_id.clone()),
         })
         .collect();
@@ -610,7 +621,7 @@ pub(super) async fn sync_port_forward_rules_with_policy(
     let remote_to_stop: Vec<_> = active_remote_forwards
         .iter()
         .filter_map(|(rule_id, active)| match desired_remote.get(rule_id) {
-            Some(desired_rule) if active.rule == *desired_rule => None,
+            Some(desired_rule) if same_forward_config(&active.rule, desired_rule) => None,
             Some(_) | None => Some(rule_id.clone()),
         })
         .collect();
@@ -1242,6 +1253,8 @@ mod tests {
 
     fn local_rule(listen_port: u16) -> PortForwardRule {
         PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "forward-a".to_string(),
             label: "Forward A".to_string(),
             kind: PortForwardKind::Local,

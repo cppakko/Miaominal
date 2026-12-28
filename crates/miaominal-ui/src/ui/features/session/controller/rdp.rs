@@ -768,6 +768,8 @@ impl SessionController {
         };
         let prompt_tab = (runtime.mode() == RdpConnectionMode::SshTunnel).then(|| {
             let rule = PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: runtime.id().into(),
                 label: "RDP".into(),
                 kind: PortForwardKind::Local,

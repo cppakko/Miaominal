@@ -65,6 +65,8 @@ mod tests {
     fn profile() -> SessionProfile {
         let mut profile = SessionProfile::blank("live", 1);
         profile.port_forwarding_rules.push(PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "rule".into(),
             label: "rule".into(),
             kind: PortForwardKind::Local,

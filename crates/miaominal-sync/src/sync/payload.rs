@@ -1617,6 +1617,8 @@ mod tests {
 
     fn test_port_forward_rule(id: &str, enabled: bool) -> PortForwardRule {
         PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: id.into(),
             label: String::new(),
             kind: Default::default(),

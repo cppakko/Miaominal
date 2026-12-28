@@ -1,6 +1,6 @@
 use super::badges::HostMetadata;
-use super::emblem::HostEmblem;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
+use crate::ui::components::profile_icon::ProfileEmblem;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::i18n;
 use gpui_kit::component::{h_flex, v_flex};
@@ -28,7 +28,7 @@ fn visible_tags(tags: &[String]) -> Vec<String> {
 pub(in crate::ui::features::hosts) struct HostCardLayout {
     pub width: f32,
     pub height: f32,
-    pub emblem: HostEmblem,
+    pub emblem: ProfileEmblem,
     pub group_selected: bool,
 }
 

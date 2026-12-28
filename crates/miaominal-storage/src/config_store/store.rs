@@ -213,6 +213,8 @@ mod tests {
         profile.host = "example.com".into();
         profile.username = "akko".into();
         profile.port_forwarding_rules = vec![PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "pf-1".into(),
             label: "Local API".into(),
             kind: PortForwardKind::Local,

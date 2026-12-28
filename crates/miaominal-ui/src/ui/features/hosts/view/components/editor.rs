@@ -1,6 +1,6 @@
-use super::icon_picker;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::drawer_presentation;
+use crate::ui::components::profile_icon::IconPicker;
 use crate::ui::components::{button::Button, editor_drawer as drawer};
 use crate::ui::features::hosts::{EditorSection, HostEditorFeedback};
 use gpui_kit::component::{
@@ -348,7 +348,15 @@ impl HostsController {
                 .selected_profile()
                 .and_then(|index| profiles.get(index))
                 .is_some_and(|p| p.is_favorite);
-        let emblem = self.draft_emblem(favorite, cx);
+        let icon_picker = IconPicker {
+            draft: &host_editor.icon,
+            search: &host_editor.icon_search,
+            scroll: &scroll_handle,
+            mark: self.draft_emblem(favorite, cx),
+            original_favorite: favorite,
+            edit_label: "hosts.icon.edit",
+            motion_id: ("host-icon-motion", revision as usize).into(),
+        };
         let mut organization_summary = std::iter::once(group.as_str())
             .chain(tags.iter().map(String::as_str))
             .filter(|value| !value.is_empty())
@@ -369,7 +377,7 @@ impl HostsController {
         });
         let close = controller.clone();
         let header = drawer::header(
-            icon_picker::trigger(&controller, emblem, host_editor.icon.expanded),
+            icon_picker.trigger(&controller),
             drawer::name_field(
                 &host_editor.name_input,
                 Some(i18n::string("hosts.editor.fields.label")),
@@ -1111,15 +1119,7 @@ impl HostsController {
                         r.child(terminal_options().pb_3())
                     }),
             );
-        let picker = icon_picker::panel(
-            &controller,
-            &host_editor,
-            emblem,
-            favorite,
-            revision,
-            window,
-            cx,
-        );
+        let picker = icon_picker.panel(&controller, window, cx);
         let main = drawer::stack()
             .child(v_flex().w_full().min_w_0().children(picker).child(endpoint))
             .when(kind_layout.shows_credentials(), |body| {

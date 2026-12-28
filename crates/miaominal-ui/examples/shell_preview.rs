@@ -204,6 +204,8 @@ fn main() {
         profiles[0]
             .port_forwarding_rules
             .push(miaominal_core::profile::PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: "vault-rule".into(),
                 label: "保险库解锁验证".into(),
                 kind: miaominal_core::profile::PortForwardKind::Local,
@@ -218,6 +220,8 @@ fn main() {
         profiles[0]
             .port_forwarding_rules
             .push(miaominal_core::profile::PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: "search-rule".into(),
                 label: "SSH database tunnel".into(),
                 kind: miaominal_core::profile::PortForwardKind::Local,
@@ -248,6 +252,8 @@ fn main() {
             profiles[0]
                 .port_forwarding_rules
                 .push(miaominal_core::profile::PortForwardRule {
+                    icon: None,
+                    is_favorite: false,
                     id: format!("card-{index}"),
                     label,
                     kind,

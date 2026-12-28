@@ -4,6 +4,7 @@ use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
 use crate::ui::components::editor_drawer as drawer;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
+use crate::ui::components::profile_icon::{IconPicker, ProfileEmblem};
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
     EditorFooterActionTone, SegmentedSwitch, TextInputSurface, dock_action_button,
@@ -14,10 +15,10 @@ use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, MouseButton, Window, div, px, rgb};
-use miaominal_core::profile::{PortForwardKind, PortForwardRule, SessionProfile};
+use miaominal_core::profile::{PortForwardKind, PortForwardRule, ProfileIcon, SessionProfile};
 use miaominal_services::PortForwardRuntimeState;
 
 use super::{
@@ -87,27 +88,27 @@ fn render_forward_rule_connection_control(
         .into_any_element()
 }
 
-fn forward_mark(kind: PortForwardKind) -> (Mark, String, Icon) {
-    let (mark, mode, svg): (Mark, _, &'static [u8]) = match kind {
-        PortForwardKind::Local => (
-            Mark::Primary,
-            "forwarding.editor.local",
-            include_bytes!("../../../assets/forward-local.svg"),
-        ),
-        PortForwardKind::Remote => (
-            Mark::Green,
-            "forwarding.editor.remote",
-            include_bytes!("../../../assets/forward-remote.svg"),
-        ),
-        PortForwardKind::Dynamic => (
-            Mark::Tertiary,
-            "forwarding.page.dynamic",
-            include_bytes!("../../../assets/forward-dynamic.svg"),
-        ),
+fn forward_emblem(
+    kind: PortForwardKind,
+    icon: Option<&ProfileIcon>,
+    favorite: bool,
+) -> ProfileEmblem {
+    let (shape_color, glyph) = match kind {
+        PortForwardKind::Local => ((0, 0), "forward-local"),
+        PortForwardKind::Remote => ((1, 3), "forward-remote"),
+        PortForwardKind::Dynamic => ((2, 6), "forward-dynamic"),
     };
-    let mode = i18n::string(mode);
+    ProfileEmblem::resolve(icon, favorite, shape_color, Some(glyph))
+}
 
-    (mark, mode, Icon::default().data(svg))
+impl super::super::ForwardEditorState {
+    fn emblem(&self) -> ProfileEmblem {
+        forward_emblem(
+            self.port_forward_kind,
+            self.icon.custom.as_ref(),
+            self.icon.favorite.unwrap_or(self.original_favorite),
+        )
+    }
 }
 
 fn forward_route(rule: &PortForwardRule) -> String {
@@ -148,7 +149,17 @@ fn render_forward_rule_card(
         )
     };
     let kind = rule.kind;
-    let (mark, mode, glyph) = forward_mark(kind);
+    let (mark, mode) = match kind {
+        PortForwardKind::Local => (Mark::Primary, "forwarding.editor.local"),
+        PortForwardKind::Remote => (Mark::Green, "forwarding.editor.remote"),
+        PortForwardKind::Dynamic => (Mark::Tertiary, "forwarding.page.dynamic"),
+    };
+    let mode = i18n::string(mode);
+    let emblem = if selected {
+        owner.editor_state.borrow().emblem()
+    } else {
+        forward_emblem(kind, rule.icon.as_ref(), rule.is_favorite)
+    };
     let host = profile.connection_label();
     let title = forward_rule_display_label(rule);
     let endpoint = if kind == PortForwardKind::Dynamic {
@@ -177,8 +188,7 @@ fn render_forward_rule_card(
         id: item_id.into(),
         size,
         selected,
-        mark,
-        glyph,
+        emblem: emblem.render(size.emblem_size()),
         title,
         badge: Some(mark.chip(mode).flex_shrink_0()),
         details,
@@ -429,11 +439,17 @@ impl ForwardingController {
             )
         });
         let close = controller.clone();
+        let picker = IconPicker {
+            draft: &editor_state.icon,
+            search: &self.forms.icon_search,
+            scroll: &self.forms.scroll,
+            mark: editor_state.emblem(),
+            original_favorite: editor_state.original_favorite,
+            edit_label: "forwarding.editor.edit_icon",
+            motion_id: ("forward-icon-motion", editor_state.icon_revision as usize).into(),
+        };
         let header = drawer::header(
-            {
-                let (mark, _, glyph) = forward_mark(editor_state.port_forward_kind);
-                mark.emblem(glyph, 44.)
-            },
+            picker.trigger(&controller).disabled(profiles.is_empty()),
             drawer::name(
                 &self.forms.label_input,
                 i18n::string("forwarding.fields.label"),
@@ -480,13 +496,28 @@ impl ForwardingController {
             .build_page()
             .into_any_element()
         } else {
-            drawer::scroll(self.render_port_forward_rule_composer(
-                controller,
-                &profiles,
-                editor_state.port_forward_kind,
-                is_editing_rule,
-            ))
-            .into_any_element()
+            let content = v_flex()
+                .w_full()
+                .min_w_0()
+                .children(picker.panel(&controller, window, cx))
+                .child(self.render_port_forward_rule_composer(
+                    controller,
+                    &profiles,
+                    editor_state.port_forward_kind,
+                    is_editing_rule,
+                ));
+            div()
+                .size_full()
+                .child(
+                    v_flex()
+                        .id("forward-editor-scroll")
+                        .size_full()
+                        .track_scroll(&self.forms.scroll)
+                        .overflow_y_scroll()
+                        .child(drawer::stack().flex_shrink_0().child(content)),
+                )
+                .vertical_scrollbar(&self.forms.scroll)
+                .into_any_element()
         };
         let footer = drawer::footer_with_error(footer, self.validation_error.borrow().clone());
         drawer::frame(gpui_kit::SharedString::from(draft_id), header, body, footer)

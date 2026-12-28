@@ -406,6 +406,8 @@ fn password_profile(id: &str, name: &str, port: u16) -> SessionProfile {
 
 fn local_rule(id: &str, listen_port: u16, target_port: u16) -> PortForwardRule {
     PortForwardRule {
+        icon: None,
+        is_favorite: false,
         id: id.to_string(),
         label: format!("rule {id}"),
         kind: PortForwardKind::Local,

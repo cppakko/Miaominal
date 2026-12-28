@@ -389,6 +389,8 @@ pub(crate) fn forward_rule_to_dto(profile_id: &str, rule: &PortForwardRule) -> F
 
 pub(crate) fn forward_rule_from_dto(rule: &ForwardRuleDto) -> PortForwardRule {
     PortForwardRule {
+        icon: None,
+        is_favorite: false,
         id: rule.id.clone(),
         label: rule.label.clone(),
         kind: forward_kind_from_dto(rule.kind),

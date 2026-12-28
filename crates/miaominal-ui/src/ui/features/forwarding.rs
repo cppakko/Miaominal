@@ -1,6 +1,7 @@
 use crate::ui::components::editor_drawer::{Draft, DraftBaseline};
 use crate::ui::components::forms::{new_input_state, set_input_placeholder, set_input_value};
 use crate::ui::components::notifications::ValidationFailure;
+use crate::ui::components::profile_icon::{IconDraft, IconEditor, subscribe_search};
 use crate::ui::components::selection::ProfileSelectItem;
 use crate::ui::contracts::commands::{AppCommand, DeferredAppCommand};
 use crate::ui::contracts::navigation::{PageEditorSidebarKind, ProfileViewMode};
@@ -13,15 +14,17 @@ use crate::ui::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Window};
+use gpui_kit::{App, Context, Entity, ScrollHandle, Window};
 #[cfg(test)]
 use gpui_kit::{Bounds, SharedString, div, px};
 use gpui_kit::{EventEmitter, Subscription};
-use miaominal_core::profile::{AuthMethod, PortForwardKind, PortForwardRule, SessionProfile};
+use miaominal_core::profile::{
+    AuthMethod, PortForwardKind, PortForwardRule, ProfileIcon, SessionProfile,
+};
 use miaominal_secrets::SecretStore;
 use miaominal_services::{PortForwardManager, PortForwardRuntimeState, ProfileService};
 use miaominal_storage::config_store::store::SessionStore;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 
 #[path = "forwarding/dialogs.rs"]
 mod dialogs;
@@ -38,6 +41,8 @@ pub(in crate::ui) struct PendingPortForwardRuleDeleteState {
 
 #[derive(Clone)]
 struct PortForwardRuleInputValues {
+    icon: Option<ProfileIcon>,
+    is_favorite: bool,
     profile_id: String,
     kind: PortForwardKind,
     resolved_label: String,
@@ -49,6 +54,8 @@ struct PortForwardRuleInputValues {
 
 #[derive(Clone)]
 struct PortForwardingForms {
+    icon_search: Entity<InputState>,
+    scroll: ScrollHandle,
     profile_select: Entity<SelectState<SearchableVec<ProfileSelectItem>>>,
     label_input: Entity<InputState>,
     listen_host_input: Entity<InputState>,
@@ -59,6 +66,9 @@ struct PortForwardingForms {
 
 #[derive(Clone)]
 struct ForwardEditorState {
+    icon: IconDraft,
+    original_favorite: bool,
+    icon_revision: u64,
     port_forward_editor_open: bool,
     port_forward_editor_profile_id: Option<String>,
     port_forward_editor_rule_id: Option<String>,
@@ -118,6 +128,8 @@ fn apply_forwarding_change(
                 .transpose()?;
             let values = draft.values;
             let rule = PortForwardRule {
+                icon: values.icon,
+                is_favorite: values.is_favorite,
                 id: draft
                     .rule_id
                     .unwrap_or_else(|| format!("pf-{}", uuid::Uuid::new_v4())),
@@ -200,6 +212,12 @@ pub(in crate::ui) struct ForwardingControllerArgs {
     pub runtime: ForwardingRuntimePort,
 }
 
+impl IconEditor for ForwardingController {
+    fn icon_draft_mut(&self) -> RefMut<'_, IconDraft> {
+        RefMut::map(self.editor_state.borrow_mut(), |state| &mut state.icon)
+    }
+}
+
 impl Draft for ForwardingController {
     fn dirty_revision(&self, cx: &App) -> Option<u64> {
         (self.editor_open() && self.baseline.changed(self.draft_stamp(cx)))
@@ -217,6 +235,8 @@ impl ForwardingController {
         let state = self.editor_state();
         self.baseline.stamp((
             std::mem::discriminant(&state.port_forward_kind),
+            state.icon.custom,
+            state.icon.favorite,
             state.port_forward_editor_profile_id,
             forms.label_input.read(cx).value(),
             forms.listen_host_input.read(cx).value(),
@@ -233,6 +253,8 @@ impl ForwardingController {
     ) -> Self {
         let catalog = args.catalog;
         let forms = PortForwardingForms {
+            icon_search: new_input_state(i18n::string("hosts.icon.search"), "", false, window, cx),
+            scroll: ScrollHandle::new(),
             profile_select: cx.new(|cx| {
                 SelectState::new(
                     Self::forward_profile_options(&catalog.profiles()),
@@ -288,6 +310,7 @@ impl ForwardingController {
                 controller.select_port_forward_editor_profile(profile_id.clone(), cx);
             },
         )];
+        subscriptions.push(subscribe_search(&forms.icon_search, cx));
         for input in [
             &forms.listen_host_input,
             &forms.listen_port_input,
@@ -314,6 +337,9 @@ impl ForwardingController {
             runtime: args.runtime,
             forms,
             editor_state: RefCell::new(ForwardEditorState {
+                icon: IconDraft::default(),
+                original_favorite: false,
+                icon_revision: 0,
                 port_forward_editor_open: false,
                 port_forward_editor_profile_id: None,
                 port_forward_editor_rule_id: None,
@@ -336,6 +362,7 @@ impl ForwardingController {
         cx: &mut Context<Self>,
     ) {
         for (input, key) in [
+            (&self.forms.icon_search, "hosts.icon.search"),
             (&self.forms.label_input, "placeholders.forward.rule_label"),
             (
                 &self.forms.listen_host_input,
@@ -664,6 +691,11 @@ impl ForwardingController {
         };
 
         Ok(PortForwardRuleInputValues {
+            icon: editor_state.icon.custom,
+            is_favorite: editor_state
+                .icon
+                .favorite
+                .unwrap_or(editor_state.original_favorite),
             profile_id,
             kind,
             resolved_label,
@@ -725,7 +757,7 @@ impl ForwardingController {
         cx: &mut Context<Self>,
     ) {
         let profile_id = profile.as_ref().map(|item| item.id.clone());
-        self.set_port_forward_editor_state(true, profile_id.clone(), None, PortForwardKind::Local);
+        self.begin_rule_draft(profile_id.clone(), None, window, cx);
         let forms = self.forms.clone();
         set_input_value(&forms.label_input, "", window, cx);
         set_input_value(&forms.listen_host_input, "", window, cx);
@@ -794,12 +826,7 @@ impl ForwardingController {
             return;
         };
 
-        self.set_port_forward_editor_state(
-            true,
-            Some(profile.id.clone()),
-            Some(rule.id.clone()),
-            rule.kind,
-        );
+        self.begin_rule_draft(Some(profile.id.clone()), Some(&rule), window, cx);
         let forms = self.forms.clone();
         set_input_value(&forms.label_input, rule.label.clone(), window, cx);
         set_input_value(
@@ -909,22 +936,29 @@ impl ForwardingController {
         cx.notify();
     }
 
-    fn set_port_forward_editor_state(
+    fn begin_rule_draft(
         &self,
-        open: bool,
         profile_id: Option<String>,
-        rule_id: Option<String>,
-        kind: PortForwardKind,
+        rule: Option<&PortForwardRule>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
+        self.forms.scroll.set_offset(Default::default());
+        set_input_value(&self.forms.icon_search, "", window, cx);
         self.pending_save.take();
         self.validation_error.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
-        let mut state = self.editor_state.borrow_mut();
-        state.port_forward_editor_open = open;
-        state.port_forward_editor_profile_id = profile_id;
-        state.port_forward_editor_rule_id = rule_id;
-        state.port_forward_kind = kind;
+        self.editor_state.replace(ForwardEditorState {
+            icon: IconDraft::new(rule.and_then(|r| r.icon.clone())),
+            original_favorite: rule.is_some_and(|r| r.is_favorite),
+            // Changing mode or SSH host updates the save revision, not the open picker.
+            icon_revision: self.editor_revision.get(),
+            port_forward_editor_open: true,
+            port_forward_editor_profile_id: profile_id,
+            port_forward_editor_rule_id: rule.map(|r| r.id.clone()),
+            port_forward_kind: rule.map_or(PortForwardKind::Local, |r| r.kind),
+        });
     }
 
     pub(in crate::ui) fn clear_port_forward_editor(&self) {
@@ -1395,6 +1429,8 @@ mod tests {
         profile.name = id.into();
         profile.host = "example.test".into();
         profile.port_forwarding_rules.push(PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "rule-a".into(),
             label: "original".into(),
             kind: PortForwardKind::Local,

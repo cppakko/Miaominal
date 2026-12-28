@@ -1598,6 +1598,9 @@ profile_not_found = "Linked profile no longer exists."
 refreshed = "Known hosts refreshed"
 
 [hosts.icon]
+forward_local = "Local forwarding"
+forward_remote = "Remote forwarding"
+forward_dynamic = "Dynamic forwarding"
 no_matches = "No matching icons. Try another name or keyword."
 edit = "Edit profile icon"
 title = "Profile icon"
@@ -2030,6 +2033,7 @@ mode = "Mode"
 ssh_host_profile = "SSH host profile"
 
 [forwarding.editor]
+edit_icon = "Edit forwarding rule icon"
 listen_locally = "Listen locally"
 listen_socks5_locally = "Listen locally (SOCKS5 proxy)"
 destination_behind_ssh_host = "Destination behind the SSH host"

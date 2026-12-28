@@ -724,6 +724,8 @@ mod tests {
 
     fn test_rule() -> PortForwardRule {
         PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "rule".into(),
             label: String::new(),
             kind: Default::default(),
@@ -999,6 +1001,8 @@ mod tests {
                 key: PortForwardKey::new("profile", "rule"),
                 profile_name: "Profile".into(),
                 rule: PortForwardRule {
+                    icon: None,
+                    is_favorite: false,
                     id: "rule".into(),
                     label: String::new(),
                     kind: Default::default(),
@@ -1029,6 +1033,8 @@ mod tests {
             key: key.clone(),
             profile_name: "Profile".into(),
             rule: PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: "rule".into(),
                 label: String::new(),
                 kind: Default::default(),

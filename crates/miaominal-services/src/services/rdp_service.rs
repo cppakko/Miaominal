@@ -786,6 +786,8 @@ impl RdpService {
         let mut connection = if options.mode == RdpConnectionMode::SshTunnel {
             let mut tunnel_profile = profile.clone();
             tunnel_profile.port_forwarding_rules = vec![PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: id.to_string(),
                 label: "Remote desktop".into(),
                 kind: PortForwardKind::Local,

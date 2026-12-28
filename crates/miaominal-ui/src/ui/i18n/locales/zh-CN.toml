@@ -1453,6 +1453,9 @@ profile_not_found = "关联配置已不存在。"
 refreshed = "known_hosts 已刷新"
 
 [hosts.icon]
+forward_local = "本地转发"
+forward_remote = "远端转发"
+forward_dynamic = "动态转发"
 no_matches = "没有匹配的图标，换个名称或关键词试试。"
 edit = "编辑主机图标"
 title = "图标外观"
@@ -1886,6 +1889,7 @@ mode = "模式"
 ssh_host_profile = "SSH 主机配置"
 
 [forwarding.editor]
+edit_icon = "编辑转发规则图标"
 listen_locally = "本地监听"
 listen_socks5_locally = "本地监听（SOCKS5 代理）"
 destination_behind_ssh_host = "SSH 主机后的目标地址"

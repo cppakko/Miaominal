@@ -6,10 +6,7 @@ mod cards;
 mod editor;
 #[path = "components/emblem.rs"]
 mod emblem;
-#[path = "components/glyphs.rs"]
-mod glyphs;
-#[path = "components/icon_picker.rs"]
-mod icon_picker;
 
+pub(super) use crate::ui::components::profile_icon::host_icon;
 pub(super) use cards::{HostCardAction, HostCardLayout, host_card};
-pub(super) use emblem::{HostMarker, host_icon};
+pub(super) use emblem::HostMarker;

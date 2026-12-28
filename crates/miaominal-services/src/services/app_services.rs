@@ -332,6 +332,8 @@ mod tests {
         let mut profile = SessionProfile::blank("profile", 1);
         profile.port_forwarding_rules = vec![
             PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: "enabled".into(),
                 label: String::new(),
                 kind: PortForwardKind::Local,
@@ -342,6 +344,8 @@ mod tests {
                 enabled: true,
             },
             PortForwardRule {
+                icon: None,
+                is_favorite: false,
                 id: "disabled".into(),
                 label: String::new(),
                 kind: PortForwardKind::Remote,

@@ -420,13 +420,18 @@ impl MobileData {
                 detail: format!("host {} does not exist", forward.profile_id),
             });
         };
-        let rule = forward_rule_from_dto(&forward);
+        let mut rule = forward_rule_from_dto(&forward);
         match profile
             .port_forwarding_rules
             .iter_mut()
             .find(|existing| existing.id == rule.id)
         {
-            Some(existing) => *existing = rule.clone(),
+            Some(existing) => {
+                // The mobile editor does not expose desktop appearance fields.
+                rule.icon = existing.icon.take();
+                rule.is_favorite = existing.is_favorite;
+                *existing = rule.clone();
+            }
             None => profile.port_forwarding_rules.push(rule.clone()),
         }
         inner

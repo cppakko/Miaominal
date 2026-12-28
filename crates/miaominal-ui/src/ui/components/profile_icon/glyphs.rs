@@ -128,6 +128,24 @@ const GENERAL: &[Glyph] = &[
         keywords: "Radio 无线 telnet",
         icon: || Icon::new(AppIcon::Radio),
     },
+    Glyph {
+        id: "forward-local",
+        name: "hosts.icon.forward_local",
+        keywords: "forwarding port 端口转发 本地转发",
+        icon: || Icon::default().data(include_bytes!("../../assets/forward-local.svg")),
+    },
+    Glyph {
+        id: "forward-remote",
+        name: "hosts.icon.forward_remote",
+        keywords: "forwarding port 端口转发 远端转发 远程转发",
+        icon: || Icon::default().data(include_bytes!("../../assets/forward-remote.svg")),
+    },
+    Glyph {
+        id: "forward-dynamic",
+        name: "hosts.icon.forward_dynamic",
+        keywords: "forwarding port 端口转发 动态转发 socks5",
+        icon: || Icon::default().data(include_bytes!("../../assets/forward-dynamic.svg")),
+    },
 ];
 const SYSTEMS: &[Glyph] = &[
     brand!("linux", "Linux", "tux 操作系统"),

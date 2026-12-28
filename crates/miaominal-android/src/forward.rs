@@ -1522,6 +1522,8 @@ mod tests {
         // The shared rule model stores the host; the bridge only normalizes a
         // blank value to loopback, matching the mobile default.
         let mut rule = miaominal_core::profile::PortForwardRule {
+            icon: None,
+            is_favorite: false,
             id: "rule-a".to_string(),
             label: String::new(),
             kind: miaominal_core::profile::PortForwardKind::Local,
