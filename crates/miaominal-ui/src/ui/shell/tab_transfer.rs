@@ -1654,8 +1654,18 @@ impl WorkspaceTransferHost for AppView {
             controller.restore_window_ui_after_transfer(ui, window, cx)
         });
     }
-    fn transfer_retire_resources(&mut self, id: TabId, kind: TabKindTag, cx: &mut Context<Self>) {
+    fn transfer_retire_resources(
+        &mut self,
+        id: TabId,
+        kind: TabKindTag,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match kind {
+            #[cfg(feature = "embedded-rdp")]
+            TabKindTag::Rdp => {
+                self.close_rdp_tab(id, _window, cx);
+            }
             TabKindTag::Session | TabKindTag::LocalTerminal | TabKindTag::Telnet => {
                 self.controllers.session.read(cx).retire_tab_resources(id);
             }

@@ -32,6 +32,10 @@ mod bootstrap_subscriptions;
 
 mod containers;
 pub(in crate::ui) mod controllers;
+#[cfg(feature = "embedded-rdp")]
+mod desktop;
+#[cfg(feature = "embedded-rdp")]
+mod desktop_tabs;
 use crate::ui::features::forwarding;
 use crate::ui::features::hosts;
 use crate::ui::features::snippets;

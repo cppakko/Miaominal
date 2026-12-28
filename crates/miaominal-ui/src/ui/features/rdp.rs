@@ -1,6 +1,7 @@
 //! The window or tab owns this entity. A connection never owns its view.
 mod ime;
 mod input;
+mod profile;
 mod surface;
 
 use crate::ui::i18n::{string as tr, string_args};
@@ -25,7 +26,16 @@ use surface::{Screen, Viewport};
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
+pub(in crate::ui) enum DesktopEvent {
+    Status(String),
+    Reconnect,
+    External,
+}
+impl EventEmitter<DesktopEvent> for Desktop {}
+
 pub struct Desktop {
+    profile: Option<miaominal_core::profile::SessionProfile>,
+    active: bool,
     runtime: Handle,
     host: Entity<InputState>,
     port: Entity<InputState>,
@@ -61,7 +71,7 @@ impl Desktop {
             cx.observe_window_visibility(window, |this, visibility, window, cx| {
                 let visible = visibility != WindowVisibility::Hidden;
                 if let Some(session) = &this.session {
-                    session.set_visible(visible);
+                    session.set_visible(visible && this.active);
                 }
                 if !visible {
                     this.release(window, cx);
@@ -85,6 +95,8 @@ impl Desktop {
         }
         window.focus(&host.focus_handle(cx), cx);
         Self {
+            profile: None,
+            active: true,
             runtime,
             host,
             port,
@@ -105,7 +117,22 @@ impl Desktop {
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.is_some() {
+        if matches!(self.status, Status::Active(_)) {
+            return;
+        }
+        if self.profile.is_some() {
+            let password = Zeroizing::new(self.password.read(cx).text().to_string());
+            if password.is_empty() && !self.profile.as_ref().is_some_and(|p| p.has_stored_password)
+            {
+                self.status = Status::Failed(Failure::InvalidTarget);
+                cx.notify();
+            } else if password.is_empty() {
+                cx.emit(DesktopEvent::Reconnect);
+            } else {
+                self.password
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.prepare(Some(password), window, cx);
+            }
             return;
         }
         let port = self
@@ -147,9 +174,12 @@ impl Desktop {
         self.metrics = (std::env::var_os("MIAOMINAL_RDP_METRICS").as_deref()
             == Some(std::ffi::OsStr::new("1")))
         .then(|| Rc::new(std::cell::RefCell::new(surface::Metrics::new())));
+        session.set_visible(self.active && window.visibility() != WindowVisibility::Hidden);
         self.session = Some(session);
         self.status = Status::Active(Stage::Transport);
-        window.focus(&self.focus, cx);
+        if self.active && self.profile.is_none() {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
             loop {
@@ -167,7 +197,10 @@ impl Desktop {
                                 this.end(status, window, cx);
                                 return false;
                             }
-                            Update::State(status) => this.status = status,
+                            Update::State(Status::Active(stage)) => {
+                                this.status = Status::Active(stage);
+                                cx.emit(DesktopEvent::Status(step_text(stage)));
+                            }
                             Update::Image(frame) => {
                                 let Some(screen) = Screen::new(frame) else {
                                     this.end(
@@ -179,9 +212,11 @@ impl Desktop {
                                 };
                                 if let Some(previous) = this.screen.replace(screen) {
                                     let _ = window.drop_image(previous.image);
-                                } else if this.focus.is_focused(window) && window.is_window_active()
-                                {
-                                    this.capture(window, cx);
+                                } else {
+                                    this.first_image(cx);
+                                    if this.focus.is_focused(window) && window.is_window_active() {
+                                        this.capture(window, cx);
+                                    }
                                 }
                             }
                         }
@@ -208,9 +243,16 @@ impl Desktop {
         if let Some(screen) = self.screen.take() {
             let _ = window.drop_image(screen.image);
         }
-        if self.focus.is_focused(window) {
+        if self.active && self.focus.is_focused(window) {
             window.focus(&self.password.focus_handle(cx), cx);
         }
+        cx.emit(DesktopEvent::Status(tr(
+            if matches!(status, Status::Failed(_)) {
+                "session.status.error"
+            } else {
+                "rdp.stopped"
+            },
+        )));
         cx.notify();
     }
 
@@ -288,6 +330,9 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Status::Active(stage) = self.status else {
+            if let Some(profile) = &self.profile {
+                return self.profile_login(profile, cx);
+            }
             return self.login(cx).into_any_element();
         };
         let stop = Button::new("rdp-disconnect")
@@ -313,7 +358,11 @@ impl Render for Desktop {
                         this.end(Status::Disconnected, window, cx)
                     }
                 }))
-                .child(step_text(stage))
+                .child(if self.session.is_none() {
+                    tr("rdp.desktop.preparing")
+                } else {
+                    step_text(stage)
+                })
                 .child(stop)
                 .into_any_element();
         };
@@ -351,6 +400,17 @@ impl Render for Desktop {
                             .child(format!("{} × {}", screen.width, screen.height)),
                     )
                     .child(control)
+                    .when(self.profile.is_some(), |row| {
+                        row.child(
+                            Button::new("rdp-external")
+                                .small()
+                                .ghost()
+                                .label(tr("rdp.desktop.external"))
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(DesktopEvent::External)),
+                                ),
+                        )
+                    })
                     .child(stop),
             )
             .child(self.remote_surface(screen, cx))
@@ -371,6 +431,8 @@ fn step_text(stage: Stage) -> String {
 fn error_text(error: Failure) -> String {
     tr(match error {
         Failure::InvalidTarget => "rdp.desktop.invalid",
+        Failure::Credentials => "rdp.desktop.credentials",
+        Failure::Changed => "rdp.desktop.changed",
         Failure::At(Stage::Transport) => "rdp.desktop.network_error",
         Failure::At(Stage::Negotiating) => "rdp.desktop.security_error",
         Failure::At(Stage::Verifying) => "rdp.desktop.certificate_error",

@@ -372,6 +372,7 @@ impl AppSettings {
 
 pub fn changed(a: &AppSettings, b: &AppSettings) -> bool {
     a.rdp_client != b.rdp_client
+        || a.embed_rdp != b.embed_rdp
         || a.language != b.language
         || a.font_family != b.font_family
         || a.terminal_font_family != b.terminal_font_family

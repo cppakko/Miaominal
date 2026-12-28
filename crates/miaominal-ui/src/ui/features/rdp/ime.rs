@@ -40,6 +40,7 @@ impl InputHandler for Ime {
     ) {
         let _ = self.owner.update(cx, |this, cx| {
             if self.generation == this.generation
+                && this.active
                 && this.captured
                 && this.focus.is_focused(window)
                 && window.is_window_active()

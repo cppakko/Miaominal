@@ -30,6 +30,7 @@ pub use miaominal_core::profile::RdpConnectionMode;
 #[derive(Clone, Debug)]
 pub struct RdpLaunchOptions {
     profile_kind: Option<ProfileKind>,
+    explicit_external: bool,
     mode: RdpConnectionMode,
     reuse_password: bool,
     port: u16,
@@ -41,6 +42,7 @@ impl RdpLaunchOptions {
     pub fn new(mode: RdpConnectionMode, client: RdpClientSettings) -> Self {
         Self {
             profile_kind: None,
+            explicit_external: false,
             mode,
             reuse_password: false,
             port: Self::DEFAULT_PORT,
@@ -55,6 +57,14 @@ impl RdpLaunchOptions {
     pub fn matches_profile_kind(&self, kind: ProfileKind) -> bool {
         self.profile_kind.is_none_or(|expected| expected == kind)
     }
+    /// Explicit toolbar action only. An embedded failure never invokes this.
+    pub fn explicit_external(mut self) -> Self {
+        self.explicit_external = true;
+        self
+    }
+    pub fn is_explicit_external(&self) -> bool {
+        self.explicit_external
+    }
     fn resolve(&mut self, profile: &SessionProfile) -> Result<()> {
         if !self.matches_profile_kind(profile.kind) {
             bail!("the host protocol changed; open the host again");
@@ -66,10 +76,11 @@ impl RdpLaunchOptions {
         if !profile.is_rdp() {
             bail!("remote desktop requires a saved RDP or SSH host");
         }
-        if profile
-            .rdp
-            .as_ref()
-            .is_some_and(|rdp| rdp.open_mode == RdpOpenMode::Embedded)
+        if !self.explicit_external
+            && profile
+                .rdp
+                .as_ref()
+                .is_some_and(|rdp| rdp.open_mode == RdpOpenMode::Embedded)
         {
             bail!("embedded remote desktops are not supported in this version");
         }
@@ -383,6 +394,10 @@ struct Inner {
 pub struct RdpService {
     inner: Arc<Inner>,
 }
+
+#[cfg(feature = "embedded-rdp")]
+#[path = "embedded_profile.rs"]
+mod embedded_profile;
 
 impl RdpService {
     pub fn new(runtime: Handle, secrets: SecretStore, known_hosts: KnownHostsStore) -> Self {

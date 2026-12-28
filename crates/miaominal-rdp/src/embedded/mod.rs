@@ -61,6 +61,8 @@ pub enum Stage {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Failure {
     InvalidTarget,
+    Credentials,
+    Changed,
     At(Stage),
     Timeout(Stage),
     Redirect,

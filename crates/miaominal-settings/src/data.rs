@@ -861,6 +861,9 @@ impl ThemeId {
 pub struct AppSettings {
     #[serde(default)]
     pub rdp_client: crate::RdpClientSettings,
+    /// Device-local default for standalone RDP hosts. Existing clients retain external launch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub embed_rdp: bool,
     #[serde(default = "default_language")]
     pub language: AppLanguage,
     #[serde(default = "default_interface_font_family")]
@@ -1129,6 +1132,7 @@ impl Default for AppSettings {
             ssh_keepalive_max: default_ssh_keepalive_max(),
             ssh_connect_timeout_secs: default_ssh_connect_timeout_secs(),
             rdp_client: crate::RdpClientSettings::default(),
+            embed_rdp: false,
             managed_open_ssh_integration_enabled: false,
         }
     }

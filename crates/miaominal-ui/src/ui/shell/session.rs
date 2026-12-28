@@ -327,7 +327,7 @@ impl AppView {
             );
             return;
         }
-        // Reserved for the session's SSH prompts; remote desktops never register a tab.
+        // The external client only needs a reserved ID for its SSH prompts.
         let prompt_tab = self.workspace.allocate_tab_id();
         self.controllers.session.update(cx, |controller, cx| {
             controller.start_rdp(prompt_tab, &profile_id, options, cx)
@@ -343,6 +343,25 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         if profile.is_rdp() {
+            use miaominal_core::profile::RdpOpenMode;
+            let open_mode = profile
+                .rdp
+                .as_ref()
+                .map(|rdp| rdp.open_mode)
+                .unwrap_or_default();
+            if open_mode == RdpOpenMode::Embedded
+                || (open_mode == RdpOpenMode::Default
+                    && miaominal_settings::current_settings().embed_rdp)
+            {
+                #[cfg(feature = "embedded-rdp")]
+                self.open_embedded_profile(profile.id, None, window, cx);
+                #[cfg(not(feature = "embedded-rdp"))]
+                {
+                    self.shell.status_message = i18n::string("rdp.desktop.unavailable");
+                    cx.notify();
+                }
+                return;
+            }
             let mode = profile
                 .rdp
                 .as_ref()
@@ -502,6 +521,10 @@ impl AppView {
 
         match kind {
             TabKindTag::Hosts => Some(ClosedTabBundle::Hosts),
+            #[cfg(feature = "embedded-rdp")]
+            TabKindTag::Rdp => Some(ClosedTabBundle::Rdp {
+                profile_id: self.shell.desktops.get(&tab_id)?.profile_id.clone(),
+            }),
             TabKindTag::Sftp => {
                 let profile = self
                     .controllers
@@ -652,6 +675,10 @@ impl AppView {
 
         match bundle {
             ClosedTabBundle::Hosts => self.open_hosts_tab(cx),
+            #[cfg(feature = "embedded-rdp")]
+            ClosedTabBundle::Rdp { profile_id } => {
+                self.reopen_rdp_profile(profile_id, window, cx);
+            }
             ClosedTabBundle::Sftp { profile } => {
                 if !profile.is_ssh() || self.terminal_profile_changed(&profile, cx) {
                     self.shell.status_message = i18n::string("rdp.protocol_changed");
@@ -853,6 +880,10 @@ impl AppView {
         for step in close_plan.resource_first_steps() {
             match step {
                 ClosePlanStep::Retire(tab_id) => {
+                    #[cfg(feature = "embedded-rdp")]
+                    if self.close_rdp_tab(tab_id, window, cx) {
+                        continue;
+                    }
                     if let Some((purpose, profile_id)) = self
                         .controllers
                         .session
@@ -1107,8 +1138,7 @@ impl AppView {
         };
         let editor_visible = self.shell.shell_state.visible_page_editor_sidebar
             == Some(PageEditorSidebarKind::Hosts)
-            && !self.has_active_session()
-            && self.active_sftp_tab_id().is_none();
+            && (self.workspace.active_topbar_tab.is_none() || self.active_tab_is_hosts());
         // An obsolete draft's result belongs in history, never over its replacement.
         let test_history_only = test_finished && (!current_test || editor_visible);
         if let Some(status) = tab_status
@@ -1209,6 +1239,10 @@ impl AppView {
         let sftp_controller = self.controllers.sftp.clone();
 
         for tab_id in remove_ids.iter().copied() {
+            #[cfg(feature = "embedded-rdp")]
+            if self.close_rdp_tab(tab_id, window, cx) {
+                continue;
+            }
             if let Some((purpose, profile_id)) = self
                 .controllers
                 .session
@@ -1319,6 +1353,8 @@ impl AppView {
         else {
             return;
         };
+        #[cfg(feature = "embedded-rdp")]
+        self.release_rdp_input(window, cx);
         self.workspace.renaming_tab = Some(tab_id);
         set_input_value(&self.shell.workspace_forms.rename_input, title, window, cx);
         let rename_input = self.shell.workspace_forms.rename_input.clone();

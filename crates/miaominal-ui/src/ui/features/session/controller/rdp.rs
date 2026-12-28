@@ -710,7 +710,10 @@ impl SessionController {
         let issue = match profile.kind {
             kind if !options.matches_profile_kind(kind) => Some("rdp.protocol_changed"),
             ProfileKind::Ssh => None,
-            ProfileKind::Rdp if rdp.is_some_and(|r| r.open_mode == RdpOpenMode::Embedded) => {
+            ProfileKind::Rdp
+                if !options.is_explicit_external()
+                    && rdp.is_some_and(|r| r.open_mode == RdpOpenMode::Embedded) =>
+            {
                 Some("rdp.embedded_unavailable")
             }
             ProfileKind::Rdp

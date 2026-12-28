@@ -22,7 +22,7 @@ struct PrimaryViewTransitionRenderState {
 #[derive(Clone, Copy)]
 struct PrimarySurfaceRenderState {
     has_active_session: bool,
-    has_active_sftp_tab: bool,
+    edge_to_edge: bool,
 }
 
 fn suspended_page_editor_sidebar_kind(
@@ -95,14 +95,12 @@ impl Render for AppView {
                 .child(overlays)
                 .into_any_element();
         }
-        let has_active_session = self.has_active_session();
-        let has_active_sftp_tab = self
-            .workspace
-            .active_topbar_tab
-            .and_then(|tab_id| self.workspace.tabs.get(tab_id))
-            .is_some_and(|tab| tab.is_sftp());
-        let desired_primary_view =
-            self.desired_primary_view_kind(has_active_session, has_active_sftp_tab, cx);
+        let desired_primary_view = self.desired_primary_view_kind(cx);
+        let has_active_session = matches!(desired_primary_view, PrimaryViewKind::Terminal(_));
+        let edge_to_edge = !matches!(
+            desired_primary_view,
+            PrimaryViewKind::Sidebar(_) | PrimaryViewKind::Terminal(_)
+        );
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
         let primary_view_animating = primary_view_transition.animating;
@@ -149,7 +147,7 @@ impl Render for AppView {
         };
         let overlays = self.render_window_overlays(bottom_popup_viewport_height, window, cx);
 
-        let current_page_editor_sidebar = if has_active_session || has_active_sftp_tab {
+        let current_page_editor_sidebar = if has_active_session || edge_to_edge {
             None
         } else {
             self.page_editor_sidebar_for_view(desired_primary_view, cx)
@@ -164,23 +162,22 @@ impl Render for AppView {
             current_page_editor_sidebar == Some(PageEditorSidebarKind::Keychain);
         let show_known_hosts_sidebar =
             current_page_editor_sidebar == Some(PageEditorSidebarKind::KnownHosts);
-        let page_editor_sidebar =
-            if primary_view_animating || has_active_session || has_active_sftp_tab {
-                self.suspend_page_editor_sidebar_transition();
-                None
-            } else {
-                self.page_editor_sidebar_render_state(
-                    self.desired_page_editor_sidebar_kind(
-                        show_host_editor_sidebar,
-                        show_port_forward_editor_sidebar,
-                        show_snippets_editor_sidebar,
-                        show_keychain_editor_sidebar,
-                        show_known_hosts_sidebar,
-                    ),
-                    window,
-                    cx.reduce_motion(),
-                )
-            };
+        let page_editor_sidebar = if primary_view_animating || has_active_session || edge_to_edge {
+            self.suspend_page_editor_sidebar_transition();
+            None
+        } else {
+            self.page_editor_sidebar_render_state(
+                self.desired_page_editor_sidebar_kind(
+                    show_host_editor_sidebar,
+                    show_port_forward_editor_sidebar,
+                    show_snippets_editor_sidebar,
+                    show_keychain_editor_sidebar,
+                    show_known_hosts_sidebar,
+                ),
+                window,
+                cx.reduce_motion(),
+            )
+        };
         let drawer_width =
             page_editor_sidebar.map_or(0.0, |sidebar| EDITOR_DRAWER_WIDTH * sidebar.visibility);
         let search_width = (viewport
@@ -238,7 +235,7 @@ impl Render for AppView {
                 page_editor_sidebar,
                 PrimarySurfaceRenderState {
                     has_active_session,
-                    has_active_sftp_tab,
+                    edge_to_edge,
                 },
                 window,
                 cx,
@@ -321,7 +318,7 @@ impl Render for AppView {
                     .flex()
                     .flex_col()
                     .bg(ShellColors::current().canvas)
-                    .when(!has_active_sftp_tab, |this| {
+                    .when(!edge_to_edge, |this| {
                         this.mx(space(ShellMetrics::WORKSPACE_MARGIN))
                             .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
                             .pt(space(if search_visible || leaving_hosts {
@@ -407,17 +404,18 @@ impl AppView {
             .then_some(tab_id)
     }
 
-    fn desired_primary_view_kind(
-        &self,
-        has_active_session: bool,
-        has_active_sftp_tab: bool,
-        cx: &App,
-    ) -> PrimaryViewKind {
-        if has_active_session && let Some(tab_id) = self.active_terminal_tab_id(cx) {
+    fn desired_primary_view_kind(&self, cx: &App) -> PrimaryViewKind {
+        #[cfg(feature = "embedded-rdp")]
+        if let Some(tab_id) = self.active_rdp_tab_id() {
+            return PrimaryViewKind::Rdp(tab_id);
+        }
+        if self.has_active_session()
+            && let Some(tab_id) = self.active_terminal_tab_id(cx)
+        {
             return PrimaryViewKind::Terminal(tab_id);
         }
 
-        if has_active_sftp_tab && let Some(tab_id) = self.active_sftp_tab_id() {
+        if let Some(tab_id) = self.active_sftp_tab_id() {
             return PrimaryViewKind::Sftp(tab_id);
         }
 
@@ -427,6 +425,8 @@ impl AppView {
     fn primary_view_exists(&self, view: PrimaryViewKind, cx: &App) -> bool {
         match view {
             PrimaryViewKind::Sidebar(_) => true,
+            #[cfg(feature = "embedded-rdp")]
+            PrimaryViewKind::Rdp(tab_id) => self.shell.desktops.contains_key(&tab_id),
             PrimaryViewKind::Terminal(tab_id) => self
                 .session_tab(tab_id, cx)
                 .is_some_and(|session| session.purpose() == SessionPurpose::Terminal),
@@ -443,6 +443,8 @@ impl AppView {
             PrimaryViewKind::Terminal(tab_id) | PrimaryViewKind::Sftp(tab_id) => {
                 self.workspace.tabs.index_of(tab_id)
             }
+            #[cfg(feature = "embedded-rdp")]
+            PrimaryViewKind::Rdp(tab_id) => self.workspace.tabs.index_of(tab_id),
             PrimaryViewKind::Sidebar(_) => None,
         }
     }
@@ -471,6 +473,12 @@ impl AppView {
         from: PrimaryViewKind,
         to: PrimaryViewKind,
     ) -> bool {
+        // Never paint a background desktop during a crossfade or leave its
+        // input surface mounted once the selected tab has changed.
+        #[cfg(feature = "embedded-rdp")]
+        if matches!(from, PrimaryViewKind::Rdp(_)) || matches!(to, PrimaryViewKind::Rdp(_)) {
+            return false;
+        }
         !matches!(
             (from, to),
             (PrimaryViewKind::Terminal(_), PrimaryViewKind::Terminal(_))
@@ -573,6 +581,8 @@ impl AppView {
                             && !self.controllers.session.read(cx).shows_ssh_failure(id))
                 }),
                 PrimaryViewKind::Sftp(id) => self.controllers.sftp.read(cx).opening_interrupted(id),
+                #[cfg(feature = "embedded-rdp")]
+                PrimaryViewKind::Rdp(_) => false,
                 PrimaryViewKind::Sidebar(_) => false,
             };
         if eased >= 1.0
@@ -727,10 +737,10 @@ impl AppView {
             PrimaryViewKind::Sidebar(section) => {
                 let mut render_state = current_surface.unwrap_or(PrimarySurfaceRenderState {
                     has_active_session: false,
-                    has_active_sftp_tab: false,
+                    edge_to_edge: false,
                 });
                 render_state.has_active_session = false;
-                render_state.has_active_sftp_tab = false;
+                render_state.edge_to_edge = false;
                 (
                     {
                         let panel = self.render_sidebar_primary_panel(
@@ -770,7 +780,18 @@ impl AppView {
                     }),
                 PrimarySurfaceRenderState {
                     has_active_session: true,
-                    has_active_sftp_tab: false,
+                    edge_to_edge: false,
+                },
+            ),
+            #[cfg(feature = "embedded-rdp")]
+            PrimaryViewKind::Rdp(tab_id) => (
+                self.shell.desktops[&tab_id]
+                    .desktop
+                    .clone()
+                    .into_any_element(),
+                PrimarySurfaceRenderState {
+                    has_active_session: false,
+                    edge_to_edge: true,
                 },
             ),
             PrimaryViewKind::Sftp(tab_id) => {
@@ -793,7 +814,7 @@ impl AppView {
                     page,
                     PrimarySurfaceRenderState {
                         has_active_session: false,
-                        has_active_sftp_tab: true,
+                        edge_to_edge: true,
                     },
                 )
             }
@@ -957,9 +978,7 @@ impl AppView {
             .flex()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .when(!primary_surface.has_active_sftp_tab, |this| {
-                this.rounded(px(16.0))
-            })
+            .when(!primary_surface.edge_to_edge, |this| this.rounded(px(16.0)))
             .overflow_hidden()
             .when(primary_surface.has_active_session, |this| {
                 this.pr_2().pl_2()
@@ -968,9 +987,7 @@ impl AppView {
                 div()
                     .flex_1()
                     .flex()
-                    .when(!primary_surface.has_active_sftp_tab, |this| {
-                        this.rounded(px(16.0))
-                    })
+                    .when(!primary_surface.edge_to_edge, |this| this.rounded(px(16.0)))
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .bg(ShellColors::current().canvas)
@@ -984,7 +1001,7 @@ impl AppView {
                     && navigation_visibility > NAVIGATION_INTERACTION_THRESHOLD,
                 |this| {
                     let primary_action = (!primary_surface.has_active_session
-                        && !primary_surface.has_active_sftp_tab)
+                        && !primary_surface.edge_to_edge)
                         .then(|| self.bottom_navigation_action(view, cx))
                         .flatten();
                     this.child(
@@ -1146,7 +1163,7 @@ impl AppView {
         let sftp = matches!(transition.to, PrimaryViewKind::Sftp(_));
         let surface = PrimarySurfaceRenderState {
             has_active_session: !sftp,
-            has_active_sftp_tab: sftp,
+            edge_to_edge: sftp,
         };
         let incoming = self.render_primary_view_shell(transition.to, None, surface, window, cx);
         let editor = self
@@ -1531,7 +1548,7 @@ impl AppView {
     ) -> AnyElement {
         let PrimarySurfaceRenderState {
             has_active_session,
-            has_active_sftp_tab,
+            edge_to_edge,
         } = render_state;
 
         let roles = miaominal_settings::current_theme().material.roles;
@@ -1542,7 +1559,7 @@ impl AppView {
             .size_full()
             .flex()
             .flex_col()
-            .when(!has_active_sftp_tab, |this| this.rounded(px(16.0)))
+            .when(!edge_to_edge, |this| this.rounded(px(16.0)))
             .relative()
             .min_w(px(0.0))
             .min_h(px(0.0))

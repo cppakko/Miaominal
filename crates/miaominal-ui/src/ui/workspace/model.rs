@@ -159,6 +159,10 @@ impl TabDescriptor {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum ClosedTabBundle {
     Hosts,
+    #[cfg(feature = "embedded-rdp")]
+    Rdp {
+        profile_id: String,
+    },
     Sftp {
         profile: SessionProfile,
     },

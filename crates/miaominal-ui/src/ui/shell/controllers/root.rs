@@ -590,6 +590,8 @@ impl AppView {
                                 this.controllers.keychain.read(cx).managed_keys(),
                             );
                             this.set_sidebar_section(super::SidebarSection::Hosts, cx);
+                            #[cfg(feature = "embedded-rdp")]
+                            this.sync_rdp_desktop(window, cx);
                             editor_drawer::guard(
                                 &this.controllers.hosts,
                                 window,
@@ -639,6 +641,8 @@ impl AppView {
                             } else {
                                 this.set_sidebar_section(super::SidebarSection::Hosts, cx);
                             }
+                            #[cfg(feature = "embedded-rdp")]
+                            this.sync_rdp_desktop(window, cx);
                             if this
                                 .controllers
                                 .hosts
@@ -829,6 +833,8 @@ impl AppView {
                                     return;
                                 }
                                 this.set_sidebar_section(super::SidebarSection::PortForwarding, cx);
+                                #[cfg(feature = "embedded-rdp")]
+                                this.sync_rdp_desktop(window, cx);
                                 this.controllers.forwarding.update(cx, |controller, cx| {
                                     controller.open_port_forward_panel_for_profile(
                                         &profile_id,

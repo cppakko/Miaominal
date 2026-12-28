@@ -73,6 +73,8 @@ fn tab_kind_can_open_in_new_window(
             session_purpose == Some(SessionPurpose::Terminal)
         }
         TabKindTag::Hosts => top_level_tab_count > 1,
+        #[cfg(feature = "embedded-rdp")]
+        TabKindTag::Rdp => false,
     }
 }
 
@@ -135,7 +137,13 @@ pub(crate) trait WorkspaceTransferHost: Sized {
         window: &mut Window,
         cx: &mut Context<Self>,
     );
-    fn transfer_retire_resources(&mut self, id: TabId, kind: TabKindTag, cx: &mut Context<Self>);
+    fn transfer_retire_resources(
+        &mut self,
+        id: TabId,
+        kind: TabKindTag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
     fn transfer_prepare_workspace_for_window(
         &mut self,
         state: &mut TabWorkspaceState,
@@ -658,11 +666,11 @@ impl<V: WorkspaceTransferHost + 'static> WorkspaceTransferExt for V {
         cx.notify();
     }
 
-    fn prepare_window_close_for_removal(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn prepare_window_close_for_removal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab_ids = self.transfer_state().tabs.ids().collect::<Vec<_>>();
         for tab_id in &tab_ids {
             if let Some(kind) = self.transfer_state().tabs.get(*tab_id).map(|tab| tab.kind) {
-                self.transfer_retire_resources(*tab_id, kind, cx);
+                self.transfer_retire_resources(*tab_id, kind, window, cx);
             }
         }
         for tab_id in tab_ids {

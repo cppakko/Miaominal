@@ -63,13 +63,26 @@ impl Desktop {
     }
 
     pub(super) fn capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen.is_some() {
+        if self.active && self.screen.is_some() {
             self.captured = true;
             window.focus(&self.focus, cx);
             cx.notify();
         }
     }
-    pub(super) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn intercept(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.active || !self.captured || !self.focus.is_focused(window) {
+            return false;
+        }
+        self.key(key, true, window, cx);
+        true
+    }
+
+    pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.captured {
             return;
         }

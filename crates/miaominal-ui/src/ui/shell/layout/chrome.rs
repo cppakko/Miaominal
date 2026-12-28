@@ -80,6 +80,8 @@ fn topbar_tab_icon(kind: TopbarTabVisualKind) -> Option<AppIcon> {
         TopbarTabVisualKind::Session | TopbarTabVisualKind::Telnet => Some(AppIcon::LaptopMinimal),
         TopbarTabVisualKind::Sftp => Some(AppIcon::FolderSymlink),
         TopbarTabVisualKind::LocalTerminal => Some(AppIcon::Computer),
+        #[cfg(feature = "embedded-rdp")]
+        TopbarTabVisualKind::Rdp => Some(AppIcon::Computer),
     }
 }
 
@@ -99,6 +101,8 @@ fn tab_is_error_status(tab: &TabDescriptor, session: Option<&SessionTabSnapshot>
             session.is_some_and(connection_state_is_error)
         }
         TabKindTag::Hosts => false,
+        #[cfg(feature = "embedded-rdp")]
+        TabKindTag::Rdp => tab.status == i18n::string("session.status.error"),
     }
 }
 
@@ -648,12 +652,21 @@ impl ChromeAppViewExt for AppView {
                     TabKindTag::Sftp => TopbarTabVisualKind::Sftp,
                     TabKindTag::LocalTerminal => TopbarTabVisualKind::LocalTerminal,
                     TabKindTag::Telnet => TopbarTabVisualKind::Telnet,
+                    #[cfg(feature = "embedded-rdp")]
+                    TabKindTag::Rdp => TopbarTabVisualKind::Rdp,
                 };
 
+                let title = tab.title.clone();
+                #[cfg(feature = "embedded-rdp")]
+                let title = if kind == TopbarTabVisualKind::Rdp {
+                    format!("RDP · {title}")
+                } else {
+                    title
+                };
                 TopbarTabSnapshot {
                     tab_id: tab.id,
                     tab_index,
-                    title: tab.title.clone(),
+                    title,
                     kind,
                     status_color: tab_status_indicator_color(&tab, session.as_ref(), has_activity),
                 }
@@ -855,6 +868,8 @@ impl ChromeAppViewExt for AppView {
                 let close = entity.clone();
                 let middle_close = entity.clone();
                 let menu = entity.clone();
+                #[cfg(feature = "embedded-rdp")]
+                let menu_owner = entity.clone();
                 let drop_target = entity.clone();
                 let keyboard = entity.clone();
                 let wheel_entity = entity.clone();
@@ -986,7 +1001,11 @@ impl ChromeAppViewExt for AppView {
                         cx.stop_propagation();
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .capture_any_mouse_down(|event, window, _| {
+                    .capture_any_mouse_down(move |event, window, _cx| {
+                        #[cfg(feature = "embedded-rdp")]
+                        if event.button == MouseButton::Right {
+                            menu_owner.update(_cx, |this, cx| this.release_rdp_input(window, cx));
+                        }
                         if matches!(event.button, MouseButton::Right | MouseButton::Middle) {
                             // Keep the menu's restore target on the current view,
                             // not the nested label/close button's clipped focus ring.
@@ -1214,13 +1233,17 @@ impl ChromeAppViewExt for AppView {
                 .chrome_snapshot(tab.id)
                 .map(|snapshot| (tab.id, snapshot))
         });
-        let workspace = session.is_some() || sftp.is_some();
+        let workspace = active_tab.is_some_and(|tab| !tab.is_hosts());
         let local = active_tab.is_some_and(|tab| tab.is_local_terminal());
-        // The resource monitor and SFTP transfers ride on SSH; local and
-        // Telnet terminals offer neither.
-        let ssh_sidecars = !active_tab.is_some_and(|tab| tab.is_plain_terminal());
+        let ssh_sidecars = active_tab
+            .is_some_and(|tab| matches!(tab.kind, TabKindTag::Session | TabKindTag::Sftp));
         let connected = session.as_ref().is_some_and(|session| session.connected())
             || sftp.as_ref().is_some_and(|(_, state)| state.connected());
+        #[cfg(feature = "embedded-rdp")]
+        let connected = connected
+            || active_tab.is_some_and(|tab| {
+                tab.kind == TabKindTag::Rdp && tab.status == i18n::string("rdp.desktop.connected")
+            });
         let profile = active_tab.and_then(|tab| {
             self.controllers
                 .session
@@ -1353,6 +1376,16 @@ impl ChromeAppViewExt for AppView {
             };
             let open_change = self.controllers.session.clone();
             let content = self.controllers.session.clone();
+            #[cfg(feature = "embedded-rdp")]
+            let desktops = entity.downgrade();
+            #[cfg(feature = "embedded-rdp")]
+            let indicator = indicator.or_else(|| {
+                self.shell
+                    .desktops
+                    .values()
+                    .any(|tab| tab.desktop.read(cx).is_running())
+                    .then_some(roles.primary)
+            });
             crate::ui::components::notifications::StatusCenterActivity {
                 indicator,
                 open: session.rdp_panel_open(),
@@ -1361,7 +1394,21 @@ impl ChromeAppViewExt for AppView {
                 }),
                 content: std::rc::Rc::new(move |_, cx| {
                     let owner = content.clone();
-                    content.read(cx).render_rdp_status_section(owner)
+                    let clients = content.read(cx).render_rdp_status_section(owner);
+                    #[cfg(feature = "embedded-rdp")]
+                    if let Some(tabs) = desktops
+                        .upgrade()
+                        .and_then(|app| app.read(cx).desktop_activity(&app, cx))
+                    {
+                        return Some(
+                            v_flex()
+                                .gap_2()
+                                .child(tabs)
+                                .children(clients)
+                                .into_any_element(),
+                        );
+                    }
+                    clients
                 }),
             }
         };

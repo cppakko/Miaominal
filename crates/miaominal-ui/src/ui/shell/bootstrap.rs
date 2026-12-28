@@ -23,28 +23,39 @@ const fn locale_refresh_domains() -> [LocaleRefreshDomain; 5] {
     ]
 }
 
-fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
+fn build_keystroke_interceptor(owner: &Window, cx: &mut Context<AppView>) -> Subscription {
     let weak = cx.weak_entity();
+    // GPUI runs each application interceptor for every window. Only the owner
+    // may route these keys, including before a captured desktop gets them.
+    let owner_id = owner.window_handle().window_id();
     cx.intercept_keystrokes(move |event, window, cx| {
-        if window.has_active_prompt() {
+        if window.window_handle().window_id() != owner_id {
             return;
         }
-        if let Some(view) = weak.upgrade() {
-            view.update(cx, |this, cx| {
-                this.remember_overlay_trigger_focus(window, cx)
-            });
+        let Some(view) = weak.upgrade() else { return };
+        let skip_shortcuts = view.update(cx, |this, cx| {
+            #[cfg(feature = "embedded-rdp")]
+            if this.intercept_rdp_key(&event.keystroke, window, cx) {
+                return true;
+            }
+            if window.has_active_prompt() {
+                return true;
+            }
+            this.remember_overlay_trigger_focus(window, cx);
+            false
+        });
+        if skip_shortcuts {
+            return;
         }
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         if !modifiers.control && !modifiers.alt && !modifiers.platform && !modifiers.shift {
-            let consumed = weak.upgrade().is_some_and(|view| {
-                view.update(cx, |this, cx| {
-                    let consumed = this.shell.overlay_state.handle_plain_key(key, window, cx);
-                    if consumed {
-                        this.sync_window_overlays(window, cx);
-                    }
-                    consumed
-                })
+            let consumed = view.update(cx, |this, cx| {
+                let consumed = this.shell.overlay_state.handle_plain_key(key, window, cx);
+                if consumed {
+                    this.sync_window_overlays(window, cx);
+                }
+                consumed
             });
             if consumed {
                 cx.stop_propagation();
@@ -57,7 +68,6 @@ fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
             && !modifiers.platform
             && !modifiers.shift
         {
-            let Some(view) = weak.upgrade() else { return };
             let mut consumed = false;
             view.update(cx, |this, cx| {
                 if this.clear_tab_drag_detach(cx) {
@@ -65,10 +75,11 @@ fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
                     consumed = true;
                     return;
                 }
-                let dismissed_mention = this
-                    .controllers
-                    .agent
-                    .update(cx, |controller, cx| controller.dismiss_at_mention(cx));
+                let dismissed_mention = this.has_active_session()
+                    && this
+                        .controllers
+                        .agent
+                        .update(cx, |controller, cx| controller.dismiss_at_mention(cx));
                 if dismissed_mention {
                     consumed = true;
                 } else if this
@@ -83,7 +94,9 @@ fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
                         controller.cancel_recording_key_binding(cx);
                     });
                     consumed = true;
-                } else if this.controllers.session.read(cx).terminal_search_open() {
+                } else if this.has_active_session()
+                    && this.controllers.session.read(cx).terminal_search_open()
+                {
                     this.close_terminal_search(window, cx);
                     consumed = true;
                 } else if this.workspace.renaming_tab.is_some() {
@@ -107,9 +120,6 @@ fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
             }
         }
 
-        let Some(view) = weak.upgrade() else {
-            return;
-        };
         if view
             .read(cx)
             .controllers
@@ -123,6 +133,9 @@ fn build_keystroke_interceptor(cx: &mut Context<AppView>) -> Subscription {
 
         let mut handled_session_agent_prompt_shortcut = false;
         view.update(cx, |this, cx| {
+            if !this.has_active_session() {
+                return;
+            }
             let agent = this.controllers.agent.clone();
             let prompt_input = agent.read(cx).prompt_input();
             if window
@@ -335,7 +348,7 @@ impl AppView {
                 _ => {}
             },
         );
-        let keystroke_interceptor = build_keystroke_interceptor(cx);
+        let keystroke_interceptor = build_keystroke_interceptor(window, cx);
 
         let workspace_forms = WorkspaceForms { rename_input };
         let workspace =
@@ -463,8 +476,12 @@ impl AppView {
                     if view.window_role == AppWindowRole::Primary {
                         show_pending_app_notifications(window, cx);
                     }
-                } else if view.clear_tab_drag_detach(cx) {
-                    cx.stop_active_drag(window);
+                } else {
+                    #[cfg(feature = "embedded-rdp")]
+                    view.release_rdp_input(window, cx);
+                    if view.clear_tab_drag_detach(cx) {
+                        cx.stop_active_drag(window);
+                    }
                 }
             },
         ));
@@ -495,6 +512,10 @@ impl AppView {
             controllers,
             workspace,
             shell: ShellUiState {
+                #[cfg(feature = "embedded-rdp")]
+                desktops: HashMap::new(),
+                #[cfg(feature = "embedded-rdp")]
+                visible_desktop: None,
                 topbar_tab_focus: HashMap::new(),
                 search,
                 search_tab: None,

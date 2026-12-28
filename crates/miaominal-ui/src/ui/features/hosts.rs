@@ -81,6 +81,7 @@ pub(in crate::ui) struct HostEditorForms {
     automatic_port: Option<u16>,
     pub(in crate::ui) username_input: Entity<InputState>,
     rdp_domain_input: Entity<InputState>,
+    rdp_open_mode: miaominal_core::profile::RdpOpenMode,
     pub(in crate::ui) password_input: Entity<InputState>,
     pub(in crate::ui) private_key_input: Entity<InputState>,
     pub(in crate::ui) agent_identity_input: Entity<InputState>,
@@ -262,11 +263,11 @@ fn rebase_host_submission(
         profile.remote_path_favorites = current.remote_path_favorites.clone();
     }
     if profile.is_rdp() && current.is_rdp() {
-        // The domain is editable. Keep the latest transport, SSH reference and
-        // open mode even if the catalog changed while waiting for an unlock.
-        let domain = profile.rdp.take().unwrap_or_default().domain;
+        // A concurrent route change must never convert a tunnel into a direct launch.
+        let draft = profile.rdp.take().unwrap_or_default();
         profile.rdp = Some(RdpProfile {
-            domain,
+            domain: draft.domain,
+            open_mode: draft.open_mode,
             ..current.rdp.clone().unwrap_or_default()
         });
     }
@@ -658,6 +659,11 @@ impl HostsController {
             automatic_port: Some(automatic_port),
             username_input,
             rdp_domain_input,
+            rdp_open_mode: selected_profile_data
+                .as_ref()
+                .and_then(|p| p.rdp.as_ref())
+                .map(|r| r.open_mode)
+                .unwrap_or_default(),
             password_input,
             private_key_input,
             agent_identity_input,
@@ -1872,6 +1878,11 @@ impl HostsController {
         forms.telnet_agent_exec_enabled = profile.telnet_agent_exec;
         forms.profile_kind = profile.kind;
         forms.original_kind = profile.kind;
+        forms.rdp_open_mode = profile
+            .rdp
+            .as_ref()
+            .map(|r| r.open_mode)
+            .unwrap_or_default();
         forms.automatic_port = (profile.port == default_port).then_some(default_port);
     }
 
@@ -1943,6 +1954,7 @@ impl HostsController {
         forms.telnet_agent_exec_enabled = false;
         forms.profile_kind = ProfileKind::Ssh;
         forms.original_kind = ProfileKind::Ssh;
+        forms.rdp_open_mode = Default::default();
         forms.automatic_port = Some(22);
     }
 
@@ -2358,6 +2370,7 @@ impl HostsController {
                 username,
                 rdp: Some(RdpProfile {
                     domain: forms.rdp_domain_input.read(cx).value().trim().to_string(),
+                    open_mode: forms.rdp_open_mode,
                     ..rdp
                 }),
                 has_stored_password: !password.is_empty() || prior_password,
@@ -4209,6 +4222,7 @@ mod tests {
         let service = ProfileService::new(None, SecretStore::new_locked_vault());
         let mut draft = SessionProfile::blank_rdp("alpha", 1);
         draft.rdp.as_mut().unwrap().domain = "LAB".into();
+        draft.rdp.as_mut().unwrap().open_mode = RdpOpenMode::Embedded;
         let submission = HostSaveSubmission {
             editor_revision: 0,
             favorite_override: None,

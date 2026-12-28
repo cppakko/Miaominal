@@ -327,9 +327,15 @@ impl AppView {
                 );
             });
         let snapshots = self.overlay_snapshots(cx);
+        let fallback = &self.workspace.workspace.active_pane.terminal_focus;
+        #[cfg(feature = "embedded-rdp")]
+        let fallback = self
+            .active_rdp_tab_id()
+            .and_then(|id| self.shell.topbar_tab_focus.get(&id))
+            .unwrap_or(fallback);
         self.shell.overlay_state.sync(
             snapshots,
-            &self.workspace.workspace.active_pane.terminal_focus,
+            fallback,
             OverlayScope {
                 tab: self.workspace.active_topbar_tab,
                 pane: self.workspace.workspace.active_pane_id,
@@ -338,6 +344,8 @@ impl AppView {
             window,
             cx,
         );
+        #[cfg(feature = "embedded-rdp")]
+        self.sync_rdp_desktop(window, cx);
     }
 
     pub(super) fn workspace_panel_targets(&self, cx: &App) -> (bool, bool) {

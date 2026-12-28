@@ -51,6 +51,18 @@ hides desktop profiles. Avoid editing the same local files with an old desktop
 client. Desktop and Android Rust compilation were checked on Windows. External
 client launches, credential rollback and sync round trips remain unverified.
 
+## Workspace integration (P2)
+
+Build the application with `cargo run --locked -p miaominal --features embedded-rdp`.
+In the RDP host editor choose **In a tab**, or select the device default in
+remote desktop settings. **Default** follows that local setting, initially
+external to preserve upgrades. A build without the engine reports an explicit
+embedded preference as unavailable. No client detection is required to connect
+in a tab. An unsaved password is requested in the tab. The status center and
+tab operate on the same session. A closed tab remembers only the host ID.
+Reopening resolves the profile and credentials again. Terminal splits and
+cross-window transfers exclude desktop tabs. Runtime interaction is pending.
+
 ## Measuring on an authorized target
 
 Set `MIAOMINAL_RDP_METRICS=1` before launching to print first paint latency and

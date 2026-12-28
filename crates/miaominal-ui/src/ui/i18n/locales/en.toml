@@ -2630,6 +2630,20 @@ label = "Run destructive actions automatically in full-auto mode"
 description = "When on, full-auto mode no longer asks before destructive actions such as deleting files, rebooting hosts or changing accounts. Commands on the denylist and sensitive paths are always refused. Turn this on only for environments you can restore."
 
 [rdp.desktop]
+show = "Show tab"
+open_mode = "Open with"
+follow = "Default"
+embedded = "In a tab"
+external_client = "External"
+local = "This host and its password stay on this device."
+default = "Open RDP hosts in a tab by default (experimental)"
+unavailable = "This build doesn’t include embedded RDP. Choose an external client or enable embedded-rdp."
+credentials = "Can’t read the saved RDP password. Unlock the vault or enter a password."
+changed = "The RDP host or route has changed. Check its settings and reopen it."
+preparing = "Preparing connection…"
+connected = "Connected"
+external = "Open externally…"
+sign_in = "Sign in to {target}"
 trust = "Use a server name covered by a trusted certificate. Requires NLA."
 transport = "Connecting to the host…"
 negotiating = "Negotiating RDP security…"
@@ -2741,6 +2755,3 @@ copy = "Script copied"
 
 [hosts.editor]
 protocol_change_hint = "Saving will remove the credentials saved for the previous protocol."
-
-[hosts.editor.rdp]
-unsupported_mode = "This version can’t open an embedded desktop or use an SSH tunnel for an RDP host. Saving keeps these settings."

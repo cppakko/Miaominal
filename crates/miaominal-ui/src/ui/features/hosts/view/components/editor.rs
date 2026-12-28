@@ -1129,19 +1129,69 @@ impl HostsController {
             .when(kind_layout.is_rdp(), |body| {
                 let rdp = saved.filter(|p| p.is_rdp()).and_then(|p| p.rdp.as_ref());
                 let tunnel = rdp.is_some_and(|r| r.connection_mode == RdpConnectionMode::SshTunnel);
-                let embedded = rdp.is_some_and(|r| r.open_mode == RdpOpenMode::Embedded);
+                let selected = match host_editor.rdp_open_mode {
+                    RdpOpenMode::Default => 0,
+                    RdpOpenMode::Embedded => 1,
+                    RdpOpenMode::External => 2,
+                };
+                let owner = controller.clone();
+                let opening = SegmentedSwitch::new("host-editor-rdp-open")
+                    .selected_index(selected)
+                    .width(drawer::CONTENT_WIDTH)
+                    .height(38.0)
+                    .padding(2.0)
+                    .item(i18n::string("rdp.desktop.follow"))
+                    .item_with_tooltip_disabled(
+                        i18n::string("rdp.desktop.embedded"),
+                        i18n::string(if cfg!(feature = "embedded-rdp") {
+                            "rdp.desktop.trust"
+                        } else {
+                            "rdp.desktop.unavailable"
+                        }),
+                        !cfg!(feature = "embedded-rdp"),
+                    )
+                    .item(i18n::string("rdp.desktop.external_client"))
+                    .on_click(move |index, _, cx| {
+                        owner.update(cx, |owner, cx| {
+                            owner.invalidate_deferred_editor_actions();
+                            owner.host_editor_forms_mut().rdp_open_mode = match index {
+                                0 => RdpOpenMode::Default,
+                                1 if cfg!(feature = "embedded-rdp") => RdpOpenMode::Embedded,
+                                2 => RdpOpenMode::External,
+                                _ => return,
+                            };
+                            cx.notify();
+                        })
+                    });
                 body.child(drawer::line(
                     i18n::string("rdp.mode_label"),
                     i18n::string(if tunnel { "rdp.tunnel" } else { "rdp.direct" }),
                 ))
-                .when(tunnel || embedded, |body| {
-                    body.child(
-                        div()
-                            .text_sm()
-                            .text_color(ShellColors::current().muted)
-                            .child(i18n::string("hosts.editor.rdp.unsupported_mode")),
-                    )
-                })
+                .child(drawer::field(
+                    i18n::string("rdp.desktop.open_mode"),
+                    opening,
+                ))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(ShellColors::current().muted)
+                        .child(i18n::string("rdp.desktop.local")),
+                )
+                .when(
+                    tunnel || (selected == 1 && !cfg!(feature = "embedded-rdp")),
+                    |body| {
+                        body.child(
+                            div()
+                                .text_sm()
+                                .text_color(ShellColors::current().muted)
+                                .child(i18n::string(if tunnel {
+                                    "rdp.tunnel_unavailable"
+                                } else {
+                                    "rdp.desktop.unavailable"
+                                })),
+                        )
+                    },
+                )
             })
             .when(kind_layout.shows_credentials(), |body| {
                 body.child(credentials_section())

@@ -1425,6 +1425,11 @@ fn persist_connection_time(
     Ok(changed)
 }
 
+#[cfg(feature = "embedded-rdp")]
+pub(crate) fn rdp_service(cx: &App) -> miaominal_services::RdpService {
+    application_state(cx).read(cx).services.rdp_service.clone()
+}
+
 pub(crate) fn profile_service(cx: &App) -> miaominal_services::ProfileService {
     let application = application_state(cx);
     let application = application.read(cx);

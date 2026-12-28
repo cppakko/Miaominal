@@ -44,6 +44,9 @@ pub(crate) enum TabKindTag {
     /// Telnet terminal: a remote session without SSH sidecars (SFTP,
     /// monitoring, agent, forwarding).
     Telnet,
+    /// A window-bound desktop, never a terminal pane or an SSH sidecar.
+    #[cfg(feature = "embedded-rdp")]
+    Rdp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

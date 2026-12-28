@@ -67,6 +67,10 @@ pub(in crate::ui::shell) struct HoveredExternalTabDrop {
 }
 
 pub(in crate::ui::shell) struct ShellUiState {
+    #[cfg(feature = "embedded-rdp")]
+    pub(super) desktops: HashMap<TabId, super::desktop_tabs::DesktopTab>,
+    #[cfg(feature = "embedded-rdp")]
+    pub(super) visible_desktop: Option<TabId>,
     pub(super) topbar_tab_focus: HashMap<TabId, FocusHandle>,
     pub(super) search: Entity<crate::ui::features::search::SearchView>,
     pub(super) search_tab: Option<TabId>,
@@ -558,6 +562,9 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.has_active_session() {
+            return;
+        }
         let active_profile = self.active_profile(cx);
         if active_profile.as_ref().is_some_and(SessionProfile::is_rdp) {
             self.shell.status_message = i18n::string("rdp.terminal_unavailable");

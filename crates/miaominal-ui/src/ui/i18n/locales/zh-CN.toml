@@ -2631,6 +2631,20 @@ label = "全自动模式下也自动执行破坏性操作"
 description = "开启后，在全自动模式中删除文件、重启主机、修改账号等破坏性操作也不会再请求确认。禁止列表中的命令和敏感路径在任何模式下都会被拒绝。仅在可随时恢复的环境中开启。"
 
 [rdp.desktop]
+show = "查看标签"
+open_mode = "打开方式"
+follow = "跟随默认"
+embedded = "内嵌标签"
+external_client = "外部客户端"
+local = "此主机和密码仅保存在本机。"
+default = "默认在标签页中打开 RDP 主机（实验性）"
+unavailable = "当前版本不含内嵌远程桌面，请选择外部客户端或启用 embedded-rdp。"
+credentials = "无法读取保存的 RDP 密码，请解锁凭据库或输入密码。"
+changed = "RDP 主机或路由已变化，请检查设置后重新打开。"
+preparing = "正在准备连接…"
+connected = "已连接"
+external = "用外部客户端打开…"
+sign_in = "登录 {target}"
 trust = "请使用受信任证书覆盖的主机名。服务器需支持 NLA。"
 transport = "正在连接主机…"
 negotiating = "正在协商 RDP 安全协议…"
@@ -2742,6 +2756,3 @@ copy = "脚本已复制"
 
 [hosts.editor]
 protocol_change_hint = "保存后将移除原协议的登录凭据。"
-
-[hosts.editor.rdp]
-unsupported_mode = "当前版本的 RDP 主机暂不支持内嵌桌面或 SSH 隧道。保存时会保留这些设置。"

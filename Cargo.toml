@@ -103,6 +103,9 @@ uuid = { version = "1.23.4", features = ["v4"] }
 zeroize = "1.9.1"
 winresource = "0.1"
 
+[features]
+embedded-rdp = ["miaominal-ui/embedded-rdp"]
+
 [dependencies]
 miaominal-core = { path = "crates/miaominal-core" }
 miaominal-paths = { path = "crates/miaominal-paths" }

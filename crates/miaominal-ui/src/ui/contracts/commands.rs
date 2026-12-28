@@ -148,6 +148,11 @@ pub(in crate::ui) enum DeferredAppCommand {
 pub(in crate::ui) enum SessionDeferredCommand {
     OpenProfile(Box<SessionProfile>),
     RestartRdp(String),
+    #[cfg(feature = "embedded-rdp")]
+    EmbeddedRdp {
+        profile_id: String,
+        tab_id: Option<TabId>,
+    },
     OpenRdp {
         profile_id: String,
         options: miaominal_services::RdpLaunchOptions,

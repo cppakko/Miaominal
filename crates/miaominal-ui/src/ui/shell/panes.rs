@@ -554,6 +554,9 @@ impl AppView {
         window: &mut gpui_kit::Window,
         cx: &mut gpui_kit::Context<Self>,
     ) {
+        if !self.has_active_session() {
+            return;
+        }
         match zone {
             PaneTabDropZone::Center => {
                 self.swap_topbar_tab_with_pane(source_tab_id, target_pane_id, window, cx)

@@ -210,6 +210,10 @@ impl LocalVaultRootExt for AppView {
                 });
             }
             DeferredAppCommand::Session(command) => match command {
+                #[cfg(feature = "embedded-rdp")]
+                SessionDeferredCommand::EmbeddedRdp { profile_id, tab_id } => {
+                    self.open_embedded_profile(profile_id, tab_id, window, cx);
+                }
                 SessionDeferredCommand::RestartRdp(id) => {
                     self.controllers.session.update(cx, |controller, cx| {
                         controller.rdp_action(
