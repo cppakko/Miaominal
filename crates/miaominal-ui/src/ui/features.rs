@@ -1,3 +1,5 @@
+#[cfg(feature = "embedded-rdp")]
+pub mod rdp;
 pub(in crate::ui) mod session;
 
 pub(in crate::ui) mod agent;

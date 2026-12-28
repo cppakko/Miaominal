@@ -1,6 +1,8 @@
-//! External RDP clients. No UI, terminal renderer, profile persistence or secret store.
+//! RDP clients. No UI, terminal renderer, profile persistence or secret store.
 mod client;
 mod credentials;
+#[cfg(feature = "embedded")]
+pub mod embedded;
 mod file;
 
 pub use client::{

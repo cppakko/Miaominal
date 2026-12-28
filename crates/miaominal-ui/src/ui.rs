@@ -15,6 +15,8 @@ pub(crate) mod workspace;
 
 pub use application::{initialize_application_state, reload_application_state};
 pub use components::prompt::open_startup_error;
+#[cfg(feature = "embedded-rdp")]
+pub use features::rdp::Desktop as RdpDesktop;
 pub use shell::{AppView, AppWindowRole, open_settings_from_menu};
 pub use system_tray::{
     configure_detached_window_close, configure_main_window_close, initialize_system_tray,

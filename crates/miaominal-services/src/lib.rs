@@ -4,6 +4,9 @@ mod agent_service;
 #[cfg(feature = "desktop")]
 #[path = "services/app_services.rs"]
 mod app_services;
+#[cfg(feature = "embedded-rdp")]
+#[path = "services/embedded_rdp.rs"]
+pub mod embedded_rdp;
 #[cfg(feature = "desktop")]
 #[path = "services/rdp_service.rs"]
 mod rdp_service;
