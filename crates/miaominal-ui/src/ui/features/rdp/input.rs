@@ -24,6 +24,20 @@ impl Desktop {
             }
         }))
         .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+            // Actual size has a local two-axis scroll owner. A captured wheel
+            // still belongs to Windows unless the user explicitly pans.
+            if this.display == surface::DisplayMode::Actual
+                && (!this.captured || event.modifiers.alt)
+            {
+                let delta = event.delta.pixel_delta(window.line_height());
+                if event.modifiers.shift && delta.x == Pixels::ZERO {
+                    this.pan
+                        .set_offset(this.pan.offset() + point(delta.y, Pixels::ZERO));
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                return;
+            }
             if !this.captured {
                 return;
             }
@@ -83,6 +97,7 @@ impl Desktop {
     }
 
     pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_clipboard();
         if !self.captured {
             return;
         }
@@ -163,6 +178,9 @@ impl Desktop {
         cx.stop_propagation();
         if key.modifiers.control && key.modifiers.alt && key.key == "escape" {
             self.release(window, cx);
+            if self.screen.is_some() {
+                window.focus(&self.toolbar_focus, cx);
+            }
             return;
         }
         self.sync_modifiers(key.modifiers, window, cx);

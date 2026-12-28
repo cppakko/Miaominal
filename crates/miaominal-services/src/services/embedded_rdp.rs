@@ -5,7 +5,8 @@ use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
 pub use miaominal_rdp::embedded::{
-    Button, Failure, Frame, Input, Session, Stage, Status, Update, Updates,
+    Button, ClipboardAction, ClipboardError, ClipboardResult, Failure, Frame, Input, Session,
+    Stage, Status, Update, Updates,
 };
 
 impl RdpService {

@@ -1,8 +1,10 @@
 //! The window or tab owns this entity. A connection never owns its view.
+mod clipboard;
 mod ime;
 mod input;
 mod profile;
 mod surface;
+mod toolbar;
 
 use crate::ui::i18n::{string as tr, string_args};
 use gpui_kit::{
@@ -48,6 +50,10 @@ pub struct Desktop {
     screen: Option<Screen>,
     metrics: Option<Rc<std::cell::RefCell<surface::Metrics>>>,
     viewport: Rc<Cell<Option<Viewport>>>,
+    display: surface::DisplayMode,
+    pan: ScrollHandle,
+    toolbar_focus: FocusHandle,
+    transfer: Option<clipboard::Transfer>,
     captured: bool,
     modifiers: Modifiers,
     buttons: u8,
@@ -109,6 +115,10 @@ impl Desktop {
             screen: None,
             metrics: None,
             viewport: Default::default(),
+            display: Default::default(),
+            pan: ScrollHandle::new(),
+            toolbar_focus: cx.focus_handle().tab_stop(true),
+            transfer: None,
             captured: false,
             modifiers: Default::default(),
             buttons: 0,
@@ -169,6 +179,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_clipboard();
         self.generation += 1;
         let generation = self.generation;
         self.metrics = (std::env::var_os("MIAOMINAL_RDP_METRICS").as_deref()
@@ -234,7 +245,9 @@ impl Desktop {
 
     fn end(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.cancel_clipboard();
         self.session.take();
+        self.pan = ScrollHandle::new();
         self.status = status;
         self.captured = false;
         self.buttons = 0;
@@ -328,7 +341,7 @@ impl Desktop {
 }
 
 impl Render for Desktop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Status::Active(stage) = self.status else {
             if let Some(profile) = &self.profile {
                 return self.profile_login(profile, cx);
@@ -377,6 +390,9 @@ impl Render for Desktop {
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.captured {
                     this.release(window, cx);
+                    if this.screen.is_some() {
+                        window.focus(&this.toolbar_focus, cx);
+                    }
                 } else {
                     this.capture(window, cx);
                 }
@@ -391,14 +407,16 @@ impl Render for Desktop {
                     .py_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_sm()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("{} × {}", screen.width, screen.height)),
-                    )
+                    .child(div().text_sm().flex_1().min_w_0().truncate().child(
+                        match &self.transfer {
+                            Some(transfer) => transfer.label(),
+                            None => format!("{} × {}", screen.width, screen.height),
+                        },
+                    ))
+                    .on_key_down(cx.listener(Self::pan_key))
+                    .child(self.display_menu(cx))
+                    .child(self.fullscreen_button(window, cx))
+                    .child(self.desktop_commands(cx))
                     .child(control)
                     .when(self.profile.is_some(), |row| {
                         row.child(
@@ -413,7 +431,7 @@ impl Render for Desktop {
                     })
                     .child(stop),
             )
-            .child(self.remote_surface(screen, cx))
+            .child(self.remote_surface(screen, window, cx))
             .into_any_element()
     }
 }

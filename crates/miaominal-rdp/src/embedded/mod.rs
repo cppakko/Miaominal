@@ -1,6 +1,9 @@
 //! A session is owned by a single consumer. Dropping it cancels even a pending handshake.
+mod clipboard;
 mod connect;
 mod driver;
+
+pub use clipboard::{ClipboardAction, ClipboardError, ClipboardResult};
 
 use std::time::Duration;
 use tokio::{
@@ -94,6 +97,7 @@ pub enum Input {
     /// IBM set 1. Extended codes start with 0xe0.
     Key(u16, bool),
     Unicode(char),
+    CtrlAltDel,
     Release,
 }
 
@@ -117,6 +121,9 @@ impl Frame {
 
 pub struct Session {
     input: mpsc::Sender<Input>,
+    clipboard: mpsc::Sender<clipboard::Request>,
+    grant: Option<std::sync::Arc<ClipboardAction>>,
+    resolution: watch::Sender<Option<(u16, u16)>>,
     visible: watch::Sender<bool>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -151,6 +158,8 @@ impl Drop for Session {
 impl Session {
     pub fn start(runtime: &Handle, connection: Connection) -> (Self, Updates) {
         let (input, inputs) = mpsc::channel(256);
+        let (clipboard, transfers) = mpsc::channel(1);
+        let (resolution, sizes) = watch::channel(None);
         let (visible, visibility) = watch::channel(true);
         let (state, states) = watch::channel(Status::Active(Stage::Transport));
         let (frames, images) = mpsc::channel(1);
@@ -159,7 +168,7 @@ impl Session {
             let run = async {
                 let (stream, result) = connect::open(connection, &state).await?;
                 state.send_replace(Status::Active(Stage::Connected));
-                driver::drive(stream, result, inputs, &frames, visibility).await
+                driver::drive(stream, result, inputs, &frames, visibility, sizes, transfers).await
             };
             let status = tokio::select! {
                 biased;
@@ -171,6 +180,9 @@ impl Session {
         (
             Self {
                 input,
+                clipboard,
+                grant: None,
+                resolution,
                 visible,
                 stop: Some(stop),
             },
@@ -184,6 +196,14 @@ impl Session {
     pub fn set_visible(&self, visible: bool) {
         self.visible
             .send_if_modified(|old| std::mem::replace(old, visible) != visible);
+    }
+
+    /// Request a single monitor in device pixels. `None` stops following the
+    /// viewport. The actual frame dimensions always come from the server.
+    pub fn set_resolution(&self, size: Option<(u16, u16)>) {
+        let size = size.and_then(driver::display_size);
+        self.resolution
+            .send_if_modified(|old| std::mem::replace(old, size) != size);
     }
 
     pub fn send(&self, event: Input) -> Result<(), Failure> {

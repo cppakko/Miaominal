@@ -48,7 +48,14 @@ pub(super) async fn open(
     let mut raw = TokioFramed::new(tcp);
     // Don't put the username into a cleartext X.224 cookie. The connector and
     // its reactivation factory never contain a copy of the user's password.
-    let mut connector = ClientConnector::new(config(), local);
+    let display = ironrdp::displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new()));
+    let mut connector = ClientConnector::new(config(), local)
+        .with_static_channel(
+            ironrdp::dvc::DrdynvcClient::new()
+                .with_max_transport_message_size(64 * 1024)
+                .with_dynamic_channel(display),
+        )
+        .with_static_channel(super::clipboard::channel());
     let upgrade = phase(
         state,
         Stage::Negotiating,

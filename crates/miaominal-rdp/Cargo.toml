@@ -11,7 +11,7 @@ embedded = ["dep:ironrdp", "dep:ironrdp-tls", "dep:ironrdp-tokio", "dep:tokio"]
 
 [dependencies]
 anyhow.workspace = true
-ironrdp = { version = "0.19.0", optional = true, default-features = false, features = ["core", "pdu", "connector", "graphics", "input", "session"] }
+ironrdp = { version = "0.19.0", optional = true, default-features = false, features = ["core", "pdu", "connector", "graphics", "input", "session", "dvc", "displaycontrol", "cliprdr"] }
 ironrdp-tls = { version = "0.3.2", optional = true, default-features = false, features = ["rustls-aws-lc-rs"] }
 ironrdp-tokio = { version = "0.14.0", optional = true, default-features = false }
 tokio = { workspace = true, optional = true, features = ["io-util", "net"] }

@@ -63,6 +63,18 @@ tab operate on the same session. A closed tab remembers only the host ID.
 Reopening resolves the profile and credentials again. Terminal splits and
 cross-window transfers exclude desktop tabs. Runtime interaction is pending.
 
+## Display and input (P3)
+
+The display menu selects Fit, Actual size (device pixels), or Dynamic. Dynamic
+uses the Display Control channel when available and otherwise keeps local fit.
+Use the scrollbars or Alt+wheel to pan an actual-size desktop. The actions menu
+sends Ctrl+Alt+Del and offers one-shot clipboard transfers. Each explicit send
+or receive grants one session up to 15 seconds to transfer Unicode text, capped
+at 256 KiB. Releasing control, hiding the tab, or losing focus revokes pending
+access. Bytes already sent cannot be withdrawn. File transfers are disabled.
+Disconnect returns to the sign-in view for a manual reconnect. Fullscreen acts
+on the current window. These controls require real-window verification.
+
 ## Measuring on an authorized target
 
 Set `MIAOMINAL_RDP_METRICS=1` before launching to print first paint latency and

@@ -69,35 +69,70 @@ impl Screen {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum DisplayMode {
+    #[default]
+    Fit,
+    Actual,
+    Dynamic,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Viewport {
     bounds: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
     width: u16,
     height: u16,
+    target: Option<(u16, u16)>,
 }
 impl Viewport {
-    fn fit(area: Bounds<Pixels>, width: u16, height: u16) -> Option<Self> {
-        let scale = (f32::from(area.size.width) / f32::from(width))
-            .min(f32::from(area.size.height) / f32::from(height));
-        if scale <= 0. {
+    fn new(
+        area: Bounds<Pixels>,
+        width: u16,
+        height: u16,
+        mode: DisplayMode,
+        window: &Window,
+    ) -> Option<Self> {
+        // Match paint_image's device-pixel snapping. In actual size the area
+        // already includes the scroll offset; never add it again on hit-test.
+        let dpi = window.scale_factor();
+        let device = |v: Pixels| (f32::from(v) * dpi).round();
+        let logical = |v: f32| px(v / dpi);
+        let w = device(area.size.width);
+        let h = device(area.size.height);
+        if w <= 0. || h <= 0. {
             return None;
         }
-        let size = size(px(f32::from(width) * scale), px(f32::from(height) * scale));
+        let scale = if mode == DisplayMode::Actual {
+            1.
+        } else {
+            (w / f32::from(width)).min(h / f32::from(height))
+        };
+        let image_w = (f32::from(width) * scale).round().max(1.);
+        let image_h = (f32::from(height) * scale).round().max(1.);
         let origin = point(
-            area.left() + (area.size.width - size.width) / 2.,
-            area.top() + (area.size.height - size.height) / 2.,
+            logical(device(area.left()) + ((w - image_w) / 2.).floor()),
+            logical(device(area.top()) + ((h - image_h) / 2.).floor()),
         );
+        let bounds = Bounds::new(origin, size(logical(image_w), logical(image_h)));
+        let visible = bounds.intersect(&window.content_mask().bounds);
+        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
+            return None;
+        }
         Some(Self {
-            bounds: Bounds::new(origin, size),
+            bounds,
+            visible,
             width,
             height,
+            target: (mode == DisplayMode::Dynamic).then_some((w as u16, h as u16)),
         })
     }
     pub(super) fn remote(self, position: Point<Pixels>, clamp: bool) -> Option<(u16, u16)> {
-        if !clamp && !self.bounds.contains(&position) {
+        if !clamp && !self.visible.contains(&position) {
             return None;
         }
-        let offset = position - self.bounds.origin;
+        let offset =
+            position.clamp(&self.visible.origin, &self.visible.bottom_right()) - self.bounds.origin;
         let x = (offset.x / self.bounds.size.width * f32::from(self.width)) as u16;
         let y = (offset.y / self.bounds.size.height * f32::from(self.height)) as u16;
         Some((x.min(self.width - 1), y.min(self.height - 1)))
@@ -108,20 +143,37 @@ impl Desktop {
     pub(super) fn remote_surface(
         &self,
         screen: &Screen,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (width, height, image) = (screen.width, screen.height, screen.image.clone());
+        let dpi = window.scale_factor();
+        let mode = self.display;
         let viewport = self.viewport.clone();
         let owner = cx.weak_entity();
+        let resize_owner = owner.clone();
         let generation = self.generation;
         let focus = self.focus.clone();
         let captured = self.captured;
         let metrics = self.metrics.clone();
         let first_paint = screen.first_paint.clone();
         let bitmap = canvas(
-            move |area, _, _| {
-                let view = Viewport::fit(area, width, height);
-                viewport.set(view);
+            move |area, window, cx| {
+                let view = Viewport::new(area, width, height, mode, window);
+                let previous = viewport.replace(view);
+                let target = view.and_then(|v| v.target);
+                if target != previous.and_then(|v| v.target) {
+                    window.defer(cx, move |_, cx| {
+                        let _ = resize_owner.update(cx, |this, _| {
+                            if this.generation == generation
+                                && this.display == mode
+                                && let Some(session) = &this.session
+                            {
+                                session.set_resolution(target);
+                            }
+                        });
+                    });
+                }
                 view
             },
             move |area, view, window, cx| {
@@ -134,7 +186,7 @@ impl Desktop {
                         ime::Ime {
                             owner: owner.clone(),
                             generation,
-                            bounds: Bounds::new(view.bounds.origin, size(px(1.), px(1.))),
+                            bounds: Bounds::new(view.visible.origin, size(px(1.), px(1.))),
                         },
                         cx,
                     );
@@ -157,15 +209,46 @@ impl Desktop {
             },
         )
         .size_full();
+        let actual = mode == DisplayMode::Actual;
         let surface = div()
-            .id("rdp-display")
+            .id(("rdp-display", cx.entity_id()))
+            .size_full()
+            .when(actual, |el| {
+                // External raster dimensions: one remote pixel per device pixel.
+                el.flex_none()
+                    .w(px(f32::from(width) / dpi))
+                    .h(px(f32::from(height) / dpi))
+                    .min_size_full()
+            })
+            .track_focus(&self.focus)
+            .child(bitmap);
+        let area = div()
+            .id(("rdp-viewport", cx.entity_id()))
+            .size_full()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().muted)
+            .overflow_hidden()
+            .child(self.bind_input(surface, cx));
+        if !actual {
+            return area.into_any_element();
+        }
+        // The inner input handler can consume remote wheels before the parent
+        // scroll owner sees them. Scrollbars are siblings, not remote hit targets.
+        div()
             .size_full()
             .flex_1()
             .min_h_0()
-            .overflow_hidden()
-            .bg(cx.theme().muted)
-            .track_focus(&self.focus)
-            .child(bitmap);
-        self.bind_input(surface, cx)
+            .min_w_0()
+            .relative()
+            .child(
+                area.flex()
+                    .items_start()
+                    .overflow_scroll()
+                    .track_scroll(&self.pan),
+            )
+            .scrollbar(&self.pan, component::scroll::ScrollbarAxis::Both)
+            .into_any_element()
     }
 }
