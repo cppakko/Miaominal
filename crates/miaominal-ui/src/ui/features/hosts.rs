@@ -4271,7 +4271,8 @@ mod tests {
         telnet.name = "Core Switch".into();
         telnet.host = "switch.lan".into();
 
-        let local = SessionProfile::blank_local("local-shell", 2);
+        let mut local = SessionProfile::blank_local("local-shell", 2);
+        local.name = "zsh".into();
 
         let catalog = Rc::new(CatalogFixture::default());
         catalog.profiles.replace(vec![ssh, telnet, local]);
@@ -4388,6 +4389,12 @@ mod tests {
         // Shortcuts, group filtering and starring are independent of the connection target.
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
+            let open_local = i18n::string_args("hosts.home.open_local", &[("name", "zsh")]);
+            assert_eq!(
+                window.find_by_label(&open_local).bounds(),
+                window.find("quick-host-local-shell:connect").bounds()
+            );
+            window.click("quick-host-local-shell:connect", cx);
             window.click("library-host-ssh-host:sftp", cx);
             assert!(window.try_find("library-host-ssh-host:edit").is_none());
             assert!(window.try_find("library-host-telnet-host:sftp").is_none());
@@ -4434,7 +4441,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             card_actions.borrow().as_slice(),
-            &["sftp:ssh-host", "edit:telnet-host", "edit:ssh-host"]
+            &[
+                "connect:local-shell",
+                "sftp:ssh-host",
+                "edit:telnet-host",
+                "edit:ssh-host"
+            ]
         );
 
         // 1. Right-click on the SSH card shows "Add port forwarding" and triggers the command.

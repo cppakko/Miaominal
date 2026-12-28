@@ -524,7 +524,7 @@ impl AppView {
                     (
                         PrimaryViewKind::Sidebar(SidebarSection::Hosts),
                         PrimaryViewKind::Terminal(id),
-                    ) => self.controllers.session.read(cx).is_opening_ssh(id),
+                    ) => self.controllers.session.read(cx).is_opening_terminal(id),
                     (
                         PrimaryViewKind::Sidebar(SidebarSection::Hosts)
                         | PrimaryViewKind::Terminal(_),

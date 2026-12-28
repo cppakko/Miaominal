@@ -202,6 +202,13 @@ fn local_shortcut(
     let colors = ShellColors::current();
     let (id, label, favorite) = locals[0].clone();
     let button_id = format!("quick-host-{id}");
+    let local = i18n::string("hosts.home.local");
+    let open = i18n::string_args("hosts.home.open_local", &[("name", &label)]);
+    let more = if locals.len() > 1 {
+        i18n::string("hosts.home.choose_local")
+    } else {
+        i18n::string_args("hosts.home.more", &[("name", &label)])
+    };
     let connect_id = id.clone();
     let menu_controller = controller.clone();
     let menu_actions = actions.clone();
@@ -231,11 +238,8 @@ fn local_shortcut(
                 .h_full()
                 .px(space(6.0))
                 .text_color(colors.on_primary_container)
-                .accessibility_label(i18n::string_args(
-                    "hosts.home.connect_name",
-                    &[("name", &label)],
-                ))
-                .tooltip(label.clone())
+                .accessibility_label(open.clone())
+                .tooltip(open)
                 .child(icon)
                 .when(width > 80.0, |b| {
                     b.child(
@@ -243,7 +247,7 @@ fn local_shortcut(
                             .min_w_0()
                             .truncate()
                             .text_size(space(14.0))
-                            .child(label),
+                            .child(local),
                     )
                 })
                 .capture_any_mouse_down(|event, window, _| {
@@ -273,8 +277,8 @@ fn local_shortcut(
                     })
                     .size(space(16.0)),
                 )
-                .accessibility_label(i18n::string("hosts.home.local"))
-                .tooltip(i18n::string("hosts.home.local"))
+                .accessibility_label(more.clone())
+                .tooltip(more)
                 .dropdown_menu(move |mut menu, window, cx| {
                     for (id, name, favorite) in &locals {
                         let controller = controller.clone();
@@ -520,7 +524,7 @@ impl HostsController {
             };
             let local_icon = match local_icon {
                 Some(mark) => mark.render(28.).into_any_element(),
-                None => Icon::new(AppIcon::LaptopMinimal)
+                None => crate::ui::assets::terminal_icon()
                     .size(space(18.))
                     .into_any_element(),
             };

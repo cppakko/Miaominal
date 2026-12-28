@@ -15,7 +15,6 @@ use crate::ui::components::{
 use crate::ui::components::{
     EditorFooterActionTone, editor_footer_button, fab_icon_button, md3_spinner,
 };
-use crate::ui::contracts::workspace::TabKindTag;
 use crate::ui::contracts::{AppCommand, SessionTabDescriptor, TabId, TabOpenRequest};
 use crate::ui::features::session::{
     SessionConnectionState, SessionController, SessionFailureStatus, SessionPurpose,
@@ -124,28 +123,28 @@ impl SessionController {
     ) -> Option<gpui_kit::AnyElement> {
         let (summary, profile_id, purpose, connection_state) = {
             let session = self.tab(tab.id())?;
-            if tab.kind() == TabKindTag::Session
-                && session.purpose == SessionPurpose::Terminal
-                && let Some(progress) = &session.ssh_progress
+            if let Some(progress) = session.ssh_progress.as_ref().filter(|p| p.reconnecting) {
+                return self.render_ssh_reconnect(tab.id(), &session, progress, window, cx);
+            }
+            if matches!(session.connection_state, SessionConnectionState::Connecting)
+                || (matches!(session.connection_state, SessionConnectionState::Ready)
+                    && session.timing.finished.is_some())
+                || session.shows_ssh_failure()
             {
-                if progress.reconnecting {
-                    return self.render_ssh_reconnect(tab.id(), &session, progress, window, cx);
-                }
                 let details = match &session.connection_state {
-                    SessionConnectionState::Connecting | SessionConnectionState::Ready => None,
-                    SessionConnectionState::Failed { error, .. } if session.shows_ssh_failure() => {
+                    SessionConnectionState::Failed { error, .. } => {
                         Some(self.opening_error_details(tab.id(), &session.profile_id, error, cx))
                     }
-                    _ => return None,
+                    _ => None,
                 };
                 return connection::render(
                     tab.id(),
                     &connection::Progress::workspace(
-                        progress.started,
-                        progress.finished,
-                        || progress.label(),
-                        progress.stage.phase == miaominal_ssh::SessionPhase::Failed,
-                        progress.retry,
+                        session.timing.started,
+                        session.timing.finished,
+                        || session.opening_label(),
+                        details.is_some(),
+                        session.ssh_progress.as_ref().is_some_and(|p| p.retry),
                     )?,
                     || session_summary(tab, &session, &self.profiles()),
                     details,
@@ -170,16 +169,6 @@ impl SessionController {
         };
 
         match connection_state {
-            SessionConnectionState::Connecting => Some(self.render_session_connecting_surface(
-                if purpose == SessionPurpose::PortForwarding {
-                    i18n::string("session.workspace.connecting_forwarding_rule")
-                } else {
-                    i18n::string("session.workspace.connecting_to_host")
-                },
-                tab.status().to_owned().into(),
-                summary.into(),
-                rounded,
-            )),
             SessionConnectionState::Failed { error, status } => {
                 Some(self.render_session_failure_surface(
                     SessionFailureView {
@@ -209,7 +198,7 @@ impl SessionController {
                     cx,
                 ))
             }
-            SessionConnectionState::Ready => None,
+            SessionConnectionState::Connecting | SessionConnectionState::Ready => None,
             SessionConnectionState::Exited { .. } => None,
             SessionConnectionState::Disconnected => Some(self.render_session_disconnected_surface(
                 summary,
@@ -269,7 +258,7 @@ impl SessionController {
             }
             if !session.preserved_history_popup_hidden()
                 && let SessionConnectionState::Failed { error, .. } = &session.connection_state
-                && let Some(progress) = session.ssh_progress.as_ref().filter(|p| p.reconnecting)
+                && session.is_ssh_reconnect()
             {
                 let profiles = self.profiles();
                 return Some(
@@ -282,7 +271,7 @@ impl SessionController {
                             .map(|p| p.id.clone()),
                         summary: session_summary(tab, &session, &profiles),
                         error: error.clone().into(),
-                        finished: progress.finished,
+                        finished: session.timing.finished,
                     }
                     .into_any_element(),
                 );
@@ -437,70 +426,6 @@ impl SessionController {
             .into_any_element()
     }
 
-    fn render_session_connecting_surface(
-        &self,
-        title: String,
-        status: SharedString,
-        summary: SharedString,
-        rounded: bool,
-    ) -> gpui_kit::AnyElement {
-        let material = miaominal_settings::current_theme().material;
-        let roles = material.roles;
-        let text_muted = crate::ui::theme::palette_tone_rgb(
-            material.palettes.neutral_variant,
-            if material.dark { 65 } else { 50 },
-        );
-
-        div()
-            .size_full()
-            .when(rounded, |this| this.rounded(px(16.0)))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(roles.background))
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(560.0))
-                    .items_center()
-                    .gap_4()
-                    .px_6()
-                    .py_8()
-                    .child(md3_spinner(64.0).ease(gpui_kit::linear))
-                    .child(
-                        div()
-                            .text_size(miaominal_settings::FontSize::Display.scaled())
-                            .text_color(rgb(roles.on_surface))
-                            .child(title),
-                    )
-                    .when(!summary.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Input.scaled())
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(summary),
-                        )
-                    })
-                    .when(!status.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .w_full()
-                                .px_4()
-                                .py_3()
-                                .rounded(px(16.0))
-                                .bg(color_with_alpha(text_muted, 0x10))
-                                .child(
-                                    div()
-                                        .text_size(miaominal_settings::FontSize::Input.scaled())
-                                        .text_color(rgb(roles.on_surface_variant))
-                                        .child(status),
-                                ),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
     // Only the pill intercepts clicks. History stays scrollable and selectable
     // while the controller blocks writes until the shell is ready again.
     fn render_ssh_reconnect(
@@ -519,7 +444,7 @@ impl SessionController {
             SessionConnectionState::Reconnecting { attempt, .. } => {
                 let seconds = reconnect_delay(attempt)
                     .as_secs()
-                    .saturating_sub(progress.started.elapsed().as_secs())
+                    .saturating_sub(session.timing.started.elapsed().as_secs())
                     .max(1);
                 let retry = i18n::string_args(
                     "session.workspace.retry_in",
@@ -535,7 +460,7 @@ impl SessionController {
             }
             SessionConnectionState::Connecting => (progress.label(), false),
             SessionConnectionState::Ready => {
-                let age = progress.finished?.elapsed().as_secs_f32();
+                let age = session.timing.finished?.elapsed().as_secs_f32();
                 if age >= 1.6 {
                     return None;
                 }

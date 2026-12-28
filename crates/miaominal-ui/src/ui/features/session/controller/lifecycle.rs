@@ -335,7 +335,7 @@ mod tests {
                     assert_eq!(session.reconnect_attempt, attempt);
                     drop(session);
                     controller.handle_reconnect_timer(id, attempt, "offline".into(), cx);
-                    assert!(!controller.is_opening_ssh(id));
+                    assert!(!controller.is_opening_terminal(id));
                     assert!(controller.tab(id).unwrap().is_terminal_read_only());
                 }
                 controller.schedule_reconnect(id, "last error".into(), cx);
@@ -346,7 +346,7 @@ mod tests {
                 assert_eq!(session.ssh_progress.as_ref().unwrap().label(), i18n::string("session.workspace.reconnect_failed"));
                 drop(session);
                 controller.reconnect_session_tab(id, "studio", true, cx);
-                assert!(!controller.is_opening_ssh(id));
+                assert!(!controller.is_opening_terminal(id));
                 controller.apply_session_event(id, SessionEvent::Connected("studio".into()), false, "studio").unwrap();
                 let session = controller.tab(id).unwrap();
                 assert!(!session.is_terminal_read_only());

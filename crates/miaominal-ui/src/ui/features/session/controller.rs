@@ -177,13 +177,25 @@ pub(super) fn reconnect_delay(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_secs(seconds)
 }
 
-/// Times belong to one SSH attempt, even when the pane isn't being painted.
+/// Track the attempt even while the pane isn't being painted.
+pub(super) struct SessionTiming {
+    pub(super) started: Instant,
+    pub(super) finished: Option<Instant>,
+}
+
+impl Default for SessionTiming {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            finished: None,
+        }
+    }
+}
+
 pub(super) struct SshProgress {
     // Once a shell has been usable, subsequent attempts belong to that
     // terminal's history, including manual retries after automatic retries stop.
     pub(super) reconnecting: bool,
-    pub(super) started: Instant,
-    pub(super) finished: Option<Instant>,
     pub(super) stage: SessionPhaseChange,
     pub(super) retry: bool,
 }
@@ -227,8 +239,6 @@ impl SshProgress {
         Self {
             reconnecting: false,
             retry: false,
-            started: Instant::now(),
-            finished: None,
             stage: SessionPhaseChange {
                 phase: SessionPhase::Connecting,
                 hop: None,
@@ -238,6 +248,7 @@ impl SshProgress {
 }
 
 pub(in crate::ui::features::session) struct SessionTabState {
+    pub(super) timing: SessionTiming,
     pub(super) ssh_progress: Option<SshProgress>,
     pub(in crate::ui::features::session) profile_id: String,
     pub(in crate::ui::features::session) port_forward_rule_id: Option<String>,
@@ -349,10 +360,10 @@ impl SessionConnectionState {
 
 impl SessionTabState {
     pub(in crate::ui) fn set_connection_state(&mut self, connection_state: SessionConnectionState) {
-        if let Some(progress) = &mut self.ssh_progress {
-            match connection_state {
-                SessionConnectionState::Connecting
-                | SessionConnectionState::Reconnecting { .. } => {
+        match connection_state {
+            SessionConnectionState::Connecting | SessionConnectionState::Reconnecting { .. } => {
+                self.timing = SessionTiming::default();
+                if let Some(progress) = &mut self.ssh_progress {
                     *progress = SshProgress {
                         retry: progress.stage.phase == SessionPhase::Failed
                             && !progress.reconnecting,
@@ -361,14 +372,16 @@ impl SessionTabState {
                         ..SshProgress::new()
                     };
                 }
-                SessionConnectionState::Ready | SessionConnectionState::Failed { .. }
-                    if matches!(
-                        self.connection_state,
-                        SessionConnectionState::Connecting
-                            | SessionConnectionState::Reconnecting { .. }
-                    ) =>
-                {
-                    progress.finished = Some(Instant::now());
+            }
+            SessionConnectionState::Ready | SessionConnectionState::Failed { .. }
+                if matches!(
+                    self.connection_state,
+                    SessionConnectionState::Connecting
+                        | SessionConnectionState::Reconnecting { .. }
+                ) =>
+            {
+                self.timing.finished = Some(Instant::now());
+                if let Some(progress) = &mut self.ssh_progress {
                     progress.stage.phase =
                         if matches!(connection_state, SessionConnectionState::Ready) {
                             SessionPhase::Ready
@@ -376,11 +389,28 @@ impl SessionTabState {
                             SessionPhase::Failed
                         };
                 }
-                _ => {}
             }
+            _ => {}
         }
         self.connection_state = connection_state;
         self.preserved_history_popup_hidden = false;
+    }
+
+    pub(super) fn opening_label(&self) -> String {
+        if let Some(progress) = &self.ssh_progress {
+            return progress.label();
+        }
+        i18n::string(
+            match (self.local_terminal, self.timing.finished.is_some()) {
+                (true, false) => "tabs.initial.local_terminal_starting",
+                (true, true) => "session.status.local_running",
+                (false, true) => "session.workspace.connected",
+                (false, false) if self.purpose == SessionPurpose::PortForwarding => {
+                    "session.workspace.connecting_forwarding_rule"
+                }
+                (false, false) => "session.workspace.connecting_to_host",
+            },
+        )
     }
 
     // Only a shell that has been ready can have SSH history to uncover.
@@ -919,6 +949,7 @@ impl SessionController {
             rdp: None,
             terminal,
             connection_state: SessionConnectionState::Connecting,
+            timing: Default::default(),
             ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: Some(profile),
@@ -982,6 +1013,7 @@ impl SessionController {
             rdp: None,
             terminal,
             connection_state: SessionConnectionState::Connecting,
+            timing: Default::default(),
             ssh_progress,
             preserved_history_popup_hidden: false,
             pending_profile: Some(profile),
@@ -1043,6 +1075,7 @@ impl SessionController {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Connecting,
+            timing: Default::default(),
             ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: None,
@@ -1092,6 +1125,7 @@ impl SessionController {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Connecting,
+            timing: Default::default(),
             ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: None,
@@ -1131,11 +1165,11 @@ impl SessionController {
         )
     }
 
-    pub(in crate::ui) fn is_opening_ssh(&self, tab_id: TabId) -> bool {
+    pub(in crate::ui) fn is_opening_terminal(&self, tab_id: TabId) -> bool {
         self.tab(tab_id).is_some_and(|tab| {
-            tab.ssh_progress
-                .as_ref()
-                .is_some_and(|progress| !progress.reconnecting)
+            tab.purpose == SessionPurpose::Terminal
+                && !tab.is_ssh_reconnect()
+                && tab.reconnect_attempt == 0
                 && matches!(tab.connection_state, SessionConnectionState::Connecting)
         })
     }
@@ -2482,6 +2516,7 @@ mod tests {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Ready,
+            timing: Default::default(),
             ssh_progress: None,
             preserved_history_popup_hidden: false,
             pending_profile: None,
