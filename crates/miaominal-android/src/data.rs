@@ -222,7 +222,13 @@ impl MobileData {
             .session_store
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
-        Ok(sessions.iter().map(host_to_dto).collect())
+        // Android has no RDP editor or connection path. Keep these records in
+        // the document, but never offer them to the host picker or editor.
+        Ok(sessions
+            .iter()
+            .filter(|profile| !profile.is_rdp())
+            .map(host_to_dto)
+            .collect())
     }
 
     pub(crate) fn save_host(&self, update: HostUpdate) -> Result<HostDto, BackendError> {
@@ -241,17 +247,32 @@ impl MobileData {
             Some(index) => sessions[index].clone(),
             None => SessionProfile::blank(update.id.clone(), sessions.len() + 1),
         };
+        if profile.is_rdp() || update.kind == Some(crate::dto::ProfileKindDto::Rdp) {
+            return Err(BackendError::Unsupported {
+                capability: "RDP host editing".to_string(),
+            });
+        }
         apply_host_update(&mut profile, &update);
         profile.ensure_auth_method();
-        match index {
-            Some(index) => sessions[index] = profile.clone(),
-            None => sessions.push(profile.clone()),
+        if let Some(index) = index
+            && sessions[index].kind == profile.kind
+        {
+            // Same-protocol metadata updates still work with a locked vault.
+            sessions[index] = profile;
+            inner
+                .session_store
+                .save(&sessions)
+                .map_err(BackendError::from_storage)?;
+            return Ok(host_to_dto(&sessions[index]));
         }
-        inner
-            .session_store
-            .save(&sessions)
+        // Creating a host or changing protocols must clear stale credential slots.
+        let service = ProfileService::new(Some(inner.session_store.clone()), inner.secrets.clone());
+        let saved_index = index.unwrap_or(sessions.len());
+        let mut selected = index;
+        service
+            .save_profile(&mut sessions, &mut selected, profile)
             .map_err(BackendError::from_storage)?;
-        Ok(host_to_dto(&profile))
+        Ok(host_to_dto(&sessions[saved_index]))
     }
 
     /// Replace the routing configuration of one host (entry proxy + jump
@@ -292,13 +313,19 @@ impl MobileData {
                     detail: "the jump chain cannot include the same host twice".to_string(),
                 });
             }
-            if !sessions.iter().any(|profile| profile.id == *jump_id) {
+            if !sessions
+                .iter()
+                .any(|profile| profile.id == *jump_id && profile.is_ssh())
+            {
                 return Err(BackendError::InvalidArgument {
-                    detail: format!("jump host {jump_id} does not exist"),
+                    detail: format!("SSH jump host {jump_id} does not exist"),
                 });
             }
         }
-        let Some(profile) = sessions.iter_mut().find(|profile| profile.id == profile_id) else {
+        let Some(profile) = sessions
+            .iter_mut()
+            .find(|profile| profile.id == profile_id && !profile.is_rdp())
+        else {
             return Err(BackendError::InvalidArgument {
                 detail: format!("host {profile_id} does not exist"),
             });
@@ -323,24 +350,22 @@ impl MobileData {
             .session_store
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
-        let Some(index) = sessions.iter().position(|profile| profile.id == id) else {
+        let Some(index) = sessions
+            .iter()
+            .position(|profile| profile.id == id && !profile.is_rdp())
+        else {
             return Ok(false);
         };
-        sessions.remove(index);
-        // Keep jump-chain references coherent: a deleted host must not be
-        // referenced by remaining profiles.
-        for profile in &mut sessions {
+        // Keep jump-chain references coherent without editing desktop-only hosts.
+        for profile in sessions.iter_mut().filter(|profile| !profile.is_rdp()) {
             profile
                 .proxy_jump_profile_ids
                 .retain(|candidate| candidate != id);
         }
-        inner
-            .session_store
-            .save(&sessions)
+        let service = ProfileService::new(Some(inner.session_store.clone()), inner.secrets.clone());
+        service
+            .delete_and_persist_profile(&mut sessions, &mut None, index)
             .map_err(BackendError::from_storage)?;
-        // Credentials for the removed host are deleted best-effort; a locked
-        // vault keeps its ciphertext until the next unlock.
-        inner.secrets.delete_all(id);
         Ok(true)
     }
 
@@ -350,25 +375,48 @@ impl MobileData {
         kind: CredentialKindDto,
         action: CredentialAction,
     ) -> Result<CredentialHealth, BackendError> {
-        let mut inner = self.lock();
+        let inner = self.lock();
+        let mut sessions = inner
+            .session_store
+            .load(&inner.secrets)
+            .map_err(BackendError::from_storage)?;
+        let Some(profile) = sessions
+            .iter_mut()
+            .find(|profile| profile.id == profile_id && !profile.is_rdp())
+        else {
+            return Err(BackendError::InvalidArgument {
+                detail: "host is not available on Android".to_string(),
+            });
+        };
         let secret_kind = credential_secret_kind(kind);
-        match action {
-            CredentialAction::Keep => {}
+        let stored = match action {
+            CredentialAction::Keep => {
+                return Ok(credential_health_for(&inner.secrets, profile_id, kind));
+            }
             CredentialAction::Set { value } => {
                 inner
                     .secrets
                     .set(profile_id, secret_kind, &value)
                     .map_err(BackendError::from_storage)?;
-                set_host_stored_flag(&mut inner, profile_id, kind, true)?;
+                true
             }
             CredentialAction::Clear => {
                 inner
                     .secrets
                     .delete(profile_id, secret_kind)
                     .map_err(BackendError::from_storage)?;
-                set_host_stored_flag(&mut inner, profile_id, kind, false)?;
+                false
             }
+        };
+        match kind {
+            CredentialKindDto::Password => profile.has_stored_password = stored,
+            CredentialKindDto::Passphrase => profile.has_stored_passphrase = stored,
+            _ => return Ok(credential_health_for(&inner.secrets, profile_id, kind)),
         }
+        inner
+            .session_store
+            .save(&sessions)
+            .map_err(BackendError::from_storage)?;
         Ok(credential_health_for(&inner.secrets, profile_id, kind))
     }
 
@@ -378,6 +426,17 @@ impl MobileData {
         kind: CredentialKindDto,
     ) -> CredentialHealth {
         let inner = self.lock();
+        if inner
+            .session_store
+            .load(&inner.secrets)
+            .map_or(true, |sessions| {
+                sessions
+                    .iter()
+                    .any(|profile| profile.id == profile_id && profile.is_rdp())
+            })
+        {
+            return CredentialHealth::Missing;
+        }
         credential_health_for(&inner.secrets, profile_id, kind)
     }
 
@@ -389,6 +448,7 @@ impl MobileData {
             .map_err(BackendError::from_storage)?;
         Ok(sessions
             .iter()
+            .filter(|profile| profile.is_ssh())
             .flat_map(|profile| {
                 profile
                     .port_forwarding_rules
@@ -414,7 +474,7 @@ impl MobileData {
             .map_err(BackendError::from_storage)?;
         let Some(profile) = sessions
             .iter_mut()
-            .find(|profile| profile.id == forward.profile_id)
+            .find(|profile| profile.id == forward.profile_id && profile.is_ssh())
         else {
             return Err(BackendError::InvalidArgument {
                 detail: format!("host {} does not exist", forward.profile_id),
@@ -451,7 +511,10 @@ impl MobileData {
             .session_store
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
-        let Some(profile) = sessions.iter_mut().find(|profile| profile.id == profile_id) else {
+        let Some(profile) = sessions
+            .iter_mut()
+            .find(|profile| profile.id == profile_id && profile.is_ssh())
+        else {
             return Ok(false);
         };
         let previous = profile.port_forwarding_rules.len();
@@ -479,7 +542,10 @@ impl MobileData {
             .session_store
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
-        let Some(profile) = sessions.iter_mut().find(|profile| profile.id == profile_id) else {
+        let Some(profile) = sessions
+            .iter_mut()
+            .find(|profile| profile.id == profile_id && profile.is_ssh())
+        else {
             return Ok(false);
         };
         let Some(rule) = profile
@@ -594,11 +660,15 @@ impl MobileData {
         &self,
         host_id: &str,
     ) -> Result<SessionLaunchContext, BackendError> {
+        let _sync_guard = miaominal_secrets::lock_sync_data();
         let inner = self.lock();
-        let sessions = inner
+        let mut sessions = inner
             .session_store
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
+        // Terminal, SFTP, forwarding and agent launches all use SSH on Android.
+        // Restrict both the target and the set used for jump resolution.
+        sessions.retain(SessionProfile::is_ssh);
         let profile = sessions
             .iter()
             .find(|profile| profile.id == host_id)
@@ -805,7 +875,7 @@ impl MobileData {
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
         for profile in &mut sessions {
-            if profile.managed_key_id == key_id {
+            if !profile.is_rdp() && profile.managed_key_id == key_id {
                 profile.managed_key_id.clear();
                 if profile.auth_method == Some(miaominal_core::profile::AuthMethod::ManagedKey) {
                     profile.auth_method = Some(miaominal_core::profile::AuthMethod::Password);
@@ -1680,30 +1750,6 @@ fn credential_health_for(
         Err(error) if SecretStore::is_locked_error(&error) => CredentialHealth::Locked,
         Err(error) => classify_credential_error(&error),
     }
-}
-
-fn set_host_stored_flag(
-    inner: &mut DataInner,
-    profile_id: &str,
-    kind: CredentialKindDto,
-    stored: bool,
-) -> Result<(), BackendError> {
-    let mut sessions = inner
-        .session_store
-        .load(&inner.secrets)
-        .map_err(BackendError::from_storage)?;
-    let Some(profile) = sessions.iter_mut().find(|profile| profile.id == profile_id) else {
-        return Ok(());
-    };
-    match kind {
-        CredentialKindDto::Password => profile.has_stored_password = stored,
-        CredentialKindDto::Passphrase => profile.has_stored_passphrase = stored,
-        _ => return Ok(()),
-    }
-    inner
-        .session_store
-        .save(&sessions)
-        .map_err(BackendError::from_storage)
 }
 
 fn set_proxy_stored_flag(

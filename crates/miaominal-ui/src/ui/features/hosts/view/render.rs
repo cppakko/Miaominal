@@ -62,11 +62,14 @@ enum HostShortcut {
     Sftp,
     Edit,
     EditOnly,
+    Rdp,
 }
 
 impl HostShortcut {
     fn for_profile(profile: &SessionProfile) -> Self {
-        if !profile.is_ssh() {
+        if profile.is_rdp() {
+            Self::Rdp
+        } else if !profile.is_ssh() {
             Self::EditOnly
         } else if profile.edit_shortcut {
             Self::Edit
@@ -108,8 +111,12 @@ fn build_host_context_menu(
     let edit_id = profile_id.clone();
     let menu = menu
         .item(
-            PopupMenuItem::new(i18n::string("hosts.home.connect"))
-                .on_click(move |_, window, cx| connect.connect(connect_id.clone(), window, cx)),
+            PopupMenuItem::new(i18n::string(if shortcut == HostShortcut::Rdp {
+                "rdp.launch_title"
+            } else {
+                "hosts.home.connect"
+            }))
+            .on_click(move |_, window, cx| connect.connect(connect_id.clone(), window, cx)),
         )
         .item(
             PopupMenuItem::new(i18n::string("hosts.home.edit"))
@@ -122,8 +129,9 @@ fn build_host_context_menu(
             }
         });
     }));
-    // SFTP, Remote desktop, and port forwarding are SSH-only capabilities; local and Telnet hosts do not expose them.
-    let menu = if shortcut != HostShortcut::EditOnly {
+    // The extra Remote desktop… action launches from SSH only. A saved RDP
+    // host uses the normal connect request above, like every other host.
+    let menu = if matches!(shortcut, HostShortcut::Sftp | HostShortcut::Edit) {
         let pin_edit = shortcut == HostShortcut::Sftp;
         let sftp_actions = actions.clone();
         menu.item(
@@ -135,7 +143,14 @@ fn build_host_context_menu(
         )
         .item(
             PopupMenuItem::new(i18n::string("rdp.open_menu")).on_click(move |_, _, cx| {
-                rdp_controller.update(cx, |_, cx| {
+                rdp_controller.update(cx, |owner, cx| {
+                    if !owner
+                        .profiles()
+                        .iter()
+                        .any(|p| p.id == rdp_id && p.is_ssh())
+                    {
+                        return;
+                    }
                     cx.emit(crate::ui::contracts::AppCommand::OpenTab(
                         crate::ui::contracts::TabOpenRequest::Rdp {
                             profile_id: rdp_id.clone(),
@@ -384,7 +399,7 @@ fn profile_item(
                     host_icon!("folder"),
                     actions.open_sftp.clone(),
                 ),
-                HostShortcut::Edit | HostShortcut::EditOnly => (
+                HostShortcut::Edit | HostShortcut::EditOnly | HostShortcut::Rdp => (
                     "edit",
                     "hosts.home.edit",
                     Icon::new(AppIcon::Edit),
@@ -512,7 +527,7 @@ impl HostsController {
                     HostMarker::Ungrouped.resolve(
                         Some(icon),
                         draft.favorite.unwrap_or(local.is_favorite),
-                        false,
+                        local.kind,
                         &local.tags,
                     )
                 })

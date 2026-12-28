@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::contracts::{TabOpenRequest, overlay::OverlaySnapshot};
+use miaominal_core::profile::{ProfileKind, RdpOpenMode};
 use miaominal_services::{
     RdpConnectionMode, RdpLaunchOptions, RdpRuntimeState, RdpSessionSnapshot, RdpSnapshot,
 };
@@ -448,19 +449,16 @@ mod tests {
             })
         });
         owner.update(cx, |owner, cx| {
-            // Preselected whenever it can apply. Whether it can also depends on the
-            // configured client (mstsc / SDL FreeRDP accept passwords), so only the
-            // relation is fixed here.
             owner.open_rdp_launch("password", cx);
             let draft = owner.rdp_launch_draft().unwrap();
-            assert_eq!(draft.reuse, draft.reuse_unavailable.is_none());
-            owner.set_rdp_launch(None, Some(false), cx);
-            owner.open_rdp_launch("password", cx);
+            assert!(!draft.reuse);
+            owner.set_rdp_launch(None, Some(true), cx);
             assert_eq!(
                 owner.rdp_launch_draft().unwrap().reuse,
-                draft.reuse_unavailable.is_none(),
-                "reopening restores the default"
+                draft.reuse_unavailable.is_none()
             );
+            owner.open_rdp_launch("password", cx);
+            assert!(!owner.rdp_launch_draft().unwrap().reuse);
             owner.dismiss_rdp_launch(cx);
             for (id, reason) in [
                 ("key", "rdp.reuse_unavailable_auth"),
@@ -510,6 +508,7 @@ pub(in crate::ui) enum RdpAction {
 #[derive(Clone, Debug)]
 pub(in crate::ui::features::session) struct OwnedRdpSession {
     id: String,
+    profile_kind: ProfileKind,
     prompt_tab: Option<TabId>,
 }
 
@@ -578,7 +577,7 @@ impl SessionController {
             .profiles
             .borrow()
             .iter()
-            .find(|p| p.id == profile_id && p.kind == miaominal_core::profile::ProfileKind::Ssh)
+            .find(|p| p.id == profile_id && p.is_ssh())
             .cloned()
         else {
             // E.g. quick-connect tabs whose profile is not saved in the catalog.
@@ -591,12 +590,11 @@ impl SessionController {
             // A pending close/disconnect confirmation must not be dropped silently.
             return;
         }
-        // Opening any entry point creates the same transient defaults. Reusing the SSH
-        // password is preselected whenever it can apply; otherwise it stays off and disabled.
+        // Sharing a password between protocols requires consent on every launch.
         let reuse_unavailable = reuse_unavailable_reason(&profile);
         *self.rdp_launch.borrow_mut() = Some(RdpLaunchDraft {
             name: profile.connection_label(),
-            reuse: reuse_unavailable.is_none(),
+            reuse: false,
             reuse_unavailable,
             host: profile.host.clone(),
             ssh_target: ssh_target(&profile),
@@ -685,6 +683,7 @@ impl SessionController {
             draft.mode,
             miaominal_settings::current_settings().rdp_client.clone(),
         )
+        .with_profile_kind(ProfileKind::Ssh)
         .with_port(port)
         .with_reuse_ssh_password(draft.reuse && draft.reuse_unavailable.is_none());
         cx.emit(AppCommand::OpenTab(TabOpenRequest::RdpConnect {
@@ -692,6 +691,54 @@ impl SessionController {
             options,
         }));
         cx.notify();
+    }
+    /// Reject unsupported saved modes before prompting for credentials or reusing a tunnel.
+    pub(in crate::ui) fn validate_rdp_launch(
+        &self,
+        profile_id: &str,
+        options: &RdpLaunchOptions,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let profiles = self.profiles.borrow();
+        let Some(profile) = profiles.iter().find(|p| p.id == profile_id) else {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "trusted.messages.profile_not_found",
+            )));
+            return false;
+        };
+        let rdp = profile.rdp.as_ref();
+        let issue = match profile.kind {
+            kind if !options.matches_profile_kind(kind) => Some("rdp.protocol_changed"),
+            ProfileKind::Ssh => None,
+            ProfileKind::Rdp if rdp.is_some_and(|r| r.open_mode == RdpOpenMode::Embedded) => {
+                Some("rdp.embedded_unavailable")
+            }
+            ProfileKind::Rdp
+                if options.mode() == RdpConnectionMode::SshTunnel
+                    || rdp.is_some_and(|r| r.connection_mode == RdpConnectionMode::SshTunnel) =>
+            {
+                Some("rdp.tunnel_unavailable")
+            }
+            ProfileKind::Rdp
+                if profile.username.trim().is_empty()
+                    && (profile.has_stored_password || !profile.password.is_empty()) =>
+            {
+                Some("errors.profile.validation.username_required")
+            }
+            ProfileKind::Rdp => None,
+            _ => Some("rdp.protocol_changed"),
+        };
+        if let Some(issue) = issue {
+            self.notify_rdp_failure(
+                &format!("launch-{profile_id}"),
+                &profile.connection_label(),
+                &i18n::string(issue),
+                cx,
+            );
+            cx.notify();
+            return false;
+        }
+        true
     }
     pub(in crate::ui) fn rdp_requires_unlock(
         &self,
@@ -705,6 +752,10 @@ impl SessionController {
         let Some(profile) = profiles.iter().find(|p| p.id == profile_id) else {
             return false;
         };
+        if profile.is_rdp() {
+            // Never inspect SSH routes, key passphrases or proxy credentials for a desktop.
+            return profile.password.is_empty() && profile.has_stored_password;
+        }
         if options.mode() == RdpConnectionMode::Direct {
             return options.reuses_ssh_password()
                 && profile.effective_auth_method() == AuthMethod::Password
@@ -743,13 +794,16 @@ impl SessionController {
             .cloned()
         else {
             cx.emit(AppCommand::Feedback(i18n::string(
-                "rdp.profile_unavailable",
+                "trusted.messages.profile_not_found",
             )));
             return;
         };
         // One tunnel per profile and remote port: another launch opens a client on it
         // instead of a second SSH connection that would only compete for the same session.
-        if let Some(existing) = self.reusable_rdp_tunnel(profile_id, &options) {
+        if profile.is_ssh()
+            && options.matches_profile_kind(ProfileKind::Ssh)
+            && let Some(existing) = self.reusable_rdp_tunnel(profile_id, &options)
+        {
             self.reuse_rdp_tunnel(&existing, options, cx);
             return;
         }
@@ -789,6 +843,7 @@ impl SessionController {
         });
         self.rdp_sessions.borrow_mut().push(OwnedRdpSession {
             id: runtime.id().to_string(),
+            profile_kind: profile.kind,
             prompt_tab,
         });
         cx.emit(AppCommand::Feedback(i18n::string_args(
@@ -960,6 +1015,11 @@ impl SessionController {
                     if now.mode() == RdpConnectionMode::Direct
                         && was != Some(&RdpRuntimeState::ClientRunning) =>
                 {
+                    if session.profile_kind == ProfileKind::Rdp {
+                        cx.emit(AppCommand::RdpClientStarted {
+                            profile_id: now.profile_id().to_string(),
+                        });
+                    }
                     messages.push(i18n::string_args(
                         "rdp.direct_started",
                         &[("name", now.profile_name())],
@@ -1042,34 +1102,37 @@ impl SessionController {
         cx.notify();
     }
     pub(in crate::ui) fn rdp_action(&self, id: &str, action: RdpAction, cx: &mut Context<Self>) {
-        if !self
+        let Some(kind) = self
             .rdp_sessions
             .borrow()
             .iter()
-            .any(|session| session.id == id)
-        {
+            .find(|session| session.id == id)
+            .map(|session| session.profile_kind)
+        else {
             return;
-        }
+        };
         let Some(runtime) = self.rdp_service().snapshot().session(id).cloned() else {
             return;
         };
-        if action == RdpAction::Reconnect
-            && self.rdp_requires_unlock(
-                runtime.profile_id(),
-                &RdpLaunchOptions::new(
-                    runtime.mode(),
-                    miaominal_settings::current_settings().rdp_client.clone(),
-                ),
+        if action == RdpAction::Reconnect {
+            let options = RdpLaunchOptions::new(
+                runtime.mode(),
+                miaominal_settings::current_settings().rdp_client.clone(),
             )
-        {
-            cx.emit(AppCommand::vault_unlock(
-                crate::ui::contracts::commands::DeferredAppCommand::Session(
-                    crate::ui::contracts::commands::SessionDeferredCommand::RestartRdp(
-                        id.to_string(),
+            .with_profile_kind(kind);
+            if !self.validate_rdp_launch(runtime.profile_id(), &options, cx) {
+                return;
+            }
+            if self.rdp_requires_unlock(runtime.profile_id(), &options) {
+                cx.emit(AppCommand::vault_unlock(
+                    crate::ui::contracts::commands::DeferredAppCommand::Session(
+                        crate::ui::contracts::commands::SessionDeferredCommand::RestartRdp(
+                            id.to_string(),
+                        ),
                     ),
-                ),
-            ));
-            return;
+                ));
+                return;
+            }
         }
         if action == RdpAction::Disconnect && runtime.active_connections() > 0 {
             *self.rdp_confirmation.borrow_mut() = Some(RdpConfirmation::Disconnect(id.to_string()));

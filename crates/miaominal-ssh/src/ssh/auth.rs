@@ -48,6 +48,10 @@ pub fn hydrate_profile_from_secrets(
     mut profile: SessionProfile,
     secrets: &SecretStore,
 ) -> SessionProfile {
+    // Shared with Telnet. Remote desktops read only their own password in RdpService.
+    if !profile.is_ssh() && !profile.is_telnet() {
+        return profile;
+    }
     let needs_password = profile.password.is_empty() && profile.has_stored_password;
     let needs_passphrase = profile.passphrase.is_empty() && profile.has_stored_passphrase;
 
@@ -154,6 +158,9 @@ pub async fn authenticate<H>(
 where
     H: client::Handler<Error = anyhow::Error> + Send,
 {
+    if !profile.is_ssh() {
+        bail!("SSH authentication requires an SSH profile");
+    }
     let auth_method = profile.effective_auth_method();
     let SessionProfile {
         username,

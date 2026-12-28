@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow};
-use miaominal_core::profile::{ImportIssue, ImportedBatch, SessionProfile};
+use miaominal_core::profile::{ImportIssue, ImportedBatch, RdpConnectionMode, SessionProfile};
 use miaominal_secrets::{SecretKind, SecretStore, StoredProfileSecrets};
 use miaominal_storage::config_store::store::SessionStore;
 use std::collections::HashSet;
@@ -64,11 +64,11 @@ impl ProfileService {
 
     pub fn commit_profile_secrets(&self, profile: &SessionProfile) -> Result<()> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
-        if !profile.password.is_empty() {
+        if !profile.is_local() && !profile.password.is_empty() {
             self.secrets
                 .set(&profile.id, SecretKind::Password, &profile.password)?;
         }
-        if !profile.passphrase.is_empty() {
+        if profile.is_ssh() && !profile.passphrase.is_empty() {
             self.secrets
                 .set(&profile.id, SecretKind::Passphrase, &profile.passphrase)?;
         }
@@ -97,14 +97,45 @@ impl ProfileService {
         &self,
         sessions: &mut Vec<SessionProfile>,
         selected_profile: &mut Option<usize>,
-        profile: SessionProfile,
+        mut profile: SessionProfile,
     ) -> Result<UpsertProfileOutcome> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
-        let previous_sessions = sessions.clone();
         let previous_selection = *selected_profile;
+        let previous = previous_selection.and_then(|index| sessions.get(index));
+        if profile.id.trim().is_empty()
+            || (previous_selection.is_some() && previous.is_none_or(|old| old.id != profile.id))
+            || sessions.iter().enumerate().any(|(index, old)| {
+                Some(index) != previous_selection && old.id.eq_ignore_ascii_case(&profile.id)
+            })
+        {
+            return Err(anyhow!("invalid or conflicting host ID"));
+        }
+        if profile.is_rdp() {
+            profile = prepare_rdp_profile(profile, previous, sessions)?;
+        } else {
+            profile.rdp = None;
+        }
         let previous_secrets = self.secrets.get_profile_secrets(&profile.id)?;
-
-        if let Err(error) = self.commit_profile_secrets(&profile) {
+        let same_protocol = previous.is_some_and(|old| old.kind == profile.kind);
+        if let Some(old) = previous.filter(|_| !same_protocol) {
+            // A revealed password or a hydrated profile may have been copied
+            // into the new draft. Never silently reuse that value across protocols.
+            for value in [&profile.password, &profile.passphrase] {
+                if !value.is_empty()
+                    && (value == &old.password
+                        || value == &old.passphrase
+                        || previous_secrets.password.as_ref() == Some(value)
+                        || previous_secrets.passphrase.as_ref() == Some(value))
+                {
+                    return Err(anyhow!(
+                        "clear the previous credentials before changing protocol"
+                    ));
+                }
+            }
+        }
+        let previous_sessions = sessions.clone();
+        let same_kind = previous.filter(|_| same_protocol);
+        if let Err(error) = self.save_credentials(&mut profile, same_kind, &previous_secrets) {
             return match self.restore_profile_secrets(&profile.id, &previous_secrets) {
                 Ok(()) => Err(error),
                 Err(rollback_error) => Err(anyhow!(
@@ -128,28 +159,80 @@ impl ProfileService {
         Ok(outcome)
     }
 
+    fn save_credentials(
+        &self,
+        profile: &mut SessionProfile,
+        same_kind: Option<&SessionProfile>,
+        stored: &StoredProfileSecrets,
+    ) -> Result<()> {
+        // Empty inputs can keep a slot only if the existing same-protocol host
+        // actually owns it. Numeric IDs can have orphaned keyring entries.
+        if profile.is_local() {
+            profile.password.clear();
+        }
+        if !profile.is_ssh() {
+            profile.passphrase.clear();
+        }
+        let keep_password = !profile.is_local()
+            && same_kind.is_some_and(|old| old.has_stored_password)
+            && stored.password.is_some();
+        let keep_passphrase = profile.is_ssh()
+            && same_kind.is_some_and(|old| old.has_stored_passphrase)
+            && stored.passphrase.is_some();
+        if (same_kind.is_none() || profile.is_local())
+            && profile.password.is_empty()
+            && stored.password.is_some()
+        {
+            self.secrets.delete(&profile.id, SecretKind::Password)?;
+        }
+        if (same_kind.is_none() || !profile.is_ssh())
+            && profile.passphrase.is_empty()
+            && stored.passphrase.is_some()
+        {
+            self.secrets.delete(&profile.id, SecretKind::Passphrase)?;
+        }
+        self.commit_profile_secrets(profile)?;
+        profile.has_stored_password = keep_password || !profile.password.is_empty();
+        profile.has_stored_passphrase = keep_passphrase || !profile.passphrase.is_empty();
+        // The shared host catalog holds metadata only. Connections hydrate on demand.
+        profile.password.clear();
+        profile.passphrase.clear();
+        Ok(())
+    }
+
     fn restore_profile_secrets(
         &self,
         profile_id: &str,
         previous: &StoredProfileSecrets,
     ) -> Result<()> {
-        restore_secret(
+        let password = restore_secret(
             &self.secrets,
             profile_id,
             SecretKind::Password,
             previous.password.as_deref(),
-        )?;
-        restore_secret(
+        );
+        let passphrase = restore_secret(
             &self.secrets,
             profile_id,
             SecretKind::Passphrase,
             previous.passphrase.as_deref(),
-        )
+        );
+        password.and(passphrase)
     }
 
     pub fn next_profile_id(&self, sessions: &[SessionProfile]) -> String {
-        let existing_ids: HashSet<&str> =
-            sessions.iter().map(|profile| profile.id.as_str()).collect();
+        // A deleted SSH entry must not silently rebind an RDP tunnel to a
+        // newly created, unrelated host that reused the same numeric ID.
+        let existing_ids: HashSet<_> = sessions
+            .iter()
+            .map(|profile| profile.id.as_str())
+            .chain(
+                sessions
+                    .iter()
+                    .filter_map(|profile| profile.rdp.as_ref()?.ssh_profile_id.as_deref()),
+            )
+            .map(str::to_ascii_lowercase)
+            .collect();
         let mut next = sessions.len() + 1;
         loop {
             let candidate = format!("session-{next}");
@@ -190,7 +273,13 @@ impl ProfileService {
         }
 
         let mut duplicated = sessions[index].clone();
-        duplicated.id = self.next_profile_id(sessions);
+        // Duplicating is a metadata-only operation. Use a fresh slot even if a
+        // deleted profile left credentials behind under a reusable numeric ID.
+        duplicated.id = format!("session-{}", uuid::Uuid::new_v4());
+        duplicated.password.clear();
+        duplicated.passphrase.clear();
+        duplicated.has_stored_password = false;
+        duplicated.has_stored_passphrase = false;
         duplicated.name = duplicate_name;
         duplicated.is_favorite = false;
         duplicated.last_connected_at = None;
@@ -206,28 +295,33 @@ impl ProfileService {
         selected_profile: &mut Option<usize>,
         index: usize,
     ) -> Option<DeleteProfileOutcome> {
-        if index >= sessions.len() {
-            return None;
+        let _sync_guard = miaominal_secrets::lock_sync_data();
+        let profile = sessions.get(index)?;
+        if profile.is_rdp() {
+            // Keep the host if its password cannot be removed.
+            self.delete_profile_credentials(&profile.id).ok()?;
+        } else {
+            self.secrets.delete_all(&profile.id);
         }
+        Some(remove_profile(sessions, selected_profile, index))
+    }
 
-        let removed = sessions.remove(index);
-        self.secrets.delete_all(&removed.id);
-
-        *selected_profile = match *selected_profile {
-            Some(selected) if selected == index => {
-                if sessions.is_empty() {
-                    None
-                } else if index >= sessions.len() {
-                    Some(sessions.len() - 1)
-                } else {
-                    Some(index)
-                }
+    fn delete_profile_credentials(&self, profile_id: &str) -> Result<StoredProfileSecrets> {
+        let previous = self.secrets.get_profile_secrets(profile_id)?;
+        for (kind, stored) in [
+            (SecretKind::Password, previous.password.is_some()),
+            (SecretKind::Passphrase, previous.passphrase.is_some()),
+        ] {
+            if stored && let Err(error) = self.secrets.delete(profile_id, kind) {
+                return match self.restore_profile_secrets(profile_id, &previous) {
+                    Ok(()) => Err(error),
+                    Err(rollback_error) => Err(anyhow!(
+                        "failed to delete profile credentials: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
+                    )),
+                };
             }
-            Some(selected) if selected > index => Some(selected - 1),
-            other => other,
-        };
-
-        Some(DeleteProfileOutcome { removed })
+        }
+        Ok(previous)
     }
 
     /// Delete profile credentials and session metadata under one sync-data
@@ -247,42 +341,8 @@ impl ProfileService {
         let previous_sessions = sessions.clone();
         let previous_selection = *selected_profile;
         let profile_id = sessions[index].id.clone();
-        let previous_secrets = self.secrets.get_profile_secrets(&profile_id)?;
-
-        for (kind, previous) in [
-            (SecretKind::Password, previous_secrets.password.as_deref()),
-            (
-                SecretKind::Passphrase,
-                previous_secrets.passphrase.as_deref(),
-            ),
-        ] {
-            if previous.is_some()
-                && let Err(error) = self.secrets.delete(&profile_id, kind)
-            {
-                return match self.restore_profile_secrets(&profile_id, &previous_secrets) {
-                    Ok(()) => Err(error),
-                    Err(rollback_error) => Err(anyhow!(
-                        "failed to delete profile credentials: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
-                    )),
-                };
-            }
-        }
-
-        let removed = sessions.remove(index);
-        *selected_profile = match *selected_profile {
-            Some(selected) if selected == index => {
-                if sessions.is_empty() {
-                    None
-                } else if index >= sessions.len() {
-                    Some(sessions.len() - 1)
-                } else {
-                    Some(index)
-                }
-            }
-            Some(selected) if selected > index => Some(selected - 1),
-            other => other,
-        };
-        let outcome = DeleteProfileOutcome { removed };
+        let previous_secrets = self.delete_profile_credentials(&profile_id)?;
+        let outcome = remove_profile(sessions, selected_profile, index);
 
         if let Err(error) = self.persist_sessions(sessions) {
             *sessions = previous_sessions;
@@ -309,12 +369,12 @@ impl ProfileService {
         let mut staged_profiles = Vec::with_capacity(imported_count);
 
         for draft in sessions {
-            let profile_id = next_imported_profile_id(existing_sessions, &staged_profiles);
+            let profile_id = format!("session-{}", uuid::Uuid::new_v4());
             staged_profiles.push(draft.into_session_profile(profile_id));
         }
 
         let mut committed_secret_ids = Vec::new();
-        for profile in &staged_profiles {
+        for profile in &mut staged_profiles {
             if profile.has_stored_password || profile.has_stored_passphrase {
                 committed_secret_ids.push(profile.id.clone());
             }
@@ -323,6 +383,8 @@ impl ProfileService {
                 self.rollback_imported_profile_secrets(&committed_secret_ids);
                 return Err(error);
             }
+            profile.password.clear();
+            profile.passphrase.clear();
         }
 
         let original_len = existing_sessions.len();
@@ -340,6 +402,72 @@ impl ProfileService {
     }
 }
 
+fn remove_profile(
+    sessions: &mut Vec<SessionProfile>,
+    selected_profile: &mut Option<usize>,
+    index: usize,
+) -> DeleteProfileOutcome {
+    let mut removed = sessions.remove(index);
+    removed.password.clear();
+    removed.passphrase.clear();
+    *selected_profile = match *selected_profile {
+        Some(selected) if selected == index => {
+            sessions.len().checked_sub(1).map(|last| index.min(last))
+        }
+        Some(selected) if selected > index => Some(selected - 1),
+        other => other,
+    };
+    DeleteProfileOutcome { removed }
+}
+
+fn prepare_rdp_profile(
+    profile: SessionProfile,
+    previous: Option<&SessionProfile>,
+    sessions: &[SessionProfile],
+) -> Result<SessionProfile> {
+    if sessions
+        .iter()
+        .any(|host| host.id != profile.id && host.proxy_jump_profile_ids.contains(&profile.id))
+    {
+        return Err(anyhow!(
+            "remove this host from SSH jump chains before switching to RDP"
+        ));
+    }
+    let rdp = profile
+        .rdp
+        .or_else(|| {
+            previous
+                .filter(|old| old.is_rdp())
+                .and_then(|old| old.rdp.clone())
+        })
+        .unwrap_or_default();
+    if rdp.connection_mode == RdpConnectionMode::SshTunnel
+        && !rdp.ssh_profile_id.as_deref().is_some_and(|id| {
+            !id.trim().is_empty()
+                && id != profile.id
+                && sessions.iter().any(|host| host.id == id && host.is_ssh())
+        })
+    {
+        return Err(anyhow!("select an available SSH host for the RDP tunnel"));
+    }
+    // Rebuild from common fields so switching protocols cannot carry over SSH
+    // keys, forwarding rules, shell commands, environment or a key passphrase.
+    Ok(SessionProfile {
+        name: profile.name,
+        group: profile.group,
+        tags: profile.tags,
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        password: profile.password,
+        rdp: Some(rdp),
+        icon: profile.icon,
+        is_favorite: profile.is_favorite,
+        last_connected_at: profile.last_connected_at,
+        ..SessionProfile::blank_rdp(profile.id, 1)
+    })
+}
+
 fn restore_secret(
     secrets: &SecretStore,
     profile_id: &str,
@@ -349,25 +477,6 @@ fn restore_secret(
     match previous {
         Some(value) => secrets.set(profile_id, kind, value),
         None => secrets.delete(profile_id, kind),
-    }
-}
-
-fn next_imported_profile_id(
-    existing_profiles: &[SessionProfile],
-    staged_profiles: &[SessionProfile],
-) -> String {
-    let existing_ids: HashSet<&str> = existing_profiles
-        .iter()
-        .map(|profile| profile.id.as_str())
-        .chain(staged_profiles.iter().map(|profile| profile.id.as_str()))
-        .collect();
-    let mut next = existing_profiles.len() + staged_profiles.len() + 1;
-    loop {
-        let candidate = format!("session-{next}");
-        if !existing_ids.contains(candidate.as_str()) {
-            return candidate;
-        }
-        next += 1;
     }
 }
 

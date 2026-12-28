@@ -865,7 +865,7 @@ impl SessionController {
             .iter()
             .enumerate()
             .find_map(|(profile_index, profile)| {
-                (profile.id == profile_id)
+                (profile.id == profile_id && profile.is_ssh())
                     .then_some(profile)
                     .and_then(|profile| {
                         profile
@@ -2228,6 +2228,7 @@ impl SessionQuerySource for SessionPortsAdapter {
             .pending_profile
             .clone()
             .or_else(|| catalog.profile(&session.profile_id))
+            .filter(|profile| !profile.is_rdp())
     }
 }
 
@@ -2392,7 +2393,8 @@ fn terminal_target(
         .iter()
         .find(|profile| profile.id == session.profile_id)
         .cloned()
-        .or_else(|| session.pending_profile.clone());
+        .or_else(|| session.pending_profile.clone())
+        .filter(|profile| !profile.is_rdp());
     SessionTerminalTarget {
         tab_id: session.tab_id,
         title: session.title.clone(),

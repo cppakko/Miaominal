@@ -600,6 +600,7 @@ vault_passphrase_confirmation = "再次输入本地机密库口令"
 keep_existing = "（已保存，留空则保留）"
 
 [placeholders.host_editor]
+rdp_domain = "用户名已包含域时留空"
 profile_name = "配置名称"
 new_group_name = "新分组名称"
 tags = "输入标签，按回车或逗号添加"
@@ -1502,6 +1503,8 @@ code = "开发"
 radio = "无线"
 
 [hosts.editor.titles]
+add_rdp = "添加 RDP 主机"
+edit_rdp = "编辑 RDP 主机"
 add = "添加主机"
 edit = "编辑主机"
 add_local = "添加本地终端"
@@ -1513,6 +1516,7 @@ edit_telnet = "编辑 Telnet 主机"
 terminal = "终端"
 
 [hosts.editor.profile_kinds]
+rdp = "RDP"
 ssh = "SSH"
 telnet = "Telnet"
 local = "本地终端"
@@ -1544,6 +1548,7 @@ existing = "已有标签"
 choose = "添加标签「{tag}」"
 
 [hosts.editor.fields]
+rdp_domain = "域（可选）"
 address = "地址"
 telnet_agent_exec = "允许 AI 执行命令"
 label = "名称"
@@ -1828,6 +1833,7 @@ match_case = "区分大小写"
 use_regex = "使用正则表达式"
 
 [errors.profile.validation]
+protocol_changed = "此主机的协议已更改。请重新打开编辑器查看最新设置。"
 profile_name_required = "必须填写配置名称。"
 host_required = "必须填写主机。"
 username_required = "必须填写用户名。"
@@ -1843,6 +1849,7 @@ local_working_directory_not_found = "找不到该工作目录：{path}"
 entry_proxy_missing = "所选入口代理已不存在：{id}"
 
 [profile.messages]
+duplicated_without_credentials = "已创建 {name}，未复制密码或私钥口令。"
 new_profile_created = "已创建新的主机配置。填写表单后点击保存。"
 select_profile_to_delete = "请选择一个要删除的主机配置。"
 already_removed = "主机配置 {name} 已被删除。"
@@ -2581,6 +2588,7 @@ grid = "网格视图"
 list = "列表视图"
 
 [hosts.home]
+open_rdp = "打开 {name} 的远程桌面"
 recent = "最近"
 connect = "连接"
 edit = "编辑"
@@ -2645,6 +2653,10 @@ release = "释放输入 (Ctrl+Alt+Esc)"
 capture = "控制桌面"
 
 [rdp]
+protocol_changed = "主机协议已更改。请从主机列表重新打开。"
+embedded_unavailable = "此主机需要内嵌远程桌面。当前版本仅支持外部 RDP 客户端。"
+tunnel_unavailable = "此 RDP 主机需要 SSH 隧道。当前版本仅支持直连独立 RDP 主机。"
+terminal_unavailable = "RDP 主机无法打开终端。请从主机列表打开远程桌面。"
 title = "远程桌面"
 starting = "正在启动…"
 client_started = "等待客户端连接"
@@ -2727,3 +2739,9 @@ stop = "停止测试"
 success = "连接成功 · {ms} ms"
 remove = "移除信任"
 copy = "脚本已复制"
+
+[hosts.editor]
+protocol_change_hint = "保存后将移除原协议的登录凭据。"
+
+[hosts.editor.rdp]
+unsupported_mode = "当前版本的 RDP 主机暂不支持内嵌桌面或 SSH 隧道。保存时会保留这些设置。"

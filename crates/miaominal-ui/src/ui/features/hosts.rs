@@ -30,7 +30,7 @@ use miaominal_core::{
     keychain::ManagedKeyRecord,
     profile::{
         AuthMethod, DEFAULT_SESSION_CHARSET, ImportIssue, ImportSourceKind, ImportedBatch,
-        ProfileKind, SessionEnvironmentVariable, SessionProfile, ShellType,
+        ProfileKind, RdpProfile, SessionEnvironmentVariable, SessionProfile, ShellType,
     },
     proxy::ProxyProfile,
 };
@@ -78,7 +78,9 @@ pub(in crate::ui) struct HostEditorForms {
     tags: Entity<TagEditor>,
     pub(in crate::ui) host_input: Entity<InputState>,
     pub(in crate::ui) port_input: Entity<InputState>,
+    automatic_port: Option<u16>,
     pub(in crate::ui) username_input: Entity<InputState>,
+    rdp_domain_input: Entity<InputState>,
     pub(in crate::ui) password_input: Entity<InputState>,
     pub(in crate::ui) private_key_input: Entity<InputState>,
     pub(in crate::ui) agent_identity_input: Entity<InputState>,
@@ -94,6 +96,7 @@ pub(in crate::ui) struct HostEditorForms {
     /// Telnet: allow the AI assistant to type commands into the terminal.
     pub(in crate::ui) telnet_agent_exec_enabled: bool,
     pub(in crate::ui) profile_kind: ProfileKind,
+    original_kind: ProfileKind,
     pub(in crate::ui) local_shell_input: Entity<InputState>,
     pub(in crate::ui) local_shell_args_input: Entity<InputState>,
     pub(in crate::ui) local_working_directory_input: Entity<InputState>,
@@ -226,7 +229,8 @@ struct HostSaveSubmission {
     editor_revision: u64,
     favorite_override: Option<bool>,
     profile: SessionProfile,
-    is_new: bool,
+    // None when creating a host. Reject edits if another window changed its protocol.
+    original_kind: Option<ProfileKind>,
 }
 
 fn rebase_host_submission(
@@ -235,10 +239,14 @@ fn rebase_host_submission(
     submission: HostSaveSubmission,
 ) -> anyhow::Result<(SessionProfile, Option<usize>)> {
     let mut profile = submission.profile;
-    if submission.is_new {
-        profile.id = service.next_profile_id(profiles);
+    let Some(original_kind) = submission.original_kind else {
+        profile.id = if profile.is_rdp() {
+            format!("rdp-{}", uuid::Uuid::new_v4())
+        } else {
+            service.next_profile_id(profiles)
+        };
         return Ok((profile, None));
-    }
+    };
     let index = resolve_profile_index(profiles, &profile.id).ok_or_else(|| {
         anyhow::anyhow!(i18n::string_args(
             "profile.messages.already_removed",
@@ -246,16 +254,31 @@ fn rebase_host_submission(
         ))
     })?;
     let current = &profiles[index];
-    profile.port_forwarding_rules = current.port_forwarding_rules.clone();
-    profile.remote_path_favorites = current.remote_path_favorites.clone();
+    if current.kind != original_kind {
+        anyhow::bail!(i18n::string("errors.profile.validation.protocol_changed"));
+    }
+    if profile.is_ssh() && current.is_ssh() {
+        profile.port_forwarding_rules = current.port_forwarding_rules.clone();
+        profile.remote_path_favorites = current.remote_path_favorites.clone();
+    }
+    if profile.is_rdp() && current.is_rdp() {
+        // The domain is editable. Keep the latest transport, SSH reference and
+        // open mode even if the catalog changed while waiting for an unlock.
+        let domain = profile.rdp.take().unwrap_or_default().domain;
+        profile.rdp = Some(RdpProfile {
+            domain,
+            ..current.rdp.clone().unwrap_or_default()
+        });
+    }
     profile.is_favorite = submission.favorite_override.unwrap_or(current.is_favorite);
-    profile.edit_shortcut = profile.is_ssh() && current.edit_shortcut;
+    profile.edit_shortcut = profile.is_ssh() && current.is_ssh() && current.edit_shortcut;
     profile.last_connected_at = current.last_connected_at;
     if profile.password.is_empty() {
-        profile.has_stored_password = current.has_stored_password;
+        profile.has_stored_password = profile.kind == current.kind && current.has_stored_password;
     }
     if profile.passphrase.is_empty() {
-        profile.has_stored_passphrase = current.has_stored_passphrase;
+        profile.has_stored_passphrase =
+            profile.is_ssh() && current.is_ssh() && current.has_stored_passphrase;
     }
     Ok((profile, Some(index)))
 }
@@ -279,6 +302,7 @@ impl HostsController {
             &f.host_input,
             &f.port_input,
             &f.username_input,
+            &f.rdp_domain_input,
             &f.password_input,
             &f.private_key_input,
             &f.agent_identity_input,
@@ -380,12 +404,29 @@ impl HostsController {
             window,
             cx,
         );
+        let profile_kind = selected_profile_data
+            .as_ref()
+            .map(|p| p.kind)
+            .unwrap_or_default();
+        let automatic_port = Self::default_port_for_kind(profile_kind).unwrap_or(22);
         let port_input = new_input_state(
-            "22",
+            automatic_port.to_string(),
             selected_profile_data
                 .as_ref()
-                .map(|profile| profile.port.to_string())
-                .unwrap_or_else(|| "22".to_string()),
+                .map_or(automatic_port, |p| p.port)
+                .to_string(),
+            false,
+            window,
+            cx,
+        );
+        let rdp_domain_input = new_input_state(
+            i18n::string("placeholders.host_editor.rdp_domain"),
+            selected_profile_data
+                .as_ref()
+                .filter(|p| p.is_rdp())
+                .and_then(|p| p.rdp.as_ref())
+                .map(|rdp| rdp.domain.clone())
+                .unwrap_or_default(),
             false,
             window,
             cx,
@@ -614,7 +655,9 @@ impl HostsController {
             tags,
             host_input,
             port_input,
+            automatic_port: Some(automatic_port),
             username_input,
+            rdp_domain_input,
             password_input,
             private_key_input,
             agent_identity_input,
@@ -635,10 +678,8 @@ impl HostsController {
             telnet_agent_exec_enabled: selected_profile_data
                 .as_ref()
                 .is_some_and(|profile| profile.telnet_agent_exec),
-            profile_kind: selected_profile_data
-                .as_ref()
-                .map(|profile| profile.kind)
-                .unwrap_or_default(),
+            original_kind: profile_kind,
+            profile_kind,
             local_shell_input,
             local_shell_args_input,
             local_working_directory_input,
@@ -650,19 +691,6 @@ impl HostsController {
         cx: &mut Context<Self>,
     ) {
         let host_editor = self.host_editor_forms();
-        let selected_profile = if self.editor_state().host_editor_is_new {
-            None
-        } else {
-            self.selected_profile()
-                .and_then(|index| self.profiles().get(index).cloned())
-        };
-        let has_saved_password = selected_profile
-            .as_ref()
-            .is_some_and(|profile| profile.has_stored_password);
-        let has_saved_passphrase = selected_profile
-            .as_ref()
-            .is_some_and(|profile| profile.has_stored_passphrase);
-
         let tag_input = host_editor.tags.read(cx).input.clone();
         for (input, key) in [
             (&host_editor.icon_search, "hosts.icon.search"),
@@ -681,6 +709,10 @@ impl HostsController {
                 "placeholders.host_editor.username",
             ),
             (
+                &host_editor.rdp_domain_input,
+                "placeholders.host_editor.rdp_domain",
+            ),
+            (
                 &host_editor.private_key_input,
                 "placeholders.host_editor.private_key_path",
             ),
@@ -695,22 +727,7 @@ impl HostsController {
         ] {
             set_input_placeholder(input, i18n::string(key), window, cx);
         }
-        set_input_placeholder(&host_editor.port_input, "22", window, cx);
-        set_input_placeholder(
-            &host_editor.password_input,
-            localized_secret_placeholder(has_saved_password, "placeholders.host_editor.password"),
-            window,
-            cx,
-        );
-        set_input_placeholder(
-            &host_editor.passphrase_input,
-            localized_secret_placeholder(
-                has_saved_passphrase,
-                "placeholders.host_editor.key_passphrase",
-            ),
-            window,
-            cx,
-        );
+        self.refresh_protocol_placeholders(window, cx);
         set_code_editor_input_placeholder(
             &host_editor.startup_command_input,
             i18n::string("placeholders.host_editor.startup_command"),
@@ -780,6 +797,16 @@ impl HostsController {
         let entry_proxy_select = host_editor.entry_proxy_select.clone();
         let hosts_filter_input = panel_forms.hosts.filter_input.clone();
         let mut subscriptions = vec![
+            // InputState::set_value is silent. Only a user edit opts out of
+            // following defaults, even when it matches another protocol's port.
+            cx.subscribe(
+                &host_editor.port_input,
+                |owner, _, event: &InputEvent, _| {
+                    if matches!(event, InputEvent::Change) {
+                        owner.host_editor_forms_mut().automatic_port = None;
+                    }
+                },
+            ),
             subscribe_to_change!(group_input),
             cx.observe(&host_editor.tags, |_, _, cx| cx.notify()),
             subscribe_search(&host_editor.icon_search, cx),
@@ -848,6 +875,7 @@ impl HostsController {
             &host_editor.host_input,
             &host_editor.port_input,
             &host_editor.username_input,
+            &host_editor.rdp_domain_input,
             &host_editor.password_input,
             &host_editor.certificate_input,
             &host_editor.agent_identity_input,
@@ -988,35 +1016,46 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn set_host_editor_profile_kind(
-        &self,
+        &mut self,
         kind: ProfileKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = self.host_editor_forms().profile_kind;
-        if previous == kind {
+        if self.host_editor_forms_state().borrow().profile_kind == kind {
             return;
         }
+        self.invalidate_deferred_editor_actions();
         self.editor_state.borrow_mut().expanded = None;
         self.clear_test_feedback();
-        self.host_editor_forms_mut().profile_kind = kind;
-        // Follow the protocol's well-known port unless the user typed a custom one.
-        if let Some(port) = Self::default_port_for_kind(kind) {
-            let port_input = self.host_editor_forms().port_input.clone();
-            let current = port_input.read(cx).value().trim().to_string();
-            let previous_default =
-                Self::default_port_for_kind(previous).map(|port| port.to_string());
-            if current.is_empty() || previous_default.as_deref() == Some(current.as_str()) {
-                set_input_value(&port_input, port.to_string(), window, cx);
+        self.set_host_password_visibility(false, false, window, cx);
+        {
+            let mut forms = self.host_editor_forms_mut();
+            // Clear both the draft and its undo history before reusing the inputs.
+            set_input_value(&forms.password_input, "", window, cx);
+            set_input_value(&forms.passphrase_input, "", window, cx);
+            forms.profile_kind = kind;
+            if let Some(port) = Self::default_port_for_kind(kind) {
+                let current = forms.port_input.read(cx).value();
+                if current.trim().is_empty()
+                    || forms
+                        .automatic_port
+                        .is_some_and(|p| current.trim() == p.to_string())
+                {
+                    set_input_value(&forms.port_input, port.to_string(), window, cx);
+                    forms.automatic_port = Some(port);
+                } else {
+                    forms.automatic_port = None;
+                }
             }
-            set_input_placeholder(&port_input, port.to_string(), window, cx);
         }
+        self.refresh_protocol_placeholders(window, cx);
         cx.notify();
     }
 
     fn default_port_for_kind(kind: ProfileKind) -> Option<u16> {
         match kind {
-            ProfileKind::Ssh | ProfileKind::Rdp => Some(22),
+            ProfileKind::Ssh => Some(22),
+            ProfileKind::Rdp => Some(miaominal_services::RdpLaunchOptions::DEFAULT_PORT),
             ProfileKind::Telnet => Some(miaominal_core::telnet::DEFAULT_TELNET_PORT),
             ProfileKind::Local => None,
         }
@@ -1047,12 +1086,44 @@ impl HostsController {
         cx.notify();
     }
 
-    fn host_editor_profile_kind(kind: ProfileKind) -> ProfileKind {
-        match kind {
-            ProfileKind::Local => ProfileKind::Local,
-            ProfileKind::Telnet => ProfileKind::Telnet,
-            ProfileKind::Ssh | ProfileKind::Rdp => ProfileKind::Ssh,
+    /// Only an existing draft for the same protocol may use the host's secret slots.
+    fn credential_profile(&self) -> Option<SessionProfile> {
+        let id = self.editing_profile_id()?;
+        let forms = self.host_editor_forms_state().borrow();
+        if forms.profile_kind != forms.original_kind || forms.profile_kind == ProfileKind::Local {
+            return None;
         }
+        self.catalog_query
+            .profile(&id)
+            .filter(|p| p.kind == forms.profile_kind)
+    }
+
+    fn refresh_protocol_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.credential_profile();
+        let forms = self.host_editor_forms_state().borrow();
+        if let Some(port) = Self::default_port_for_kind(forms.profile_kind) {
+            set_input_placeholder(&forms.port_input, port.to_string(), window, cx);
+        }
+        set_input_placeholder(
+            &forms.password_input,
+            localized_secret_placeholder(
+                saved.as_ref().is_some_and(|p| p.has_stored_password),
+                "placeholders.host_editor.password",
+            ),
+            window,
+            cx,
+        );
+        set_input_placeholder(
+            &forms.passphrase_input,
+            localized_secret_placeholder(
+                saved
+                    .as_ref()
+                    .is_some_and(|p| p.is_ssh() && p.has_stored_passphrase),
+                "placeholders.host_editor.key_passphrase",
+            ),
+            window,
+            cx,
+        );
     }
 
     pub(in crate::ui) fn set_shell_type(&self, shell_type: ShellType, cx: &mut Context<Self>) {
@@ -1335,6 +1406,9 @@ impl HostsController {
     }
 
     pub(in crate::ui) fn request_profile_connection_test(&self, cx: &mut Context<Self>) {
+        if self.host_editor_forms_state().borrow().profile_kind != ProfileKind::Ssh {
+            return;
+        }
         match self.read_profile_from_inputs(
             self.current_profile_id(),
             ProfileInputPurpose::ConnectionTest,
@@ -1369,42 +1443,31 @@ impl HostsController {
     ) {
         match self.read_profile_save_draft(cx) {
             Ok(profile) => {
+                let forms = self.host_editor_forms();
+                let original_kind =
+                    (!self.editor_state().host_editor_is_new).then_some(forms.original_kind);
+                let submission = HostSaveSubmission {
+                    favorite_override: forms.icon.favorite,
+                    editor_revision: self.editor_revision.get(),
+                    profile,
+                    original_kind,
+                };
+                // ProfileService snapshots both credential slots for rollback even
+                // when both inputs are empty or a protocol change clears the slots.
                 if sync_requires_unlock
-                    || (self.services.local_vault_status == LocalVaultStatus::Locked
-                        && (!profile.password.is_empty() || !profile.passphrase.is_empty()))
+                    || self.services.local_vault_status == LocalVaultStatus::Locked
                 {
-                    self.pending_save.replace(Some(HostSaveSubmission {
-                        favorite_override: self.host_editor_forms_state().borrow().icon.favorite,
-                        editor_revision: self.editor_revision.get(),
-                        profile,
-                        is_new: self.editor_state().host_editor_is_new,
-                    }));
+                    self.pending_save.replace(Some(submission));
                     cx.emit(AppCommand::vault_unlock(
                         DeferredAppCommand::SaveHostProfile,
                     ));
                 } else {
                     let options = self.managed_key_options.borrow().clone();
-                    self.commit_profile_save_request(profile, options, window, cx);
+                    self.commit_profile_submission(submission, options, window, cx);
                 }
             }
             Err(error) => self.report_profile_save_error(error, window, cx),
         }
-    }
-
-    pub(in crate::ui) fn commit_profile_save_request(
-        &mut self,
-        profile: SessionProfile,
-        managed_key_options: Vec<ManagedKeySelectItem>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let submission = HostSaveSubmission {
-            favorite_override: self.host_editor_forms_state().borrow().icon.favorite,
-            editor_revision: self.editor_revision.get(),
-            profile,
-            is_new: self.editor_state().host_editor_is_new,
-        };
-        self.commit_profile_submission(submission, managed_key_options, window, cx);
     }
 
     fn commit_profile_submission(
@@ -1448,6 +1511,7 @@ impl HostsController {
             .profiles
             .borrow()
             .get(index)
+            .filter(|profile| profile.is_ssh())
             .map(|profile| profile.id.clone())
         else {
             return;
@@ -1505,14 +1569,6 @@ impl HostsController {
         match auth_method {
             AuthMethod::KeyFile => AuthMethod::ManagedKey,
             _ => auth_method,
-        }
-    }
-
-    fn saved_secret_placeholder(has_saved: bool, fallback_key: &'static str) -> String {
-        if has_saved {
-            i18n::string("placeholders.saved.keep_existing")
-        } else {
-            i18n::string(fallback_key)
         }
     }
 
@@ -1708,12 +1764,25 @@ impl HostsController {
             editor.reset(&profile.tags, &self.profiles(), window, cx)
         });
         set_input_value(&forms.host_input, profile.host.clone(), window, cx);
+        let default_port = Self::default_port_for_kind(profile.kind).unwrap_or(22);
+        set_input_placeholder(&forms.port_input, default_port.to_string(), window, cx);
         set_input_value(&forms.port_input, profile.port.to_string(), window, cx);
         set_input_value(&forms.username_input, profile.username.clone(), window, cx);
+        set_input_value(
+            &forms.rdp_domain_input,
+            profile
+                .rdp
+                .as_ref()
+                .filter(|_| profile.is_rdp())
+                .map(|rdp| rdp.domain.clone())
+                .unwrap_or_default(),
+            window,
+            cx,
+        );
         set_input_value(&forms.password_input, "", window, cx);
         set_input_placeholder(
             &forms.password_input,
-            Self::saved_secret_placeholder(
+            localized_secret_placeholder(
                 profile.has_stored_password,
                 "placeholders.host_editor.password",
             ),
@@ -1747,7 +1816,7 @@ impl HostsController {
         set_input_value(&forms.passphrase_input, "", window, cx);
         set_input_placeholder(
             &forms.passphrase_input,
-            Self::saved_secret_placeholder(
+            localized_secret_placeholder(
                 profile.has_stored_passphrase,
                 "placeholders.host_editor.key_passphrase",
             ),
@@ -1802,6 +1871,8 @@ impl HostsController {
         forms.agent_forwarding_enabled = profile.agent_forwarding;
         forms.telnet_agent_exec_enabled = profile.telnet_agent_exec;
         forms.profile_kind = profile.kind;
+        forms.original_kind = profile.kind;
+        forms.automatic_port = (profile.port == default_port).then_some(default_port);
     }
 
     fn clear_profile_inputs(
@@ -1821,7 +1892,9 @@ impl HostsController {
         });
         set_input_value(&forms.host_input, "", window, cx);
         set_input_value(&forms.port_input, "22", window, cx);
+        set_input_placeholder(&forms.port_input, "22", window, cx);
         set_input_value(&forms.username_input, "", window, cx);
+        set_input_value(&forms.rdp_domain_input, "", window, cx);
         set_input_value(&forms.password_input, "", window, cx);
         set_input_placeholder(
             &forms.password_input,
@@ -1869,6 +1942,8 @@ impl HostsController {
         forms.agent_forwarding_enabled = false;
         forms.telnet_agent_exec_enabled = false;
         forms.profile_kind = ProfileKind::Ssh;
+        forms.original_kind = ProfileKind::Ssh;
+        forms.automatic_port = Some(22);
     }
 
     pub(in crate::ui) fn add_profile(
@@ -1981,23 +2056,18 @@ impl HostsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        let Some(index) = self.selected_profile() else {
+        let Some(profile) = self.credential_profile().filter(|p| p.has_stored_password) else {
             return Ok(());
         };
-        let Some(profile) = self.profiles.borrow().get(index).cloned() else {
-            return Ok(());
-        };
-
-        if !profile.has_stored_password {
+        let password_input = self.host_editor_forms().password_input;
+        if !password_input.read(cx).value().is_empty() {
             return Ok(());
         }
-
         let password = self
             .services
             .secrets
             .get(&profile.id, SecretKind::Password)?
             .unwrap_or_default();
-        let password_input = self.host_editor_forms().password_input;
         set_input_value(&password_input, password, window, cx);
         Ok(())
     }
@@ -2007,20 +2077,17 @@ impl HostsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.selected_profile() else {
-            return;
-        };
-        let Some(profile) = self.profiles.borrow().get(index).cloned() else {
-            return;
-        };
-        if !profile.has_stored_password {
+        self.set_host_password_visibility(false, false, window, cx);
+        let password_input = self.host_editor_forms().password_input;
+        if !self.editor_state().host_editor_open {
+            set_input_value(&password_input, "", window, cx);
             return;
         }
-
-        let password_input = self.host_editor_forms().password_input;
+        let Some(profile) = self.credential_profile().filter(|p| p.has_stored_password) else {
+            return;
+        };
         let current_password = password_input.read(cx).value().to_string();
         if current_password.is_empty() {
-            self.set_host_password_visibility(false, false, window, cx);
             return;
         }
 
@@ -2035,8 +2102,6 @@ impl HostsController {
                 );
             }
         }
-
-        self.set_host_password_visibility(false, false, window, cx);
     }
 
     pub(in crate::ui) fn reveal_host_password_input(
@@ -2077,9 +2142,8 @@ impl HostsController {
         let forms = self.host_editor_forms();
         let has_text = !forms.password_input.read(cx).value().is_empty();
         let has_stored_password = self
-            .selected_profile()
-            .and_then(|index| self.profiles.borrow().get(index).cloned())
-            .is_some_and(|profile| profile.has_stored_password);
+            .credential_profile()
+            .is_some_and(|p| p.has_stored_password);
 
         if has_text || !has_stored_password {
             self.set_host_password_visibility(true, true, window, cx);
@@ -2213,7 +2277,7 @@ impl HostsController {
 
             let profile = profiles
                 .iter()
-                .find(|profile| profile.id == profile_id)
+                .find(|profile| profile.id == profile_id && profile.is_ssh())
                 .ok_or_else(|| anyhow::anyhow!("a selected jump host is no longer available"))?;
             resolved.push(profile.id.clone());
         }
@@ -2240,13 +2304,73 @@ impl HostsController {
         cx: &App,
     ) -> anyhow::Result<SessionProfile> {
         let forms = self.host_editor_forms();
-        let name = forms.name_input.read(cx).value().to_string();
-        let group = self.group_value(cx);
+        let name = forms.name_input.read(cx).value().trim().to_string();
+        let group = self.group_value(cx).trim().to_string();
         let tags = forms.tags.read(cx).value(cx);
-        let host = forms.host_input.read(cx).value().to_string();
+        let host = forms.host_input.read(cx).value().trim().to_string();
         let port_text = forms.port_input.read(cx).value().to_string();
-        let username = forms.username_input.read(cx).value().to_string();
+        let username = forms.username_input.read(cx).value().trim().to_string();
         let password = forms.password_input.read(cx).value().to_string();
+        let is_local_kind = forms.profile_kind == ProfileKind::Local;
+        if !is_local_kind {
+            if purpose.requires_name() && name.is_empty() {
+                return Err(ValidationFailure::required(i18n::string(
+                    "errors.profile.validation.profile_name_required",
+                ))
+                .into());
+            }
+            if host.is_empty() {
+                return Err(ValidationFailure::required(i18n::string(
+                    "errors.profile.validation.host_required",
+                ))
+                .into());
+            }
+            if username.is_empty() && forms.profile_kind != ProfileKind::Telnet {
+                return Err(ValidationFailure::required(i18n::string(
+                    "errors.profile.validation.username_required",
+                ))
+                .into());
+            }
+        }
+        let saved = self.credential_profile();
+        let prior_password = saved.as_ref().is_some_and(|p| p.has_stored_password);
+        if forms.profile_kind == ProfileKind::Rdp {
+            // Hidden SSH routes, key material and terminal fields must neither
+            // affect validation nor be copied into a desktop profile.
+            let port = port_text
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| ValidationFailure::invalid(i18n::string("rdp.port_invalid")))?;
+            let existing = self.profiles();
+            let existing = existing.iter().find(|p| p.id == profile_id);
+            let rdp = existing
+                .filter(|p| p.is_rdp())
+                .and_then(|p| p.rdp.clone())
+                .unwrap_or_default();
+            return Ok(SessionProfile {
+                name,
+                group,
+                tags,
+                host,
+                port,
+                username,
+                rdp: Some(RdpProfile {
+                    domain: forms.rdp_domain_input.read(cx).value().trim().to_string(),
+                    ..rdp
+                }),
+                has_stored_password: !password.is_empty() || prior_password,
+                password,
+                icon: forms.icon.custom,
+                is_favorite: forms
+                    .icon
+                    .favorite
+                    .unwrap_or_else(|| existing.is_some_and(|p| p.is_favorite)),
+                last_connected_at: existing.and_then(|p| p.last_connected_at),
+                ..SessionProfile::blank_rdp(profile_id, 1)
+            });
+        }
         let private_key_path = forms.private_key_input.read(cx).value().to_string();
         let managed_key_id = forms
             .managed_key_select
@@ -2260,10 +2384,6 @@ impl HostsController {
         let startup_command = forms.startup_command_input.read(cx).value().to_string();
         let charset = self.session_charset_value(cx);
 
-        let name = name.trim().to_string();
-        let group = group.trim().to_string();
-        let host = host.trim().to_string();
-        let username = username.trim().to_string();
         let private_key_path = private_key_path.trim().to_string();
         let managed_key_id = managed_key_id.trim().to_string();
         let agent_identity = agent_identity.trim().to_string();
@@ -2274,12 +2394,15 @@ impl HostsController {
         } else {
             charset
         };
-        let environment_variables = self.read_environment_variables(cx)?;
-        let is_local_kind = forms.profile_kind == ProfileKind::Local;
-        let proxy_jump_profile_ids = if is_local_kind {
+        let environment_variables = if forms.profile_kind == ProfileKind::Telnet {
             Vec::new()
         } else {
+            self.read_environment_variables(cx)?
+        };
+        let proxy_jump_profile_ids = if forms.profile_kind == ProfileKind::Ssh {
             self.read_proxy_jump_profile_ids(&profile_id)?
+        } else {
+            Vec::new()
         };
         let entry_proxy_id = if is_local_kind {
             None
@@ -2352,6 +2475,7 @@ impl HostsController {
                 group: String::new(),
                 tags,
                 kind: ProfileKind::Local,
+                rdp: None,
                 host: String::new(),
                 port: 22,
                 username: String::new(),
@@ -2390,18 +2514,6 @@ impl HostsController {
             });
         }
 
-        if purpose.requires_name() && name.is_empty() {
-            return Err(ValidationFailure::required(i18n::string(
-                "errors.profile.validation.profile_name_required",
-            ))
-            .into());
-        }
-        if host.is_empty() {
-            return Err(ValidationFailure::required(i18n::string(
-                "errors.profile.validation.host_required",
-            ))
-            .into());
-        }
         let parse_port = || -> anyhow::Result<u16> {
             port_text.trim().parse().map_err(|_| {
                 anyhow::anyhow!(ValidationFailure::invalid(i18n::string_args(
@@ -2416,7 +2528,6 @@ impl HostsController {
             let profiles = self.profiles.borrow();
             let existing = profiles.iter().find(|profile| profile.id == profile_id);
             let has_password = !password.trim().is_empty();
-            let prior_password = existing.is_some_and(|profile| profile.has_stored_password);
             let name = if !name.is_empty() {
                 name
             } else if username.is_empty() {
@@ -2449,13 +2560,6 @@ impl HostsController {
             return Ok(profile);
         }
 
-        if username.is_empty() {
-            return Err(ValidationFailure::required(i18n::string(
-                "errors.profile.validation.username_required",
-            ))
-            .into());
-        }
-
         let name = if name.is_empty() {
             format!("{}@{}", username, host)
         } else {
@@ -2465,8 +2569,7 @@ impl HostsController {
 
         let profiles = self.profiles.borrow();
         let existing = profiles.iter().find(|profile| profile.id == profile_id);
-        let prior_password = existing.is_some_and(|profile| profile.has_stored_password);
-        let prior_passphrase = existing.is_some_and(|profile| profile.has_stored_passphrase);
+        let prior_passphrase = saved.as_ref().is_some_and(|p| p.has_stored_passphrase);
         let has_password = !password.trim().is_empty();
         let has_passphrase = !passphrase.trim().is_empty();
         let auth_method = Self::host_editor_auth_method(forms.editing_auth_method);
@@ -2562,7 +2665,8 @@ impl HostsController {
             name,
             group,
             tags,
-            kind: Self::host_editor_profile_kind(forms.profile_kind),
+            kind: ProfileKind::Ssh,
+            rdp: None,
             host,
             port,
             username,
@@ -2637,8 +2741,9 @@ impl HostsController {
         let outcome = saved.clone();
         let profiles = self.profile_commit.commit(cx, move |mut profiles| {
             let (profile, mut selected) = rebase_host_submission(&service, &profiles, submission)?;
-            service.save_profile(&mut profiles, &mut selected, profile.clone())?;
-            outcome.replace(Some(profile));
+            service.save_profile(&mut profiles, &mut selected, profile)?;
+            // Return the service's sanitized catalog entry, never the credential-bearing draft.
+            outcome.replace(selected.map(|index| profiles[index].clone()));
             Ok(profiles)
         })?;
         let profile = saved
@@ -2817,7 +2922,12 @@ impl HostsController {
                 let profile = duplicated
                     .take()
                     .expect("successful duplicate returns profile");
-                i18n::string_args("profile.messages.duplicated_as", &[("name", &profile.name)])
+                let key = if original.has_stored_password || original.has_stored_passphrase {
+                    "profile.messages.duplicated_without_credentials"
+                } else {
+                    "profile.messages.duplicated_as"
+                };
+                i18n::string_args(key, &[("name", &profile.name)])
             }
             Err(error) => i18n::string_args(
                 "profile.messages.duplicated_local_save_failed",
@@ -2975,10 +3085,14 @@ impl HostsController {
         self.host_password_visible
     }
 
-    pub(in crate::ui) fn set_host_editor_state(&self, open: bool, is_new: bool) {
+    fn invalidate_deferred_editor_actions(&self) {
         self.pending_save.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
+    }
+
+    pub(in crate::ui) fn set_host_editor_state(&self, open: bool, is_new: bool) {
+        self.invalidate_deferred_editor_actions();
         self.editor_profile_id.replace(if open && !is_new {
             self.selected_profile()
                 .and_then(|index| self.profiles.borrow().get(index).map(|p| p.id.clone()))
@@ -4014,6 +4128,110 @@ mod tests {
         std::fs::remove_file(store_path).unwrap();
     }
 
+    #[gpui_kit::test]
+    fn rdp_editor_never_carries_over_ssh_secrets_or_validates_hidden_fields(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let mut ssh = SessionProfile::blank("alpha", 1);
+        ssh.host = "example.test".into();
+        ssh.username = "user".into();
+        ssh.has_stored_password = true;
+        ssh.has_stored_passphrase = true;
+        ssh.proxy_jump_profile_ids = vec!["missing".into()];
+        ssh.agent_forwarding = true;
+        ssh.group = "Lab".into();
+        ssh.tags = vec!["dev".into()];
+        let catalog = Rc::new(CatalogFixture::default());
+        catalog.profiles.replace(vec![ssh]);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut args = test_args(&catalog, catalog.profiles());
+            args.secrets = SecretStore::new_locked_vault();
+            let controller = cx.new(|cx| HostsController::new(args, window, cx));
+            Harness { controller }
+        });
+        let controller = view.read_with(cx, |view, _| view.controller.clone());
+        cx.update(|window, cx| {
+            controller.update(cx, |owner, cx| {
+                owner.open_profile_editor(0, vec![], window, cx);
+                let forms = owner.host_editor_forms();
+                let revision = owner.editor_revision.get();
+                assert!(
+                    owner
+                        .load_selected_profile_password_input(window, cx)
+                        .is_err()
+                );
+                set_input_value(&forms.password_input, "ssh-draft", window, cx);
+                set_input_value(&forms.passphrase_input, "key-draft", window, cx);
+                owner.set_host_password_visibility(true, false, window, cx);
+                owner.set_host_editor_profile_kind(ProfileKind::Rdp, window, cx);
+                owner.continue_reveal_password_after_unlock(revision, window, cx);
+                assert!(!owner.host_password_visible());
+                assert!(forms.password_input.read(cx).value().is_empty());
+                assert!(forms.passphrase_input.read(cx).value().is_empty());
+                owner
+                    .load_selected_profile_password_input(window, cx)
+                    .expect("must not read the locked SSH slot");
+                set_input_value(&forms.rdp_domain_input, " LAB ", window, cx);
+                let draft = owner.read_profile_save_draft(cx).unwrap();
+                assert!(draft.is_rdp());
+                assert_eq!(draft.port, 3389);
+                assert_eq!(draft.group, "Lab");
+                assert_eq!(draft.tags, ["dev"]);
+                assert_eq!(draft.rdp_username(), r"LAB\user");
+                assert_eq!(
+                    draft.rdp,
+                    Some(RdpProfile {
+                        domain: "LAB".into(),
+                        ..Default::default()
+                    })
+                );
+                assert!(!draft.has_stored_password && !draft.has_stored_passphrase);
+                assert!(!draft.agent_forwarding && draft.proxy_jump_profile_ids.is_empty());
+                set_input_value(&forms.port_input, "0", window, cx);
+                assert!(owner.read_profile_save_draft(cx).is_err());
+                set_input_value(&forms.port_input, "3391", window, cx);
+                set_input_value(&forms.password_input, "rdp-draft", window, cx);
+                owner.request_profile_save(true, window, cx);
+                assert!(owner.pending_save.borrow().is_some());
+                owner.set_host_editor_profile_kind(ProfileKind::Local, window, cx);
+                owner.set_host_editor_profile_kind(ProfileKind::Ssh, window, cx);
+                assert!(owner.pending_save.borrow().is_none());
+                assert!(forms.password_input.read(cx).value().is_empty());
+                assert_eq!(forms.port_input.read(cx).value(), "3391");
+            });
+        });
+    }
+
+    #[test]
+    fn editing_rdp_preserves_the_latest_transport_and_rejects_a_concurrent_protocol_change() {
+        use miaominal_core::profile::{RdpConnectionMode, RdpOpenMode};
+        let service = ProfileService::new(None, SecretStore::new_locked_vault());
+        let mut draft = SessionProfile::blank_rdp("alpha", 1);
+        draft.rdp.as_mut().unwrap().domain = "LAB".into();
+        let submission = HostSaveSubmission {
+            editor_revision: 0,
+            favorite_override: None,
+            profile: draft,
+            original_kind: Some(ProfileKind::Rdp),
+        };
+        let mut latest = SessionProfile::blank_rdp("alpha", 1);
+        latest.has_stored_password = true;
+        latest.rdp = Some(RdpProfile {
+            connection_mode: RdpConnectionMode::SshTunnel,
+            ssh_profile_id: Some("jump".into()),
+            open_mode: RdpOpenMode::Embedded,
+            ..Default::default()
+        });
+        let (saved, _) =
+            rebase_host_submission(&service, &[latest.clone()], submission.clone()).unwrap();
+        latest.rdp.as_mut().unwrap().domain = "LAB".into();
+        assert_eq!(saved.rdp, latest.rdp);
+        assert!(saved.has_stored_password);
+        let changed = SessionProfile::blank("alpha", 1);
+        assert!(rebase_host_submission(&service, &[changed], submission).is_err());
+    }
+
     #[test]
     fn editor_submission_rebases_stable_identity_and_preserves_other_profile_owners() {
         let service = ProfileService::new(
@@ -4053,7 +4271,7 @@ mod tests {
                 editor_revision: 0,
                 favorite_override: None,
                 profile: submitted.clone(),
-                is_new: false,
+                original_kind: Some(ProfileKind::Ssh),
             },
         )
         .unwrap();
@@ -4074,7 +4292,7 @@ mod tests {
                     editor_revision: 0,
                     favorite_override: None,
                     profile: submitted,
-                    is_new: false
+                    original_kind: Some(ProfileKind::Ssh)
                 }
             )
             .is_err()
@@ -4233,7 +4451,7 @@ mod tests {
                 editor_revision: 0,
                 favorite_override: None,
                 profile: draft,
-                is_new: true,
+                original_kind: None,
             },
         )
         .unwrap();
@@ -4274,8 +4492,9 @@ mod tests {
         let mut local = SessionProfile::blank_local("local-shell", 2);
         local.name = "zsh".into();
 
+        let rdp = SessionProfile::blank_rdp("rdp-host", 3);
         let catalog = Rc::new(CatalogFixture::default());
-        catalog.profiles.replace(vec![ssh, telnet, local]);
+        catalog.profiles.replace(vec![ssh, telnet, local, rdp]);
         let emitted = Rc::new(RefCell::new(Vec::<TabOpenRequest>::new()));
         let captured_controller = Rc::new(RefCell::new(None));
         let recorded_commands = emitted.clone();
@@ -4399,6 +4618,8 @@ mod tests {
             assert!(window.try_find("library-host-ssh-host:edit").is_none());
             assert!(window.try_find("library-host-telnet-host:sftp").is_none());
             window.click("library-host-telnet-host:edit", cx);
+            assert!(window.try_find("library-host-rdp-host:sftp").is_none());
+            window.click("library-host-rdp-host:connect", cx);
             window.hover("library-host-ssh-host:connect", cx);
             assert!(window.try_find("library-host-ssh-host:favorite").is_none());
             let group = "library-host-ssh-host:group-label";
@@ -4445,6 +4666,7 @@ mod tests {
                 "connect:local-shell",
                 "sftp:ssh-host",
                 "edit:telnet-host",
+                "connect:rdp-host",
                 "edit:ssh-host"
             ]
         );
@@ -4459,6 +4681,11 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("popup-menu").is_some());
+            assert!(
+                window
+                    .try_find_by_label(&i18n::string("rdp.open_menu"))
+                    .is_some()
+            );
             assert!(
                 window.try_find_by_label(&add_forwarding_label).is_some(),
                 "SSH profile right-click menu must offer Add port forwarding"
@@ -4517,9 +4744,10 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
 
-        // 3. Non-SSH profiles (Telnet and Local) must not expose Add port forwarding.
+        // 3. Only SSH hosts offer the secondary Remote desktop… launcher.
         for non_ssh_button in [
             "library-host-telnet-host:connect",
+            "library-host-rdp-host:connect",
             "quick-host-local-shell:connect",
         ] {
             cx.update_window(handle, |_, window, cx| {
@@ -4530,6 +4758,18 @@ mod tests {
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 assert!(window.try_find("popup-menu").is_some());
+                assert!(
+                    window
+                        .try_find_by_label(&i18n::string("rdp.open_menu"))
+                        .is_none()
+                );
+                if non_ssh_button == "library-host-rdp-host:connect" {
+                    assert!(
+                        window
+                            .try_find_by_label(&i18n::string("rdp.launch_title"))
+                            .is_some()
+                    );
+                }
                 assert!(
                     window.try_find_by_label(&add_forwarding_label).is_none(),
                     "{non_ssh_button} must not expose Add port forwarding"
@@ -4546,6 +4786,8 @@ mod tests {
             controller.update(cx, |controller, cx| {
                 controller.request_port_forwarding_at_profile_index(1, cx);
                 controller.request_port_forwarding_at_profile_index(2, cx);
+                controller.request_port_forwarding_at_profile_index(3, cx);
+                controller.request_sftp_at_profile_index(3, cx);
             });
         });
         assert_eq!(emitted.borrow().len(), 1);

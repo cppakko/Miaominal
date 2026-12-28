@@ -1,5 +1,5 @@
 use super::payload::{
-    apply_plaintext_payload, build_payload, build_plaintext_payload, decrypt_remote_payload,
+    apply_incoming_payload, build_payload, build_plaintext_payload, decrypt_remote_payload,
     local_data_revision, normalize_remote_payload, parse_remote_payload,
 };
 use super::providers::{PullOutcome, PushCondition, PushOutcome, RemoteBackend};
@@ -866,18 +866,20 @@ impl SyncEngine {
         }
 
         settings_store.reload_from_disk()?;
-        let applied_revision = remote_revision;
         let remote_payload_id = non_empty_payload_id(&payload);
 
-        let apply_result = apply_plaintext_payload(
-            &plaintext,
+        let apply_result = apply_incoming_payload(
+            plaintext,
             session_store,
             proxy_store,
             snippet_store,
             key_store,
             secret_store,
             settings_store,
-            || {
+            |applied| {
+                // A stale remote ID may now belong to a device-only host. Record
+                // the filtered baseline so this pull does not trigger a push.
+                let applied_revision = local_data_revision(applied)?;
                 let persisted =
                     self.config_store
                         .update_if_revision(start_config_revision, |c| {

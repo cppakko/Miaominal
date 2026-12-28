@@ -23,7 +23,9 @@ impl SearchKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum SearchTarget {
     Setting(&'static str),
+    /// The host's primary action, including saved RDP hosts.
     Host(String),
+    /// The optional remote desktop shortcut on an SSH host.
     Rdp(String),
     Key(String),
     Forward {
@@ -77,10 +79,13 @@ impl SearchEntry {
             remote_desktop: None,
         }
     }
+    pub(in crate::ui) const RDP_TERMS: &'static str = "rdp remote desktop 远程桌面";
+
     /// SSH and remote desktop are two actions on a single profile, including in recents.
     pub(in crate::ui) fn with_remote_desktop(mut self) -> Self {
         if let SearchTarget::Host(id) = &self.target {
-            self.terms.push_str(" rdp remote desktop 远程桌面");
+            self.terms.push(' ');
+            self.terms.push_str(Self::RDP_TERMS);
             self.remote_desktop = Some(SearchTarget::Rdp(id.clone()));
         }
         self

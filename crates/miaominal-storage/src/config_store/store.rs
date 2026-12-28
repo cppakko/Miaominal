@@ -49,11 +49,13 @@ impl SessionStore {
         let document: SessionsDocument = toml::from_str(content)
             .with_context(|| format!("failed to parse {}", self.sessions_file.display()))?;
 
+        validate_rdp_isolation(&document.sessions)?;
         Ok(document.sessions)
     }
 
     pub fn save(&self, sessions: &[SessionProfile]) -> Result<()> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
+        validate_rdp_isolation(sessions)?;
         if let Some(parent) = self.sessions_file.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
@@ -73,6 +75,40 @@ impl SessionStore {
 
         Ok(())
     }
+}
+
+// Profiles share credential slots by ID. Fail closed on ambiguous documents,
+// including ID aliases on platforms with case-insensitive keyring accounts.
+fn validate_rdp_isolation(sessions: &[SessionProfile]) -> Result<()> {
+    if sessions
+        .iter()
+        .any(|profile| profile.rdp.is_some() && !profile.is_rdp())
+    {
+        anyhow::bail!("RDP settings cannot be used with another protocol");
+    }
+    let rdp_ids: std::collections::HashSet<_> = sessions
+        .iter()
+        .filter(|profile| profile.is_rdp())
+        .map(|profile| profile.id.to_ascii_lowercase())
+        .collect();
+    if rdp_ids.is_empty() {
+        return Ok(());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for profile in sessions {
+        let id = profile.id.to_ascii_lowercase();
+        if rdp_ids.contains(&id) && (id.trim().is_empty() || !seen.insert(id)) {
+            anyhow::bail!("RDP host IDs must be non-empty and unique");
+        }
+        if profile
+            .proxy_jump_profile_ids
+            .iter()
+            .any(|id| rdp_ids.contains(&id.to_ascii_lowercase()))
+        {
+            anyhow::bail!("an RDP host cannot be used as an SSH jump host");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]

@@ -27,6 +27,24 @@ pub fn build_payload(
     plaintext: &SyncPlaintextPayload,
     passphrase: &str,
 ) -> Result<SyncPayload> {
+    // The public builder can also be called with a hand-assembled payload.
+    let ids: HashSet<_> = plaintext
+        .sessions
+        .iter()
+        .map(|profile| profile.id.as_str())
+        .collect();
+    if plaintext
+        .sessions
+        .iter()
+        .any(|profile| local_only(profile) || profile.rdp.is_some())
+        || plaintext
+            .secrets
+            .profile_secrets
+            .iter()
+            .any(|secret| !ids.contains(secret.id.as_str()))
+    {
+        anyhow::bail!("cannot sync device-only hosts or unassociated credentials");
+    }
     let synced_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -77,14 +95,10 @@ pub(super) fn build_plaintext_payload(
     settings: &SyncedSettings,
     secret_store: &SecretStore,
 ) -> Result<SyncPlaintextPayload> {
-    // Local terminal profiles stay on the device that created them: they are
-    // never uploaded, and the receiving device keeps its own local profiles
-    // when a payload is applied.
-    let mut payload_sessions: Vec<SessionProfile> = sessions
-        .iter()
-        .filter(|session| !session.is_local())
-        .cloned()
-        .collect();
+    // Filter before looking up credentials. Older clients cannot preserve the
+    // RDP configuration, so these hosts and their secret slots stay local.
+    let mut payload_sessions = sessions.to_vec();
+    retain_synced_sessions(&mut payload_sessions, &[])?;
     clear_session_local_state(&mut payload_sessions);
     // Normalize settings the same way apply_synced_settings does so that the
     // revision hash is stable: pull writes normalized data to disk, and the
@@ -157,20 +171,52 @@ fn merge_local_session_state(
     merged
 }
 
-/// Re-attaches local terminal profiles that exist on this device but can never
-/// appear in a remote payload. Remote content replaces ordinary profiles, while
-/// local terminal profiles survive a pull untouched.
-fn merge_local_only_sessions(merged: &mut Vec<SessionProfile>, local: &[SessionProfile]) {
-    let local_terminal_ids: HashSet<&str> = local
+fn local_only(profile: &SessionProfile) -> bool {
+    profile.is_local() || profile.is_rdp()
+}
+
+// A previously synced host can keep its ID when converted to a local-only kind.
+// Protect the whole ID, including aliases on case-insensitive keyring backends.
+fn retain_synced_sessions(
+    sessions: &mut Vec<SessionProfile>,
+    local: &[SessionProfile],
+) -> Result<()> {
+    let protected: HashSet<_> = local
         .iter()
-        .filter(|profile| profile.is_local())
+        .chain(sessions.iter())
+        .filter(|profile| local_only(profile))
+        .map(|profile| profile.id.to_ascii_lowercase())
+        .collect();
+    // Dropping an unsupported incoming record must not be interpreted as a
+    // request to delete an ordinary local host and its credentials.
+    if local
+        .iter()
+        .any(|profile| !local_only(profile) && protected.contains(&profile.id.to_ascii_lowercase()))
+    {
+        anyhow::bail!("a device-only host conflicts with a synced host ID");
+    }
+    sessions.retain(|profile| !protected.contains(&profile.id.to_ascii_lowercase()));
+    if sessions.iter().any(|profile| profile.rdp.is_some()) {
+        anyhow::bail!("cannot sync RDP settings under another protocol");
+    }
+    Ok(())
+}
+
+fn retain_synced_profiles(
+    payload: &mut SyncPlaintextPayload,
+    local: &[SessionProfile],
+) -> Result<()> {
+    retain_synced_sessions(&mut payload.sessions, local)?;
+    let allowed: HashSet<_> = payload
+        .sessions
+        .iter()
         .map(|profile| profile.id.as_str())
         .collect();
-    // A synced SSH profile converted into a local terminal keeps its old ID, so
-    // the incoming copy of that ID is stale and must not overwrite the local
-    // terminal's shell, arguments, or working directory.
-    merged.retain(|profile| !local_terminal_ids.contains(profile.id.as_str()));
-    merged.extend(local.iter().filter(|profile| profile.is_local()).cloned());
+    payload
+        .secrets
+        .profile_secrets
+        .retain(|secret| allowed.contains(secret.id.as_str()));
+    Ok(())
 }
 
 pub fn parse_remote_payload(payload_json: &str) -> Result<SyncPayload> {
@@ -195,9 +241,41 @@ pub fn apply_plaintext_payload(
     settings_store: &mut SettingsStore,
     finalize: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let snapshot = PayloadSnapshot::capture(
-        payload,
+    apply_incoming_payload(
+        payload.clone(),
         session_store,
+        proxy_store,
+        snippet_store,
+        key_store,
+        secret_store,
+        settings_store,
+        |_| finalize(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_incoming_payload(
+    mut incoming: SyncPlaintextPayload,
+    session_store: &SessionStore,
+    proxy_store: &ProxyStore,
+    snippet_store: &SnippetStore,
+    key_store: &ManagedKeyStore,
+    secret_store: &SecretStore,
+    settings_store: &mut SettingsStore,
+    finalize: impl FnOnce(&SyncPlaintextPayload) -> Result<()>,
+) -> Result<()> {
+    let _sync_guard = miaominal_secrets::lock_sync_data();
+    // Apply exactly the same profile/secret set to snapshot, write, cleanup and
+    // rollback. Filtering at the final metadata merge would already be too late.
+    let sessions = session_store
+        .read_sessions_content()?
+        .map(|content| session_store.parse_sessions(&content))
+        .transpose()?
+        .unwrap_or_default();
+    retain_synced_profiles(&mut incoming, &sessions)?;
+    let snapshot = PayloadSnapshot::capture(
+        &incoming,
+        sessions,
         proxy_store,
         snippet_store,
         key_store,
@@ -206,7 +284,8 @@ pub fn apply_plaintext_payload(
     )?;
 
     let apply_result = apply_payload_changes(
-        payload,
+        &incoming,
+        &snapshot,
         session_store,
         proxy_store,
         snippet_store,
@@ -214,7 +293,7 @@ pub fn apply_plaintext_payload(
         secret_store,
         settings_store,
     )
-    .and_then(|()| finalize().context("failed to finalize sync pull"));
+    .and_then(|()| finalize(&incoming).context("failed to finalize sync pull"));
 
     if let Err(error) = apply_result {
         return match snapshot.restore(
@@ -235,8 +314,10 @@ pub fn apply_plaintext_payload(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_payload_changes(
     payload: &SyncPlaintextPayload,
+    snapshot: &PayloadSnapshot,
     session_store: &SessionStore,
     proxy_store: &ProxyStore,
     snippet_store: &SnippetStore,
@@ -245,19 +326,8 @@ fn apply_payload_changes(
     settings_store: &mut SettingsStore,
 ) -> Result<()> {
     validate_payload_proxies(payload)?;
-    let old_sessions = session_store
-        .read_sessions_content()?
-        .map(|content| session_store.parse_sessions(&content))
-        .transpose()?
-        .unwrap_or_default();
-    let old_proxies = proxy_store
-        .read_content()?
-        .map(|content| proxy_store.parse(&content))
-        .transpose()?
-        .unwrap_or_default();
-    let old_keys = key_store.load()?;
-    let old_ai_provider_ids: Vec<String> = settings_store
-        .settings()
+    let old_ai_provider_ids: Vec<String> = snapshot
+        .settings
         .ai_providers
         .iter()
         .map(|provider| provider.id.clone())
@@ -300,8 +370,14 @@ fn apply_payload_changes(
         )?;
     }
 
-    let mut sessions = merge_local_session_state(&payload.sessions, &old_sessions);
-    merge_local_only_sessions(&mut sessions, &old_sessions);
+    let mut sessions = merge_local_session_state(&payload.sessions, &snapshot.sessions);
+    sessions.extend(
+        snapshot
+            .sessions
+            .iter()
+            .filter(|profile| local_only(profile))
+            .cloned(),
+    );
     proxy_store.save(&payload.proxies)?;
     session_store.save(&sessions)?;
     snippet_store.save(&payload.snippets)?;
@@ -311,9 +387,9 @@ fn apply_payload_changes(
     settings_store.replace(merged_settings)?;
     cleanup_removed_secrets(
         payload,
-        &old_sessions,
-        &old_proxies,
-        &old_keys,
+        &snapshot.sessions,
+        &snapshot.proxies,
+        &snapshot.managed_keys,
         &old_ai_provider_ids,
         secret_store,
     )?;
@@ -334,18 +410,13 @@ struct PayloadSnapshot {
 impl PayloadSnapshot {
     fn capture(
         payload: &SyncPlaintextPayload,
-        session_store: &SessionStore,
+        sessions: Vec<SessionProfile>,
         proxy_store: &ProxyStore,
         snippet_store: &SnippetStore,
         key_store: &ManagedKeyStore,
         secret_store: &SecretStore,
         settings_store: &SettingsStore,
     ) -> Result<Self> {
-        let sessions = session_store
-            .read_sessions_content()?
-            .map(|content| session_store.parse_sessions(&content))
-            .transpose()?
-            .unwrap_or_default();
         let proxies = proxy_store
             .read_content()?
             .map(|content| proxy_store.parse(&content))
@@ -443,7 +514,11 @@ fn capture_affected_secrets(
 ) -> Result<Vec<SecretSnapshot>> {
     let mut targets = Vec::new();
 
-    for session in old_sessions.iter().chain(&payload.sessions) {
+    for session in old_sessions
+        .iter()
+        .filter(|profile| !local_only(profile))
+        .chain(&payload.sessions)
+    {
         add_secret_target(&mut targets, &session.id, SecretKind::Password);
         add_secret_target(&mut targets, &session.id, SecretKind::Passphrase);
     }
@@ -765,7 +840,7 @@ fn cleanup_removed_secrets(
         }
     }
     for session in old_sessions {
-        if !profile_ids.contains(session.id.as_str()) {
+        if !local_only(session) && !profile_ids.contains(session.id.as_str()) {
             secret_store.delete(&session.id, SecretKind::Password)?;
             secret_store.delete(&session.id, SecretKind::Passphrase)?;
         }

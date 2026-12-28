@@ -51,22 +51,26 @@ impl HostEditorKindLayout {
         self.kind == ProfileKind::Telnet
     }
 
-    /// Index of this kind in the editor's kind switch.
+    pub(super) fn is_rdp(self) -> bool {
+        self.kind == ProfileKind::Rdp
+    }
+
+    pub(super) const KINDS: [(ProfileKind, &'static str); 4] = [
+        (ProfileKind::Ssh, "hosts.editor.profile_kinds.ssh"),
+        (ProfileKind::Telnet, "hosts.editor.profile_kinds.telnet"),
+        (ProfileKind::Rdp, "hosts.editor.profile_kinds.rdp"),
+        (ProfileKind::Local, "hosts.editor.profile_kinds.local"),
+    ];
+
     pub(super) fn kind_index(self) -> usize {
-        match self.kind {
-            ProfileKind::Ssh | ProfileKind::Rdp => 0,
-            ProfileKind::Telnet => 1,
-            ProfileKind::Local => 2,
-        }
+        Self::KINDS
+            .iter()
+            .position(|(kind, _)| *kind == self.kind)
+            .expect("each host protocol has a menu item")
     }
 
     pub(super) fn kind_for_index(index: usize) -> Option<ProfileKind> {
-        match index {
-            0 => Some(ProfileKind::Ssh),
-            1 => Some(ProfileKind::Telnet),
-            2 => Some(ProfileKind::Local),
-            _ => None,
-        }
+        Self::KINDS.get(index).map(|(kind, _)| *kind)
     }
 
     pub(super) fn shows_address_fields(self) -> bool {
@@ -77,7 +81,7 @@ impl HostEditorKindLayout {
         !self.is_local()
     }
 
-    /// SSH identity sources; Telnet only has an optional auto-login password.
+    /// Only SSH has multiple identity sources.
     pub(super) fn shows_auth_method(self) -> bool {
         self.ssh()
     }
@@ -88,7 +92,7 @@ impl HostEditorKindLayout {
 
     /// Startup command and entry proxy, shared by SSH and Telnet.
     pub(super) fn shows_remote_advanced_fields(self) -> bool {
-        !self.is_local()
+        self.ssh() || self.is_telnet()
     }
 
     pub(super) fn shows_proxy_jump(self) -> bool {
@@ -96,7 +100,7 @@ impl HostEditorKindLayout {
     }
 
     pub(super) fn shows_environment_variables(self) -> bool {
-        !self.is_telnet()
+        self.ssh() || self.is_local()
     }
 
     pub(super) fn shows_shell_type(self) -> bool {
@@ -121,6 +125,8 @@ impl HostEditorKindLayout {
             (ProfileKind::Local, false) => "hosts.editor.titles.edit_local",
             (ProfileKind::Telnet, true) => "hosts.editor.titles.add_telnet",
             (ProfileKind::Telnet, false) => "hosts.editor.titles.edit_telnet",
+            (ProfileKind::Rdp, true) => "hosts.editor.titles.add_rdp",
+            (ProfileKind::Rdp, false) => "hosts.editor.titles.edit_rdp",
             (_, true) => "hosts.editor.titles.add",
             (_, false) => "hosts.editor.titles.edit",
         }
@@ -185,12 +191,36 @@ mod tests {
     }
 
     #[test]
+    fn rdp_layout_keeps_login_and_organization_without_terminal_or_ssh_options() {
+        let layout = HostEditorKindLayout::for_kind(ProfileKind::Rdp);
+        assert!(layout.is_rdp());
+        assert!(layout.shows_address_fields());
+        assert!(layout.shows_credentials());
+        assert!(layout.shows_group());
+        assert!(!layout.shows_auth_method());
+        assert!(!layout.shows_agent_forwarding());
+        assert!(!layout.shows_remote_advanced_fields());
+        assert!(!layout.shows_proxy_jump());
+        assert!(!layout.shows_environment_variables());
+        assert!(!layout.shows_shell_type());
+        assert!(!layout.shows_terminal_section());
+        assert!(!layout.shows_test_connection());
+        assert_eq!(layout.title_key(true), "hosts.editor.titles.add_rdp");
+        assert_eq!(layout.title_key(false), "hosts.editor.titles.edit_rdp");
+    }
+
+    #[test]
     fn kind_switch_indices_round_trip() {
-        for kind in [ProfileKind::Ssh, ProfileKind::Telnet, ProfileKind::Local] {
+        for kind in [
+            ProfileKind::Ssh,
+            ProfileKind::Telnet,
+            ProfileKind::Rdp,
+            ProfileKind::Local,
+        ] {
             let index = HostEditorKindLayout::for_kind(kind).kind_index();
             assert_eq!(HostEditorKindLayout::kind_for_index(index), Some(kind));
         }
-        assert_eq!(HostEditorKindLayout::kind_for_index(3), None);
+        assert_eq!(HostEditorKindLayout::kind_for_index(4), None);
     }
 
     #[test]

@@ -745,6 +745,7 @@ vault_passphrase_confirmation = "Confirm local secrets vault passphrase"
 keep_existing = "(saved — leave blank to keep)"
 
 [placeholders.host_editor]
+rdp_domain = "Leave blank if included in the username"
 profile_name = "Profile name"
 new_group_name = "New group name"
 tags = "Type a tag, then press Enter or comma"
@@ -1647,6 +1648,8 @@ code = "Development"
 radio = "Radio"
 
 [hosts.editor.titles]
+add_rdp = "Add RDP host"
+edit_rdp = "Edit RDP host"
 add = "Add Host"
 edit = "Edit Host"
 add_local = "Add Local Terminal"
@@ -1658,6 +1661,7 @@ edit_telnet = "Edit Telnet Host"
 terminal = "Terminal"
 
 [hosts.editor.profile_kinds]
+rdp = "RDP"
 ssh = "SSH"
 telnet = "Telnet"
 local = "Local terminal"
@@ -1689,6 +1693,7 @@ existing = "Existing tags"
 choose = "Add tag “{tag}”"
 
 [hosts.editor.fields]
+rdp_domain = "Domain (optional)"
 address = "Address"
 telnet_agent_exec = "Let AI run commands"
 label = "Name"
@@ -1973,6 +1978,7 @@ match_case = "Match case"
 use_regex = "Use regular expression"
 
 [profile.messages]
+duplicated_without_credentials = "Created {name} without copying the password or key passphrase."
 new_profile_created = "New profile created. Fill the form and click Save."
 select_profile_to_delete = "Select a profile to delete."
 already_removed = "Profile {name} was already removed."
@@ -1990,6 +1996,7 @@ saved_memory_only = "Saved {name} in memory only"
 save_failed = "Save failed: {message}"
 
 [errors.profile.validation]
+protocol_changed = "The host’s protocol changed. Reopen the editor to review the latest settings."
 profile_name_required = "Profile name is required."
 host_required = "Host is required."
 username_required = "Username is required."
@@ -2580,6 +2587,7 @@ grid = "Grid view"
 list = "List view"
 
 [hosts.home]
+open_rdp = "Open remote desktop for {name}"
 recent = "Recent"
 connect = "Connect"
 edit = "Edit"
@@ -2644,6 +2652,10 @@ release = "Release input (Ctrl+Alt+Esc)"
 capture = "Control desktop"
 
 [rdp]
+protocol_changed = "The host protocol changed. Open the host again from Hosts."
+embedded_unavailable = "This host requires an embedded desktop. This version only supports external RDP clients."
+tunnel_unavailable = "This RDP host requires an SSH tunnel. This version only supports direct connections for saved RDP hosts."
+terminal_unavailable = "RDP hosts can’t open a terminal. Open the host from Hosts to start remote desktop."
 title = "Remote desktop"
 starting = "Starting…"
 client_started = "Waiting for the client"
@@ -2726,3 +2738,9 @@ stop = "Stop test"
 success = "Connected · {ms} ms"
 remove = "Remove trust"
 copy = "Script copied"
+
+[hosts.editor]
+protocol_change_hint = "Saving will remove the credentials saved for the previous protocol."
+
+[hosts.editor.rdp]
+unsupported_mode = "This version can’t open an embedded desktop or use an SSH tunnel for an RDP host. Saving keeps these settings."

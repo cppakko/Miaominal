@@ -2,7 +2,9 @@
 use crate::PortForwardPrompt;
 use anyhow::{Context, Result, anyhow, bail};
 use miaominal_core::{
-    profile::{AuthMethod, PortForwardKind, PortForwardRule, ProfileKind, SessionProfile},
+    profile::{
+        AuthMethod, PortForwardKind, PortForwardRule, ProfileKind, RdpOpenMode, SessionProfile,
+    },
     proxy::ProxyProfile,
 };
 use miaominal_rdp::{ClientProcessState, LaunchedClient, PasswordDelivery, RdpEndpoint};
@@ -23,30 +25,70 @@ use tokio::{
     time::Instant,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RdpConnectionMode {
-    Direct,
-    #[default]
-    SshTunnel,
-}
+pub use miaominal_core::profile::RdpConnectionMode;
 
 #[derive(Clone, Debug)]
 pub struct RdpLaunchOptions {
+    profile_kind: Option<ProfileKind>,
     mode: RdpConnectionMode,
     reuse_password: bool,
     port: u16,
     client: RdpClientSettings,
 }
 impl RdpLaunchOptions {
-    /// Standard RDP port, used unless the launch overrides it.
+    /// Standard RDP port for the SSH shortcut. Saved desktops use their own port.
     pub const DEFAULT_PORT: u16 = 3389;
     pub fn new(mode: RdpConnectionMode, client: RdpClientSettings) -> Self {
         Self {
+            profile_kind: None,
             mode,
             reuse_password: false,
             port: Self::DEFAULT_PORT,
             client,
         }
+    }
+    /// Bind a deferred request to its original protocol, even across a vault unlock.
+    pub fn with_profile_kind(mut self, kind: ProfileKind) -> Self {
+        self.profile_kind = Some(kind);
+        self
+    }
+    pub fn matches_profile_kind(&self, kind: ProfileKind) -> bool {
+        self.profile_kind.is_none_or(|expected| expected == kind)
+    }
+    fn resolve(&mut self, profile: &SessionProfile) -> Result<()> {
+        if !self.matches_profile_kind(profile.kind) {
+            bail!("the host protocol changed; open the host again");
+        }
+        self.profile_kind = Some(profile.kind);
+        if profile.is_ssh() {
+            return Ok(());
+        }
+        if !profile.is_rdp() {
+            bail!("remote desktop requires a saved RDP or SSH host");
+        }
+        if profile
+            .rdp
+            .as_ref()
+            .is_some_and(|rdp| rdp.open_mode == RdpOpenMode::Embedded)
+        {
+            bail!("embedded remote desktops are not supported in this version");
+        }
+        if self.mode != RdpConnectionMode::Direct
+            || profile
+                .rdp
+                .as_ref()
+                .is_some_and(|rdp| rdp.connection_mode != RdpConnectionMode::Direct)
+        {
+            bail!("SSH tunnels for saved RDP hosts are not supported in this version");
+        }
+        if profile.username.trim().is_empty()
+            && (profile.has_stored_password || !profile.password.is_empty())
+        {
+            bail!("a username is required to use an RDP password");
+        }
+        self.port = profile.port;
+        self.reuse_password = false;
+        Ok(())
     }
     pub fn with_reuse_ssh_password(mut self, reuse: bool) -> Self {
         self.reuse_password = reuse;
@@ -415,7 +457,7 @@ impl RdpService {
         &self,
         id: String,
         profile_id: &str,
-        options: RdpLaunchOptions,
+        mut options: RdpLaunchOptions,
     ) -> Result<RdpSessionSnapshot> {
         let catalog = self
             .inner
@@ -425,17 +467,25 @@ impl RdpService {
         let profile = catalog
             .profiles
             .iter()
-            .find(|p| p.id == profile_id && p.kind == ProfileKind::Ssh)
+            .find(|p| p.id == profile_id)
             .cloned()
-            .context("RDP requires an existing SSH profile")?;
+            .context("remote desktop host is no longer available")?;
+        options.resolve(&profile)?;
         RdpEndpoint::new(&profile.host, options.port)?;
-        let identity = if options.mode == RdpConnectionMode::SshTunnel {
-            route_identity(profile_id, &catalog).context("SSH route is unavailable")?
+        let (identity, profiles, proxies) = if options.mode == RdpConnectionMode::SshTunnel {
+            (
+                route_identity(profile_id, &catalog).context("SSH route is unavailable")?,
+                catalog
+                    .profiles
+                    .iter()
+                    .filter(|p| p.is_ssh())
+                    .cloned()
+                    .collect(),
+                catalog.proxies.clone(),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new(), Vec::new())
         };
-        let profiles = catalog.profiles.clone();
-        let proxies = catalog.proxies.clone();
         let mut snapshot = RdpSessionSnapshot {
             id: id.clone(),
             profile_id: profile_id.to_string(),
@@ -573,9 +623,14 @@ impl RdpService {
         if !entry.snapshot.state.is_active() {
             bail!("RDP session has stopped");
         }
-        if entry.options.mode != options.mode || entry.options.port != options.port {
+        if entry.options.mode != RdpConnectionMode::SshTunnel
+            || entry.options.mode != options.mode
+            || entry.options.port != options.port
+            || !options.matches_profile_kind(ProfileKind::Ssh)
+        {
             bail!("the running RDP session uses a different connection");
         }
+        let options = options.with_profile_kind(ProfileKind::Ssh);
         entry
             .control
             .send(Control::Reopen(Some(Box::new(options.clone()))))
@@ -714,6 +769,32 @@ impl RdpService {
         sessions.sort_by(|a, b| a.id.cmp(&b.id));
         self.inner.snapshots.send_replace(RdpSnapshot { sessions });
     }
+    fn stored_password(
+        &self,
+        profile_id: &str,
+        standalone: bool,
+    ) -> Result<Option<zeroize::Zeroizing<String>>> {
+        let secrets = self
+            .inner
+            .secrets
+            .read()
+            .map_err(|_| anyhow!("credential store unavailable"))?
+            .clone();
+        match secrets.get(profile_id, SecretKind::Password) {
+            Ok(Some(password)) => Ok(Some(zeroize::Zeroizing::new(password))),
+            Ok(None) if standalone => {
+                bail!("saved RDP password unavailable. Save the password again")
+            }
+            Ok(None) => Ok(None),
+            Err(error) if SecretStore::is_locked_error(&error) => {
+                if standalone {
+                    bail!("unlock the local vault to use the saved RDP password");
+                }
+                Ok(None)
+            }
+            Err(_) => bail!("could not read the saved password"),
+        }
+    }
     async fn open_client(
         &self,
         profile: &SessionProfile,
@@ -726,33 +807,67 @@ impl RdpService {
             .runtime
             .spawn_blocking(move || miaominal_rdp::resolve_client(&settings))
             .await??;
-        let username = profile.username.clone();
-        let reuse = options.reuse_password
-            && client.supports_password()
-            && profile.effective_auth_method() == AuthMethod::Password;
-        let entered = (reuse && !profile.password.is_empty())
+        let standalone = profile.is_rdp();
+        let username = if standalone {
+            profile.rdp_username()
+        } else {
+            profile.username.clone()
+        };
+        let use_password = client.supports_password()
+            && (standalone
+                || (profile.is_ssh()
+                    && options.reuse_password
+                    && profile.effective_auth_method() == AuthMethod::Password));
+        let entered = (use_password && !profile.password.is_empty())
             .then(|| zeroize::Zeroizing::new(profile.password.clone()));
-        let stored = reuse && entered.is_none() && profile.has_stored_password;
+        let stored = use_password && entered.is_none() && profile.has_stored_password;
         let profile_id = profile.id.clone();
-        let secrets = self
-            .inner
-            .secrets
-            .read()
-            .map_err(|_| anyhow!("credential store unavailable"))?
-            .clone();
+        let host = profile.host.clone();
+        let port = profile.port;
+        let kind = profile.kind;
+        let rdp = profile.rdp.clone();
+        let service = self.clone();
         self.inner
             .runtime
             .spawn_blocking(move || {
-                // Keyring access may block; it stays off the async workers.
-                let password = match entered {
-                    Some(password) => Some(password),
-                    None if stored => match secrets.get(&profile_id, SecretKind::Password) {
-                        Ok(password) => password.map(zeroize::Zeroizing::new),
-                        Err(error) if SecretStore::is_locked_error(&error) => None,
-                        Err(error) => return Err(error),
-                    },
-                    None => None,
+                // A saved ID can be reassigned while client detection or keyring I/O runs.
+                // Never give the old target a password from a different protocol or account.
+                let check_target = || -> Result<()> {
+                    let catalog = service
+                        .inner
+                        .catalog
+                        .read()
+                        .map_err(|_| anyhow!("RDP catalog unavailable"))?;
+                    let current = catalog
+                        .profiles
+                        .iter()
+                        .find(|p| p.id == profile_id)
+                        .context("remote desktop host is no longer available")?;
+                    let same_account = if standalone {
+                        current.rdp == rdp && current.rdp_username() == username
+                    } else {
+                        current.username == username
+                            && (!use_password
+                                || current.effective_auth_method() == AuthMethod::Password)
+                    };
+                    if current.kind != kind
+                        || current.host != host
+                        || current.port != port
+                        || (stored && !current.has_stored_password)
+                        || !same_account
+                    {
+                        bail!("the remote desktop host changed; open the host again");
+                    }
+                    Ok(())
                 };
+                let password = if stored {
+                    let _guard = miaominal_secrets::lock_sync_data();
+                    check_target()?;
+                    service.stored_password(&profile_id, standalone)?
+                } else {
+                    entered
+                };
+                check_target()?;
                 // The borrowed password lives only until launch returns.
                 miaominal_rdp::launch(
                     &client,
@@ -777,13 +892,14 @@ impl RdpService {
         mut options: RdpLaunchOptions,
         mut controls: mpsc::UnboundedReceiver<Control>,
     ) -> Result<()> {
-        // Detect before authenticating so missing clients do not leave unnecessary tunnels.
-        let client_settings = options.client.clone();
-        self.inner
-            .runtime
-            .spawn_blocking(move || miaominal_rdp::resolve_client(&client_settings))
-            .await??;
         let mut connection = if options.mode == RdpConnectionMode::SshTunnel {
+            // Detect before SSH authentication so a missing client leaves no tunnel.
+            // Direct launches resolve the client only once, in `open_client`.
+            let client_settings = options.client.clone();
+            self.inner
+                .runtime
+                .spawn_blocking(move || miaominal_rdp::resolve_client(&client_settings))
+                .await??;
             let mut tunnel_profile = profile.clone();
             tunnel_profile.port_forwarding_rules = vec![PortForwardRule {
                 icon: None,
@@ -978,10 +1094,12 @@ impl RdpService {
                     if handed_off {
                         self.update(id, generation, |entry| {
                             entry.snapshot.client_handed_off = true;
-                            append_log(
-                                &mut entry.snapshot.log,
-                                "The RDP client process exited right after launch and passed the connection to an already running instance. That instance (e.g. msrdc) starts it only after its own pending connection or dialog is finished. Keeping the tunnel open while it connects".into(),
-                            );
+                            let message = if options.mode == RdpConnectionMode::Direct {
+                                "The RDP client process exited shortly after launch. An existing instance may be handling the connection."
+                            } else {
+                                "The RDP client process exited right after launch and passed the connection to an already running instance. That instance (e.g. msrdc) starts it only after its own pending connection or dialog is finished. Keeping the tunnel open while it connects"
+                            };
+                            append_log(&mut entry.snapshot.log, message.into());
                         });
                     }
                     let state = if running {
@@ -1059,11 +1177,16 @@ fn launch_log(options: &RdpLaunchOptions, client: &LaunchedClient) -> String {
 }
 fn launch_message(options: &RdpLaunchOptions, delivery: PasswordDelivery) -> &'static str {
     match delivery {
+        PasswordDelivery::Stdin if options.profile_kind == Some(ProfileKind::Rdp) => {
+            "RDP client started; the RDP password was provided"
+        }
         PasswordDelivery::Stdin => "RDP client started; the SSH password was provided",
         PasswordDelivery::WindowsCredential => {
             "RDP client started; a temporary Windows credential was provided (Windows may still ask, e.g. when Credential Guard blocks saved credentials)"
         }
-        PasswordDelivery::Prompt if options.reuse_password => {
+        PasswordDelivery::Prompt
+            if options.reuse_password || options.profile_kind == Some(ProfileKind::Rdp) =>
+        {
             "RDP client started; the password will be requested by the client"
         }
         PasswordDelivery::Prompt => "RDP client started",

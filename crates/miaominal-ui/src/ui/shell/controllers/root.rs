@@ -176,6 +176,7 @@ impl AppView {
                 .find(|profile| profile.id == session.profile_id())
                 .cloned()
                 .or_else(|| session.pending_profile().cloned())
+                .filter(SessionProfile::is_ssh)
         })
     }
 
@@ -278,6 +279,12 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !profile.is_ssh() || self.terminal_profile_changed(&profile, cx) {
+            self.shell.status_message =
+                i18n::string("session.messages.open_sftp_requires_active_ssh");
+            cx.notify();
+            return;
+        }
         if self.profile_requires_local_vault_unlock(&profile, cx) {
             self.prompt_local_vault_unlock_for_action(
                 DeferredAppCommand::Sftp(SftpDeferredCommand::OpenProfile {
@@ -724,10 +731,8 @@ impl AppView {
             TabOpenRequest::Session { profile_id } => {
                 let profile_id = profile_id.clone();
                 let entity = cx.entity();
+                let window_handle = self.controllers.hosts.read(cx).owner_window();
                 cx.defer(move |cx| {
-                    let Some(window_handle) = cx.active_window() else {
-                        return;
-                    };
                     let entity_for_window = entity.clone();
                     if let Err(error) = window_handle.update(cx, move |_, window, cx| {
                         entity_for_window.update(cx, |this, cx| {
@@ -1116,6 +1121,15 @@ impl AppView {
                 });
             }
             AppCommand::Feedback(message) => self.shell.status_message = message.clone(),
+            AppCommand::RdpClientStarted { profile_id } => {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                application_state(cx).update(cx, |app, cx| {
+                    app.record_connection(profile_id.clone(), at, cx);
+                });
+            }
             AppCommand::TabStatusChanged { tab_id, status } => {
                 if let Some(mut tab) = self.workspace.tabs.get_mut(*tab_id) {
                     tab.status = status.clone();

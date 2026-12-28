@@ -48,7 +48,7 @@ pub(crate) fn session_summary(
 ) -> String {
     if let Some(profile) = sessions
         .iter()
-        .find(|profile| profile.id == session.profile_id)
+        .find(|profile| profile.id == session.profile_id && !profile.is_rdp())
     {
         if profile.is_local() {
             return tab.title().to_owned();
@@ -77,6 +77,12 @@ impl SessionController {
         cx.notify();
     }
 
+    fn has_terminal_profile(&self, profile_id: &str) -> bool {
+        self.profiles()
+            .iter()
+            .any(|p| p.id == profile_id && !p.is_rdp())
+    }
+
     pub(crate) fn reconnect_session_tab(
         &mut self,
         tab_id: TabId,
@@ -90,6 +96,12 @@ impl SessionController {
             .find(|profile| profile.id == profile_id)
             .cloned();
 
+        if profile.as_ref().is_some_and(SessionProfile::is_rdp) {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "rdp.terminal_unavailable",
+            )));
+            return;
+        }
         if let Some(mut session) = self.tab_mut(tab_id)
             && let Some(profile) = profile
         {
@@ -219,7 +231,7 @@ impl SessionController {
         cx: &Context<Self>,
     ) -> gpui_kit::AnyElement {
         let retry_owner = cx.entity().downgrade();
-        let available = self.profiles().iter().any(|p| p.id == profile_id);
+        let available = self.has_terminal_profile(profile_id);
         let profile_id = profile_id.to_owned();
 
         let copy = copy_error_button(
@@ -267,7 +279,7 @@ impl SessionController {
                         owner: cx.entity().downgrade(),
                         profile_id: profiles
                             .iter()
-                            .find(|p| p.id == session.profile_id)
+                            .find(|p| p.id == session.profile_id && p.is_ssh())
                             .map(|p| p.id.clone()),
                         summary: session_summary(tab, &session, &profiles),
                         error: error.clone().into(),
@@ -338,7 +350,7 @@ impl SessionController {
         );
         let weak = cx.entity().downgrade();
         let is_port_forward = purpose == SessionPurpose::PortForwarding;
-        let profile_exists = self.profiles().iter().any(|p| p.id == profile_id);
+        let profile_exists = self.has_terminal_profile(&profile_id);
 
         div()
             .size_full()
@@ -399,22 +411,12 @@ impl SessionController {
                                         let profile_id = profile_id.clone();
                                         move |_window, cx| {
                                             weak.update(cx, |this, cx| {
-                                                let profile = this
-                                                    .profiles()
-                                                    .iter()
-                                                    .find(|p| p.id == profile_id)
-                                                    .cloned();
-                                                if let Some(mut session) = this.tab_mut(tab_id)
-                                                    && let Some(profile) = profile
-                                                {
-                                                    session.commands = None;
-                                                    session.pending_profile = Some(profile);
-                                                    session.set_connection_state(
-                                                        SessionConnectionState::Connecting,
-                                                    );
-                                                    session.reconnect_attempt = 0;
-                                                }
-                                                cx.notify();
+                                                this.reconnect_session_tab(
+                                                    tab_id,
+                                                    &profile_id,
+                                                    false,
+                                                    cx,
+                                                );
                                             })
                                             .ok();
                                         }
@@ -694,7 +696,7 @@ impl SessionController {
         let profile_id_retry = profile_id.clone();
         let profile_id_edit = profile_id.clone();
         let is_port_forward = purpose == SessionPurpose::PortForwarding;
-        let profile_exists = self.profiles().iter().any(|p| p.id == profile_id);
+        let profile_exists = self.has_terminal_profile(&profile_id);
 
         div()
             .size_full()
@@ -774,28 +776,12 @@ impl SessionController {
                                         let weak = weak.clone();
                                         move |_window, cx| {
                                             weak.update(cx, |this, cx| {
-                                                let profile = this
-                                                    .profiles()
-                                                    .iter()
-                                                    .find(|p| p.id == profile_id_retry)
-                                                    .cloned();
-                                                if let Some(mut session) = this.tab_mut(tab_id)
-                                                    && let Some(profile) = profile
-                                                {
-                                                    session.commands = None;
-                                                    session.pending_profile = Some(profile);
-                                                    session.set_connection_state(
-                                                        SessionConnectionState::Connecting,
-                                                    );
-                                                    session.reconnect_attempt = 0;
-                                                    session.terminal.push_text(&format!(
-                                                        "{}\r\n",
-                                                        i18n::string(
-                                                            "session.terminal.reconnecting_marker"
-                                                        )
-                                                    ));
-                                                }
-                                                cx.notify();
+                                                this.reconnect_session_tab(
+                                                    tab_id,
+                                                    &profile_id_retry,
+                                                    true,
+                                                    cx,
+                                                );
                                             })
                                             .ok();
                                         }
@@ -841,7 +827,7 @@ impl SessionController {
         let roles = material.roles;
         let weak = cx.entity().downgrade();
         let is_port_forward = purpose == SessionPurpose::PortForwarding;
-        let profile_exists = self.profiles().iter().any(|p| p.id == profile_id);
+        let profile_exists = self.has_terminal_profile(&profile_id);
         let supporting_text = (!summary.is_empty()).then_some(summary);
 
         let hide_action = {
@@ -939,7 +925,7 @@ impl SessionController {
         let weak = cx.entity().downgrade();
         let profile_id_retry = profile_id.clone();
         let is_port_forward = purpose == SessionPurpose::PortForwarding;
-        let profile_exists = self.profiles().iter().any(|p| p.id == profile_id);
+        let profile_exists = self.has_terminal_profile(&profile_id);
         let supporting_text = (!summary.is_empty()).then_some(summary);
 
         let hide_action = {

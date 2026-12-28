@@ -101,7 +101,7 @@ where
             }
         }
 
-        if !legacy_profile.passphrase.is_empty() {
+        if !profile.is_rdp() && !legacy_profile.passphrase.is_empty() {
             if let Err(error) = secrets.set_secret(
                 &profile.id,
                 SecretKind::Passphrase,

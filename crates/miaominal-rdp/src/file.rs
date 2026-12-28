@@ -32,6 +32,13 @@ impl RdpEndpoint {
         if bracketed || host.contains(':') {
             host.parse::<std::net::Ipv6Addr>()
                 .context("invalid RDP IPv6 address")?;
+        } else if host
+            .chars()
+            .any(|ch| !ch.is_alphanumeric() && !matches!(ch, '.' | '-' | '_'))
+        {
+            // The name is also used as a Windows credential target. In particular,
+            // never create a wildcard credential or interpret a URI as a host.
+            bail!("enter an RDP host name or IP address without a port or URI scheme");
         }
         Ok(Self {
             host: host.to_string(),

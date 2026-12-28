@@ -125,12 +125,37 @@ impl AppView {
         );
     }
 
+    /// A pending terminal or sidecar may predate a protocol edit in another window.
+    pub(in crate::ui::shell) fn terminal_profile_changed(
+        &self,
+        profile: &SessionProfile,
+        cx: &App,
+    ) -> bool {
+        profile.is_rdp()
+            || self
+                .controllers
+                .session
+                .read(cx)
+                .profiles()
+                .iter()
+                .any(|saved| saved.id == profile.id && saved.kind != profile.kind)
+    }
+
     pub(in crate::ui::shell) fn start_profile_connection_test(
         &mut self,
         profile: SessionProfile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.terminal_profile_changed(&profile, cx) {
+            self.shell.status_message = i18n::string(if profile.is_rdp() {
+                "rdp.terminal_unavailable"
+            } else {
+                "rdp.protocol_changed"
+            });
+            cx.notify();
+            return;
+        }
         if self.profile_requires_local_vault_unlock(&profile, cx) {
             self.prompt_local_vault_unlock_in_window(window, cx);
             return;
@@ -281,6 +306,11 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.controllers.session.update(cx, |controller, cx| {
+            controller.validate_rdp_launch(&profile_id, &options, cx)
+        }) {
+            return;
+        }
         if self
             .controllers
             .session
@@ -312,6 +342,26 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if profile.is_rdp() {
+            let mode = profile
+                .rdp
+                .as_ref()
+                .map(|rdp| rdp.connection_mode)
+                .unwrap_or_default();
+            let options = miaominal_services::RdpLaunchOptions::new(
+                mode,
+                miaominal_settings::current_settings().rdp_client.clone(),
+            )
+            .with_profile_kind(profile.kind)
+            .with_port(profile.port);
+            self.start_rdp_connection(profile.id, options, window, cx);
+            return;
+        }
+        if self.terminal_profile_changed(&profile, cx) {
+            self.shell.status_message = i18n::string("rdp.protocol_changed");
+            cx.notify();
+            return;
+        }
         if self.profile_requires_local_vault_unlock(&profile, cx) {
             self.prompt_local_vault_unlock_for_profile(profile, window, cx);
             return;
@@ -603,6 +653,11 @@ impl AppView {
         match bundle {
             ClosedTabBundle::Hosts => self.open_hosts_tab(cx),
             ClosedTabBundle::Sftp { profile } => {
+                if !profile.is_ssh() || self.terminal_profile_changed(&profile, cx) {
+                    self.shell.status_message = i18n::string("rdp.protocol_changed");
+                    cx.notify();
+                    return;
+                }
                 if self.profile_requires_local_vault_unlock(&profile, cx) {
                     self.workspace
                         .recently_closed_tabs
@@ -624,12 +679,19 @@ impl AppView {
                     return;
                 }
 
-                if tabs
+                let mut profiles = tabs
                     .iter()
                     .map(|closed_tab| &closed_tab.profile)
-                    .chain(sftp_tabs.iter().map(|closed_tab| &closed_tab.profile))
-                    .any(|profile| self.profile_requires_local_vault_unlock(profile, cx))
+                    .chain(sftp_tabs.iter().map(|closed_tab| &closed_tab.profile));
+                if profiles
+                    .clone()
+                    .any(|profile| self.terminal_profile_changed(profile, cx))
                 {
+                    self.shell.status_message = i18n::string("rdp.protocol_changed");
+                    cx.notify();
+                    return;
+                }
+                if profiles.any(|profile| self.profile_requires_local_vault_unlock(profile, cx)) {
                     self.workspace
                         .recently_closed_tabs
                         .push(ClosedTabBundle::SessionWorkspace {

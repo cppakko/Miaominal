@@ -4,7 +4,7 @@ use crate::ui::components::{
 };
 use crate::ui::features::hosts::HostsController;
 use gpui_kit::{App, component::Icon};
-use miaominal_core::profile::{ProfileIcon, SessionProfile};
+use miaominal_core::profile::{ProfileIcon, ProfileKind, SessionProfile};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui::features::hosts) enum HostMarker {
@@ -36,7 +36,7 @@ impl HostMarker {
         self.resolve(
             profile.icon.as_ref(),
             profile.is_favorite,
-            profile.is_telnet(),
+            profile.kind,
             &profile.tags,
         )
     }
@@ -45,14 +45,14 @@ impl HostMarker {
         self,
         custom: Option<&ProfileIcon>,
         favorite: bool,
-        telnet: bool,
+        kind: ProfileKind,
         tags: &[String],
     ) -> ProfileEmblem {
         ProfileEmblem::resolve(
             custom,
             favorite,
             self.defaults(),
-            host_glyph(telnet, tags, self),
+            host_glyph(kind, tags, self),
         )
     }
 }
@@ -65,9 +65,7 @@ impl HostsController {
     ) -> ProfileEmblem {
         let forms = self.host_editor_forms_state().borrow();
         let group = self.group_value(cx);
-        let marker = if group.is_empty()
-            || forms.profile_kind == miaominal_core::profile::ProfileKind::Local
-        {
+        let marker = if group.is_empty() || forms.profile_kind == ProfileKind::Local {
             HostMarker::Ungrouped
         } else {
             let profiles = self.profiles();
@@ -83,7 +81,7 @@ impl HostsController {
         marker.resolve(
             forms.icon.custom.as_ref(),
             forms.icon.favorite.unwrap_or(favorite),
-            forms.profile_kind == miaominal_core::profile::ProfileKind::Telnet,
+            forms.profile_kind,
             &forms.tags.read(cx).value(cx),
         )
     }
@@ -91,9 +89,11 @@ impl HostsController {
 
 // Only use explicit tags for the role. Neither the host name nor its address
 // needs to follow a convention to get a consistent group marker.
-fn host_glyph(telnet: bool, tags: &[String], marker: HostMarker) -> Option<&'static str> {
-    if telnet {
-        return Some("radio");
+fn host_glyph(kind: ProfileKind, tags: &[String], marker: HostMarker) -> Option<&'static str> {
+    match kind {
+        ProfileKind::Telnet => return Some("radio"),
+        ProfileKind::Rdp => return Some("windows"),
+        _ => {}
     }
     for tag in tags {
         return Some(match tag.trim().to_ascii_lowercase().as_str() {

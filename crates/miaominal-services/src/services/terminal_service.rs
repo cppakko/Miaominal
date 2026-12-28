@@ -21,17 +21,29 @@ impl TerminalService {
         }
     }
 
-    /// Starts the terminal session for a remote profile: Telnet profiles use
-    /// the Telnet backend, every other remote profile uses SSH.
+    /// Remote terminals support only SSH and Telnet. Reject stale requests before
+    /// hydrating secrets: a saved ID may now belong to a remote desktop.
     pub fn start_session(
         &self,
         profile: SessionProfile,
-        all_profiles: Vec<SessionProfile>,
+        mut all_profiles: Vec<SessionProfile>,
         all_proxies: Vec<ProxyProfile>,
         columns: usize,
         lines: usize,
         monitoring_enabled: bool,
     ) -> SessionConnection {
+        if !(profile.is_ssh() || profile.is_telnet())
+            || all_profiles
+                .iter()
+                .any(|saved| saved.id == profile.id && saved.kind != profile.kind)
+        {
+            let channels = ssh::session_channels();
+            let _ = channels.events.try_send(ssh::SessionEvent::Error(
+                "A remote terminal requires a matching SSH or Telnet profile".into(),
+            ));
+            let _ = channels.events.try_send(ssh::SessionEvent::Closed);
+            return channels.connection;
+        }
         if profile.is_telnet() {
             let profile = ssh::hydrate_profile_from_secrets(profile, &self.secrets);
             return crate::telnet_session::start_telnet_session(
@@ -43,6 +55,8 @@ impl TerminalService {
                 lines,
             );
         }
+        // SSH only needs the subset eligible as jump hosts.
+        all_profiles.retain(SessionProfile::is_ssh);
         ssh::start_session(
             &self.runtime,
             profile,

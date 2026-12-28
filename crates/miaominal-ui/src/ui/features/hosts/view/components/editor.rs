@@ -8,7 +8,7 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
-use crate::ui::components::shell_tokens::space;
+use crate::ui::components::shell_tokens::{ShellColors, space};
 use crate::ui::components::{EditorFooterActionTone, editor_footer_button, md3_spinner};
 use crate::ui::components::{
     TextInputSurface, editor_footer_actions, icon_button, md3_select,
@@ -23,7 +23,7 @@ use gpui_kit::component::stepper::Stepper;
 use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div, px, rgb};
-use miaominal_core::profile::{AuthMethod, ShellType};
+use miaominal_core::profile::{AuthMethod, RdpConnectionMode, RdpOpenMode, ShellType};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::Size;
@@ -187,11 +187,7 @@ impl HostsController {
                 }
             });
 
-        let labels = [
-            i18n::string("hosts.editor.profile_kinds.ssh"),
-            i18n::string("hosts.editor.profile_kinds.telnet"),
-            i18n::string("hosts.editor.profile_kinds.local"),
-        ];
+        let labels = HostEditorKindLayout::KINDS.map(|(_, key)| i18n::string(key));
         let selected = kind_layout.kind_index();
         let protocol = Button::new("host-editor-profile-kind-section")
             .ghost()
@@ -346,11 +342,10 @@ impl HostsController {
             String::new()
         };
         let tags = host_editor.tags.read(cx).value(cx);
-        let favorite = !host_editor_is_new
-            && self
-                .selected_profile()
-                .and_then(|index| profiles.get(index))
-                .is_some_and(|p| p.is_favorite);
+        let saved = self
+            .editing_profile_id()
+            .and_then(|id| profiles.iter().find(|profile| profile.id == id));
+        let favorite = saved.is_some_and(|p| p.is_favorite);
         let icon_picker = IconPicker {
             draft: &host_editor.icon,
             search: &host_editor.icon_search,
@@ -456,7 +451,7 @@ impl HostsController {
                     v_flex().child(host_editor.tags.clone())
                 })
         };
-        // Telnet only offers an optional auto-login password.
+        // Only SSH supports the identity picker.
         let credential_auth_method = if kind_layout.shows_auth_method() {
             auth_method
         } else {
@@ -471,6 +466,14 @@ impl HostsController {
                     TextInputSurface::Editor,
                     false,
                 ))
+                .when(kind_layout.is_rdp(), |this| {
+                    this.child(surface_text_input_stack(
+                        i18n::string("hosts.editor.fields.rdp_domain"),
+                        host_editor.rdp_domain_input.clone(),
+                        TextInputSurface::Editor,
+                        false,
+                    ))
+                })
                 .when(kind_layout.shows_auth_method(), |this| {
                     this.child(
                         v_flex()
@@ -1081,33 +1084,65 @@ impl HostsController {
                     Box::new(route_options),
                 ))
             })
-            .child(section(
-                EditorSection::Startup,
-                AppIcon::Computer,
-                if kind_layout.is_local() {
-                    "hosts.editor.environment_variables.section_title"
-                } else if kind_layout.is_telnet() {
-                    "hosts.editor.fields.startup_command"
-                } else {
-                    "editor_drawer.startup"
-                },
-                i18n::string(if configured {
-                    "editor_drawer.configured"
-                } else {
-                    "hosts.editor.values.default"
-                }),
-                Box::new(startup_options),
-            ))
-            .child(section(
-                EditorSection::Terminal,
-                AppIcon::Sliders,
-                "hosts.editor.sections.terminal",
-                terminal_label,
-                Box::new(terminal_options),
-            ));
+            .when(!kind_layout.is_rdp(), |rows| {
+                rows.child(section(
+                    EditorSection::Startup,
+                    AppIcon::Computer,
+                    if kind_layout.is_local() {
+                        "hosts.editor.environment_variables.section_title"
+                    } else if kind_layout.is_telnet() {
+                        "hosts.editor.fields.startup_command"
+                    } else {
+                        "editor_drawer.startup"
+                    },
+                    i18n::string(if configured {
+                        "editor_drawer.configured"
+                    } else {
+                        "hosts.editor.values.default"
+                    }),
+                    Box::new(startup_options),
+                ))
+                .child(section(
+                    EditorSection::Terminal,
+                    AppIcon::Sliders,
+                    "hosts.editor.sections.terminal",
+                    terminal_label,
+                    Box::new(terminal_options),
+                ))
+            });
         let picker = icon_picker.panel(&controller, window, cx);
         let main = drawer::stack()
             .child(v_flex().w_full().min_w_0().children(picker).child(endpoint))
+            .when(
+                !host_editor_is_new
+                    && host_editor.original_kind != host_editor.profile_kind
+                    && saved.is_some_and(|p| p.has_stored_password || p.has_stored_passphrase),
+                |body| {
+                    body.child(
+                        div()
+                            .text_sm()
+                            .text_color(ShellColors::current().muted)
+                            .child(i18n::string("hosts.editor.protocol_change_hint")),
+                    )
+                },
+            )
+            .when(kind_layout.is_rdp(), |body| {
+                let rdp = saved.filter(|p| p.is_rdp()).and_then(|p| p.rdp.as_ref());
+                let tunnel = rdp.is_some_and(|r| r.connection_mode == RdpConnectionMode::SshTunnel);
+                let embedded = rdp.is_some_and(|r| r.open_mode == RdpOpenMode::Embedded);
+                body.child(drawer::line(
+                    i18n::string("rdp.mode_label"),
+                    i18n::string(if tunnel { "rdp.tunnel" } else { "rdp.direct" }),
+                ))
+                .when(tunnel || embedded, |body| {
+                    body.child(
+                        div()
+                            .text_sm()
+                            .text_color(ShellColors::current().muted)
+                            .child(i18n::string("hosts.editor.rdp.unsupported_mode")),
+                    )
+                })
+            })
             .when(kind_layout.shows_credentials(), |body| {
                 body.child(credentials_section())
             })

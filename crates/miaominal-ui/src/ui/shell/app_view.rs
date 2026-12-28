@@ -1,5 +1,6 @@
 use crate::ui::contracts::session::PreparedSessionTab;
 use crate::ui::contracts::session::SessionTabSnapshot;
+use crate::ui::i18n;
 
 use super::*;
 
@@ -557,9 +558,14 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let active_profile = self.active_profile(cx);
+        if active_profile.as_ref().is_some_and(SessionProfile::is_rdp) {
+            self.shell.status_message = i18n::string("rdp.terminal_unavailable");
+            cx.notify();
+            return;
+        }
         let outgoing_id = self.workspace.workspace.active_pane_id;
         let new_pane_id = self.allocate_pane_id();
-        let active_profile = self.active_profile(cx);
 
         // Tabs are global; only per-pane state is parked.
         let parked = ParkedPane {

@@ -13,6 +13,33 @@ pub enum ProfileKind {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
+pub enum RdpConnectionMode {
+    #[default]
+    Direct,
+    SshTunnel,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum RdpOpenMode {
+    #[default]
+    Default,
+    Embedded,
+    External,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct RdpProfile {
+    pub domain: String,
+    pub connection_mode: RdpConnectionMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_profile_id: Option<String>,
+    pub open_mode: RdpOpenMode,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
 pub enum AuthMethod {
     #[default]
     Password,
@@ -88,7 +115,7 @@ pub struct ProfileIcon {
     pub glyph: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionProfile {
     pub id: String,
     pub name: String,
@@ -98,6 +125,8 @@ pub struct SessionProfile {
     pub tags: Vec<String>,
     #[serde(default)]
     pub kind: ProfileKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp: Option<RdpProfile>,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -162,6 +191,16 @@ pub struct SessionProfile {
     pub last_connected_at: Option<u64>,
 }
 
+// Drafts may contain credentials even though serialization skips them.
+impl std::fmt::Debug for SessionProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionProfile")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
 impl SessionProfile {
     pub fn blank(id: impl Into<String>, ordinal: usize) -> Self {
         Self {
@@ -170,6 +209,7 @@ impl SessionProfile {
             group: String::new(),
             tags: Vec::new(),
             kind: ProfileKind::Ssh,
+            rdp: None,
             host: String::new(),
             port: 22,
             username: String::new(),
@@ -203,6 +243,16 @@ impl SessionProfile {
         }
     }
 
+    pub fn blank_rdp(id: impl Into<String>, ordinal: usize) -> Self {
+        Self {
+            name: format!("RDP {ordinal}"),
+            kind: ProfileKind::Rdp,
+            rdp: Some(RdpProfile::default()),
+            port: 3389,
+            ..Self::blank(id, ordinal)
+        }
+    }
+
     pub fn blank_local(id: impl Into<String>, ordinal: usize) -> Self {
         let mut profile = Self::blank(id, ordinal);
         profile.kind = ProfileKind::Local;
@@ -223,10 +273,27 @@ impl SessionProfile {
         self.kind == ProfileKind::Telnet
     }
 
-    /// The AI assistant may only suggest commands for this target: Telnet
-    /// hosts run nothing on their own unless the profile opts in.
+    pub fn is_rdp(&self) -> bool {
+        self.kind == ProfileKind::Rdp
+    }
+
+    /// An explicitly qualified account takes precedence over the domain field.
+    pub fn rdp_username(&self) -> String {
+        let username = self.username.trim();
+        let domain = self
+            .rdp
+            .as_ref()
+            .map_or("", |rdp| rdp.domain.trim().trim_end_matches('\\'));
+        if username.is_empty() || domain.is_empty() || username.contains(['\\', '@']) {
+            username.to_owned()
+        } else {
+            format!("{domain}\\{username}")
+        }
+    }
+
+    /// RDP has no command channel. Telnet requires an explicit opt-in.
     pub fn agent_suggests_only(&self) -> bool {
-        self.is_telnet() && !self.telnet_agent_exec
+        self.is_rdp() || (self.is_telnet() && !self.telnet_agent_exec)
     }
 
     pub fn summary(&self) -> String {
@@ -241,6 +308,9 @@ impl SessionProfile {
         if self.username.trim().is_empty() {
             return format!("{}:{}", self.host, self.port);
         }
+        if self.is_rdp() {
+            return format!("{}@{}:{}", self.rdp_username(), self.host, self.port);
+        }
         format!("{}@{}:{}", self.username, self.host, self.port)
     }
 
@@ -253,6 +323,9 @@ impl SessionProfile {
     }
 
     pub fn effective_auth_method(&self) -> AuthMethod {
+        if self.is_rdp() {
+            return AuthMethod::Password;
+        }
         self.auth_method.unwrap_or_else(|| {
             if !self.managed_key_id.trim().is_empty() {
                 AuthMethod::ManagedKey

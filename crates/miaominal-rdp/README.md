@@ -36,6 +36,21 @@ Allow for a native C toolchain for AWS-LC and zlib. The SSPI graph also brings
 redirection. Packaging, signing, third-party notices and minimum compiler for
 the entire resolved graph require verification before shipping.
 
+## Saved hosts (P1)
+
+Select RDP in the host editor for an independent Windows host. The address,
+port, username, optional domain, group and tags are metadata. Qualified usernames
+win over a separate domain. A password uses the host ID's secret store slot.
+Duplicating a host creates a new ID without credentials. Protocol changes clear
+previous credentials. SSH shortcut password reuse requires explicit opt-in.
+Clients that cannot accept credentials securely request them themselves.
+
+Until older writers preserve the RDP configuration, standalone RDP hosts and
+passwords stay local. Pull, overwrite and cleanup preserve those IDs. Android
+hides desktop profiles. Avoid editing the same local files with an old desktop
+client. Desktop and Android Rust compilation were checked on Windows. External
+client launches, credential rollback and sync round trips remain unverified.
+
 ## Measuring on an authorized target
 
 Set `MIAOMINAL_RDP_METRICS=1` before launching to print first paint latency and

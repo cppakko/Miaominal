@@ -259,6 +259,13 @@ pub mod connection {
         profile: &SessionProfile,
         all_profiles: &[SessionProfile],
     ) -> Result<Vec<SessionProfile>> {
+        if !profile.is_ssh()
+            || all_profiles
+                .iter()
+                .any(|saved| saved.id == profile.id && !saved.is_ssh())
+        {
+            bail!("SSH requires an SSH profile");
+        }
         let mut seen = HashSet::new();
         let mut resolved = Vec::new();
 
@@ -276,6 +283,9 @@ pub mod connection {
                 .find(|candidate| candidate.id == *profile_id)
                 .cloned()
                 .ok_or_else(|| anyhow!("jump host {profile_id} is no longer available"))?;
+            if !resolved_profile.is_ssh() {
+                bail!("jump host {profile_id} must be an SSH profile");
+            }
             resolved.push(resolved_profile);
         }
 
@@ -290,6 +300,9 @@ pub mod connection {
     where
         H: client::Handler<Error = anyhow::Error> + Send + 'static,
     {
+        if !profile.is_ssh() {
+            bail!("SSH requires an SSH profile");
+        }
         let host = profile.host.clone();
         let port = profile.port;
 
@@ -309,6 +322,9 @@ pub mod connection {
         H: client::Handler<Error = anyhow::Error> + Send + 'static,
         R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
+        if !profile.is_ssh() {
+            bail!("SSH requires an SSH profile");
+        }
         let host = profile.host.clone();
         let port = profile.port;
 

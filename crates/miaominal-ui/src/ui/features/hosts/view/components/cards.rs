@@ -132,7 +132,14 @@ pub(in crate::ui::features::hosts) fn host_card(
     if !tags.is_empty() {
         tooltip.push_str(&format!(" · {}", tags.join(", ")));
     }
-    let connect_label = i18n::string_args("hosts.home.connect_name", &[("name", &name)]);
+    let connect_label = i18n::string_args(
+        if profile.is_rdp() {
+            "hosts.home.open_rdp"
+        } else {
+            "hosts.home.connect_name"
+        },
+        &[("name", &name)],
+    );
     let show_group = !layout.group_selected && !group.is_empty();
     let title = h_flex()
         .min_w_0()
@@ -151,6 +158,15 @@ pub(in crate::ui::features::hosts) fn host_card(
                 .font_weight(FontWeight::MEDIUM)
                 .child(name),
         )
+        .when(profile.is_rdp(), |row| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(space(12.0))
+                    .text_color(colors.muted)
+                    .child(i18n::string("hosts.editor.profile_kinds.rdp")),
+            )
+        })
         .when(list && show_group && layout.width >= 466.0, |row| {
             row.child(
                 div()

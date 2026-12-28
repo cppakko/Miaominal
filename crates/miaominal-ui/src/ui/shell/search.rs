@@ -195,6 +195,7 @@ impl AppView {
                                 .iter()
                                 .any(|host| {
                                     &host.id == profile
+                                        && host.is_ssh()
                                         && host
                                             .port_forwarding_rules
                                             .iter()
@@ -279,6 +280,11 @@ impl AppView {
                 )
             } else if profile.is_telnet() {
                 (format!("Telnet · {}", profile.summary()), "telnet")
+            } else if profile.is_rdp() {
+                (
+                    format!("RDP · {}", profile.summary()),
+                    SearchEntry::RDP_TERMS,
+                )
             } else {
                 (profile.summary(), "ssh sftp")
             };
@@ -297,11 +303,12 @@ impl AppView {
                 SearchTarget::Host(profile.id.clone()),
             )
             .with_recent(profile.last_connected_at);
-            entries.push(if profile.is_ssh() {
-                entry.with_remote_desktop()
-            } else {
-                entry
-            });
+            if !profile.is_ssh() {
+                // Saved desktops have a single primary action and no SSH tools.
+                entries.push(entry);
+                continue;
+            }
+            entries.push(entry.with_remote_desktop());
             for rule in &profile.port_forwarding_rules {
                 entries.push(SearchEntry::new(
                     format!("forward:{}:{}", profile.id, rule.id),

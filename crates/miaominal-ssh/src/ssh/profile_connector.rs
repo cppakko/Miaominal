@@ -64,12 +64,13 @@ impl ProfileConnector {
         &self,
         profile: &SessionProfile,
     ) -> Result<BridgeCredentialReadiness> {
+        let jumps = connection::resolve_proxy_jump_profiles(profile, &self.all_profiles)?;
         if self.validate_bridge_profile_credentials(profile)?
             == BridgeCredentialReadiness::VaultLocked
         {
             return Ok(BridgeCredentialReadiness::VaultLocked);
         }
-        for jump in connection::resolve_proxy_jump_profiles(profile, &self.all_profiles)? {
+        for jump in jumps {
             if self.validate_bridge_profile_credentials(&jump)?
                 == BridgeCredentialReadiness::VaultLocked
             {
@@ -141,6 +142,8 @@ impl ProfileConnector {
         profile: SessionProfile,
         interaction: &mut ConnectorInteraction<'_>,
     ) -> Result<ConnectedSshRoute> {
+        // Resolve and validate the entire SSH route before opening any credential slot.
+        let jumps = connection::resolve_proxy_jump_profiles(&profile, &self.all_profiles)?;
         let profile = hydrate_profile_from_secrets(profile, &self.secrets);
         let remote_label = profile.connection_label();
         let entry_proxy = crate::transport::resolve_entry_proxy(
@@ -148,11 +151,10 @@ impl ProfileConnector {
             &self.all_proxies,
         )?
         .cloned();
-        let proxy_jump_profiles =
-            connection::resolve_proxy_jump_profiles(&profile, &self.all_profiles)?
-                .into_iter()
-                .map(|profile| hydrate_profile_from_secrets(profile, &self.secrets))
-                .collect::<Vec<_>>();
+        let proxy_jump_profiles = jumps
+            .into_iter()
+            .map(|profile| hydrate_profile_from_secrets(profile, &self.secrets))
+            .collect::<Vec<_>>();
         let config = connection::default_client_config();
         let mut jump_sessions = Vec::new();
         let total_hops = proxy_jump_profiles.len() + 1;

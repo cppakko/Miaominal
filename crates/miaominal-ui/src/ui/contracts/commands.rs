@@ -62,6 +62,10 @@ pub(in crate::ui) enum AppCommand {
     LocaleRefresh,
     RebuildApplication,
     ChatHistoryReopenRequested,
+    /// A saved desktop's external client started. The RDP login itself is not observable.
+    RdpClientStarted {
+        profile_id: String,
+    },
     /// The remote desktops listed by this window changed (state, prompts, or membership).
     RdpSessionsChanged,
 }
@@ -102,9 +106,11 @@ pub(in crate::ui) enum TabOpenRequest {
     ProfileConnectionTest {
         profile: Box<SessionProfile>,
     },
+    /// Open a saved host using its own protocol, including external remote desktops.
     Session {
         profile_id: String,
     },
+    /// Show the temporary remote desktop options for an SSH host.
     Rdp {
         profile_id: String,
     },
