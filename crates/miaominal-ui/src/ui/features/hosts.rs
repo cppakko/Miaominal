@@ -3663,6 +3663,30 @@ mod tests {
             assert!(window.try_find("host-tag-input").is_none());
             window.click("host-editor-organization", cx);
             window.render_frame(cx);
+            assert!(window.try_find("host-tag-input").is_none());
+        })
+        .unwrap();
+        let section_gap = |window: &mut Window| {
+            window.find("host-editor-route").bounds().top()
+                - window.find("host-editor-organization").bounds().top()
+        };
+        let start = cx
+            .update_window(handle, |_, window, _| section_gap(window))
+            .unwrap();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(120));
+        let halfway = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                section_gap(window)
+            })
+            .unwrap();
+        assert!(halfway > start);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(120));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(section_gap(window) > halfway);
             assert!(window.find("host-tag-input").visible());
             assert!(controller.read(cx).dirty_revision(cx).is_none());
             let host = controller.read(cx);
@@ -3839,9 +3863,22 @@ mod tests {
             assert!(window.try_find("host-tag-input").is_none());
             window.click("host-editor-organization", cx);
             window.render_frame(cx);
+        })
+        .unwrap();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(240));
+        cx.update_window(window_handle, |_, window, cx| {
+            window.render_frame(cx);
             window.click("host-tag-input", cx);
             window.input("Local shell", cx);
             window.click("host-editor-terminal", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("host-tag-input").is_some());
+        })
+        .unwrap();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(240));
+        cx.update_window(window_handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("host-tag-input").is_none());
             assert!(controller.read(cx).editor_state().expanded == Some(EditorSection::Terminal));

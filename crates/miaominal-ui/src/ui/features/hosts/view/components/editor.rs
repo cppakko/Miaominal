@@ -31,10 +31,13 @@ use rfd::AsyncFileDialog;
 
 #[path = "editor/fields.rs"]
 mod fields;
+#[path = "editor/motion.rs"]
+mod motion;
 #[path = "editor/sections.rs"]
 mod sections;
 
 use fields::{editor_environment_variable_row, editor_static_field};
+use motion::{SectionFields, section_frames};
 use sections::{HostEditorKindLayout, proxy_jump_stepper_item};
 
 impl HostsController {
@@ -387,9 +390,7 @@ impl HostsController {
             drawer::close_action(close),
         );
         let organization = || {
-            v_flex()
-                .w_full()
-                .gap_3()
+            SectionFields::default()
                 .when(kind_layout.shows_group(), |this| {
                     this.child(
                         v_flex()
@@ -577,7 +578,7 @@ impl HostsController {
             })
         };
         let route_options = || {
-            v_flex().gap_3()
+            SectionFields::default()
                 .when(kind_layout.shows_agent_forwarding(), |this| {
                     this.child(
                         v_flex()
@@ -620,143 +621,142 @@ impl HostsController {
                                         .bg(rgb(TextInputSurface::Editor.background())),
                                 ),
                         )
-                        .when(kind_layout.shows_proxy_jump(), |this| this.child(
-                            v_flex()
-                                .w_full()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_size(miaominal_settings::FontSize::Body.scaled())
-                                        .text_color(rgb(roles.on_surface_variant))
-                                        .child(i18n::string("hosts.editor.proxy_jump.add_jump_host")),
-                                )
-                                .when(
-                                    !has_proxy_jump_candidates,
-                                    |this| {
-                                        this.child(editor_static_field(
-                                            i18n::string("hosts.editor.proxy_jump.available_hosts"),
-                                            i18n::string(
-                                                "hosts.editor.proxy_jump.no_additional_saved_hosts",
-                                            ),
-                                        ))
-                                    },
-                                )
-                                .when(
-                                    has_proxy_jump_candidates,
-                                    |this| {
-                                        this.child(
-                                            v_flex()
-                                                .w_full()
-                                                .gap_2()
-                                                .child(
-                                                    h_flex()
-                                                        .w_full()
-                                                        .items_center()
-                                                        .gap_2()
-                                                        .child(
-                                                            md3_select(&host_editor.proxy_jump_select)
-                                                                .large()
-                                                                .w_full()
-                                                                .rounded(px(14.0))
-                                                                .border_0()
-                                                                .bg(rgb(TextInputSurface::Editor.background()))
-                                                                .cleanable(true)
-                                                                .placeholder(i18n::string(
-                                                                    "hosts.editor.proxy_jump.search_saved_hosts",
-                                                                )),
-                                                        ),
-                                                ),
-                                        )
-                                    },
-                                ),
-                        ))
-                        .when(kind_layout.shows_proxy_jump(), |this| this.child(
+                )
+                .when(kind_layout.shows_proxy_jump(), |this| this.child(
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(
                             div()
-                                .w_full()
-                                .rounded(px(14.0))
-                                .bg(rgb(TextInputSurface::Editor.background()))
-                                .p_3()
-                                .child(
+                                .text_size(miaominal_settings::FontSize::Body.scaled())
+                                .text_color(rgb(roles.on_surface_variant))
+                                .child(i18n::string("hosts.editor.proxy_jump.add_jump_host")),
+                        )
+                        .when(
+                            !has_proxy_jump_candidates,
+                            |this| {
+                                this.child(editor_static_field(
+                                    i18n::string("hosts.editor.proxy_jump.available_hosts"),
+                                    i18n::string(
+                                        "hosts.editor.proxy_jump.no_additional_saved_hosts",
+                                    ),
+                                ))
+                            },
+                        )
+                        .when(
+                            has_proxy_jump_candidates,
+                            |this| {
+                                this.child(
                                     v_flex()
                                         .w_full()
-                                        .gap_3()
+                                        .gap_2()
                                         .child(
-                                            proxy_jump_stepper()
-                                                .on_click({
-                                                    let controller = controller.clone();
-                                                    move |step, _, cx| {
-                                                        controller.update(cx, |controller, cx| {
-                                                            controller
-                                                                .select_proxy_jump_step(*step, cx);
-                                                        });
-                                                    }
-                                                }),
-                                        )
-                                        .child(
-                                            v_flex()
+                                            h_flex()
                                                 .w_full()
+                                                .items_center()
                                                 .gap_2()
                                                 .child(
-                                                    h_flex()
-                                                        .gap_2()
-                                                        .flex_wrap()
-                                                        .child(icon_button(
-                                                            AppIcon::Upload,
-                                                            30.0,
-                                                            99.0,
-                                                            Some(roles.surface_container_highest),
-                                                            Some(roles.on_surface),
-                                                            Some(roles.outline_variant),
-                                                            {
-                                                                let controller = controller.clone();
-                                                                move |_, cx| {
-                                                                    controller.update(cx, |controller, cx| {
-                                                                        controller.move_selected_proxy_jump_hop_up(cx);
-                                                                    });
-                                                                }
-                                                            },
-                                                        ))
-                                                        .child(icon_button(
-                                                            AppIcon::Download,
-                                                            30.0,
-                                                            99.0,
-                                                            Some(roles.surface_container_highest),
-                                                            Some(roles.on_surface),
-                                                            Some(roles.outline_variant),
-                                                            {
-                                                                let controller = controller.clone();
-                                                                move |_, cx| {
-                                                                    controller.update(cx, |controller, cx| {
-                                                                        controller.move_selected_proxy_jump_hop_down(cx);
-                                                                    });
-                                                                }
-                                                            },
-                                                        ))
-                                                        .child(icon_button(
-                                                            AppIcon::Close,
-                                                            30.0,
-                                                            99.0,
-                                                            Some(roles.surface_container_highest),
-                                                            Some(roles.on_surface),
-                                                            Some(roles.outline_variant),
-                                                            {
-                                                                let controller = controller.clone();
-                                                                move |_, cx| {
-                                                                    controller.update(cx, |controller, cx| {
-                                                                        controller.remove_selected_proxy_jump_hop(cx);
-                                                                    });
-                                                                }
-                                                            },
+                                                    md3_select(&host_editor.proxy_jump_select)
+                                                        .large()
+                                                        .w_full()
+                                                        .rounded(px(14.0))
+                                                        .border_0()
+                                                        .bg(rgb(TextInputSurface::Editor.background()))
+                                                        .cleanable(true)
+                                                        .placeholder(i18n::string(
+                                                            "hosts.editor.proxy_jump.search_saved_hosts",
                                                         )),
                                                 ),
                                         ),
+                                )
+                            },
+                        ),
+                ))
+                .when(kind_layout.shows_proxy_jump(), |this| this.child(
+                    div()
+                        .w_full()
+                        .rounded(px(14.0))
+                        .bg(rgb(TextInputSurface::Editor.background()))
+                        .p_3()
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap_3()
+                                .child(
+                                    proxy_jump_stepper()
+                                        .on_click({
+                                            let controller = controller.clone();
+                                            move |step, _, cx| {
+                                                controller.update(cx, |controller, cx| {
+                                                    controller
+                                                        .select_proxy_jump_step(*step, cx);
+                                                });
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    v_flex()
+                                        .w_full()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .flex_wrap()
+                                                .child(icon_button(
+                                                    AppIcon::Upload,
+                                                    30.0,
+                                                    99.0,
+                                                    Some(roles.surface_container_highest),
+                                                    Some(roles.on_surface),
+                                                    Some(roles.outline_variant),
+                                                    {
+                                                        let controller = controller.clone();
+                                                        move |_, cx| {
+                                                            controller.update(cx, |controller, cx| {
+                                                                controller.move_selected_proxy_jump_hop_up(cx);
+                                                            });
+                                                        }
+                                                    },
+                                                ))
+                                                .child(icon_button(
+                                                    AppIcon::Download,
+                                                    30.0,
+                                                    99.0,
+                                                    Some(roles.surface_container_highest),
+                                                    Some(roles.on_surface),
+                                                    Some(roles.outline_variant),
+                                                    {
+                                                        let controller = controller.clone();
+                                                        move |_, cx| {
+                                                            controller.update(cx, |controller, cx| {
+                                                                controller.move_selected_proxy_jump_hop_down(cx);
+                                                            });
+                                                        }
+                                                    },
+                                                ))
+                                                .child(icon_button(
+                                                    AppIcon::Close,
+                                                    30.0,
+                                                    99.0,
+                                                    Some(roles.surface_container_highest),
+                                                    Some(roles.on_surface),
+                                                    Some(roles.outline_variant),
+                                                    {
+                                                        let controller = controller.clone();
+                                                        move |_, cx| {
+                                                            controller.update(cx, |controller, cx| {
+                                                                controller.remove_selected_proxy_jump_hop(cx);
+                                                            });
+                                                        }
+                                                    },
+                                                )),
+                                        ),
                                 ),
-                        ))
-                )
+                        ),
+                ))
         };
         let startup_options = || {
-            v_flex()
-                .gap_3()
+            SectionFields::default()
                 .when(kind_layout.shows_remote_advanced_fields(), |this| {
                     this.child(surface_text_editor_stack(
                         i18n::string("hosts.editor.fields.startup_command"),
@@ -784,8 +784,7 @@ impl HostsController {
                 })
         };
         let terminal_options = || {
-            v_flex()
-                .gap_3()
+            SectionFields::default()
                 .when(kind_layout.shows_address_fields(), |this| {
                     this.child(editor_static_field(
                         i18n::string("hosts.editor.fields.backspace"),
@@ -936,7 +935,20 @@ impl HostsController {
                 ))
         };
 
-        let section = |kind: EditorSection, icon: AppIcon, label: &str, summary: String| {
+        let frames = section_frames(
+            revision,
+            kind_layout.kind_index(),
+            state.expanded,
+            &scroll_handle,
+            window,
+            cx,
+        );
+        let section = |kind: EditorSection,
+                       icon: AppIcon,
+                       label: &str,
+                       summary: String,
+                       fields: Box<dyn FnOnce() -> SectionFields + '_>| {
+            let frame = frames[kind as usize];
             let expanded = state.expanded == Some(kind);
             let label = i18n::string(label);
             let id = match kind {
@@ -946,7 +958,7 @@ impl HostsController {
                 EditorSection::Terminal => "host-editor-terminal",
             };
             let controller = controller.clone();
-            Button::new(id)
+            let header = Button::new(id)
                 .ghost()
                 .w_full()
                 .p_0()
@@ -970,24 +982,24 @@ impl HostsController {
                         .child(div().flex_shrink_0().child(label))
                         .child(drawer::subtitle(summary).flex_1().text_right())
                         .child(
-                            Icon::new(if expanded {
-                                AppIcon::ChevronUp
-                            } else {
-                                AppIcon::ChevronDown
-                            })
-                            .size(space(15.))
-                            .flex_shrink_0(),
+                            Icon::new(AppIcon::ChevronDown)
+                                .rotate(gpui_kit::radians(-std::f32::consts::PI * frame.rotation))
+                                .size(space(15.))
+                                .flex_shrink_0(),
                         ),
                 )
                 .on_click(move |_, _, cx| {
                     controller.update(cx, |owner, cx| {
                         owner.editor_state.borrow_mut().expanded = (!expanded).then_some(kind);
-                        if !expanded {
-                            owner.host_editor_scroll_handle.scroll_to_top_of_item(1);
-                        }
                         cx.notify();
                     })
-                })
+                });
+            v_flex()
+                .w_full()
+                .border_t_1()
+                .border_color(rgb(roles.outline_variant).opacity(0.45))
+                .child(header)
+                .children(frame.panel(id, expanded, fields, cx))
         };
         let mut route = Vec::new();
         if let Some(proxy) = host_editor
@@ -1041,84 +1053,58 @@ impl HostsController {
         } else {
             self.session_charset_value(cx)
         };
-        let row = || {
-            v_flex()
-                .w_full()
-                .border_t_1()
-                .border_color(rgb(roles.outline_variant).opacity(0.45))
-        };
         let advanced = v_flex()
             .w_full()
             .px(px(20.))
             .py(space(4.))
-            .child(
-                row()
-                    .child(section(
-                        EditorSection::Organization,
-                        AppIcon::Folder,
-                        if kind_layout.shows_group() {
-                            "editor_drawer.group"
-                        } else {
-                            "hosts.editor.fields.tags"
-                        },
-                        organization_summary,
-                    ))
-                    .when(state.expanded == Some(EditorSection::Organization), |r| {
-                        r.child(organization().pb_3())
-                    }),
-            )
+            .child(section(
+                EditorSection::Organization,
+                AppIcon::Folder,
+                if kind_layout.shows_group() {
+                    "editor_drawer.group"
+                } else {
+                    "hosts.editor.fields.tags"
+                },
+                organization_summary,
+                Box::new(organization),
+            ))
             .when(kind_layout.shows_remote_advanced_fields(), |rows| {
-                rows.child(
-                    row()
-                        .child(section(
-                            EditorSection::Route,
-                            AppIcon::Forward,
-                            if kind_layout.is_telnet() {
-                                "hosts.editor.entry_proxy.label"
-                            } else {
-                                "editor_drawer.proxy"
-                            },
-                            route_label,
-                        ))
-                        .when(state.expanded == Some(EditorSection::Route), |r| {
-                            r.child(route_options().pb_3())
-                        }),
-                )
+                rows.child(section(
+                    EditorSection::Route,
+                    AppIcon::Forward,
+                    if kind_layout.is_telnet() {
+                        "hosts.editor.entry_proxy.label"
+                    } else {
+                        "editor_drawer.proxy"
+                    },
+                    route_label,
+                    Box::new(route_options),
+                ))
             })
-            .child(
-                row()
-                    .child(section(
-                        EditorSection::Startup,
-                        AppIcon::Computer,
-                        if kind_layout.is_local() {
-                            "hosts.editor.environment_variables.section_title"
-                        } else if kind_layout.is_telnet() {
-                            "hosts.editor.fields.startup_command"
-                        } else {
-                            "editor_drawer.startup"
-                        },
-                        i18n::string(if configured {
-                            "editor_drawer.configured"
-                        } else {
-                            "hosts.editor.values.default"
-                        }),
-                    ))
-                    .when(state.expanded == Some(EditorSection::Startup), |r| {
-                        r.child(startup_options().pb_3())
-                    }),
-            )
-            .child(
-                row()
-                    .child(section(
-                        EditorSection::Terminal,
-                        AppIcon::Sliders,
-                        "hosts.editor.sections.terminal",
-                        terminal_label,
-                    ))
-                    .when(state.expanded == Some(EditorSection::Terminal), |r| {
-                        r.child(terminal_options().pb_3())
-                    }),
-            );
+            .child(section(
+                EditorSection::Startup,
+                AppIcon::Computer,
+                if kind_layout.is_local() {
+                    "hosts.editor.environment_variables.section_title"
+                } else if kind_layout.is_telnet() {
+                    "hosts.editor.fields.startup_command"
+                } else {
+                    "editor_drawer.startup"
+                },
+                i18n::string(if configured {
+                    "editor_drawer.configured"
+                } else {
+                    "hosts.editor.values.default"
+                }),
+                Box::new(startup_options),
+            ))
+            .child(section(
+                EditorSection::Terminal,
+                AppIcon::Sliders,
+                "hosts.editor.sections.terminal",
+                terminal_label,
+                Box::new(terminal_options),
+            ));
         let picker = icon_picker.panel(&controller, window, cx);
         let main = drawer::stack()
             .child(v_flex().w_full().min_w_0().children(picker).child(endpoint))
