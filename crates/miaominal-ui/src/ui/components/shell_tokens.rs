@@ -89,6 +89,9 @@ impl ShellMetrics {
     pub const TAB_HEIGHT: f32 = 40.0;
     pub const TOPBAR_TOP_INSET: f32 = 8.0;
     pub const TOPBAR_HEIGHT: f32 = Self::TOPBAR_TOP_INSET + Self::TAB_HEIGHT;
+    pub const WORKSPACE_MARGIN: f32 = 8.0;
+    pub const WORKSPACE_RADIUS: f32 = 16.0;
+    pub const WORKSPACE_TOP_INSET: f32 = 12.0;
     pub const TAB_WIDTH: f32 = 208.0;
     pub const COMPACT_TAB_WIDTH: f32 = 176.0;
     pub const NAV_BAR_HEIGHT: f32 = 58.0;

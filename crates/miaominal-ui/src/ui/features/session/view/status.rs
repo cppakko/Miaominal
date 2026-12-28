@@ -195,7 +195,11 @@ impl SessionController {
                     )?,
                     || session_summary(tab, &session, &self.profiles()),
                     details,
-                    rounded,
+                    if rounded {
+                        connection::Mask::Rounded
+                    } else {
+                        connection::Mask::Square
+                    },
                     window,
                     cx,
                 );

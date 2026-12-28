@@ -1,16 +1,18 @@
 //! Connection animation shared by workspace and panel openings. The caller owns progress.
+use super::shell_tokens::{ShellColors, ShellMetrics, space};
 use crate::ui::{assets::AppIcon, contracts::TabId};
 use gpui_kit::component::{IconNamed, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, FontWeight, Hsla, IntoElement, PathBuilder, Pixels,
-    Point, SharedString, Styled, Task, TransformationMatrix, Window, canvas, div, fill, point,
-    prelude::*, px, rgb, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, FontWeight, Hsla, IntoElement,
+    PathBuilder, Pixels, Point, SharedString, Styled, Task, TransformationMatrix, Window, canvas,
+    div, fill, point, prelude::*, px, rgb, size,
 };
 use std::time::{Duration, Instant};
 
 pub(in crate::ui) const WORKSPACE_SPREAD: Duration = Duration::from_millis(540);
 const FAILURE_SETTLED: f32 = 0.64;
 const BADGE_START: Duration = Duration::from_millis(185);
+const PANE_RADIUS: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct Timing {
@@ -92,7 +94,7 @@ impl Progress {
             failed: false,
             retry: false,
             timing: PANEL,
-            surface: super::shell_tokens::ShellColors::current().canvas,
+            surface: ShellColors::current().canvas,
             key: "sftp-connecting",
         })
     }
@@ -213,12 +215,36 @@ impl Visible {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum Mask {
+    Square,
+    Rounded,
+    /// The SFTP page owns the outer canvas that the terminal shell normally supplies.
+    Framed,
+}
+
+impl Mask {
+    fn content_bounds(self, mut bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+        if self == Self::Framed {
+            // Match the terminal shell's px_2 and the space above the terminal.
+            let side = (window.rem_size() * 0.5).min(bounds.size.width * 0.5);
+            let top = space(ShellMetrics::WORKSPACE_TOP_INSET)
+                .to_pixels(window.rem_size())
+                .min(bounds.size.height);
+            bounds.origin += point(side, top);
+            bounds.size.width -= side * 2.;
+            bounds.size.height -= top;
+        }
+        bounds
+    }
+}
+
 pub(in crate::ui) fn render(
     id: TabId,
     progress: &Progress,
     summary: impl FnOnce() -> String,
     failure_details: Option<AnyElement>,
-    rounded: bool,
+    mask: Mask,
     window: &mut Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -261,6 +287,7 @@ pub(in crate::ui) fn render(
     let failed = frame.failed;
     let canvas = canvas(
         move |bounds, window, cx| {
+            let bounds = mask.content_bounds(bounds, window);
             let layout = Layout::new(bounds, window, frame.failure_lift());
             let mut text = frame.text(layout, failure_details);
             text.prepaint_as_root(
@@ -272,8 +299,34 @@ pub(in crate::ui) fn render(
             (frame, layout, text)
         },
         move |bounds, (frame, layout, mut text), window, cx| {
-            frame.paint(bounds, layout, rounded, window, cx);
-            text.paint(window, cx);
+            let badge = layout.center + point(layout.mark * 0.378, layout.mark * 0.344);
+            let reveal = frame.reveal_radius(bounds, badge);
+            if mask == Mask::Framed {
+                // Both layers must open from the same point at the same speed.
+                let color = ShellColors::current().canvas;
+                let radius = space(ShellMetrics::WORKSPACE_RADIUS).to_pixels(window.rem_size());
+                if let Some(hole) = reveal {
+                    paint_exit(bounds, badge, hole, radius, color, window);
+                } else {
+                    window.paint_quad(fill(bounds, color).corner_radii(radius));
+                }
+            }
+            let clip = (mask == Mask::Framed).then_some(ContentMask {
+                bounds: layout.bounds,
+            });
+            window.with_content_mask(clip, |window| {
+                let radius = if mask == Mask::Square {
+                    px(0.)
+                } else {
+                    px(PANE_RADIUS)
+                };
+                if let Some(hole) = reveal {
+                    paint_exit(layout.bounds, badge, hole, radius, frame.surface, window);
+                } else {
+                    frame.paint(layout, badge, radius, window, cx);
+                    text.paint(window, cx);
+                }
+            });
         },
     )
     .size_full();
@@ -303,11 +356,15 @@ fn surface_color() -> Hsla {
     rgb(roles.background).into()
 }
 
-pub(in crate::ui) fn entry_mask(progress: f32) -> impl IntoElement {
+pub(in crate::ui) fn entry_mask(progress: f32, framed: bool) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            paint_entry(bounds, progress, surface_color(), window);
+            let mask = if framed { Mask::Framed } else { Mask::Rounded };
+            let bounds = mask.content_bounds(bounds, window);
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                paint_entry(bounds, progress, px(PANE_RADIUS), surface_color(), window);
+            });
         },
     )
     .size_full()
@@ -321,35 +378,49 @@ fn disc(window: &mut Window, center: Point<Pixels>, r: Pixels, color: Hsla) {
     }
 }
 
-fn paint_entry(bounds: Bounds<Pixels>, progress: f32, surface: Hsla, window: &mut Window) {
-    let center = point(bounds.center().x, bounds.bottom());
-    let radius = f32::from(bounds.size.width * 0.5).hypot(bounds.size.height.into());
-    disc(window, center, px(radius * progress), surface);
-}
-
-// Even-odd fill cuts a real hole in the overlay: the live terminal is already
-// painted underneath. The pane's content mask clips the outer arcs.
-fn paint_exit(
+fn paint_entry(
     bounds: Bounds<Pixels>,
-    center: Point<Pixels>,
     progress: f32,
-    rounded: bool,
+    corner_radius: Pixels,
     surface: Hsla,
     window: &mut Window,
 ) {
-    let dx = (center.x - bounds.left()).max(bounds.right() - center.x);
-    let dy = (center.y - bounds.top()).max(bounds.bottom() - center.y);
-    let radius = px(f32::from(dx).hypot(dy.into()) * progress);
+    let center = point(bounds.center().x, bounds.bottom());
+    let half_width = bounds.size.width * 0.5;
+    let radius = px(f32::from(half_width).hypot(bounds.size.height.into()) * progress);
+    disc(window, center, radius, surface);
+
+    // GPUI scissors are rectangular. Restore the canvas outside each arc
+    // as soon as the spreading disc reaches that corner.
+    let r = corner_radius.min(half_width).min(bounds.size.height * 0.5);
+    if r <= px(0.) || radius <= half_width - r {
+        return;
+    }
     let mut path = PathBuilder::fill();
-    let r = if rounded {
-        px(16.).min(dx * 0.5).min(dy * 0.5)
-    } else {
-        px(0.)
-    };
+    for (corner, from, to) in corners(bounds, r) {
+        if corner.y == bounds.top()
+            && radius < px(f32::from(half_width - r).hypot((bounds.size.height - r).into()))
+        {
+            continue;
+        }
+        path.move_to(from);
+        path.line_to(corner);
+        path.line_to(to);
+        path.arc_to(point(r, r), px(0.), false, false, from);
+        path.close();
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, ShellColors::current().canvas);
+    }
+}
+
+fn corners(
+    bounds: Bounds<Pixels>,
+    r: Pixels,
+) -> [(Point<Pixels>, Point<Pixels>, Point<Pixels>); 4] {
     let x = point(r, px(0.));
     let y = point(px(0.), r);
-    path.move_to(bounds.origin + x);
-    for (corner, from, to) in [
+    [
         (
             bounds.top_right(),
             bounds.top_right() - x,
@@ -366,10 +437,27 @@ fn paint_exit(
             bounds.bottom_left() - y,
         ),
         (bounds.origin, bounds.origin + y, bounds.origin + x),
-    ] {
+    ]
+}
+
+// Even-odd fill reveals the live workspace underneath the overlay.
+fn paint_exit(
+    bounds: Bounds<Pixels>,
+    center: Point<Pixels>,
+    radius: Pixels,
+    corner_radius: Pixels,
+    surface: Hsla,
+    window: &mut Window,
+) {
+    let mut path = PathBuilder::fill();
+    let r = corner_radius
+        .min(bounds.size.width * 0.5)
+        .min(bounds.size.height * 0.5);
+    path.move_to(bounds.origin + point(r, px(0.)));
+    for (_, from, to) in corners(bounds, r) {
         path.line_to(from);
-        if rounded {
-            path.curve_to(to, corner);
+        if r > px(0.) {
+            path.arc_to(point(r, r), px(0.), false, true, to);
         }
     }
     path.close();
@@ -616,42 +704,39 @@ impl Frame {
             .into_any_element()
     }
 
+    fn reveal_radius(&self, bounds: Bounds<Pixels>, center: Point<Pixels>) -> Option<Pixels> {
+        let elapsed = self.outcome_age?;
+        if self.failed || elapsed <= self.timing.hold {
+            return None;
+        }
+        let dx = (center.x - bounds.left()).max(bounds.right() - center.x);
+        let dy = (center.y - bounds.top()).max(bounds.bottom() - center.y);
+        let progress = smooth((elapsed - self.timing.hold) / self.timing.reveal);
+        Some(px(f32::from(dx).hypot(dy.into()) * progress))
+    }
+
     fn paint(
         &self,
-        bounds: Bounds<Pixels>,
         layout: Layout,
-        rounded: bool,
+        badge: Point<Pixels>,
+        radius: Pixels,
         window: &mut Window,
         cx: &App,
     ) {
+        let bounds = layout.bounds;
         let age = self.logo_age();
         if age < 0. && !self.failed {
             paint_entry(
                 bounds,
                 smooth(self.age / self.timing.spread.as_secs_f32()),
+                radius,
                 self.surface,
                 window,
             );
             return;
         }
-        let badge = layout.center + point(layout.mark * 0.378, layout.mark * 0.344);
         let elapsed = self.outcome_age.unwrap_or(0.);
-        if !self.failed && elapsed > self.timing.hold {
-            paint_exit(
-                bounds,
-                badge,
-                smooth((elapsed - self.timing.hold) / self.timing.reveal),
-                rounded,
-                self.surface,
-                window,
-            );
-            return;
-        }
-        window.paint_quad(fill(bounds, self.surface).corner_radii(px(if rounded {
-            16.
-        } else {
-            0.
-        })));
+        window.paint_quad(fill(bounds, self.surface).corner_radii(radius));
         let lift = smooth(self.info_age() / 0.35);
         let enter = 1. - (1. - age / 0.245).clamp(0., 1.).powi(3);
         let decay = (-6.8 * (age - 0.074).max(0.)).exp();
@@ -964,7 +1049,7 @@ mod tests {
                         &self.progress,
                         || "host".into(),
                         None,
-                        false,
+                        Mask::Square,
                         window,
                         cx,
                     );
@@ -980,7 +1065,7 @@ mod tests {
                         &other,
                         || unreachable!(),
                         None,
-                        false,
+                        Mask::Square,
                         window,
                         cx
                     )

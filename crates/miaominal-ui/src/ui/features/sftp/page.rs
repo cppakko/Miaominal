@@ -63,6 +63,7 @@ impl SftpOpening {
                 "tabs.initial.sftp_connecting"
             })
         };
+        let workspace = matches!(surface, OpeningSurface::Workspace);
         let progress = match surface {
             OpeningSurface::Workspace => {
                 connection::Progress::workspace(self.started, self.finished, label, false, false)
@@ -76,7 +77,11 @@ impl SftpOpening {
             &progress,
             || self.summary.to_string(),
             None,
-            false,
+            if workspace {
+                connection::Mask::Framed
+            } else {
+                connection::Mask::Square
+            },
             window,
             cx,
         )?;
@@ -84,6 +89,9 @@ impl SftpOpening {
             div()
                 .absolute()
                 .inset_0()
+                .when(workspace, |layer| {
+                    layer.mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                })
                 .occlude()
                 .child(content)
                 .into_any_element(),
@@ -1114,6 +1122,10 @@ where
 
     sftp_panel_card()
         .bg(ShellColors::current().canvas)
+        // Joined browser panes form the top edge of the standalone workspace.
+        .when(join != SftpPanelJoin::None, |this| {
+            this.rounded(space(ShellMetrics::WORKSPACE_RADIUS))
+        })
         .when(join == SftpPanelJoin::Right, |this| {
             this.rounded_tr(px(0.0)).rounded_br(px(0.0))
         })
@@ -1274,6 +1286,7 @@ fn remote_path_favorites_panel(
     }
 
     sftp_panel_card()
+        .rounded_tl(space(ShellMetrics::WORKSPACE_RADIUS))
         .id(SharedString::from(format!(
             "sftp-remote-favorites-{tab_id}"
         )))
@@ -3505,7 +3518,7 @@ impl SftpController {
         div()
             .size_full()
             .relative()
-            .px(space(8.0))
+            .px(space(ShellMetrics::WORKSPACE_MARGIN))
             .bg(ShellColors::current().chrome)
             .capture_any_mouse_down(cx.listener(
                 move |this, event: &MouseDownEvent, _window, cx| {

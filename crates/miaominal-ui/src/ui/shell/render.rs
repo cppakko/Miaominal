@@ -322,12 +322,12 @@ impl Render for AppView {
                     .flex_col()
                     .bg(ShellColors::current().canvas)
                     .when(!has_active_sftp_tab, |this| {
-                        this.mx(space(8.0))
-                            .rounded_t(space(16.0))
+                        this.mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                            .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
                             .pt(space(if search_visible || leaving_hosts {
                                 ShellMetrics::MANAGEMENT_TOP_INSET
                             } else {
-                                12.0
+                                ShellMetrics::WORKSPACE_TOP_INSET
                             }))
                             .when(!has_active_session, |this| this.pr(space(12.0)))
                     })
@@ -1163,7 +1163,7 @@ impl AppView {
         let inset = space(if sftp {
             0.0
         } else {
-            12.0 - ShellMetrics::MANAGEMENT_TOP_INSET
+            ShellMetrics::WORKSPACE_TOP_INSET - ShellMetrics::MANAGEMENT_TOP_INSET
         });
         let progress = transition.visibility;
         // SFTP owns the entire area between the tab bar and footer. Restore
@@ -1173,11 +1173,13 @@ impl AppView {
             .inset_0()
             .when(!from_terminal, |layer| layer.right(space(12.0)))
             .when(sftp, |layer| {
-                layer.mx(space(8.0)).top(space(if from_terminal {
-                    12.0
-                } else {
-                    ShellMetrics::MANAGEMENT_TOP_INSET
-                }))
+                layer
+                    .mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                    .top(space(if from_terminal {
+                        ShellMetrics::WORKSPACE_TOP_INSET
+                    } else {
+                        ShellMetrics::MANAGEMENT_TOP_INSET
+                    }))
             })
             .flex()
             .bg(ShellColors::current().canvas)
@@ -1194,7 +1196,17 @@ impl AppView {
                 div()
                     .absolute()
                     .inset_0()
-                    .when(sftp, |layer| layer.bg(ShellColors::current().chrome))
+                    .when(sftp, |layer| {
+                        let colors = ShellColors::current();
+                        layer.bg(colors.chrome).child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                                .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
+                                .bg(colors.canvas),
+                        )
+                    })
                     .opacity(((1.0 - progress) / 0.1).min(1.0))
                     .child(previous),
             )
@@ -1204,9 +1216,10 @@ impl AppView {
                         .absolute()
                         .inset_0()
                         .top(inset)
+                        .when(sftp, |mask| mask.mx(space(ShellMetrics::WORKSPACE_MARGIN)))
                         .when(!sftp, |mask| mask.mx_2())
                         .overflow_hidden()
-                        .child(entry_mask(progress)),
+                        .child(entry_mask(progress, sftp)),
                 ),
             )
             .into_any_element()
