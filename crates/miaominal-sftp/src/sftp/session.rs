@@ -1,3 +1,5 @@
+#[path = "stream.rs"]
+mod stream;
 use super::paths::{
     canonical_remote_path, emit_directory_listing, emit_subdirectory_listing,
     list_directory_entries, remove_directory_recursive,
@@ -23,7 +25,7 @@ use miaominal_storage::KnownHostsStore;
 use russh::keys::{HashAlg, PublicKey};
 use russh::{Disconnect, client};
 use russh_sftp::{
-    client::{SftpSession, error::Error as SftpClientError},
+    client::error::Error as SftpClientError,
     protocol::{FileType, StatusCode},
 };
 use std::collections::HashMap;
@@ -33,6 +35,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+use stream::WatchedSession;
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Semaphore};
@@ -528,6 +531,12 @@ impl SftpCommandSender {
         self.send_command(SftpCommand::Close)
     }
 
+    /// A reconnected tab retains its transfer history. Do not reuse those row IDs.
+    pub fn continue_transfers_after(&self, last: TransferId) {
+        self.next_transfer_id
+            .fetch_max(last.0.saturating_add(1), Ordering::Relaxed);
+    }
+
     fn next_transfer_id(&self) -> TransferId {
         TransferId(self.next_transfer_id.fetch_add(1, Ordering::Relaxed))
     }
@@ -577,7 +586,7 @@ pub async fn resolve_profile_paths(
     .await?;
 
     let result = async {
-        let sftp = open_sftp_session(&connected_session).await?;
+        let sftp = open_sftp_session(&connected_session).await?.session;
         let mut resolved = Vec::with_capacity(paths.len());
 
         for requested_path in paths {
@@ -818,7 +827,7 @@ async fn run_session(
     .await?;
 
     let session_result = run_connected_session(
-        Arc::new(open_sftp_session(&connected_session).await?),
+        open_sftp_session(&connected_session).await?,
         remote,
         command_receiver,
         event_sender,
@@ -835,13 +844,14 @@ async fn run_session(
 /// Shared command loop for one connected SFTP session.
 #[allow(clippy::too_many_arguments)]
 async fn run_connected_session(
-    sftp: Arc<SftpSession>,
+    session: WatchedSession,
     remote: String,
     mut command_receiver: UnboundedReceiver<SftpCommand>,
     event_sender: SftpEventSender,
     progress_sender: SftpProgressSender,
     transfer_concurrency: usize,
 ) -> Result<()> {
+    let sftp = Arc::new(session.session);
     let mut transfer_controls = HashMap::new();
     let mut transfer_tasks = HashMap::new();
     let mut paste_tasks = tokio::task::JoinSet::new();
@@ -849,7 +859,7 @@ async fn run_connected_session(
     let transfer_semaphore = Arc::new(Semaphore::new(transfer_concurrency));
     let (transfer_completion_sender, mut transfer_completion_receiver) = unbounded_channel();
 
-    let command_result: Result<()> = async {
+    let commands = async {
         emit_status(&event_sender, format!("Connected SFTP session to {remote}")).await?;
 
         let initial_result: Result<_> = async {
@@ -1145,8 +1155,12 @@ async fn run_connected_session(
         }
 
         Ok(())
-    }
-    .await;
+    };
+    let command_result = tokio::select! {
+        biased;
+        result = commands => result,
+        end = session.end => Err(end.map_or_else(|_| anyhow!("SFTP stream ended"), anyhow::Error::from)),
+    };
 
     cancel_all_transfers(&mut transfer_tasks, &mut transfer_controls).await;
     let _ = paste_cancellation.send(true);
@@ -1297,10 +1311,7 @@ async fn run_interactive_session(
                 .request_subsystem(true, "sftp")
                 .await
                 .context("failed to start SFTP subsystem")?;
-            let sftp = SftpSession::new(channel.into_stream())
-                .await
-                .context("failed to initialize SFTP session")?;
-            Ok::<_, anyhow::Error>(sftp)
+            WatchedSession::open(channel.into_stream()).await
         };
         tokio::pin!(setup);
         let sftp = loop {
@@ -1331,7 +1342,7 @@ async fn run_interactive_session(
         .await?;
 
         run_connected_session(
-            Arc::new(sftp),
+            sftp,
             remote,
             command_receiver,
             event_sender.clone(),
@@ -1410,7 +1421,7 @@ struct SftpConnectedSession {
     jump_sessions: Vec<Arc<client::Handle<SftpClientHandler>>>,
 }
 
-async fn open_sftp_session(connected_session: &SftpConnectedSession) -> Result<SftpSession> {
+async fn open_sftp_session(connected_session: &SftpConnectedSession) -> Result<WatchedSession> {
     let channel = connected_session
         .session
         .channel_open_session()
@@ -1420,9 +1431,7 @@ async fn open_sftp_session(connected_session: &SftpConnectedSession) -> Result<S
         .request_subsystem(true, "sftp")
         .await
         .context("failed to start SFTP subsystem")?;
-    SftpSession::new(channel.into_stream())
-        .await
-        .context("failed to initialize SFTP session")
+    WatchedSession::open(channel.into_stream()).await
 }
 
 fn sftp_entry_kind(file_type: FileType) -> miaominal_core::sftp::SftpEntryKind {
@@ -1803,6 +1812,91 @@ mod tests {
             language_tag: "en".into(),
         })
         .into()
+    }
+
+    #[test]
+    fn reconnected_worker_keeps_transfer_ids_distinct() {
+        let (commands, _, _) = test_command_sender();
+        commands.continue_transfers_after(TransferId(42));
+        assert_eq!(commands.next_transfer_id(), TransferId(43));
+        commands.continue_transfers_after(TransferId(2));
+        assert_eq!(commands.next_transfer_id(), TransferId(44));
+    }
+
+    #[tokio::test]
+    async fn idle_session_reports_eof_but_user_close_is_clean() {
+        use russh_sftp::protocol::{File, Handle, Name};
+        use russh_sftp::server::{Handler, StatusReply};
+        struct EmptyDirectory;
+        impl Handler for EmptyDirectory {
+            type Error = StatusReply;
+            fn unimplemented(&self) -> StatusReply {
+                StatusCode::OpUnsupported.into()
+            }
+            async fn realpath(&mut self, id: u32, _: String) -> Result<Name, StatusReply> {
+                Ok(Name {
+                    id,
+                    files: vec![File::dummy("/")],
+                })
+            }
+            async fn opendir(&mut self, id: u32, _: String) -> Result<Handle, StatusReply> {
+                Ok(Handle {
+                    id,
+                    handle: "root".into(),
+                })
+            }
+            async fn readdir(&mut self, _: u32, _: String) -> Result<Name, StatusReply> {
+                Err(StatusCode::Eof.into())
+            }
+            async fn close(&mut self, id: u32, _: String) -> Result<Status, StatusReply> {
+                Ok(Status {
+                    id,
+                    status_code: StatusCode::Ok,
+                    error_message: String::new(),
+                    language_tag: String::new(),
+                })
+            }
+        }
+        for user_close in [true, false] {
+            let (client, mut left) = tokio::io::duplex(4096);
+            let (mut right, server) = tokio::io::duplex(4096);
+            let link =
+                tokio::spawn(
+                    async move { tokio::io::copy_bidirectional(&mut left, &mut right).await },
+                );
+            russh_sftp::server::run(server, EmptyDirectory).await;
+            let session = WatchedSession::open(client).await.unwrap();
+            let (commands, receiver, _) = test_command_sender();
+            let (events, mut rx) = sftp_event_channel();
+            let (progress, _progress_rx) = sftp_progress_channel();
+            let worker = tokio::spawn(run_connected_session(
+                session,
+                "test".into(),
+                receiver,
+                events,
+                progress,
+                1,
+            ));
+            assert!(matches!(rx.next().await, Some(SftpEvent::Status(_))));
+            assert!(matches!(
+                rx.next().await,
+                Some(SftpEvent::DirectoryListing { .. })
+            ));
+            if user_close {
+                commands.close().unwrap();
+            } else {
+                link.abort();
+            }
+            let result = tokio::time::timeout(Duration::from_secs(2), worker)
+                .await
+                .unwrap()
+                .unwrap();
+            if user_close {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().to_string().contains("channel closed"));
+            }
+        }
     }
 
     #[test]

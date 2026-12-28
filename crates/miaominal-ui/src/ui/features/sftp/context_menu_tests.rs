@@ -18,6 +18,7 @@ impl Render for MenuHarness {
         let acted = self.acted.clone();
         sftp_browser_section(SftpBrowserSection {
             section_id: "sftp-menu-fixture".into(),
+            interruption: None,
             join: SftpPanelJoin::None,
             title: "Files".into(),
             show_title: true,
@@ -28,7 +29,7 @@ impl Render for MenuHarness {
             content: div().flex_1().min_w_0().min_h_0().child(SftpBrowserTable {
                 table: self.table.clone(),
                 has_floating_menu: self.floating,
-                side_panel_opening: None,
+                panel_opening: None,
             }),
             table: self.table.clone(),
             menu_builder: move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {

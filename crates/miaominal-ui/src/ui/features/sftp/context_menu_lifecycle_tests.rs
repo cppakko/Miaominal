@@ -157,6 +157,211 @@ fn panel_fixture(cx: &mut TestAppContext, split: bool) -> Fixture<'_> {
     }
 }
 
+fn check_failed_opening(cx: &mut TestAppContext, split: bool) {
+    const ERROR: &str = "failed to connect to [::1]:22: Connection refused";
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = panel_fixture(cx, split);
+    controller.update(cx, |owner, cx| {
+        cx.set_reduce_motion(split);
+        // A retry must fail locally before it can open a network connection.
+        let mut profile = owner.session_profiles().remove(0);
+        profile.entry_proxy_id = Some("missing-proxy".into());
+        owner.catalog_query = CatalogQueryPort::new(Rc::new(Sources(profile.clone())));
+        let mut tab = SftpTabState::new(&profile);
+        tab.opening = Some(SftpOpening::new(&profile, false, false));
+        *owner.tab_mut(TAB).unwrap() = tab;
+        assert!(owner.is_opening(TAB));
+        owner.handle_event(
+            TAB,
+            SftpEvent::Error {
+                context: "sftp".into(),
+                path: None,
+                message: ERROR.into(),
+            },
+            cx,
+        );
+        let end = owner
+            .tab(TAB)
+            .unwrap()
+            .opening
+            .as_ref()
+            .unwrap()
+            .finished
+            .unwrap();
+        owner.handle_event(TAB, SftpEvent::Closed, cx);
+        assert!(!owner.is_opening(TAB));
+        assert!(!owner.opening_interrupted(TAB));
+        assert!(owner.can_retry(TAB));
+        assert!(owner.can_reuse_for_profile(TAB, &profile.id));
+        let mut tab = owner.tab_mut(TAB).unwrap();
+        assert!(!tab.loading_remote && tab.commands.is_none());
+        assert_eq!(tab.opening.as_ref().unwrap().finished, Some(end));
+        assert_eq!(
+            tab.last_status,
+            i18n::string("session.workspace.connection_failed")
+        );
+        if !split {
+            // Returning to a panel after the entire success animation would have elapsed.
+            let opening = tab.opening.as_mut().unwrap();
+            opening.started -= Duration::from_secs(5);
+            opening.finished = Some(end - Duration::from_secs(5));
+        }
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("sftp-copy-error-1", cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(ERROR)
+        );
+        window.click("sftp-retry-1", cx);
+        let owner = controller.read(cx);
+        let tab = owner.tab(TAB).unwrap();
+        let opening = tab.opening.as_ref().unwrap();
+        assert!(opening.retry);
+        assert!(opening.failure.is_none() && opening.finished.is_none());
+        assert!(tab.loading_remote && tab.commands.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn failed_sftp_opening_keeps_workspace_error_and_retry(cx: &mut TestAppContext) {
+    check_failed_opening(cx, true);
+}
+
+#[gpui_kit::test]
+fn failed_sftp_opening_keeps_panel_error_and_retry(cx: &mut TestAppContext) {
+    check_failed_opening(cx, false);
+}
+
+#[gpui_kit::test]
+fn sftp_opening_failure_is_limited_to_the_first_listing(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = fixture(cx);
+    controller.update(cx, |owner, cx| {
+        let profile = owner.session_profiles().remove(0);
+        let mut tab = SftpTabState::new(&profile);
+        tab.opening = Some(SftpOpening::new(&profile, false, false));
+        *owner.tab_mut(TAB).unwrap() = tab;
+        let denied = || SftpEvent::Error {
+            context: "list_directory".into(),
+            path: Some(".".into()),
+            message: "Permission denied".into(),
+        };
+        owner.handle_event(TAB, denied(), cx);
+        assert!(owner.can_retry(TAB));
+        owner.handle_event(
+            TAB,
+            SftpEvent::DirectoryListing {
+                request_id: None,
+                path: "/files".into(),
+                entries: vec![],
+            },
+            cx,
+        );
+        assert!(!owner.can_retry(TAB));
+        owner.handle_event(TAB, denied(), cx);
+        owner.handle_event(TAB, SftpEvent::Closed, cx);
+        assert!(owner.tab(TAB).unwrap().opening.is_none());
+    });
+}
+
+fn check_interruption(cx: &mut TestAppContext, split: bool) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = panel_fixture(cx, split);
+    controller.update(cx, |owner, cx| {
+        let mut profile = owner.session_profiles().remove(0);
+        profile.entry_proxy_id = Some("missing-proxy".into());
+        owner.catalog_query = CatalogQueryPort::new(Rc::new(Sources(profile.clone())));
+        for id in 1..=3 {
+            owner.handle_event(
+                TAB,
+                SftpEvent::TransferQueued {
+                    transfer_id: TransferId(id),
+                    direction: TransferDirection::Upload,
+                    source: "local".into(),
+                    destination: "/files/remote".into(),
+                },
+                cx,
+            );
+        }
+        {
+            let mut tab = owner.tab_mut(TAB).unwrap();
+            tab.transfers[0].status = SftpTransferStatus::Done;
+            tab.transfers[1].status = SftpTransferStatus::Paused;
+            tab.remote_directory_request_id = Some(SftpDirectoryRequestId(7));
+            tab.requested_remote_path = Some("/pending".into());
+            tab.loading_remote = true;
+        }
+        if split {
+            owner.handle_event(
+                TAB,
+                SftpEvent::Error {
+                    context: "sftp".into(),
+                    path: None,
+                    message: "Connection reset".into(),
+                },
+                cx,
+            );
+        }
+        owner.handle_event(TAB, SftpEvent::Closed, cx);
+        assert!(owner.can_reuse_for_profile(TAB, &profile.id));
+        assert!(owner.can_retry(TAB));
+        let tab = owner.tab(TAB).unwrap();
+        assert!(tab.opening.is_none() && !tab.connected && !tab.loading_remote);
+        assert!(tab.remote_directory_request_id.is_none() && tab.requested_remote_path.is_none());
+        assert!(tab.remote_entries.is_empty() && tab.selected_remote_paths.is_empty());
+        assert_eq!(tab.remote_path, "/files");
+        assert!(matches!(tab.transfers[0].status, SftpTransferStatus::Done));
+        assert!(
+            tab.transfers[1..]
+                .iter()
+                .all(|row| matches!(row.status, SftpTransferStatus::Failed(_)))
+        );
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("sftp-copy-error-1", cx);
+        let expected = if split {
+            "Connection reset".to_string()
+        } else {
+            i18n::string("sftp.messages.session_closed")
+        };
+        assert_eq!(cx.read_from_clipboard().unwrap().text(), Some(expected));
+        window.click("sftp-retry-1", cx);
+        let owner = controller.read(cx);
+        let tab = owner.tab(TAB).unwrap();
+        assert!(tab.interruption.is_none());
+        assert!(tab.opening.as_ref().unwrap().reconnecting);
+        assert_eq!(tab.transfers.len(), 3);
+        assert!(!owner.is_opening(TAB));
+    });
+}
+
+#[gpui_kit::test]
+fn sftp_interruption_preserves_workspace_and_transfer_history(cx: &mut TestAppContext) {
+    check_interruption(cx, true);
+}
+
+#[gpui_kit::test]
+fn sftp_interruption_without_error_can_reconnect_in_side_panel(cx: &mut TestAppContext) {
+    check_interruption(cx, false);
+}
+
 fn open_target_menu(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);

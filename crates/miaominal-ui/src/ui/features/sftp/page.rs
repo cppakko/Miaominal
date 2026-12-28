@@ -1,8 +1,8 @@
 use super::*;
 use crate::ui::components::button::{HoverFill, HoverSurface};
-use crate::ui::components::connection;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
+use crate::ui::components::{EditorFooterActionTone, connection, editor_footer_button};
 use crate::ui::i18n;
 use gpui_kit::TestSupportExt as _;
 use std::cell::RefCell;
@@ -48,16 +48,100 @@ enum OpeningSurface {
     SidePanel,
 }
 
+fn sftp_error_details(
+    id: TabId,
+    error: &SharedString,
+    controller: WeakEntity<SftpController>,
+    reconnect: bool,
+    cx: &App,
+) -> AnyElement {
+    let copy = connection::copy_error_button(
+        format!("sftp-copy-error-{id}").into(),
+        error.clone(),
+        controller.clone(),
+    );
+    let retry = editor_footer_button(
+        SharedString::from(format!("sftp-retry-{id}")),
+        i18n::string(if reconnect {
+            "session.workspace.reconnect_action"
+        } else {
+            "session.workspace.retry"
+        }),
+        Some(AppIcon::Rotate),
+        EditorFooterActionTone::Primary,
+        cx,
+        move |_, cx| {
+            let _ = controller.update(cx, |controller, cx| controller.retry_connection(id, cx));
+        },
+    );
+    connection::opening_error_details(id, error, copy, retry)
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct SftpInterruption {
+    id: TabId,
+    controller: WeakEntity<SftpController>,
+    error: SharedString,
+}
+
+impl gpui_kit::RenderOnce for SftpInterruption {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let roles = miaominal_settings::current_theme().material.roles;
+        div()
+            .id(("sftp-interrupted", self.id.raw()))
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .min_h_full()
+                    .w_full()
+                    .p_4()
+                    .gap_3()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(space(72.))
+                            .flex_shrink_0()
+                            .child(connection::reconnect_failure_mark()),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(roles.error))
+                            .child(i18n::string("session.workspace.interrupted")),
+                    )
+                    .child(sftp_error_details(
+                        self.id,
+                        &self.error,
+                        self.controller,
+                        true,
+                        cx,
+                    )),
+            )
+    }
+}
+
 impl SftpOpening {
     fn overlay(
         &self,
         id: TabId,
         surface: OpeningSurface,
+        controller: WeakEntity<SftpController>,
         window: &mut Window,
         cx: &App,
     ) -> Option<AnyElement> {
+        let failed = self.failure.is_some();
         let label = || {
-            i18n::string(if self.finished.is_some() {
+            i18n::string(if failed && self.reconnecting {
+                "session.workspace.reconnect_failed"
+            } else if failed {
+                "session.workspace.connection_failed"
+            } else if self.reconnecting && self.finished.is_some() {
+                "session.workspace.reconnected"
+            } else if self.reconnecting {
+                "session.workspace.reconnecting"
+            } else if self.finished.is_some() {
                 "session.workspace.connected"
             } else {
                 "tabs.initial.sftp_connecting"
@@ -65,18 +149,26 @@ impl SftpOpening {
         };
         let workspace = matches!(surface, OpeningSurface::Workspace);
         let progress = match surface {
-            OpeningSurface::Workspace => {
-                connection::Progress::workspace(self.started, self.finished, label, false, false)
-            }
+            OpeningSurface::Workspace => connection::Progress::workspace(
+                self.started,
+                self.finished,
+                label,
+                failed,
+                self.retry,
+            ),
             OpeningSurface::SidePanel => {
-                connection::Progress::panel(self.started, self.finished, label)
+                connection::Progress::panel(self.started, self.finished, label, failed, self.retry)
             }
         }?;
+        let details = self
+            .failure
+            .as_ref()
+            .map(|error| sftp_error_details(id, error, controller, self.reconnecting, cx));
         let content = connection::render(
             id,
             &progress,
             || self.summary.to_string(),
-            None,
+            details,
             if workspace {
                 connection::Mask::Framed
             } else {
@@ -103,7 +195,7 @@ impl SftpOpening {
 struct SftpBrowserTable {
     table: Entity<TableState<SftpBrowserTableDelegate>>,
     has_floating_menu: bool,
-    side_panel_opening: Option<(TabId, SftpOpening)>,
+    panel_opening: Option<(TabId, SftpOpening, WeakEntity<SftpController>)>,
 }
 
 impl gpui_kit::RenderOnce for SftpBrowserTable {
@@ -124,10 +216,11 @@ impl gpui_kit::RenderOnce for SftpBrowserTable {
             .with_size(gpui_kit::component::Size::Small)
             .bordered(false)
             .scrollbar_visible(true, true);
-        let Some((id, opening)) = self.side_panel_opening else {
+        let Some((id, opening, controller)) = self.panel_opening else {
             return table.into_any_element();
         };
-        let Some(overlay) = opening.overlay(id, OpeningSurface::SidePanel, window, cx) else {
+        let Some(overlay) = opening.overlay(id, OpeningSurface::SidePanel, controller, window, cx)
+        else {
             return table.into_any_element();
         };
         // Keep the loading table out of the entry mask. Once ready, reveal the
@@ -136,7 +229,10 @@ impl gpui_kit::RenderOnce for SftpBrowserTable {
             .size_full()
             .relative()
             .overflow_hidden()
-            .when(opening.finished.is_some(), |this| this.child(table))
+            .when(
+                opening.finished.is_some() && opening.failure.is_none(),
+                |this| this.child(table),
+            )
             .child(overlay)
             .into_any_element()
     }
@@ -1085,6 +1181,7 @@ enum SftpPanelJoin {
 
 struct SftpBrowserSection<P, C, M> {
     section_id: ElementId,
+    interruption: Option<SftpInterruption>,
     join: SftpPanelJoin,
     title: SharedString,
     show_title: bool,
@@ -1107,6 +1204,7 @@ where
     let roles = miaominal_settings::current_theme().material.roles;
     let SftpBrowserSection {
         section_id,
+        interruption,
         join,
         title,
         show_title,
@@ -1120,7 +1218,7 @@ where
     } = section;
     let menu_table = table.clone();
 
-    sftp_panel_card()
+    let card = sftp_panel_card()
         .bg(ShellColors::current().canvas)
         // Joined browser panes form the top edge of the standalone workspace.
         .when(join != SftpPanelJoin::None, |this| {
@@ -1132,8 +1230,11 @@ where
         .when(join == SftpPanelJoin::Left, |this| {
             this.rounded_tl(px(0.0)).rounded_bl(px(0.0))
         })
-        .id(section_id)
-        .flex()
+        .id(section_id);
+    if let Some(interruption) = interruption {
+        return card.child(interruption).into_any_element();
+    }
+    card.flex()
         .flex_col()
         .capture_any_mouse_down(move |event, _, cx| {
             if event.button != MouseButton::Right {
@@ -1211,6 +1312,7 @@ where
                 .overflow_hidden()
                 .child(content),
         )
+        .into_any_element()
 }
 
 fn remote_path_favorites_panel(
@@ -2849,7 +2951,10 @@ impl SftpController {
             .child(SftpBrowserTable {
                 table: self.remote_table(),
                 has_floating_menu: true,
-                side_panel_opening: sftp_tab.opening.clone().map(|opening| (tab_id, opening)),
+                panel_opening: sftp_tab
+                    .opening
+                    .clone()
+                    .map(|opening| (tab_id, opening, controller.downgrade())),
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 if !event.modifiers.shift {
@@ -2921,6 +3026,11 @@ impl SftpController {
 
         sftp_browser_section(SftpBrowserSection {
             section_id: SharedString::from(format!("remote-sftp-section-{tab_id}")).into(),
+            interruption: sftp_tab.interruption.clone().map(|error| SftpInterruption {
+                id: tab_id,
+                controller: controller.downgrade(),
+                error,
+            }),
             join: SftpPanelJoin::None,
             title: i18n::string("sftp.ui.remote_section").into(),
             show_title: true,
@@ -3163,7 +3273,7 @@ impl SftpController {
             .child(SftpBrowserTable {
                 table: self.local_table(),
                 has_floating_menu: false,
-                side_panel_opening: None,
+                panel_opening: None,
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 if !event.modifiers.shift {
@@ -3322,7 +3432,11 @@ impl SftpController {
             .child(SftpBrowserTable {
                 table: self.remote_table(),
                 has_floating_menu: false,
-                side_panel_opening: None,
+                panel_opening: sftp_tab
+                    .opening
+                    .as_ref()
+                    .filter(|o| o.reconnecting)
+                    .map(|o| (tab_id, o.clone(), entity.downgrade())),
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 if !event.modifiers.shift {
@@ -3435,6 +3549,7 @@ impl SftpController {
                     .child(sftp_browser_section(SftpBrowserSection {
                         section_id: SharedString::from(format!("local-sftp-section-{tab_id}"))
                             .into(),
+                        interruption: None,
                         join: SftpPanelJoin::Right,
                         title: i18n::string("sftp.ui.local_section").into(),
                         show_title: true,
@@ -3479,6 +3594,11 @@ impl SftpController {
                     .child(sftp_browser_section(SftpBrowserSection {
                         section_id: SharedString::from(format!("remote-sftp-section-{tab_id}"))
                             .into(),
+                        interruption: sftp_tab.interruption.clone().map(|error| SftpInterruption {
+                            id: tab_id,
+                            controller: entity.downgrade(),
+                            error,
+                        }),
                         join: SftpPanelJoin::Left,
                         title: i18n::string("sftp.ui.remote_section").into(),
                         show_title: true,
@@ -3514,7 +3634,16 @@ impl SftpController {
         let opening = sftp_tab
             .opening
             .as_ref()
-            .and_then(|opening| opening.overlay(tab_id, OpeningSurface::Workspace, window, cx));
+            .filter(|o| !o.reconnecting)
+            .and_then(|opening| {
+                opening.overlay(
+                    tab_id,
+                    OpeningSurface::Workspace,
+                    entity.downgrade(),
+                    window,
+                    cx,
+                )
+            });
         div()
             .size_full()
             .relative()

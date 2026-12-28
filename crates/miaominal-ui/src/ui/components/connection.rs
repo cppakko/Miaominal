@@ -9,6 +9,9 @@ use gpui_kit::{
 };
 use std::time::{Duration, Instant};
 
+mod error;
+pub(in crate::ui) use error::{copy_error_button, opening_error_details, opening_error_lines};
+
 pub(in crate::ui) const WORKSPACE_SPREAD: Duration = Duration::from_millis(540);
 const FAILURE_SETTLED: f32 = 0.64;
 const BADGE_START: Duration = Duration::from_millis(185);
@@ -83,16 +86,18 @@ impl Progress {
         started: Instant,
         finished: Option<Instant>,
         label: impl FnOnce() -> String,
+        failed: bool,
+        retry: bool,
     ) -> Option<Self> {
-        if PANEL.settled(finished) {
+        if !failed && PANEL.settled(finished) {
             return None;
         }
         Some(Self {
             started,
             finished,
             label: label().into(),
-            failed: false,
-            retry: false,
+            failed,
+            retry,
             timing: PANEL,
             surface: ShellColors::current().canvas,
             key: "sftp-connecting",
@@ -333,11 +338,11 @@ pub(in crate::ui) fn render(
     if failed {
         return Some(
             div()
-                .id(("ssh-opening-failure", id.raw()))
+                .id(("connection-opening-failure", id.raw()))
                 .size_full()
                 .overflow_y_scroll()
                 .occlude()
-                .bg(surface_color())
+                .when(mask != Mask::Framed, |layer| layer.bg(progress.surface))
                 .child(canvas.min_h(window.rem_size() * 21.).flex_shrink_0())
                 .into_any_element(),
         );
@@ -1018,7 +1023,8 @@ mod tests {
     #[test]
     fn panel_waits_for_the_first_listing_and_skips_unseen_success() {
         let start = Instant::now();
-        let mut progress = Progress::panel(start, None, || "Connecting SFTP".into()).unwrap();
+        let mut progress =
+            Progress::panel(start, None, || "Connecting SFTP".into(), false, false).unwrap();
         let (_, visible) = Visible::sample(None, &progress, || "host".into(), start, false);
         let now = start + Duration::from_secs(2);
         let (frame, visible) = Visible::sample(visible, &progress, || unreachable!(), now, false);

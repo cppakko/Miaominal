@@ -5,7 +5,7 @@ use crate::ui::components::animation::{
     status_indicator_animation_id,
 };
 use crate::ui::components::button::Button;
-use crate::ui::components::connection;
+use crate::ui::components::connection::{self, copy_error_button, opening_error_lines};
 use crate::ui::components::icon_button;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::tokens::color_with_alpha;
@@ -27,7 +27,7 @@ use gpui_kit::Window;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit::{Context, FontWeight, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
+use gpui_kit::{Context, IntoElement, SharedString, Styled, div, prelude::*, px, rgb};
 use miaominal_core::profile::SessionProfile;
 
 mod reconnect;
@@ -40,19 +40,6 @@ struct SessionFailureView {
     profile_id: String,
     purpose: SessionPurpose,
     tab_id: TabId,
-}
-
-// The worker joins anyhow contexts with ": ". Promote the final cause for
-// single-line failures without splitting host:port, IPv6 or multiline output.
-fn opening_error_lines(error: &str) -> (&str, Option<&str>) {
-    if !error.contains('\n')
-        && let Some((context, cause)) = error.rsplit_once(": ")
-        && context.contains("failed")
-        && !cause.trim().is_empty()
-    {
-        return (cause, Some(context));
-    }
-    (error, None)
 }
 
 pub(crate) fn session_summary(
@@ -78,39 +65,6 @@ pub(crate) fn session_summary(
     }
 
     tab.title().to_owned()
-}
-
-fn copy_error_button(
-    id: SharedString,
-    original_error: SharedString,
-    weak: gpui_kit::WeakEntity<SessionController>,
-) -> Button {
-    let roles = miaominal_settings::current_theme().material.roles;
-    let copy_label = SharedString::from(i18n::string("session.workspace.copy_error"));
-    Button::new(id)
-        .ghost()
-        .size(space(32.))
-        .rounded_full()
-        .self_center()
-        .flex_shrink_0()
-        .p_0()
-        .accessibility_label(copy_label.clone())
-        .tooltip(copy_label)
-        .child(
-            Icon::new(AppIcon::Copy)
-                .size(space(16.))
-                .text_color(rgb(roles.on_surface_variant)),
-        )
-        .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                original_error.to_string(),
-            ));
-            let _ = weak.update(cx, |_, cx| {
-                cx.emit(AppCommand::Feedback(i18n::string(
-                    "session.workspace.error_copied",
-                )));
-            });
-        })
 }
 
 impl SessionController {
@@ -275,8 +229,6 @@ impl SessionController {
         error: &str,
         cx: &Context<Self>,
     ) -> gpui_kit::AnyElement {
-        use gpui_kit::component::scroll::ScrollableElement;
-        let roles = miaominal_settings::current_theme().material.roles;
         let retry_owner = cx.entity().downgrade();
         let available = self.profiles().iter().any(|p| p.id == profile_id);
         let profile_id = profile_id.to_owned();
@@ -300,68 +252,9 @@ impl SessionController {
                 });
             },
         )
-        .flex_shrink_0()
-        .min_w(space(104.))
         .disabled(!available);
 
-        let (cause, context) = opening_error_lines(error);
-        let message = v_flex()
-            .w_full()
-            .gap(space(3.))
-            .text_left()
-            .child(
-                div()
-                    .w_full()
-                    .text_size(space(14.))
-                    .line_height(space(21.))
-                    .text_color(rgb(roles.on_surface))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(cause.to_owned()),
-            )
-            .when_some(context, |this, context| {
-                this.child(
-                    div()
-                        .w_full()
-                        .text_size(space(13.))
-                        .line_height(space(19.))
-                        .text_color(rgb(roles.on_surface_variant))
-                        .child(context.to_owned()),
-                )
-            });
-        v_flex()
-            .w_full()
-            .max_w(space(416.))
-            .min_w_0()
-            .min_h_0()
-            .items_center()
-            .gap(space(18.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_h_0()
-                    .items_stretch()
-                    .pl(space(16.))
-                    .pr(space(10.))
-                    .rounded(space(14.))
-                    .bg(rgb(roles.surface_container))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h(space(56.))
-                            .justify_center()
-                            .h_auto()
-                            .pr(space(10.))
-                            .py(space(12.))
-                            .max_h(space(128.))
-                            .overflow_y_scrollbar()
-                            .id(("ssh-error-message", tab_id.raw()))
-                            .child(message),
-                    )
-                    .child(copy),
-            )
-            .child(retry)
-            .into_any_element()
+        connection::opening_error_details(tab_id, error, copy, retry)
     }
 
     pub(crate) fn render_session_history_banner(

@@ -569,11 +569,29 @@ pub(super) struct SftpOpening {
     pub(super) started: Instant,
     pub(super) finished: Option<Instant>,
     pub(super) summary: SharedString,
+    pub(super) failure: Option<SharedString>,
+    pub(super) retry: bool,
+    pub(super) reconnecting: bool,
+}
+
+impl SftpOpening {
+    fn new(profile: &SessionProfile, retry: bool, reconnecting: bool) -> Self {
+        Self {
+            started: Instant::now(),
+            finished: None,
+            summary: profile.connection_label().into(),
+            failure: None,
+            retry,
+            reconnecting,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub(in crate::ui) struct SftpTabState {
     connected: bool,
+    owner: Option<TabId>,
+    pub(super) interruption: Option<SharedString>,
     pub(super) opening: Option<SftpOpening>,
     pub(in crate::ui) profile_id: String,
     pub(in crate::ui) commands: Option<SftpCommandSender>,
@@ -610,9 +628,70 @@ pub(in crate::ui) struct SftpTabState {
 }
 
 impl SftpTabState {
+    fn can_retry(&self) -> bool {
+        !self.connected && (self.interruption.is_some() || self.shows_opening_failure())
+    }
+
+    fn interrupt(&mut self, fallback: String) {
+        self.opening = None;
+        let error = self.interruption.get_or_insert_with(|| fallback.into());
+        self.remote_entries.clear();
+        self.selected_remote_path = None;
+        self.selected_remote_paths.clear();
+        self.remote_selection_anchor = None;
+        self.remote_drag_selection = None;
+        self.pending_remote_refresh_paths.clear();
+        for row in &mut self.transfers {
+            if matches!(
+                row.status,
+                SftpTransferStatus::Queued
+                    | SftpTransferStatus::Running
+                    | SftpTransferStatus::Paused
+            ) {
+                row.status = SftpTransferStatus::Failed(error.to_string());
+                row.bytes_per_second = None;
+                row.last_progress_at = None;
+                for child in &mut row.children {
+                    if matches!(
+                        child.status,
+                        SftpTransferChildStatus::Running | SftpTransferChildStatus::Paused
+                    ) {
+                        child.status = SftpTransferChildStatus::Failed(error.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    fn shows_opening_failure(&self) -> bool {
+        self.opening
+            .as_ref()
+            .is_some_and(|opening| opening.failure.is_some())
+    }
+
+    // The worker reports Error followed by Closed. Keep the first cause and
+    // its timestamp, but never reopen the overlay after a successful listing.
+    fn fail_opening(&mut self, message: &str) -> bool {
+        if self.connected {
+            self.opening = None;
+            return false;
+        }
+        let Some(opening) = &mut self.opening else {
+            return false;
+        };
+        opening.finished.get_or_insert_with(Instant::now);
+        opening
+            .failure
+            .get_or_insert_with(|| message.to_owned().into());
+        self.loading_remote = false;
+        true
+    }
+
     pub(in crate::ui) fn new(profile: &SessionProfile) -> Self {
         Self {
             connected: false,
+            owner: None,
+            interruption: None,
             opening: None,
             profile_id: profile.id.clone(),
             commands: None,
@@ -1872,15 +1951,25 @@ impl SftpController {
         from_path_input: bool,
         cx: &mut Context<Self>,
     ) {
-        self.set_remote_path_submit_pending(from_path_input);
         let (remote_loading, request_error) = {
             let Some(mut tab) = self.tab_mut(tab_id) else {
                 return;
             };
 
+            if tab.commands.is_none() && !tab.connected {
+                return;
+            }
+            self.set_remote_path_submit_pending(from_path_input);
             tab.pending_remote_refresh_paths.clear();
             if tab.connected {
                 tab.opening = None;
+            } else if let Some(opening) = &mut tab.opening
+                && opening.failure.is_some()
+            {
+                opening.started = Instant::now();
+                opening.finished = None;
+                opening.failure = None;
+                opening.retry = true;
             }
             tab.loading_remote = true;
             tab.last_error = None;
@@ -1894,7 +1983,7 @@ impl SftpController {
                     Err(error) => {
                         let error = error.to_string();
                         tab.loading_remote = false;
-                        tab.opening = None;
+                        tab.fail_opening(&error);
                         tab.last_error = Some(error.clone());
                         request_error = Some(error);
                     }
@@ -3701,8 +3790,13 @@ impl SftpController {
     }
 
     pub(in crate::ui) fn can_reuse_for_profile(&self, tab_id: TabId, profile_id: &str) -> bool {
-        self.tab(tab_id)
-            .is_some_and(|tab| tab.profile_id == profile_id && tab.commands.is_some())
+        self.tab(tab_id).is_some_and(|tab| {
+            tab.profile_id == profile_id && (tab.commands.is_some() || tab.can_retry())
+        })
+    }
+
+    pub(in crate::ui) fn can_retry(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id).is_some_and(|tab| tab.can_retry())
     }
 
     pub(in crate::ui) fn reopen_profile_for_tab(
@@ -3721,8 +3815,11 @@ impl SftpController {
     }
 
     pub(in crate::ui) fn is_opening(&self, tab_id: TabId) -> bool {
-        self.tab(tab_id)
-            .is_some_and(|tab| tab.opening.is_some() && !tab.connected)
+        self.tab(tab_id).is_some_and(|tab| {
+            tab.opening
+                .as_ref()
+                .is_some_and(|opening| !opening.reconnecting && opening.finished.is_none())
+        })
     }
 
     pub(in crate::ui) fn opening_interrupted(&self, tab_id: TabId) -> bool {
@@ -3800,22 +3897,86 @@ impl SftpController {
                 .resolved_profile_for_session(owner, &self.catalog_query)
         });
         let profile = Self::resolve_start_profile(profile, owner, owner_profile)?;
-        let profiles = self.catalog_query.profiles();
-        let started = Instant::now();
-        let connection =
-            self.service
-                .start_session(profile.clone(), profiles, self.catalog_query.proxies());
-        let mut tab = SftpTabState::new(&profile);
-        tab.opening = Some(SftpOpening {
-            started,
-            finished: None,
-            summary: profile.connection_label().into(),
-        });
-        tab.commands = Some(connection.commands);
-        self.insert_tab(tab_id, tab);
+        self.insert_tab(tab_id, SftpTabState::new(&profile));
+        self.start_worker(tab_id, &profile, owner, false, cx);
         self.refresh_local_directory(tab_id, cx);
-        self.start_worker_tasks(tab_id, connection.events, connection.progress, cx);
         Ok(profile)
+    }
+
+    fn start_worker(
+        &mut self,
+        tab_id: TabId,
+        profile: &SessionProfile,
+        owner: Option<TabId>,
+        retry: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut tab) = self.tab_mut(tab_id) else {
+            return;
+        };
+        tab.owner = owner;
+        let reconnecting = tab.interruption.take().is_some()
+            || tab
+                .opening
+                .as_ref()
+                .is_some_and(|opening| opening.reconnecting);
+        tab.opening = Some(SftpOpening::new(profile, retry, reconnecting));
+        let connection = self.service.start_session(
+            profile.clone(),
+            self.catalog_query.profiles(),
+            self.catalog_query.proxies(),
+        );
+        if let Some(last) = tab
+            .transfers
+            .iter()
+            .map(|row| row.transfer_id)
+            .max_by_key(|id| id.0)
+        {
+            connection.commands.continue_transfers_after(last);
+        }
+        tab.commands = Some(connection.commands);
+        tab.loading_remote = true;
+        tab.remote_directory_request_id = None;
+        tab.requested_remote_path = None;
+        tab.last_error = None;
+        tab.last_status = i18n::string(if reconnecting {
+            "session.workspace.reconnecting"
+        } else {
+            "tabs.initial.sftp_connecting"
+        });
+        if retry {
+            cx.emit(AppCommand::TabStatusChanged {
+                tab_id,
+                status: tab.last_status.clone(),
+            });
+        }
+        drop(tab);
+        self.start_worker_tasks(tab_id, connection.events, connection.progress, cx);
+    }
+
+    pub(super) fn retry_connection(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some((owner, profile_id)) = self
+            .tab(tab_id)
+            .and_then(|tab| tab.can_retry().then(|| (tab.owner, tab.profile_id.clone())))
+        else {
+            return;
+        };
+        let profile = match owner {
+            Some(id) => self
+                .session_query
+                .resolved_profile_for_session(id, &self.catalog_query)
+                .filter(|profile| profile.id == profile_id),
+            None => self.catalog_query.profile(&profile_id),
+        };
+        let Some(profile) = profile else {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "trusted.messages.profile_not_found",
+            )));
+            return;
+        };
+        self.retire_tab_resources(tab_id);
+        self.start_worker(tab_id, &profile, owner, true, cx);
+        cx.notify();
     }
 
     fn resolve_start_profile(
@@ -3923,6 +4084,7 @@ impl SftpController {
         let mut tab_status = None;
         let mut should_sync_paths = false;
         let mut remote_path_changed = false;
+        let mut restore_remote_path = None;
         let mut refresh_local_directory = None;
         let mut refresh_remote_directory = None;
         let mut subdirectory_listing: Option<(String, Vec<SftpEntry>)> = None;
@@ -3961,8 +4123,19 @@ impl SftpController {
                 {
                     return;
                 }
+                if !tab.connected
+                    && request_id.is_none()
+                    && tab.remote_path != path
+                    && tab
+                        .opening
+                        .as_ref()
+                        .is_some_and(|opening| opening.reconnecting)
+                {
+                    restore_remote_path = Some(tab.remote_path.clone());
+                }
                 if let Some(opening) = &mut tab.opening {
                     opening.finished.get_or_insert_with(Instant::now);
+                    opening.failure = None;
                 }
                 tab.connected = true;
                 tab.remote_directory_request_id = None;
@@ -4059,7 +4232,7 @@ impl SftpController {
                 tab.remote_directory_request_id = None;
                 tab.requested_remote_path = None;
                 tab.loading_remote = false;
-                tab.opening = None;
+                tab.fail_opening(&message);
                 tab_status = Some(i18n::string("session.status.error"));
                 tab.last_error = Some(format!("list_directory: {message}"));
                 tab.last_status = i18n::string_args(
@@ -4195,7 +4368,12 @@ impl SftpController {
                 if context == "list_directory" && tab.remote_directory_request_id.is_some() {
                     return;
                 }
-                tab.opening = None;
+                if context == "sftp" && tab.connected {
+                    tab.interruption = Some(message.clone().into());
+                    tab.opening = None;
+                } else if context == "sftp" || context == "list_directory" {
+                    tab.fail_opening(&message);
+                }
                 clear_host_key_prompt = true;
                 tab_status = Some(i18n::string("session.status.error"));
                 if context == "list_directory" {
@@ -4218,12 +4396,40 @@ impl SftpController {
             }
             SftpEvent::Closed => {
                 clear_host_key_prompt = true;
-                tab_status = Some(i18n::string("session.status.closed"));
+                let closed = i18n::string("sftp.messages.session_closed");
+                if tab.connected {
+                    tab.interrupt(closed);
+                    tab.last_status = i18n::string("session.workspace.interrupted");
+                    tab_status = Some(tab.last_status.clone());
+                    if let Some(state) = self.interactions.borrow_mut().get_mut(&tab_id) {
+                        state.edit_pending_downloads.clear();
+                        if matches!(state.inline_rename, Some(InlineRenameState::Remote { .. })) {
+                            state.inline_rename = None;
+                        }
+                    }
+                } else if tab.fail_opening(&closed) {
+                    let status = i18n::string(
+                        if tab
+                            .opening
+                            .as_ref()
+                            .is_some_and(|opening| opening.reconnecting)
+                        {
+                            "session.workspace.reconnect_failed"
+                        } else {
+                            "session.workspace.connection_failed"
+                        },
+                    );
+                    tab.last_status = status.clone();
+                    tab_status = Some(status);
+                } else {
+                    tab_status = Some(i18n::string("session.status.closed"));
+                    tab.last_status = closed;
+                }
                 tab.connected = false;
-                tab.opening = None;
                 tab.commands = None;
+                tab.remote_directory_request_id = None;
+                tab.requested_remote_path = None;
                 tab.loading_remote = false;
-                tab.last_status = i18n::string("sftp.messages.session_closed");
                 clear_remote_table_loading = true;
             }
             SftpEvent::SubdirectoryListing {
@@ -4274,6 +4480,11 @@ impl SftpController {
             cx.emit(AppCommand::TabStatusChanged { tab_id, status });
         }
 
+        if is_visible_browser_tab && clear_remote_table_loading {
+            self.sync_table_for_side(tab_id, SftpBrowserSide::Remote, cx);
+            self.set_remote_path_submit_pending(false);
+            self.set_remote_path_editing(false);
+        }
         if is_visible_browser_tab
             && (remote_table_loading_finished
                 || clear_remote_table_loading
@@ -4309,6 +4520,11 @@ impl SftpController {
                 self.set_remote_path_editing(false);
                 self.set_remote_path_submit_pending(false);
             }
+        }
+
+        if let Some(path) = restore_remote_path {
+            // The home listing is a usable fallback if this folder was removed.
+            self.request_remote_directory(tab_id, path, cx);
         }
 
         if open_tab_progress_center {

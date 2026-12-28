@@ -185,16 +185,22 @@ impl AppView {
         profile_id: &str,
         cx: &App,
     ) -> Option<TabId> {
-        self.workspace.tabs.iter().find_map(|tab| {
-            let usable_owner = tab.is_top_level() || tab.owner() == Some(session_tab_id);
-            (usable_owner
-                && self
-                    .controllers
-                    .sftp
-                    .read(cx)
-                    .can_reuse_for_profile(tab.id, profile_id))
-            .then_some(tab.id)
-        })
+        let sftp = self.controllers.sftp.read(cx);
+        let mut failed = None;
+        for tab in self.workspace.tabs.iter() {
+            if !tab.is_top_level() && tab.owner() != Some(session_tab_id) {
+                continue;
+            }
+            if !sftp.can_reuse_for_profile(tab.id, profile_id) {
+                continue;
+            }
+            // Prefer a live session, keeping a failed opening reachable for retry.
+            if !sftp.can_retry(tab.id) {
+                return Some(tab.id);
+            }
+            failed = Some(tab.id);
+        }
+        failed
     }
 
     pub(in crate::ui::shell) fn session_side_panel_sftp_tab_id(&self, cx: &App) -> Option<TabId> {
