@@ -3,7 +3,7 @@ use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
 use crate::ui::components::editor_drawer as drawer;
-use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
+use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::profile_icon::{IconPicker, ProfileEmblem};
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
@@ -11,6 +11,8 @@ use crate::ui::components::{
     dock_action_button, editor_footer_actions, editor_footer_button, md3_select, md3_spinner,
     md3_switch, page_section_title, view_mode_switcher,
 };
+use crate::ui::contracts::commands::AppCommand;
+use crate::ui::contracts::navigation::SidebarSection;
 use crate::ui::features::forwarding::ForwardingController;
 use crate::ui::i18n;
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -406,6 +408,7 @@ impl ForwardingController {
             window,
         );
         let profiles = self.profiles();
+        let has_ssh_host = profiles.iter().any(SessionProfile::is_ssh);
         let selected_rule_target = editor_state
             .port_forward_editor_profile_id
             .as_deref()
@@ -450,7 +453,7 @@ impl ForwardingController {
             motion_id: ("forward-icon-motion", editor_state.icon_revision as usize).into(),
         };
         let header = drawer::header(
-            picker.trigger(&controller).disabled(profiles.is_empty()),
+            picker.trigger(&controller).disabled(!has_ssh_host),
             drawer::name(
                 &self.forms.label_input,
                 i18n::string("forwarding.fields.label"),
@@ -487,13 +490,24 @@ impl ForwardingController {
         );
         let footer = editor_footer_actions(footer_actions);
 
-        let body = if profiles.is_empty() {
+        let body = if !has_ssh_host {
             EmptyState::new(
                 AppIcon::Computer,
                 i18n::string("forwarding.empty.no_hosts_available_title"),
             )
             .description(i18n::string("forwarding.empty.no_hosts_available"))
             .size(EmptyStateSize::Panel)
+            .action(empty_state_tonal_action(
+                "forwarding-go-to-hosts",
+                Some(AppIcon::Computer),
+                i18n::string("forwarding.empty.go_to_hosts"),
+                cx,
+                move |_, cx| {
+                    controller.update(cx, |_, cx| {
+                        cx.emit(AppCommand::SidebarSectionRequested(SidebarSection::Hosts));
+                    });
+                },
+            ))
             .build_page()
             .into_any_element()
         } else {
@@ -551,7 +565,7 @@ impl ForwardingController {
 
         if rules_with_profiles.is_empty() {
             return forwarding_section(forwarding_empty_state(i18n::string(
-                "forwarding.empty.no_rules",
+                "forwarding.empty.no_group_rules",
             )))
             .into_any_element();
         }
@@ -590,11 +604,12 @@ impl ForwardingController {
             .map(|profile| profile.port_forwarding_rules.len())
             .sum::<usize>();
 
-        if profiles.is_empty() {
+        if !profiles.iter().any(SessionProfile::is_ssh) {
             return EmptyState::new(
                 AppIcon::Computer,
                 i18n::string("forwarding.empty.no_host_profiles_title"),
             )
+            .side_icons(AppIcon::Forward, AppIcon::Key)
             .description(i18n::string("forwarding.empty.no_host_profiles"))
             .size(layout.empty_state_size)
             .build_page()
@@ -607,6 +622,7 @@ impl ForwardingController {
                 AppIcon::Forward,
                 i18n::string("forwarding.empty.no_rules_title"),
             )
+            .side_icons(AppIcon::Computer, gpui_kit::assets::IconName::Network)
             .description(i18n::string("forwarding.empty.no_rules"))
             .size(layout.empty_state_size)
             .build_page()

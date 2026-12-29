@@ -665,7 +665,7 @@ impl TableDelegate for SftpBrowserTableDelegate {
             SftpBrowserSide::Local => i18n::string("sftp_browser.empty.local_title"),
             SftpBrowserSide::Remote => i18n::string("sftp_browser.empty.remote_title"),
         };
-        crate::ui::components::empty_state::EmptyState::new(AppIcon::FolderOpen, title)
+        crate::ui::components::empty_state::EmptyState::new(AppIcon::Folder, title)
             .description(self.empty_message.clone())
             .size(crate::ui::components::empty_state::EmptyStateSize::Compact)
             .min_height(0.0)

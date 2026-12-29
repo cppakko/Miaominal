@@ -90,7 +90,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                         .w_full()
                         .child(
                             crate::ui::components::empty_state::EmptyState::new(
-                                AppIcon::Sparkles,
+                                gpui_kit::assets::IconName::Clock,
                                 i18n::string("workspace.panel.agent.history.empty_title"),
                             )
                             .description(i18n::string("workspace.panel.agent.history.empty"))
@@ -112,7 +112,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                     "workspace.panel.agent.history.no_search_matches_title",
                                 ),
                             )
-                            .description(i18n::string("search.messages.no_matches"))
+                            .description(i18n::string("workspace.panel.agent.history.no_search_matches"))
                             .size(crate::ui::components::empty_state::EmptyStateSize::Panel)
                             .min_height(160.0)
                             .build(),

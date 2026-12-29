@@ -824,11 +824,11 @@ close_pane = "关闭窗格"
 
 [workspace.empty]
 open_ssh_tab_title = "打开一个 SSH 标签页"
-open_ssh_tab_body = "创建或连接一个主机以加载终端。"
+open_ssh_tab_body = "新建或连接一台主机后，即可使用终端。"
 
 [workspace.panel.monitor]
 disabled_title = "监控尚未开启"
-disabled_body = "可在设置里开启“连接后自动采集监控数据”，或仅为当前会话手动开始持续采集。"
+disabled_body = "开始采集后，可查看本次会话的 CPU、内存和网络用量。"
 start_now = "开始当前会话采集"
 loading = "正在采集远端指标……"
 title = "监控"
@@ -856,7 +856,7 @@ health_warning = "需关注"
 health_critical = "严重"
 health_stale = "已中断"
 stale_title = "采集已中断，正在显示最后成功数据"
-error_title = "无法采集监控数据"
+error_title = "未能获取监控数据"
 retry = "重试采集"
 axis_now = "现在"
 axis_seconds_ago = "-{seconds}秒"
@@ -871,7 +871,7 @@ compact_context = "压缩对话历史"
 sidebar_title = "聊天"
 chat = "对话"
 empty_title = "开始与 AI 助手协作"
-empty = "描述你想执行的任务、排查终端输出，或输入 @ 引用特定会话上下文。"
+empty = "描述任务、询问终端输出，或输入 @ 引用其他会话。"
 placeholder = "描述你希望 AI 助手完成的任务"
 send_pending = "AI 助手正在思考……"
 thinking = "正在思考……"
@@ -1012,8 +1012,9 @@ provider_reasoning_unknown = "{provider} · 思考等级：{level} · 尚未确�
 
 [workspace.panel.agent.history]
 empty_title = "暂无保存的对话"
-empty = "你与 AI 助手的历史会话记录会自动保存在这里。"
+empty = "历史对话会自动保存在这里。"
 no_search_matches_title = "未找到匹配的对话"
+no_search_matches = "试试更短的关键词。"
 current_chat = "当前对话"
 untitled_chat = "未命名对话"
 needs_approval = "等待批准"
@@ -1021,7 +1022,7 @@ working = "工作中"
 current = "当前"
 
 [workspace.panel.agent.targets]
-empty = "没有可选目标"
+empty = "没有可引用的会话"
 offline = "离线"
 
 [workspace.panel.agent.time]
@@ -1114,10 +1115,9 @@ header_tool = "工具"
 
 [workspace.panel.snippets]
 empty_title = "还没有脚本片段"
-empty = "保存常用的 Shell 命令或运维脚本后，可在当前终端一键填入执行。"
+empty = "保存常用命令，随时填入当前终端。"
 no_search_matches_title = "未找到匹配的片段"
-no_search_matches = "当前搜索下没有匹配的片段。"
-clear_package_filter = "查看全部分组"
+no_search_matches = "换个片段名称或命令试试。"
 
 [session.notifications]
 connection_closed_title = "连接已关闭"
@@ -1236,10 +1236,11 @@ file = "文件"
 
 [sftp_browser.empty]
 local_title = "本地目录为空"
-local = "本地目录为空或无法读取。"
+local = "可以将远程文件下载到这里。"
 remote_title = "远程目录为空"
-remote = "远程目录为空，或尚未加载完成。"
+remote = "可以将本地文件上传到这里。"
 panel_title = "SFTP 浏览器未就绪"
+panel_body = "在 SFTP 标签页中浏览和传输文件。"
 
 [sftp.menu]
 open = "打开"
@@ -1304,7 +1305,6 @@ remote_favorites_empty_title = "暂无收藏路径"
 remote_favorites_empty = "收藏远程目录后，可以从这里快速访问。"
 selection_count = "已选 {selected}/{count}"
 transfer_idle = "暂无活动传输"
-transfer_idle_hint = "上传或下载文件时，实时传输进度会显示在这里。"
 transfer_children_truncated = "仅显示最近 {shown} 个文件子任务，共 {total} 个"
 transfer_active_count = "进行中 {count}"
 transfer_failed_count = "失败 {count}"
@@ -1418,11 +1418,11 @@ favorites = "收藏"
 [hosts.groups]
 
 [trusted.page]
-empty_detail = "连接 SSH 主机并验证主机密钥后，受信任的指纹会保存在这里。"
+empty_detail = "首次连接并确认主机密钥后，指纹会保存在这里。"
 trust_center = "信任中心"
 no_matches_title = "没有匹配的可信主机"
-no_matches = "当前筛选下没有匹配的可信主机。"
-clear_filter = "重置筛选条件"
+no_matches = "清除筛选，查看全部主机指纹。"
+clear_filter = "清除筛选"
 unlinked = "未关联配置"
 empty = "暂无受信任的主机"
 
@@ -1432,7 +1432,7 @@ verify_subtitle = "首次连接到 {host}:{port}。请先与服务器管理员�
 
 [trusted.details]
 empty_title = "未选择可信主机"
-empty_copy = "在左侧列表中点击任意主机记录，查看其指纹、算法与关联配置详情。"
+empty_copy = "选择一条主机记录，查看指纹、算法和关联配置。"
 file_path = "文件"
 linked_profiles = "关联配置"
 no_profiles = "没有已保存的主机配置指向这个主机和端口。"
@@ -1633,9 +1633,9 @@ agent_identities = "SSH Agent 身份"
 
 [keychain.empty]
 no_managed_keys_title = "还没有托管密钥"
-no_managed_keys_copy = "点击底部栏中的「创建托管密钥」，然后生成或导入第一个托管密钥。"
+no_managed_keys_copy = "生成新密钥或导入已有私钥，用于登录 SSH 主机。"
 no_agent_identities_title = "没有 SSH Agent 身份"
-no_agent_identities_copy = "启动 ssh-agent 或 Pageant，然后刷新此页以选择 SSH Agent 提供的身份。"
+no_agent_identities_copy = "启动 ssh-agent 或 Pageant 后，刷新密钥列表。"
 
 [keychain.editor]
 import_key = "导入密钥"
@@ -1728,9 +1728,9 @@ snippets = "脚本片段"
 
 [snippets.empty]
 no_snippets_title = "还没有脚本片段"
-no_snippets = "将常用的 Shell 命令或运维脚本保存为片段，随时在任意终端一键填入执行。"
-no_package_matches_title = "该分组下暂无片段"
-no_package_matches = "所选分组中没有匹配的脚本片段。"
+no_snippets = "保存常用的 Shell 命令，随时在终端一键填入。"
+no_package_matches_title = "这个分组还没有片段"
+no_package_matches = "清除分组筛选，查看其他脚本片段。"
 clear_package_filter = "清除分组筛选"
 
 [snippets.variables]
@@ -1775,7 +1775,7 @@ title = "通知"
 status_title = "状态"
 clear_all = "清除全部"
 empty_title = "暂无新通知"
-empty = "连接状态、同步结果与安全审批提醒会汇总在此。"
+empty = "连接状态、同步结果与安全审批提醒会汇总在这里。"
 open = "打开"
 
 [notifications.center.priority]
@@ -1932,12 +1932,14 @@ dynamic = "动态"
 forwarding_rules = "转发规则"
 
 [forwarding.empty]
+go_to_hosts = "前往主机"
+no_group_rules = "为当前主机创建一条本地或远程转发规则。"
 no_hosts_available_title = "暂无可用主机"
-no_hosts_available = "还没有可用主机。先在 Hosts 中保存一个主机后才能创建隧道。"
+no_hosts_available = "先在主机页保存一台 SSH 主机。"
 no_host_profiles_title = "需要先添加 SSH 主机"
-no_host_profiles = "还没有主机配置。在添加隧道规则前先到 Hosts 保存一个。"
+no_host_profiles = "先在主机页保存一台 SSH 主机，再创建转发规则。"
 no_rules_title = "还没有端口转发规则"
-no_rules = "创建本地或远程端口转发规则，安全地映射内网服务与本地端口。"
+no_rules = "创建本地或远程转发规则，通过 SSH 访问内网服务。"
 
 [forwarding.notifications]
 connection_failed_title = "端口转发失败"
@@ -2528,7 +2530,7 @@ label = "已保存代理"
 description = "代理密码单独保管，只会包含在加密同步载荷中。"
 
 [settings.proxies]
-empty = "尚未配置代理。主机在选择入口代理前会保持直连。"
+empty = "尚未配置代理，主机将直接连接。"
 
 [settings.proxies.picker]
 search_placeholder = "搜索代理"
@@ -2610,7 +2612,7 @@ edit = "编辑"
 more = "{name} 的更多操作"
 all = "全部"
 empty = "尚无远程主机"
-empty_copy = "添加远程服务器或网络设备，即可开始终端、SFTP 与端口转发。"
+empty_copy = "添加主机后，即可使用终端、SFTP 和端口转发。"
 create = "新建主机"
 local = "本地终端"
 open_local = "在本机打开终端（{name}）"
@@ -2626,7 +2628,7 @@ placeholder = "搜索主机、转发、密钥、脚本、设置…"
 clear = "清空搜索"
 recent = "最近连接"
 empty_title = "未找到匹配结果"
-empty = "尝试搜索其他主机名、IP 地址、转发端口、脚本名称或设置项。"
+empty = "试试其他主机名、IP 地址、端口或脚本名称。"
 hosts = "主机"
 keys = "密钥"
 forwards = "端口转发"

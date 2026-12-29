@@ -312,6 +312,7 @@ impl KeychainController {
                                 AppIcon::Key,
                                 i18n::string("keychain.empty.no_managed_keys_title"),
                             )
+                            .side_icons(AppIcon::Lock, gpui_kit::assets::IconName::ShieldCheck)
                             .description(i18n::string("keychain.empty.no_managed_keys_copy"))
                             .size(layout.empty_state_size)
                             .build_page(),
@@ -334,9 +335,10 @@ impl KeychainController {
                         .min_h_0()
                         .child(
                             EmptyState::new(
-                                AppIcon::FingerPrint,
+                                gpui_kit::assets::IconName::User,
                                 i18n::string("keychain.empty.no_agent_identities_title"),
                             )
+                            .side_icons(AppIcon::Key, gpui_kit::assets::IconName::SquareTerminal)
                             .description(i18n::string("keychain.empty.no_agent_identities_copy"))
                             .size(layout.empty_state_size)
                             .build_page(),

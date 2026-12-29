@@ -1144,9 +1144,10 @@ impl WorkspacePanesAppViewExt for AppView {
             .when(active_index.is_none(), |this| {
                 this.child(
                     crate::ui::components::empty_state::EmptyState::new(
-                        AppIcon::Computer,
+                        gpui_kit::assets::IconName::SquareTerminal,
                         i18n::string("workspace.empty.open_ssh_tab_title"),
                     )
+                    .side_icons(AppIcon::Computer, AppIcon::Key)
                     .description(i18n::string("workspace.empty.open_ssh_tab_body"))
                     .build(),
                 )

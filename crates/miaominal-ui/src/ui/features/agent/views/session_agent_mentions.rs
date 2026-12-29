@@ -49,7 +49,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_at_mention_menu(
         .when(filtered.is_empty(), |this| {
             this.child(
                 crate::ui::components::empty_state::EmptyState::new(
-                    AppIcon::Computer,
+                    gpui_kit::assets::IconName::AtSign,
                     i18n::string("workspace.panel.agent.targets.empty"),
                 )
                 .size(crate::ui::components::empty_state::EmptyStateSize::Inline)

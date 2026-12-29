@@ -105,7 +105,7 @@ pub(crate) fn font_family_picker(
                 ))
                 .empty(|_, _| {
                     crate::ui::components::empty_state::EmptyState::new(
-                        crate::ui::assets::AppIcon::Search,
+                        gpui_kit::assets::IconName::Type,
                         crate::ui::i18n::string("settings.appearance.font_picker.no_matches"),
                     )
                     .size(crate::ui::components::empty_state::EmptyStateSize::Inline)

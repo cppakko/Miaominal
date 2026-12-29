@@ -774,7 +774,7 @@ impl ForwardingController {
                 "forwarding.messages.creating_rule_for_profile",
                 &[("profile", &profile.name)],
             )
-        } else if self.catalog.profiles().is_empty() {
+        } else if !self.catalog.profiles().iter().any(SessionProfile::is_ssh) {
             i18n::string("forwarding.messages.create_host_profile_before_adding")
         } else {
             i18n::string("forwarding.messages.choose_host_profile_for_new_rule")
@@ -1594,6 +1594,57 @@ mod tests {
         );
         assert_eq!(runtime.synced.borrow().len(), 2);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn forwarding_without_ssh_hosts_offers_navigation_to_hosts(cx: &mut TestAppContext) {
+        use crate::ui::contracts::navigation::SidebarSection;
+
+        cx.update(gpui_kit::init);
+        let catalog = Catalog(
+            Rc::new(RefCell::new(vec![SessionProfile::blank_local("local", 0)])),
+            Rc::new(Cell::new(0)),
+        );
+        let requested = Rc::new(Cell::new(false));
+        let (handle, _) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
+                let controller = cx.new(|cx| {
+                    ForwardingController::new(
+                        ForwardingControllerArgs {
+                            catalog: CatalogQueryPort::new(Rc::new(catalog.clone())),
+                            profile_commit: ProfileCommitPort::new(Rc::new(catalog)),
+                            store: None,
+                            secrets: SecretStore::new_locked_vault(),
+                            vault_status: LocalVaultStatus::Disabled,
+                            manager: None,
+                            runtime: ForwardingRuntimePort::new(Rc::new(Runtime::default())),
+                        },
+                        window,
+                        cx,
+                    )
+                });
+                let requested = requested.clone();
+                cx.subscribe(&controller, move |_, command: &AppCommand, _| {
+                    if matches!(
+                        command,
+                        AppCommand::SidebarSectionRequested(SidebarSection::Hosts)
+                    ) {
+                        requested.set(true);
+                    }
+                })
+                .detach();
+                controller.update(cx, |controller, cx| {
+                    controller.open_port_forward_panel(window, cx)
+                });
+                cx.new(|_| Harness { controller })
+            });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("forwarding-go-to-hosts", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(requested.get());
     }
 
     #[gpui_kit::test]

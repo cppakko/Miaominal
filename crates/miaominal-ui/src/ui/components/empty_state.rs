@@ -1,15 +1,15 @@
 use crate::ui::assets::AppIcon;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, space};
-use crate::ui::components::tokens::color_with_alpha;
-use gpui_kit::component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_kit::component::{Icon, IconNamed, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{
-    AnyElement, App, Background, Bounds, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, SharedString, Styled as _,
-    TestSupportExt as _, Window, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::*, px, rgb,
+    AnyElement, App, Div, Easing, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, TestSupportExt as _,
+    TimedTransformation, Transformation, Window, div, point, prelude::*, px, radians, relative,
+    rgb, svg,
 };
-use std::f32::consts::TAU;
+use miaominal_settings::FontSize;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(in crate::ui) enum EmptyStateTone {
@@ -33,119 +33,43 @@ pub(in crate::ui) enum EmptyStateSize {
     Inline,
 }
 
-#[derive(Clone, Copy)]
+struct EmptyLayout {
+    min_height: f32,
+    max_width: f32,
+    emblem_width: f32,
+    gap: f32,
+    title: (FontSize, f32),
+    description: (FontSize, f32),
+}
+
 struct TonePalette {
-    backdrop_from: Hsla,
-    backdrop_to: Hsla,
-    core_from: Hsla,
-    core_to: Hsla,
-    core_icon: Hsla,
-    inline_bg: Hsla,
-    inline_fg: Hsla,
+    flower: Hsla,
+    glyph: Hsla,
+    accent: Hsla,
 }
 
 impl EmptyStateTone {
     fn palette(self) -> TonePalette {
-        let material = miaominal_settings::current_theme().material;
-        let roles = material.roles;
-        let dark = material.dark;
-
-        match self {
-            Self::Primary => TonePalette {
-                backdrop_from: color_with_alpha(
-                    roles.primary_container,
-                    if dark { 0x48 } else { 0x62 },
-                )
-                .into(),
-                backdrop_to: color_with_alpha(
-                    roles.secondary_container,
-                    if dark { 0x38 } else { 0x4E },
-                )
-                .into(),
-                core_from: rgb(roles.primary_container).into(),
-                core_to: rgb(roles.secondary_container).into(),
-                core_icon: rgb(roles.on_primary_container).into(),
-                inline_bg: rgb(roles.primary_container).into(),
-                inline_fg: rgb(roles.on_primary_container).into(),
-            },
-            Self::ErrorRecovery => TonePalette {
-                backdrop_from: color_with_alpha(
-                    roles.error_container,
-                    if dark { 0x48 } else { 0x66 },
-                )
-                .into(),
-                backdrop_to: color_with_alpha(
-                    roles.surface_container_highest,
-                    if dark { 0x3C } else { 0x54 },
-                )
-                .into(),
-                core_from: rgb(roles.error_container).into(),
-                core_to: rgb(roles.error_container).into(),
-                core_icon: rgb(roles.on_error_container).into(),
-                inline_bg: rgb(roles.error_container).into(),
-                inline_fg: rgb(roles.on_error_container).into(),
-            },
+        let roles = miaominal_settings::current_theme().material.roles;
+        let (flower, glyph, accent) = match self {
+            Self::Primary => (
+                roles.primary_container,
+                roles.on_primary_container,
+                roles.primary,
+            ),
+            Self::ErrorRecovery => (roles.error_container, roles.on_error_container, roles.error),
+        };
+        TonePalette {
+            flower: rgb(flower).into(),
+            glyph: rgb(glyph).into(),
+            accent: rgb(accent).into(),
         }
     }
 }
 
-/// Paints a smooth Material 3 Expressive 4-petal organic clover using cubic Bézier splines with
-/// exact analytic tangents.
-fn build_m3_clover_path(bounds: Bounds<Pixels>) -> Option<gpui_kit::Path> {
-    const LOBES: f32 = 4.0;
-    const AMPLITUDE: f32 = 0.068;
-
-    let center_x = f32::from(bounds.center().x);
-    let center_y = f32::from(bounds.center().y);
-    let base_radius =
-        (f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.5) / (1.0 + AMPLITUDE);
-    if base_radius <= 0.5 {
-        return None;
-    }
-
-    let samples = 48usize;
-    let step = TAU / samples as f32;
-    let handle_scale = step / 3.0;
-
-    let sample = |index: usize| -> (Point<Pixels>, (f32, f32)) {
-        let theta = index as f32 * step;
-        let angle_arg = LOBES * theta;
-        let r = base_radius * (1.0 + AMPLITUDE * angle_arg.cos());
-        let dr = -base_radius * AMPLITUDE * LOBES * angle_arg.sin();
-        let (sin_t, cos_t) = theta.sin_cos();
-        let x = center_x + r * cos_t;
-        let y = center_y + r * sin_t;
-        let tx = dr * cos_t - r * sin_t;
-        let ty = dr * sin_t + r * cos_t;
-        (point(px(x), px(y)), (tx, ty))
-    };
-
-    let mut path = PathBuilder::fill();
-    let (start_pt, mut prev_tangent) = sample(0);
-    let mut prev_pt = start_pt;
-    path.move_to(start_pt);
-
-    for i in 1..=samples {
-        let (next_pt, next_tangent) = sample(i % samples);
-        let ctrl_a = point(
-            px(f32::from(prev_pt.x) + prev_tangent.0 * handle_scale),
-            px(f32::from(prev_pt.y) + prev_tangent.1 * handle_scale),
-        );
-        let ctrl_b = point(
-            px(f32::from(next_pt.x) - next_tangent.0 * handle_scale),
-            px(f32::from(next_pt.y) - next_tangent.1 * handle_scale),
-        );
-        path.cubic_bezier_to(next_pt, ctrl_a, ctrl_b);
-        prev_pt = next_pt;
-        prev_tangent = next_tangent;
-    }
-
-    path.close();
-    path.build().ok()
-}
-
 pub(in crate::ui) struct EmptyState {
     icon: Icon,
+    side_icons: Option<[SharedString; 2]>,
     title: SharedString,
     description: Option<SharedString>,
     tone: EmptyStateTone,
@@ -160,6 +84,7 @@ impl EmptyState {
         let (title, description) = split_title_and_description(raw);
         Self {
             icon: icon.into(),
+            side_icons: None,
             title,
             description,
             tone: EmptyStateTone::Primary,
@@ -167,6 +92,12 @@ impl EmptyState {
             min_height: None,
             action: None,
         }
+    }
+
+    /// Only full pages have space for the two floating side tiles.
+    pub fn side_icons(mut self, left: impl IconNamed, right: impl IconNamed) -> Self {
+        self.side_icons = Some([left.path(), right.path()]);
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -201,46 +132,56 @@ impl EmptyState {
         let roles = miaominal_settings::current_theme().material.roles;
         let palette = self.tone.palette();
 
-        if self.size == EmptyStateSize::Inline {
-            return self.build_inline(roles.on_surface, roles.on_surface_variant, palette);
-        }
-
-        if self.size == EmptyStateSize::Compact {
-            return self.build_compact(roles.on_surface, roles.on_surface_variant, palette);
-        }
-
         let is_page = self.size == EmptyStateSize::Page;
-        let default_min_height = if is_page { 220.0 } else { 164.0 };
-        let outer_size = if is_page { 168.0 } else { 108.0 };
-        let core_size = if is_page { 112.0 } else { 70.0 };
-        let icon_size = if is_page { 54.0 } else { 34.0 };
-        let max_width = if is_page { 480.0 } else { 300.0 };
-        let block_gap = if is_page { 18.0 } else { 14.0 };
-        let title_font = if is_page {
-            miaominal_settings::FontSize::PageTitle.scaled()
-        } else {
-            miaominal_settings::FontSize::Title.scaled()
+        let layout = match self.size {
+            EmptyStateSize::Page => EmptyLayout {
+                min_height: 220.,
+                max_width: 448.,
+                emblem_width: 370.,
+                gap: 14.,
+                title: (FontSize::PageTitle, 28.),
+                description: (FontSize::Heading, 22.),
+            },
+            EmptyStateSize::Panel => EmptyLayout {
+                min_height: 164.,
+                max_width: 246.,
+                emblem_width: 74.,
+                gap: 12.,
+                title: (FontSize::Title, 23.),
+                description: (FontSize::Subheading, 20.),
+            },
+            EmptyStateSize::Compact => EmptyLayout {
+                min_height: 0.,
+                max_width: 285.,
+                emblem_width: 52.,
+                gap: 8.,
+                title: (FontSize::Heading, 21.),
+                description: (FontSize::Input, 18.),
+            },
+            EmptyStateSize::Inline => {
+                return self.build_inline(roles.on_surface, roles.on_surface_variant, palette);
+            }
         };
-        let title_line_height = if is_page { 28.0 } else { 22.0 };
-        let desc_font = if is_page {
-            miaominal_settings::FontSize::Heading.scaled()
-        } else {
-            miaominal_settings::FontSize::Input.scaled()
-        };
-        let desc_line_height = if is_page { 22.0 } else { 18.0 };
-
-        let min_height = self.min_height.unwrap_or(default_min_height);
-        let emblem = build_emblem(self.icon, outer_size, core_size, icon_size, palette);
+        let min_height = self.min_height.unwrap_or(layout.min_height);
+        let emblem = build_emblem(
+            self.icon,
+            self.side_icons,
+            is_page,
+            layout.emblem_width,
+            palette,
+        );
+        let (title_font, title_line_height) = layout.title;
+        let (desc_font, desc_line_height) = layout.description;
 
         let text_group = v_flex()
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(space(if is_page { 8.0 } else { 6.0 }))
+            .gap(space(if is_page { 7.0 } else { 4.0 }))
             .child(
                 div()
                     .w_full()
-                    .text_size(title_font)
+                    .text_size(title_font.scaled())
                     .line_height(miaominal_settings::scaled_line_height(title_line_height))
                     .font_weight(FontWeight::MEDIUM)
                     .text_center()
@@ -251,7 +192,7 @@ impl EmptyState {
                 this.child(
                     div()
                         .w_full()
-                        .text_size(desc_font)
+                        .text_size(desc_font.scaled())
                         .line_height(miaominal_settings::scaled_line_height(desc_line_height))
                         .text_center()
                         .text_color(rgb(roles.on_surface_variant))
@@ -266,19 +207,19 @@ impl EmptyState {
             .flex()
             .items_center()
             .justify_center()
-            .px(space(if is_page { 24.0 } else { 16.0 }))
-            .py(space(if is_page { 16.0 } else { 12.0 }))
+            .px(space(if is_page { 24.0 } else { 12.0 }))
+            .py(space(if is_page { 16.0 } else { 8.0 }))
             .child(
                 v_flex()
                     .id("empty-state-content")
                     .test_support()
                     .w_full()
                     .min_w_0()
-                    .max_w(space(max_width))
+                    .max_w(space(layout.max_width))
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
-                    .gap(space(block_gap))
+                    .gap(space(layout.gap))
                     .child(emblem)
                     .child(text_group)
                     .when_some(self.action, |this, action| {
@@ -304,72 +245,6 @@ impl EmptyState {
         )
     }
 
-    fn build_compact(self, on_surface: u32, on_surface_variant: u32, palette: TonePalette) -> Div {
-        let min_height = self.min_height.unwrap_or(0.0);
-        let emblem = build_emblem(self.icon, 66.0, 44.0, 22.0, palette);
-
-        div()
-            .size_full()
-            .min_w_0()
-            .min_h(space(min_height))
-            .flex()
-            .items_center()
-            .justify_center()
-            .px_3()
-            .py_2()
-            .child(
-                v_flex()
-                    .id("empty-state-content")
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .max_w(space(268.0))
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .gap(space(8.0))
-                    .child(emblem)
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_center()
-                            .gap(space(4.0))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .text_size(miaominal_settings::FontSize::Heading.scaled())
-                                    .line_height(miaominal_settings::scaled_line_height(19.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_center()
-                                    .text_color(rgb(on_surface))
-                                    .child(self.title),
-                            )
-                            .when_some(self.description, |this, description| {
-                                this.child(
-                                    div()
-                                        .w_full()
-                                        .text_size(miaominal_settings::FontSize::Input.scaled())
-                                        .line_height(miaominal_settings::scaled_line_height(17.0))
-                                        .text_center()
-                                        .text_color(rgb(on_surface_variant))
-                                        .child(description),
-                                )
-                            }),
-                    )
-                    .when_some(self.action, |this, action| {
-                        this.child(
-                            div()
-                                .pt(space(2.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(action),
-                        )
-                    }),
-            )
-    }
-
     fn build_inline(self, on_surface: u32, on_surface_variant: u32, palette: TonePalette) -> Div {
         div().w_full().min_w_0().child(
             h_flex()
@@ -378,21 +253,10 @@ impl EmptyState {
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(space(10.0))
-                .px(space(12.0))
-                .py(space(10.0))
-                .child(
-                    div()
-                        .size(space(28.0))
-                        .flex_shrink_0()
-                        .rounded(space(8.0))
-                        .bg(palette.inline_bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(palette.inline_fg)
-                        .child(self.icon.size(space(15.0))),
-                )
+                .gap(space(9.0))
+                .px(space(10.0))
+                .py(space(8.0))
+                .child(self.icon.size(space(16.0)).text_color(palette.accent))
                 .child(
                     v_flex()
                         .flex_1()
@@ -425,54 +289,126 @@ impl EmptyState {
     }
 }
 
-fn build_emblem(
-    icon: Icon,
-    outer_size: f32,
-    core_size: f32,
-    icon_size: f32,
-    palette: TonePalette,
+// All page artwork shares a 380 × 162 coordinate system. Percentages keep
+// the tiles, grid and center aligned as a drawer narrows the workspace.
+fn side_tile(
+    path: SharedString,
+    x: f32,
+    y: f32,
+    degrees: f32,
+    drift: f32,
+    period: Duration,
 ) -> Div {
-    let backdrop_bg: Background = linear_gradient(
-        135.0,
-        linear_color_stop(palette.backdrop_from, 0.0),
-        linear_color_stop(palette.backdrop_to, 1.0),
-    );
-    let core_bg: Background = linear_gradient(
-        145.0,
-        linear_color_stop(palette.core_from, 0.0),
-        linear_color_stop(palette.core_to, 1.0),
-    );
-
+    // Keep the icon and tile together. Reduced motion preserves their original pose.
+    let tilt = Transformation::rotate(radians(degrees.to_radians()));
+    let float = TimedTransformation::new(period)
+        .from(tilt)
+        .to(tilt.with_translation(point(px(0.), px(drift))))
+        .with_translation_easing(Easing::EaseInOut)
+        .alternate()
+        .with_max_fps(24.);
+    let colors = ShellColors::current();
     div()
-        .relative()
-        .size(space(outer_size))
-        .flex_shrink_0()
+        .absolute()
+        .left(relative((x - 29.) / 380.))
+        .top(relative((y - 29.) / 162.))
+        .w(relative(58. / 380.))
+        .h(relative(58. / 162.))
         .flex()
         .items_center()
         .justify_center()
         .child(
-            canvas(
-                |_bounds, _window, _cx| (),
-                move |bounds, _, window, _cx| {
-                    if let Some(path) = build_m3_clover_path(bounds) {
-                        window.paint_path(path, backdrop_bg);
-                    }
-                },
-            )
-            .size(space(outer_size)),
+            svg()
+                .data(include_bytes!("../assets/empty-tile.svg"))
+                .size_full()
+                .text_color(colors.selected)
+                .with_timed_transformation(float),
         )
         .child(
-            div()
+            svg()
                 .absolute()
-                .size(space(core_size))
-                .rounded_full()
-                .bg(core_bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(palette.core_icon)
-                .child(icon.size(space(icon_size))),
+                .path(path)
+                .size(relative(27. / 58.))
+                .text_color(colors.muted)
+                .with_timed_transformation(float),
         )
+}
+
+fn build_emblem(
+    icon: Icon,
+    sides: Option<[SharedString; 2]>,
+    page: bool,
+    width: f32,
+    palette: TonePalette,
+) -> Div {
+    let roles = miaominal_settings::current_theme().material.roles;
+    let mut art = div()
+        .relative()
+        .w(space(width))
+        .max_w_full()
+        .aspect_ratio(if page { 380. / 162. } else { 1. })
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center();
+
+    if page && let Some([left, right]) = sides {
+        art = art
+            .child(
+                svg()
+                    .absolute()
+                    .size_full()
+                    .data(include_bytes!("../assets/empty-dots.svg"))
+                    .text_color(rgb(roles.outline_variant))
+                    .id("empty-state-dots")
+                    .test_support(),
+            )
+            .child(side_tile(
+                left,
+                73.,
+                104.,
+                -10.,
+                -6.,
+                Duration::from_secs(8),
+            ))
+            .child(side_tile(
+                right,
+                307.,
+                58.,
+                10.,
+                6.,
+                Duration::from_secs(10),
+            ));
+    }
+
+    let spin = TimedTransformation::rotation(Duration::from_secs(48), Transformation::default())
+        .with_max_fps(24.);
+    let centered = |side: f32| {
+        if page {
+            (relative(side / 380.), relative(side / 162.))
+        } else {
+            (relative(side / 124.), relative(side / 124.))
+        }
+    };
+    let (flower_w, flower_h) = centered(116.);
+    let (icon_w, icon_h) = centered(if page { 45. } else { 50. });
+    art.child(
+        svg()
+            .absolute()
+            .w(flower_w)
+            .h(flower_h)
+            .data(include_bytes!("../assets/empty-flower.svg"))
+            .text_color(palette.flower)
+            .with_timed_transformation(spin)
+            .id("empty-state-flower")
+            .test_support(),
+    )
+    .child(
+        icon.absolute()
+            .w(icon_w)
+            .h(icon_h)
+            .text_color(palette.glyph),
+    )
 }
 
 fn split_title_and_description(copy: SharedString) -> (SharedString, Option<SharedString>) {
@@ -564,7 +500,9 @@ mod tests {
     }
 
     fn empty_page(icon: AppIcon, copy: impl Into<SharedString>) -> Div {
-        EmptyState::new(icon, copy).build_page()
+        EmptyState::new(icon, copy)
+            .side_icons(AppIcon::Key, AppIcon::Folder)
+            .build_page()
     }
 
     struct EmptyPageHarness {
@@ -626,6 +564,16 @@ mod tests {
                         let body = window.find("empty-body").bounds();
                         let content = window.find("empty-state-content").bounds();
                         let tolerance = 1.0 / display_scale;
+                        let dots = window.find("empty-state-dots").bounds();
+                        let flower = window.find("empty-state-flower").bounds();
+                        assert!(dots.left() >= content.left() && dots.right() <= content.right());
+                        assert!(
+                            (flower.size.width - flower.size.height).as_f32().abs()
+                                <= 2. * tolerance
+                        );
+                        assert!(flower.size.width > px(70. * scale));
+                        assert!((flower.center().x - dots.center().x).as_f32().abs() <= tolerance);
+                        assert!((flower.center().y - dots.center().y).as_f32().abs() <= tolerance);
                         assert!(f32::from(content.center().x - body.center().x).abs() <= tolerance);
                         if content.size.height + window.rem_size() * 2.0 <= body.size.height {
                             assert!(
@@ -739,6 +687,8 @@ mod tests {
                 assert!(f32::from(content.center().y - body.center().y).abs() <= 1.0);
                 assert!(content.top() >= body.top());
                 assert!(content.bottom() <= body.bottom());
+                assert_eq!(window.try_find("empty-state-dots").is_none(), compact);
+                assert!(window.find("empty-state-flower").visible());
             })
             .unwrap();
         }

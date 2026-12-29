@@ -396,15 +396,18 @@ mod tests {
                 .test_support()
                 .size_full()
                 .overflow_hidden()
-                .child(self.controller.read(cx).render_trusted_page(
-                    self.controller.clone(),
-                    crate::ui::components::CatalogLayout::new(
-                        window.viewport_size().width.as_f32(),
-                        0.0,
-                        0.0,
+                .child(
+                    self.controller.read(cx).render_trusted_page(
+                        self.controller.clone(),
+                        crate::ui::components::CatalogLayout::new(
+                            window.viewport_size().width.as_f32(),
+                            0.0,
+                            0.0,
+                        )
+                        .with_viewport_height(window.viewport_size().height.as_f32()),
+                        cx,
                     ),
-                    cx,
-                ))
+                )
         }
     }
 
@@ -483,6 +486,11 @@ mod tests {
                         "the complete empty-state group must fit without clipping"
                     );
                     if region_id == "trusted-hosts-results" {
+                        assert_eq!(
+                            window.try_find("empty-state-dots").is_some(),
+                            height == 720.0
+                        );
+                        assert!(window.find("trusted-clear-filter").visible());
                         assert!(
                             region_bounds.top() > viewport.top(),
                             "statistics and filters must keep their space above the empty results"

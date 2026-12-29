@@ -1,6 +1,6 @@
 use crate::ui::shell::SessionSidePanelView;
 use crate::ui::{
-    components::{SegmentedSwitch, editor_button},
+    components::{SegmentedSwitch, empty_state::empty_state_tonal_action},
     i18n,
 };
 
@@ -114,6 +114,7 @@ pub(in crate::ui::shell::layout) fn render_session_workspace_side_panel(
                 session_tab_id,
                 history_duration,
                 history_select,
+                cx,
             )
         }
         SessionSidePanelView::Snippets => {
@@ -198,22 +199,23 @@ fn render_session_sftp_panel(
         .size_full()
         .child(
             crate::ui::components::empty_state::EmptyState::new(
-                AppIcon::FolderSymlink,
+                AppIcon::Folder,
                 i18n::string("sftp_browser.empty.panel_title"),
             )
-            .description(i18n::string("sftp_browser.empty.remote"))
+            .description(i18n::string("sftp_browser.empty.panel_body"))
             .size(crate::ui::components::empty_state::EmptyStateSize::Panel)
-            .action(editor_button(
+            .action(empty_state_tonal_action(
+                "session-open-sftp-tab",
+                Some(AppIcon::Folder),
                 i18n::string("workspace.menu.open_sftp_tab"),
-                false,
-                true,
+                cx,
                 move |_, cx| {
                     session_controller.update(cx, |controller, cx| {
                         controller.emit(AppCommand::EnsureSessionSftpRequested(session_tab_id), cx);
                     });
                 },
             ))
-            .build(),
+            .build_page(),
         )
         .into_any_element()
 }

@@ -969,11 +969,11 @@ close_pane = "Close pane"
 
 [workspace.empty]
 open_ssh_tab_title = "Open an SSH tab"
-open_ssh_tab_body = "Create or connect a host to load a terminal."
+open_ssh_tab_body = "Create or connect to a host to open a terminal."
 
 [workspace.panel.monitor]
 disabled_title = "Monitoring is turned off"
-disabled_body = "Enable 'Collect monitoring data on connect' in Settings, or start continuous collection for only this session."
+disabled_body = "Start collecting data to see CPU, memory, and network usage for this session."
 start_now = "Start this session"
 loading = "Collecting remote metrics..."
 title = "Monitor"
@@ -1016,7 +1016,7 @@ compact_context = "Compact conversation history"
 sidebar_title = "Chat"
 chat = "Conversations"
 empty_title = "Start working with AI Assistant"
-empty = "Describe a task, troubleshoot terminal output, or type @ to reference a session."
+empty = "Describe a task, ask about terminal output, or type @ to reference a session."
 placeholder = "Describe what you want the assistant to do"
 send_pending = "Agent is thinking..."
 thinking = "Thinking..."
@@ -1157,8 +1157,9 @@ provider_reasoning_unknown = "{provider} · Reasoning: {level} · Compatibility 
 
 [workspace.panel.agent.history]
 empty_title = "No saved conversations"
-empty = "Your past AI chats will appear here automatically."
+empty = "Your conversations are saved here automatically."
 no_search_matches_title = "No matching conversations"
+no_search_matches = "Try a shorter search term."
 current_chat = "Current chat"
 untitled_chat = "Untitled chat"
 needs_approval = "Needs approval"
@@ -1166,7 +1167,7 @@ working = "Working"
 current = "Current"
 
 [workspace.panel.agent.targets]
-empty = "No targets"
+empty = "No sessions to reference"
 offline = "offline"
 
 [workspace.panel.agent.time]
@@ -1259,10 +1260,9 @@ header_tool = "Tool"
 
 [workspace.panel.snippets]
 empty_title = "No snippets yet"
-empty = "Save frequent shell commands or maintenance scripts to run them in one click."
+empty = "Save common commands to insert them into this terminal."
 no_search_matches_title = "No matching snippets"
-no_search_matches = "No snippets match the current search."
-clear_package_filter = "Show all groups"
+no_search_matches = "Try another snippet name or command."
 
 [session.notifications]
 connection_closed_title = "Connection closed"
@@ -1381,10 +1381,11 @@ file = "File"
 
 [sftp_browser.empty]
 local_title = "Local folder is empty"
-local = "Local directory is empty or unreadable."
+local = "Download remote files to this folder."
 remote_title = "Remote directory is empty"
-remote = "Remote directory is empty or has not loaded yet."
+remote = "Upload local files to this directory."
 panel_title = "SFTP browser not ready"
+panel_body = "Open the SFTP tab to browse and transfer files."
 
 [sftp.menu]
 open = "Open"
@@ -1449,7 +1450,6 @@ remote_favorites_empty_title = "No favorite paths"
 remote_favorites_empty = "Favorite a remote directory to reach it quickly."
 selection_count = "{selected} of {count} selected"
 transfer_idle = "No active transfers"
-transfer_idle_hint = "Upload or download files to follow real-time transfer progress here."
 transfer_children_truncated = "Showing the latest {shown} of {total} file tasks"
 transfer_active_count = "{count} active"
 transfer_failed_count = "{count} failed"
@@ -1564,11 +1564,11 @@ favorites = "Favorites"
 
 [trusted.page]
 empty = "No trusted hosts yet."
-empty_detail = "After you connect to an SSH host and verify its key, the trusted fingerprint appears here."
+empty_detail = "Host fingerprints appear here after you verify the host key on first connection."
 trust_center = "Trust Center"
 no_matches_title = "No matching trusted hosts"
-no_matches = "No trusted hosts match the current filters."
-clear_filter = "Reset filter"
+no_matches = "Clear the filter to see all host fingerprints."
+clear_filter = "Clear filter"
 unlinked = "No linked profile"
 
 [trusted.prompt]
@@ -1577,7 +1577,7 @@ verify_subtitle = "First connection to {host}:{port}. Confirm the fingerprint wi
 
 [trusted.details]
 empty_title = "No host selected"
-empty_copy = "Select a trusted host record to inspect its fingerprint, algorithm, and linked profiles."
+empty_copy = "Select a host to see its fingerprint, algorithm, and linked profiles."
 algorithm = "Algorithm"
 fingerprint_sha256 = "SHA256 fingerprint"
 previously_trusted = "Previously trusted"
@@ -1778,9 +1778,9 @@ agent_identities = "Agent Identities"
 
 [keychain.empty]
 no_managed_keys_title = "No managed keys yet"
-no_managed_keys_copy = "Choose Create Managed Key in the bottom bar, then generate or import your first managed key."
+no_managed_keys_copy = "Generate a key or import a private key to sign in to SSH hosts."
 no_agent_identities_title = "No SSH agent identities"
-no_agent_identities_copy = "Start ssh-agent or Pageant, then refresh this page to pick an agent-backed identity."
+no_agent_identities_copy = "Start ssh-agent or Pageant, then refresh the key list."
 
 [keychain.editor]
 import_key = "Import key"
@@ -1873,9 +1873,9 @@ snippets = "Snippets"
 
 [snippets.empty]
 no_snippets_title = "No snippets yet"
-no_snippets = "Save frequent shell commands or maintenance scripts as reusable snippets for any terminal session."
+no_snippets = "Save common shell commands to insert them into any terminal with one click."
 no_package_matches_title = "No snippets in this group"
-no_package_matches = "No snippets match the selected group."
+no_package_matches = "Clear the group filter to see other snippets."
 clear_package_filter = "Clear group filter"
 
 [snippets.variables]
@@ -2076,12 +2076,14 @@ dynamic = "Dynamic"
 forwarding_rules = "Forwarding Rules"
 
 [forwarding.empty]
+go_to_hosts = "Go to Hosts"
+no_group_rules = "Create a local or remote forwarding rule for this host."
 no_hosts_available_title = "No hosts available"
-no_hosts_available = "No hosts available yet. Save one in Hosts to enable tunnel creation."
+no_hosts_available = "Save an SSH host on the Hosts page first."
 no_host_profiles_title = "SSH host required"
-no_host_profiles = "No host profiles yet. Save one in Hosts before adding tunnel rules."
+no_host_profiles = "Save an SSH host on the Hosts page before creating a forwarding rule."
 no_rules_title = "No port forwarding rules yet"
-no_rules = "Create local or remote forwarding rules to securely map internal services and local ports."
+no_rules = "Create a local or remote forwarding rule to access internal services over SSH."
 
 [forwarding.notifications]
 connection_failed_title = "Port forwarding failed"
@@ -2533,7 +2535,7 @@ label = "Saved proxies"
 description = "Proxy passwords are stored separately and included only inside encrypted sync payloads."
 
 [settings.proxies]
-empty = "No proxies have been configured. Hosts connect directly until an entry proxy is selected."
+empty = "No proxies configured. Hosts connect directly."
 
 [settings.proxies.picker]
 search_placeholder = "Search proxies"
@@ -2609,7 +2611,7 @@ edit = "Edit"
 more = "More actions for {name}"
 all = "All"
 empty = "No remote hosts yet"
-empty_copy = "Add your first remote server or network device to start terminal sessions, SFTP transfers, and port forwarding."
+empty_copy = "Add a host to use the terminal, SFTP, and port forwarding."
 create = "New host"
 local = "Local terminal"
 open_local = "Open local terminal ({name})"
@@ -2625,7 +2627,7 @@ placeholder = "Search hosts, forwarding, keys, scripts, settings…"
 clear = "Clear search"
 recent = "Recent connections"
 empty_title = "No matching results"
-empty = "Try searching for another host name, IP address, port, snippet, or setting."
+empty = "Try another host name, IP address, port, or snippet name."
 hosts = "Hosts"
 keys = "Keys"
 forwards = "Port forwarding"

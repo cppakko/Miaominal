@@ -1642,16 +1642,18 @@ impl SettingFieldElement for ProxyManagementField {
             } else {
                 div()
                     .flex_1()
-                    .min_w(px(260.0))
-                    .h(px(34.0))
-                    .px_3()
+                    .min_w_0()
+                    .min_h(px(34.0))
                     .rounded(px(12.0))
                     .bg(rgb(roles.surface_container_low))
-                    .flex()
-                    .items_center()
-                    .text_color(rgb(roles.on_surface_variant))
-                    .text_size(miaominal_settings::FontSize::Body.scaled())
-                    .child(i18n::string("settings.proxies.empty"))
+                    .child(
+                        crate::ui::components::empty_state::EmptyState::new(
+                            gpui_kit::assets::IconName::Network,
+                            i18n::string("settings.proxies.empty"),
+                        )
+                        .size(crate::ui::components::empty_state::EmptyStateSize::Inline)
+                        .build(),
+                    )
                     .into_any_element()
             })
             .child(icon_button(

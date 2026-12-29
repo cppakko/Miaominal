@@ -1,5 +1,5 @@
 use crate::ui::assets::AppIcon;
-use crate::ui::components::empty_state::EmptyState;
+use crate::ui::components::empty_state::{EmptyState, EmptyStateSize};
 use crate::ui::i18n;
 use gpui_kit::prelude::*;
 use gpui_kit::{SharedString, div};
@@ -18,5 +18,6 @@ pub(in crate::ui::features::forwarding) fn forwarding_empty_state(
         i18n::string("forwarding.empty.no_rules_title"),
     )
     .description(copy)
+    .size(EmptyStateSize::Panel)
     .build()
 }

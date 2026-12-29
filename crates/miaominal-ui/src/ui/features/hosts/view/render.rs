@@ -506,6 +506,7 @@ impl HostsController {
         let page = hosts_page_collections(&profiles, &catalog.filter, limit);
         let empty = || {
             EmptyState::new(AppIcon::Computer, i18n::string("hosts.home.empty"))
+                .side_icons(IconName::SquareTerminal, AppIcon::Folder)
                 .description(i18n::string("hosts.home.empty_copy"))
                 .size(layout.empty_state_size)
                 .build_page()

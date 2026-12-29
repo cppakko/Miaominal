@@ -11,6 +11,20 @@ struct CustomAssets;
 
 pub struct AppAssets;
 
+gpui_kit::assets::icon_assets!(
+    EmptyStateIcons,
+    [
+        Activity,
+        AtSign,
+        Bookmark,
+        Clock,
+        CodeXml,
+        MessageSquareText,
+        ShieldCheck,
+        Type
+    ]
+);
+
 pub(in crate::ui) fn terminal_icon() -> Icon {
     Icon::default().data(include_bytes!("assets/terminal.svg"))
 }
@@ -141,6 +155,9 @@ impl AssetSource for AppAssets {
         if let Some(file) = CustomAssets::get(path) {
             return Ok(Some(file.data));
         }
+        if let Some(icon) = EmptyStateIcons.load(path)? {
+            return Ok(Some(icon));
+        }
 
         let bundled = gpui_kit::assets::Assets;
         match bundled.load(path) {
@@ -153,6 +170,7 @@ impl AssetSource for AppAssets {
         let mut items: Vec<SharedString> = CustomAssets::iter()
             .filter_map(|entry| entry.starts_with(path).then(|| entry.into()))
             .collect();
+        items.extend(EmptyStateIcons.list(path)?);
 
         let bundled = gpui_kit::assets::Assets;
         if let Ok(mut extra) = bundled.list(path) {
@@ -168,6 +186,29 @@ impl AssetSource for AppAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_state_icons_are_available_in_the_app_bundle() {
+        use gpui_kit::assets::IconName;
+        for icon in [
+            IconName::Activity,
+            IconName::AtSign,
+            IconName::Bookmark,
+            IconName::Clock,
+            IconName::CodeXml,
+            IconName::MessageSquareText,
+            IconName::ShieldCheck,
+            IconName::Type,
+            IconName::Network,
+            IconName::SquareTerminal,
+            IconName::User,
+            IconName::TriangleAlert,
+            IconName::Bell,
+        ] {
+            let path = icon.path();
+            assert!(AppAssets.load(&path).unwrap().is_some(), "Missing {path}");
+        }
+    }
 
     #[test]
     fn rdp_icon_is_bundled() {

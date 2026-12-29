@@ -194,15 +194,14 @@ impl SnippetsController {
                 .size(EmptyStateSize::Panel)
             } else {
                 EmptyState::new(
-                    AppIcon::Filter,
+                    AppIcon::Folder,
                     i18n::string("snippets.empty.no_package_matches_title"),
                 )
-                .description(i18n::string("snippets.empty.no_package_matches"))
                 .size(EmptyStateSize::Panel)
                 .action(empty_state_tonal_action(
                     "workspace-snippets-clear-package",
                     Some(AppIcon::Rotate),
-                    i18n::string("workspace.panel.snippets.clear_package_filter"),
+                    i18n::string("snippets.empty.clear_package_filter"),
                     cx,
                     move |_, cx| {
                         empty_for_package.update(cx, |owner, cx| {

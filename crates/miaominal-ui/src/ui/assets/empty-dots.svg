@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="162" viewBox="0 0 380 162">
+    <defs>
+        <pattern id="dots" patternUnits="userSpaceOnUse" x="2.5" y="4" width="15" height="14">
+            <circle cx="7.5" cy="7" r="1.05"/>
+        </pattern>
+        <radialGradient id="fade">
+            <stop offset="0.5" stop-color="white" stop-opacity=".72"/>
+            <stop offset="1" stop-color="white" stop-opacity="0"/>
+        </radialGradient>
+        <mask id="field">
+            <rect width="380" height="162" fill="url(#fade)"/>
+        </mask>
+    </defs>
+    <rect width="380" height="162" fill="url(#dots)" mask="url(#field)"/>
+</svg>

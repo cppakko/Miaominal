@@ -224,6 +224,10 @@ impl SnippetsController {
                 AppIcon::Notebook,
                 i18n::string("snippets.empty.no_snippets_title"),
             )
+            .side_icons(
+                gpui_kit::assets::IconName::CodeXml,
+                gpui_kit::assets::IconName::SquareTerminal,
+            )
             .description(i18n::string("snippets.empty.no_snippets"))
             .size(layout.empty_state_size)
             .build_page()
@@ -334,9 +338,11 @@ impl SnippetsController {
                     .child(if visible_snippets.is_empty() {
                         let clear_controller = controller.clone();
                         EmptyState::new(
-                            AppIcon::Filter,
+                            AppIcon::Folder,
                             i18n::string("snippets.empty.no_package_matches_title"),
                         )
+                        .side_icons(AppIcon::Notebook, gpui_kit::assets::IconName::CodeXml)
+                        .size(layout.empty_state_size)
                         .description(i18n::string("snippets.empty.no_package_matches"))
                         .action(empty_state_tonal_action(
                             "snippets-clear-package-filter",

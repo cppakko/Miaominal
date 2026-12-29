@@ -1420,7 +1420,7 @@ fn remote_path_favorites_panel(
                 .when(empty, |this| {
                     this.child(
                         EmptyState::new(
-                            AppIcon::FolderOpen,
+                            gpui_kit::assets::IconName::Bookmark,
                             i18n::string("sftp.ui.remote_favorites_empty_title"),
                         )
                         .description(i18n::string("sftp.ui.remote_favorites_empty"))
@@ -1697,7 +1697,6 @@ fn sftp_progress_center_card(
 
 fn sftp_empty_transfer_summary() -> impl IntoElement {
     EmptyState::new(AppIcon::ArrowUpDown, i18n::string("sftp.ui.transfer_idle"))
-        .description(i18n::string("sftp.ui.transfer_idle_hint"))
         .size(EmptyStateSize::Compact)
         .min_height(0.0)
         .build()

@@ -1,3 +1,5 @@
+use crate::ui::assets::AppIcon;
+use crate::ui::components::empty_state::empty_state_tonal_action;
 use crate::ui::components::{editor_button, md3_spinner};
 use crate::ui::i18n;
 use gpui_kit::component::{
@@ -387,6 +389,7 @@ impl SessionController {
         tab_id: TabId,
         history_duration: miaominal_settings::MonitorHistoryDuration,
         history_select: gpui_kit::AnyElement,
+        cx: &App,
     ) -> gpui_kit::AnyElement {
         let Some(session) = self.tab(tab_id) else {
             return div().into_any_element();
@@ -408,15 +411,16 @@ impl SessionController {
                 .size_full()
                 .child(
                     crate::ui::components::empty_state::EmptyState::new(
-                        crate::ui::assets::AppIcon::Sliders,
+                        gpui_kit::assets::IconName::Activity,
                         i18n::string("workspace.panel.monitor.disabled_title"),
                     )
                     .description(i18n::string("workspace.panel.monitor.disabled_body"))
                     .size(crate::ui::components::empty_state::EmptyStateSize::Panel)
-                    .action(editor_button(
+                    .action(empty_state_tonal_action(
+                        "session-monitor-start",
+                        Some(AppIcon::Play),
                         i18n::string("workspace.panel.monitor.start_now"),
-                        false,
-                        true,
+                        cx,
                         move |_, cx| {
                             let profile_id = profile_id.clone();
                             entity.update(cx, |controller, cx| {
@@ -424,7 +428,7 @@ impl SessionController {
                             });
                         },
                     ))
-                    .build(),
+                    .build_page(),
                 )
                 .into_any_element();
         }
@@ -436,6 +440,7 @@ impl SessionController {
                     session.profile_id.clone(),
                     error,
                     text_muted,
+                    cx,
                 );
             }
 
@@ -1000,6 +1005,7 @@ impl SessionController {
         profile_id: String,
         error: &str,
         text_muted: u32,
+        cx: &App,
     ) -> gpui_kit::AnyElement {
         let error_preview = truncate_with_ellipsis(error, 180);
         div()
@@ -1007,7 +1013,7 @@ impl SessionController {
             .size_full()
             .child(
                 crate::ui::components::empty_state::EmptyState::new(
-                    crate::ui::assets::AppIcon::Rotate,
+                    gpui_kit::assets::IconName::TriangleAlert,
                     i18n::string("workspace.panel.monitor.error_title"),
                 )
                 .tone(crate::ui::components::empty_state::EmptyStateTone::ErrorRecovery)
@@ -1028,10 +1034,11 @@ impl SessionController {
                                 .tooltip(monitor_tooltip(error.to_string()))
                                 .child(error_preview),
                         )
-                        .child(editor_button(
+                        .child(empty_state_tonal_action(
+                            "session-monitor-retry",
+                            Some(AppIcon::Rotate),
                             i18n::string("workspace.panel.monitor.retry"),
-                            false,
-                            true,
+                            cx,
                             move |_, cx| {
                                 let profile_id = profile_id.clone();
                                 entity.update(cx, |controller, cx| {
@@ -1040,7 +1047,7 @@ impl SessionController {
                             },
                         )),
                 )
-                .build(),
+                .build_page(),
             )
             .into_any_element()
     }

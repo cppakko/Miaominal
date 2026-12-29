@@ -620,6 +620,7 @@ impl TrustedHostsController {
         let duplicated = views.iter().filter(|view| view.duplicate_count > 1).count();
         if views.is_empty() {
             return EmptyState::new(AppIcon::FingerPrint, i18n::string("trusted.page.empty"))
+                .side_icons(AppIcon::Computer, gpui_kit::assets::IconName::ShieldCheck)
                 .description(i18n::string("trusted.page.empty_detail"))
                 .size(layout.empty_state_size)
                 .build_page()
@@ -731,12 +732,19 @@ impl TrustedHostsController {
                             .min_h_0()
                             .child(if filtered.is_empty() {
                                 let reset_controller = controller.clone();
+                                // Reserve the title, statistics and filter rows above the results.
+                                let results =
+                                    layout.with_viewport_height(layout.viewport_height - 150.);
                                 EmptyState::new(
-                                    AppIcon::Filter,
+                                    AppIcon::Search,
                                     i18n::string("trusted.page.no_matches_title"),
                                 )
+                                .side_icons(
+                                    AppIcon::FingerPrint,
+                                    gpui_kit::assets::IconName::ShieldCheck,
+                                )
                                 .description(i18n::string("trusted.page.no_matches"))
-                                .size(EmptyStateSize::Compact)
+                                .size(results.empty_state_size)
                                 .action(empty_state_tonal_action(
                                     "trusted-clear-filter",
                                     Some(AppIcon::Rotate),

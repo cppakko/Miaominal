@@ -81,7 +81,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
 ) -> gpui_kit::AnyElement {
     if agent.session_agent().messages.is_empty() && !agent.session_agent().is_busy() {
         return crate::ui::components::empty_state::EmptyState::new(
-            AppIcon::Sparkles,
+            gpui_kit::assets::IconName::MessageSquareText,
             i18n::string("workspace.panel.agent.empty_title"),
         )
         .description(i18n::string("workspace.panel.agent.empty"))
