@@ -40,7 +40,10 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.transfer.is_some() || !self.clipboard_focused(window) {
+        if !self.preferences().clipboard
+            || self.transfer.is_some()
+            || !self.clipboard_focused(window)
+        {
             return;
         }
         let Some(session) = self.session.as_mut() else {

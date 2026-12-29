@@ -19,6 +19,41 @@ struct PrimaryViewTransitionRenderState {
     animating: bool,
 }
 
+impl PrimaryViewTransitionRenderState {
+    // A desktop must never stay mounted as the outgoing view. It would
+    // continue painting and participate in input handling after a tab switch.
+    fn incoming_only(self) -> bool {
+        #[cfg(feature = "embedded-rdp")]
+        if matches!(self.from, PrimaryViewKind::Rdp(_))
+            || matches!(self.to, PrimaryViewKind::Rdp(_))
+        {
+            return self.animating;
+        }
+        false
+    }
+
+    fn slide_in(self, incoming: AnyElement, direction: f32) -> AnyElement {
+        let dx = direction * (1. - self.visibility) * 22.;
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .left(px(dx))
+                    .right(px(-dx))
+                    .flex()
+                    .opacity(0.7 + 0.3 * self.visibility)
+                    .child(incoming),
+            )
+            .into_any_element()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct PrimarySurfaceRenderState {
     has_active_session: bool,
@@ -117,6 +152,7 @@ impl Render for AppView {
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
         let primary_view_animating = primary_view_transition.animating;
+        let incoming_only = primary_view_transition.incoming_only();
         let connection_open = self
             .workspace
             .primary_view_transition
@@ -175,22 +211,23 @@ impl Render for AppView {
             current_page_editor_sidebar == Some(PageEditorSidebarKind::Keychain);
         let show_known_hosts_sidebar =
             current_page_editor_sidebar == Some(PageEditorSidebarKind::KnownHosts);
-        let page_editor_sidebar = if primary_view_animating || has_active_session || edge_to_edge {
-            self.suspend_page_editor_sidebar_transition();
-            None
-        } else {
-            self.page_editor_sidebar_render_state(
-                self.desired_page_editor_sidebar_kind(
-                    show_host_editor_sidebar,
-                    show_port_forward_editor_sidebar,
-                    show_snippets_editor_sidebar,
-                    show_keychain_editor_sidebar,
-                    show_known_hosts_sidebar,
-                ),
-                window,
-                cx.reduce_motion(),
-            )
-        };
+        let page_editor_sidebar =
+            if (primary_view_animating && !incoming_only) || has_active_session || edge_to_edge {
+                self.suspend_page_editor_sidebar_transition();
+                None
+            } else {
+                self.page_editor_sidebar_render_state(
+                    self.desired_page_editor_sidebar_kind(
+                        show_host_editor_sidebar,
+                        show_port_forward_editor_sidebar,
+                        show_snippets_editor_sidebar,
+                        show_keychain_editor_sidebar,
+                        show_known_hosts_sidebar,
+                    ),
+                    window,
+                    cx.reduce_motion(),
+                )
+            };
         let drawer_width =
             page_editor_sidebar.map_or(0.0, |sidebar| EDITOR_DRAWER_WIDTH * sidebar.visibility);
         let search_width = (viewport
@@ -265,10 +302,10 @@ impl Render for AppView {
         });
         let shell_body = if connection_open {
             self.render_connection_open(primary_view_transition, search_bar.take(), window, cx)
-        } else if primary_view_transition.animating {
+        } else if primary_view_animating && !incoming_only {
             self.render_primary_view_transition(primary_view_transition, window, cx)
         } else {
-            self.render_primary_view_shell(
+            let incoming = self.render_primary_view_shell(
                 desired_primary_view,
                 page_editor_sidebar,
                 PrimarySurfaceRenderState {
@@ -277,7 +314,16 @@ impl Render for AppView {
                 },
                 window,
                 cx,
-            )
+            );
+            if incoming_only {
+                let direction = self.primary_view_transition_axis_direction(
+                    primary_view_transition.from,
+                    desired_primary_view,
+                );
+                primary_view_transition.slide_in(incoming, direction)
+            } else {
+                incoming
+            }
         };
 
         let finish_agent_drag = self.controllers.agent.clone();
@@ -516,12 +562,6 @@ impl AppView {
         from: PrimaryViewKind,
         to: PrimaryViewKind,
     ) -> bool {
-        // Never paint a background desktop during a crossfade or leave its
-        // input surface mounted once the selected tab has changed.
-        #[cfg(feature = "embedded-rdp")]
-        if matches!(from, PrimaryViewKind::Rdp(_)) || matches!(to, PrimaryViewKind::Rdp(_)) {
-            return false;
-        }
         !matches!(
             (from, to),
             (PrimaryViewKind::Terminal(_), PrimaryViewKind::Terminal(_))
@@ -1308,7 +1348,6 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _roles = miaominal_settings::current_theme().material.roles;
         let progress = transition.visibility;
         let from_uses_sidebar = matches!(transition.from, PrimaryViewKind::Sidebar(_));
         let to_uses_sidebar = matches!(transition.to, PrimaryViewKind::Sidebar(_));
@@ -1692,6 +1731,25 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "embedded-rdp")]
+    #[test]
+    fn rdp_tab_switch_only_mounts_the_selected_view() {
+        use PrimaryViewKind::{Rdp, Sftp, Terminal};
+        let desktop = Rdp(TabId::new(1));
+        let second = TabId::new(2);
+        let transition = |from, to| PrimaryViewTransitionRenderState {
+            from,
+            to,
+            visibility: 0.5,
+            animating: true,
+        };
+        for other in [Terminal(second), Sftp(second), Rdp(second)] {
+            assert!(transition(desktop, other).incoming_only());
+            assert!(transition(other, desktop).incoming_only());
+        }
+        assert!(!transition(Terminal(TabId::new(1)), Sftp(second)).incoming_only());
+    }
 
     fn sidebar_transition(
         kind: PageEditorSidebarKind,

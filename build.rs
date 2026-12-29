@@ -30,6 +30,20 @@ fn run() -> Result<(), Box<dyn Error>> {
     // than the compilation target. Inspect the target through Cargo's env vars.
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_os == "macos" && env::var_os("CARGO_FEATURE_EMBEDDED_RDP").is_some() {
+        // cargo run has no application bundle for macOS privacy prompts.
+        println!("cargo:rerun-if-changed=packaging/macos/rdp-privacy.plist");
+        let path = PathBuf::from(env::var("OUT_DIR")?).join("rdp-info.plist");
+        let keys = fs::read_to_string("packaging/macos/rdp-privacy.plist")?;
+        fs::write(
+            &path,
+            format!("<plist version=\"1.0\"><dict>{keys}</dict></plist>"),
+        )?;
+        println!(
+            "cargo:rustc-link-arg-bin=miaominal=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+            path.display()
+        );
+    }
     if target_os == "windows" && target_env == "msvc" {
         println!("cargo:rustc-link-arg=/stack:{}", 8 * 1024 * 1024);
     }

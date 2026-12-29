@@ -148,6 +148,13 @@ enum EditorSection {
     Route,
     Startup,
     Terminal,
+    RdpDisplay,
+    RdpDevices,
+    RdpKeyboard,
+}
+
+impl EditorSection {
+    const COUNT: usize = Self::RdpKeyboard as usize + 1;
 }
 
 /// Only the active draft can accept progress or a completion from its own test tab.
@@ -338,6 +345,7 @@ impl HostsController {
                 std::mem::discriminant(&f.rdp_route.connection_mode),
                 std::mem::discriminant(&f.rdp_route.open_mode),
                 &f.rdp_route.ssh_profile_id,
+                f.rdp_route.desktop,
                 std::mem::discriminant(&f.shell_type),
                 std::mem::discriminant(&f.editing_auth_method),
             ),
@@ -4162,6 +4170,96 @@ mod tests {
         );
         assert!(!cx.update(|cx| controller.read(cx).editor_state().host_editor_open));
         std::fs::remove_file(store_path).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn rdp_editor_saves_device_and_display_choices_per_host(cx: &mut TestAppContext) {
+        use gpui_kit::ElementId;
+        use miaominal_core::rdp::{RdpAudio, RdpDisplayMode, RdpShortcuts};
+        cx.update(gpui_kit::init);
+        let catalog = Rc::new(CatalogFixture::default());
+        let mut host = SessionProfile::blank_rdp("desktop", 1);
+        host.host = "desktop.invalid".into();
+        host.name = "Test desktop".into();
+        host.username = "tester".into();
+        catalog.profiles.replace(vec![host]);
+        let directory = tempfile::tempdir().unwrap();
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1050.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.set_reduce_motion(true);
+                cx.new(|cx| {
+                    let mut args = test_args(&catalog, catalog.profiles());
+                    args.session_store =
+                        Some(SessionStore::with_path(directory.path().join("rdp.json")));
+                    let controller = cx.new(|cx| HostsController::new(args, window, cx));
+                    controller.update(cx, |owner, cx| {
+                        owner.open_profile_editor(0, vec![], window, cx)
+                    });
+                    Harness { controller }
+                })
+            },
+        );
+        let controller = cx.update(|cx| harness.read(cx).controller.clone());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let item = |key: &'static str, index: usize| {
+                ElementId::from((ElementId::from(key), format!("item-{index}")))
+            };
+            for id in [
+                "host-editor-route",
+                "host-editor-rdp-display",
+                "host-editor-rdp-devices",
+                "host-editor-rdp-keyboard",
+            ] {
+                assert!(window.find(id).visible());
+            }
+            assert!(window.try_find("rdp.desktop.clipboard").is_none());
+            assert!(window.try_find(item("rdp.desktop.scaling", 1)).is_none());
+            window.click("host-editor-route", cx);
+            window.render_frame(cx);
+            assert!(window.find(item("host-editor-rdp-open", 0)).visible());
+            window.click("host-editor-rdp-display", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(item("host-editor-rdp-open", 0)).is_none());
+            window.click(item("rdp.desktop.scaling", 1), cx);
+            window.click("host-editor-rdp-devices", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(item("rdp.desktop.scaling", 1)).is_none());
+            window.click("rdp.desktop.clipboard", cx);
+            window.click("rdp.desktop.microphone", cx);
+            window.click(item("rdp.desktop.audio", 2), cx);
+            window.click("host-editor-rdp-keyboard", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("rdp.desktop.microphone").is_none());
+            window.click(item("rdp.desktop.shortcuts", 0), cx);
+            window.click("host-editor-rdp-keyboard", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(item("rdp.desktop.shortcuts", 0)).is_none());
+            window.click("host-editor-save", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(catalog.commits.get(), 1);
+        let saved = catalog.profiles()[0].rdp.as_ref().unwrap().desktop.unwrap();
+        assert!(saved.microphone && !saved.clipboard && !saved.camera);
+        assert_eq!(saved.display, RdpDisplayMode::Actual);
+        assert_eq!(saved.audio, RdpAudio::Remote);
+        assert_eq!(saved.shortcuts, RdpShortcuts::Local);
+        cx.update_window(handle, |_, window, cx| {
+            controller.update(cx, |owner, cx| {
+                owner.open_profile_editor(0, vec![], window, cx);
+                assert_eq!(owner.host_editor_forms().rdp_route.desktop, Some(saved));
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

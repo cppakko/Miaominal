@@ -181,6 +181,9 @@ Miaominal is a desktop terminal application built with Rust, GPUI, and alacritty
 It focuses on SSH sessions, SFTP file transfers, configuration management, and secure credential storage.
 """
 
+[package.metadata.bundle.osx]
+info_plist_exts = ["packaging/macos/rdp-privacy.plist"]
+
 [package.metadata.bundle.linux]
 use_terminal = false
 

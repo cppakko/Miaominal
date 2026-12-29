@@ -33,6 +33,8 @@ use rfd::AsyncFileDialog;
 mod fields;
 #[path = "editor/motion.rs"]
 mod motion;
+#[path = "editor/rdp_settings.rs"]
+mod rdp_settings;
 #[path = "editor/sections.rs"]
 mod sections;
 
@@ -938,6 +940,135 @@ impl HostsController {
                 ))
         };
 
+        let rdp_connection = || {
+            let tunnel = host_editor.rdp_route.connection_mode == RdpConnectionMode::SshTunnel;
+            let route_owner = controller.clone();
+            let route = SegmentedSwitch::new("host-editor-rdp-route")
+                .selected_index(usize::from(tunnel))
+                .width(drawer::CONTENT_WIDTH)
+                .height(38.0)
+                .padding(2.0)
+                .item(i18n::string("rdp.direct"))
+                .item(i18n::string("rdp.tunnel"))
+                .on_click(move |index, _, cx| {
+                    route_owner.update(cx, |owner, cx| {
+                        owner.invalidate_deferred_editor_actions();
+                        owner.host_editor_forms_mut().rdp_route.connection_mode = if index == 1 {
+                            RdpConnectionMode::SshTunnel
+                        } else {
+                            RdpConnectionMode::Direct
+                        };
+                        cx.notify();
+                    })
+                });
+            let embedded = rdp_settings::embedded(&host_editor.rdp_route);
+            let selected = match host_editor.rdp_route.open_mode {
+                RdpOpenMode::Default => 0,
+                RdpOpenMode::Embedded => 1,
+                RdpOpenMode::External => 2,
+            };
+            let owner = controller.clone();
+            let opening = SegmentedSwitch::new("host-editor-rdp-open")
+                .selected_index(selected)
+                .width(drawer::CONTENT_WIDTH)
+                .height(38.0)
+                .padding(2.0)
+                .item(i18n::string("rdp.desktop.follow"))
+                .item_with_tooltip_disabled(
+                    i18n::string("rdp.desktop.embedded"),
+                    i18n::string(if cfg!(feature = "embedded-rdp") {
+                        "rdp.desktop.trust"
+                    } else {
+                        "rdp.desktop.unavailable"
+                    }),
+                    !cfg!(feature = "embedded-rdp"),
+                )
+                .item(i18n::string("rdp.desktop.external_client"))
+                .on_click(move |index, _, cx| {
+                    owner.update(cx, |owner, cx| {
+                        owner.invalidate_deferred_editor_actions();
+                        owner.host_editor_forms_mut().rdp_route.open_mode = match index {
+                            0 => RdpOpenMode::Default,
+                            1 if cfg!(feature = "embedded-rdp") => RdpOpenMode::Embedded,
+                            2 => RdpOpenMode::External,
+                            _ => return,
+                        };
+                        cx.notify();
+                    })
+                });
+            SectionFields::default()
+                .child(drawer::field(i18n::string("rdp.mode_label"), route))
+                .when(tunnel, |body| {
+                    let selected = host_editor.rdp_route.ssh_profile_id.clone();
+                    let target = self.editing_profile_id();
+                    let options: Vec<_> = profiles
+                        .iter()
+                        .filter(|p| p.is_ssh() && Some(&p.id) != target.as_ref())
+                        .map(|p| (p.id.clone(), format!("{} · {}", p.name, p.summary())))
+                        .collect();
+                    let label = options
+                        .iter()
+                        .find(|(id, _)| Some(id) == selected.as_ref())
+                        .map(|(_, label)| label.clone())
+                        .unwrap_or_else(|| i18n::string("rdp.desktop.choose_ssh"));
+                    let owner = controller.clone();
+                    let picker = Button::new("host-editor-rdp-ssh")
+                        .ghost()
+                        .w_full()
+                        .label(label)
+                        .disabled(options.is_empty())
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for (id, label) in &options {
+                                let owner = owner.clone();
+                                let id = id.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(label.clone())
+                                        .checked(Some(&id) == selected.as_ref())
+                                        .on_click(move |_, _, cx| {
+                                            owner.update(cx, |owner, cx| {
+                                                owner.invalidate_deferred_editor_actions();
+                                                owner
+                                                    .host_editor_forms_mut()
+                                                    .rdp_route
+                                                    .ssh_profile_id = Some(id.clone());
+                                                cx.notify();
+                                            })
+                                        }),
+                                );
+                            }
+                            menu
+                        });
+                    body.child(drawer::field(i18n::string("rdp.desktop.ssh_entry"), picker))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(ShellColors::current().muted)
+                                .child(i18n::string("rdp.desktop.route_hint")),
+                        )
+                })
+                .child(drawer::field(
+                    i18n::string("rdp.desktop.open_mode"),
+                    opening,
+                ))
+                .when(
+                    selected == 0 || (embedded && !cfg!(feature = "embedded-rdp")),
+                    |body| {
+                        body.child(
+                            div()
+                                .text_sm()
+                                .text_color(ShellColors::current().muted)
+                                .child(i18n::string(if !embedded {
+                                    "rdp.desktop.default_external"
+                                } else if cfg!(feature = "embedded-rdp") {
+                                    "rdp.desktop.default_embedded"
+                                } else {
+                                    "rdp.desktop.unavailable"
+                                })),
+                        )
+                    },
+                )
+        };
+
         let frames = section_frames(
             revision,
             kind_layout.kind_index(),
@@ -947,7 +1078,7 @@ impl HostsController {
             cx,
         );
         let section = |kind: EditorSection,
-                       icon: AppIcon,
+                       icon: Icon,
                        label: &str,
                        summary: String,
                        fields: Box<dyn FnOnce() -> SectionFields + '_>| {
@@ -959,6 +1090,9 @@ impl HostsController {
                 EditorSection::Route => "host-editor-route",
                 EditorSection::Startup => "host-editor-startup",
                 EditorSection::Terminal => "host-editor-terminal",
+                EditorSection::RdpDisplay => "host-editor-rdp-display",
+                EditorSection::RdpDevices => "host-editor-rdp-devices",
+                EditorSection::RdpKeyboard => "host-editor-rdp-keyboard",
             };
             let controller = controller.clone();
             let header = Button::new(id)
@@ -977,8 +1111,7 @@ impl HostsController {
                         .text_size(space(14.))
                         .text_color(rgb(roles.on_surface))
                         .child(
-                            Icon::new(icon)
-                                .size(space(17.))
+                            icon.size(space(17.))
                                 .text_color(rgb(roles.on_surface_variant))
                                 .flex_shrink_0(),
                         )
@@ -1062,7 +1195,7 @@ impl HostsController {
             .py(space(4.))
             .child(section(
                 EditorSection::Organization,
-                AppIcon::Folder,
+                Icon::new(AppIcon::Folder),
                 if kind_layout.shows_group() {
                     "editor_drawer.group"
                 } else {
@@ -1071,10 +1204,43 @@ impl HostsController {
                 organization_summary,
                 Box::new(organization),
             ))
+            .when(kind_layout.is_rdp(), |rows| {
+                let route = &host_editor.rdp_route;
+                let settings = rdp_settings::preferences(route);
+                let embedded = rdp_settings::embedded(route);
+                rows.child(section(
+                    EditorSection::Route,
+                    Icon::new(AppIcon::Forward),
+                    "rdp.desktop.connection_group",
+                    rdp_settings::connection_summary(route),
+                    Box::new(rdp_connection),
+                ))
+                .child(section(
+                    EditorSection::RdpDisplay,
+                    Icon::new(AppIcon::Computer),
+                    "rdp.desktop.display_group",
+                    rdp_settings::display_summary(settings),
+                    Box::new(|| rdp_settings::display(&controller, settings)),
+                ))
+                .child(section(
+                    EditorSection::RdpDevices,
+                    Icon::new(gpui_kit::assets::IconName::Headphones),
+                    "rdp.desktop.devices",
+                    rdp_settings::devices_summary(settings),
+                    Box::new(|| rdp_settings::devices(&controller, settings, embedded)),
+                ))
+                .child(section(
+                    EditorSection::RdpKeyboard,
+                    Icon::new(gpui_kit::assets::IconName::Keyboard),
+                    "rdp.desktop.keyboard",
+                    rdp_settings::keyboard_summary(settings),
+                    Box::new(|| rdp_settings::keyboard(&controller, settings, embedded)),
+                ))
+            })
             .when(kind_layout.shows_remote_advanced_fields(), |rows| {
                 rows.child(section(
                     EditorSection::Route,
-                    AppIcon::Forward,
+                    Icon::new(AppIcon::Forward),
                     if kind_layout.is_telnet() {
                         "hosts.editor.entry_proxy.label"
                     } else {
@@ -1087,7 +1253,7 @@ impl HostsController {
             .when(!kind_layout.is_rdp(), |rows| {
                 rows.child(section(
                     EditorSection::Startup,
-                    AppIcon::Computer,
+                    Icon::new(AppIcon::Computer),
                     if kind_layout.is_local() {
                         "hosts.editor.environment_variables.section_title"
                     } else if kind_layout.is_telnet() {
@@ -1104,7 +1270,7 @@ impl HostsController {
                 ))
                 .child(section(
                     EditorSection::Terminal,
-                    AppIcon::Sliders,
+                    Icon::new(AppIcon::Sliders),
                     "hosts.editor.sections.terminal",
                     terminal_label,
                     Box::new(terminal_options),
@@ -1135,145 +1301,16 @@ impl HostsController {
                     )
                 },
             )
-            .when(kind_layout.is_rdp(), |body| {
-                let tunnel = host_editor.rdp_route.connection_mode == RdpConnectionMode::SshTunnel;
-                let route_owner = controller.clone();
-                let route = SegmentedSwitch::new("host-editor-rdp-route")
-                    .selected_index(usize::from(tunnel))
-                    .width(drawer::CONTENT_WIDTH)
-                    .height(38.0)
-                    .padding(2.0)
-                    .item(i18n::string("rdp.direct"))
-                    .item(i18n::string("rdp.tunnel"))
-                    .on_click(move |index, _, cx| {
-                        route_owner.update(cx, |owner, cx| {
-                            owner.invalidate_deferred_editor_actions();
-                            owner.host_editor_forms_mut().rdp_route.connection_mode = if index == 1
-                            {
-                                RdpConnectionMode::SshTunnel
-                            } else {
-                                RdpConnectionMode::Direct
-                            };
-                            cx.notify();
-                        })
-                    });
-                let embedded = crate::ui::contracts::preferences::use_embedded_rdp(
-                    host_editor.rdp_route.open_mode,
-                    miaominal_settings::current_settings().embed_rdp,
-                );
-                let selected = match host_editor.rdp_route.open_mode {
-                    RdpOpenMode::Default => 0,
-                    RdpOpenMode::Embedded => 1,
-                    RdpOpenMode::External => 2,
-                };
-                let owner = controller.clone();
-                let opening = SegmentedSwitch::new("host-editor-rdp-open")
-                    .selected_index(selected)
-                    .width(drawer::CONTENT_WIDTH)
-                    .height(38.0)
-                    .padding(2.0)
-                    .item(i18n::string("rdp.desktop.follow"))
-                    .item_with_tooltip_disabled(
-                        i18n::string("rdp.desktop.embedded"),
-                        i18n::string(if cfg!(feature = "embedded-rdp") {
-                            "rdp.desktop.trust"
-                        } else {
-                            "rdp.desktop.unavailable"
-                        }),
-                        !cfg!(feature = "embedded-rdp"),
-                    )
-                    .item(i18n::string("rdp.desktop.external_client"))
-                    .on_click(move |index, _, cx| {
-                        owner.update(cx, |owner, cx| {
-                            owner.invalidate_deferred_editor_actions();
-                            owner.host_editor_forms_mut().rdp_route.open_mode = match index {
-                                0 => RdpOpenMode::Default,
-                                1 if cfg!(feature = "embedded-rdp") => RdpOpenMode::Embedded,
-                                2 => RdpOpenMode::External,
-                                _ => return,
-                            };
-                            cx.notify();
-                        })
-                    });
-                body.child(drawer::field(i18n::string("rdp.mode_label"), route))
-                    .when(tunnel, |body| {
-                        let selected = host_editor.rdp_route.ssh_profile_id.clone();
-                        let target = self.editing_profile_id();
-                        let options: Vec<_> = profiles
-                            .iter()
-                            .filter(|p| p.is_ssh() && Some(&p.id) != target.as_ref())
-                            .map(|p| (p.id.clone(), format!("{} · {}", p.name, p.summary())))
-                            .collect();
-                        let label = options
-                            .iter()
-                            .find(|(id, _)| Some(id) == selected.as_ref())
-                            .map(|(_, label)| label.clone())
-                            .unwrap_or_else(|| i18n::string("rdp.desktop.choose_ssh"));
-                        let owner = controller.clone();
-                        let picker = Button::new("host-editor-rdp-ssh")
-                            .ghost()
-                            .w_full()
-                            .label(label)
-                            .disabled(options.is_empty())
-                            .dropdown_menu(move |mut menu, _, _| {
-                                for (id, label) in &options {
-                                    let owner = owner.clone();
-                                    let id = id.clone();
-                                    menu = menu.item(
-                                        PopupMenuItem::new(label.clone())
-                                            .checked(Some(&id) == selected.as_ref())
-                                            .on_click(move |_, _, cx| {
-                                                owner.update(cx, |owner, cx| {
-                                                    owner.invalidate_deferred_editor_actions();
-                                                    owner
-                                                        .host_editor_forms_mut()
-                                                        .rdp_route
-                                                        .ssh_profile_id = Some(id.clone());
-                                                    cx.notify();
-                                                })
-                                            }),
-                                    );
-                                }
-                                menu
-                            });
-                        body.child(drawer::field(i18n::string("rdp.desktop.ssh_entry"), picker))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(ShellColors::current().muted)
-                                    .child(i18n::string("rdp.desktop.route_hint")),
-                            )
-                    })
-                    .child(drawer::field(
-                        i18n::string("rdp.desktop.open_mode"),
-                        opening,
-                    ))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(ShellColors::current().muted)
-                            .child(i18n::string("rdp.desktop.local")),
-                    )
-                    .when(
-                        selected == 0 || (embedded && !cfg!(feature = "embedded-rdp")),
-                        |body| {
-                            body.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(ShellColors::current().muted)
-                                    .child(i18n::string(if !embedded {
-                                        "rdp.desktop.default_external"
-                                    } else if cfg!(feature = "embedded-rdp") {
-                                        "rdp.desktop.default_embedded"
-                                    } else {
-                                        "rdp.desktop.unavailable"
-                                    })),
-                            )
-                        },
-                    )
-            })
             .when(kind_layout.shows_credentials(), |body| {
                 body.child(credentials_section())
+            })
+            .when(kind_layout.is_rdp(), |body| {
+                body.child(
+                    div()
+                        .text_sm()
+                        .text_color(ShellColors::current().muted)
+                        .child(i18n::string("rdp.desktop.local")),
+                )
             })
             .when(kind_layout.is_telnet(), |body| body.child(telnet_options()))
             .when(kind_layout.shows_terminal_section(), |body| {

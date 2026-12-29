@@ -91,8 +91,8 @@ impl SectionFrame {
 #[derive(Default)]
 struct SectionMotion {
     target: Option<EditorSection>,
-    from: [SectionFrame; 4],
-    current: [SectionFrame; 4],
+    from: [SectionFrame; EditorSection::COUNT],
+    current: [SectionFrame; EditorSection::COUNT],
     started: Option<Instant>,
     duration: Duration,
 }
@@ -162,7 +162,7 @@ pub(super) fn section_frames(
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &App,
-) -> [SectionFrame; 4] {
+) -> [SectionFrame; EditorSection::COUNT] {
     window.with_id(("host-editor-sections", revision), |window| {
         window.with_global_id(("protocol", protocol).into(), |id, window| {
             window.with_element_state(id, |motion: Option<SectionMotion>, window| {

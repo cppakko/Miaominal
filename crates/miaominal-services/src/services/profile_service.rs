@@ -305,6 +305,11 @@ impl ProfileService {
         duplicated.passphrase.clear();
         duplicated.has_stored_password = false;
         duplicated.has_stored_passphrase = false;
+        // Device access is granted to a single profile, not to its copies.
+        if let Some(settings) = duplicated.rdp.as_mut().and_then(|r| r.desktop.as_mut()) {
+            settings.microphone = false;
+            settings.camera = false;
+        }
         duplicated.name = duplicate_name;
         duplicated.is_favorite = false;
         duplicated.last_connected_at = None;
@@ -563,6 +568,27 @@ mod tests {
         profile.host = "example.com".into();
         profile.username = "akko".into();
         profile
+    }
+
+    #[test]
+    fn rdp_copy_preserves_display_but_requires_new_capture_consent() {
+        use miaominal_core::rdp::RdpPreferences;
+        let service = ProfileService::new(None, SecretStore::new_locked_vault());
+        let mut host = SessionProfile::blank_rdp("original", 1);
+        let options = RdpPreferences {
+            microphone: true,
+            camera: true,
+            fullscreen: true,
+            ..Default::default()
+        };
+        host.rdp.as_mut().unwrap().desktop = Some(options);
+        let mut profiles = vec![host];
+        let copy = service
+            .duplicate_profile(&mut profiles, 0, "copy".into())
+            .unwrap();
+        let copied = copy.rdp.unwrap().desktop.unwrap();
+        assert!(copied.fullscreen && !copied.microphone && !copied.camera);
+        assert_eq!(profiles[0].rdp.as_ref().unwrap().desktop, Some(options));
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod keychain;
 pub mod known_host;
 pub mod profile;
 pub mod proxy;
+pub mod rdp;
 pub mod sftp;
 pub mod snippet;
 pub mod ssh_bridge_security;

@@ -19,14 +19,12 @@ enum Command {
     ReceiveText,
 }
 
-impl DisplayMode {
-    fn label(self) -> String {
-        tr(match self {
-            Self::Fit => "rdp.desktop.fit",
-            Self::Actual => "rdp.desktop.actual",
-            Self::Dynamic => "rdp.desktop.dynamic",
-        })
-    }
+fn display_label(mode: DisplayMode) -> String {
+    tr(match mode {
+        DisplayMode::Fit => "rdp.desktop.fit",
+        DisplayMode::Actual => "rdp.desktop.actual",
+        DisplayMode::Dynamic => "rdp.desktop.dynamic",
+    })
 }
 
 impl Desktop {
@@ -43,7 +41,7 @@ impl Desktop {
             DisplayMode::Actual => "rdp.desktop.pan_hint",
             DisplayMode::Dynamic => "rdp.desktop.dynamic_hint",
         });
-        format!("{} · {hint}", self.display.label())
+        format!("{} · {hint}", display_label(self.display))
     }
 
     pub(in crate::ui) fn display_menu(
@@ -62,7 +60,7 @@ impl Desktop {
                 for mode in [DisplayMode::Fit, DisplayMode::Actual, DisplayMode::Dynamic] {
                     let owner = owner.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(mode.label())
+                        PopupMenuItem::new(display_label(mode))
                             .checked(current == mode)
                             .on_click(move |_, _, cx| {
                                 let _ = owner.update(cx, |this, cx| {
@@ -105,6 +103,7 @@ impl Desktop {
         let label = tr("rdp.desktop.fullscreen");
         h_flex()
             .gap(space(4.))
+            .child(self.quality_button(entity, cx))
             .child(self.desktop_commands(entity, cx))
             .child(
                 footer_tool_button(("rdp-fullscreen", entity.entity_id()), false, cx)
@@ -157,6 +156,7 @@ impl Desktop {
                 .into_any_element();
         }
         let standalone = self.workspace.is_none();
+        let clipboard = self.preferences().clipboard;
         let popup_owner = owner.clone();
         let anchor = if immersive {
             Anchor::TopRight
@@ -213,10 +213,12 @@ impl Desktop {
                         menu.item(item("rdp.desktop.external", Command::External))
                     })
                     .item(item("rdp.desktop.send_ctrl_alt_del", Command::CtrlAltDel))
-                    .separator()
-                    .label(tr("rdp.desktop.clipboard_once"))
-                    .item(item("rdp.desktop.send_text", Command::SendText))
-                    .item(item("rdp.desktop.receive_text", Command::ReceiveText))
+                    .when(clipboard, |menu| {
+                        menu.separator()
+                            .label(tr("rdp.desktop.clipboard_once"))
+                            .item(item("rdp.desktop.send_text", Command::SendText))
+                            .item(item("rdp.desktop.receive_text", Command::ReceiveText))
+                    })
             })
             .on_open_change(move |open, _, cx| {
                 if immersive {

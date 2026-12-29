@@ -3,6 +3,9 @@ mod certificate;
 mod clipboard;
 mod connect;
 mod driver;
+mod media;
+mod quality;
+pub use quality::ConnectionQuality;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +29,7 @@ pub struct Connection {
     username: String,
     password: Zeroizing<String>,
     desktop_size: (u16, u16),
+    preferences: miaominal_core::rdp::RdpPreferences,
 }
 
 impl Connection {
@@ -56,7 +60,16 @@ impl Connection {
             username: username.into(),
             password,
             desktop_size: (1920, 1080),
+            preferences: Default::default(),
         })
+    }
+
+    pub fn with_preferences(mut self, preferences: miaominal_core::rdp::RdpPreferences) -> Self {
+        self.preferences = preferences;
+        if let Some(size) = preferences.fixed_size() {
+            self.desktop_size = size;
+        }
+        self
     }
 
     pub fn via_loopback(mut self, address: std::net::SocketAddr) -> Result<Self, Failure> {
@@ -70,7 +83,9 @@ impl Connection {
     /// Set the initial requested desktop dimensions in pixels (normalized to valid
     /// RDP bounds). Falls back to 1920 × 1080 when out of range.
     pub fn with_desktop_size(mut self, size: (u16, u16)) -> Self {
-        if let Some(normalized) = driver::display_size(size) {
+        if self.preferences.fixed_size().is_none()
+            && let Some(normalized) = driver::display_size(size)
+        {
             self.desktop_size = normalized;
         }
         self
@@ -104,6 +119,8 @@ pub enum Failure {
     At(Stage),
     Timeout(Stage),
     Redirect,
+    DevicePermission,
+    CameraUnavailable,
     UnsupportedDisplay,
     UnsupportedInput,
     InputOverflow,
@@ -232,6 +249,7 @@ pub enum PointerUpdate {
 }
 
 pub struct Session {
+    quality: watch::Receiver<ConnectionQuality>,
     input: mpsc::Sender<Input>,
     clipboard: mpsc::Sender<clipboard::Request>,
     grant: Option<std::sync::Arc<ClipboardAction>>,
@@ -275,6 +293,7 @@ impl Drop for Session {
 
 impl Session {
     pub fn start(runtime: &Handle, connection: Connection) -> (Self, Updates) {
+        let (samples, quality) = watch::channel(ConnectionQuality::default());
         let (input, inputs) = mpsc::channel(256);
         let (clipboard, transfers) = mpsc::channel(1);
         let (resolution, sizes) = watch::channel(None);
@@ -286,7 +305,10 @@ impl Session {
         let (stop, mut cancel) = tokio::sync::oneshot::channel();
         runtime.spawn(async move {
             let run = async {
-                let (stream, result) = connect::open(connection, &state, prompts).await?;
+                let tunneled = connection.listener.is_some();
+                media::authorize(connection.preferences).await?;
+                let (media_tx, media_rx) = mpsc::channel(16);
+                let (stream, result) = connect::open(connection, &state, prompts, media_tx).await?;
                 state.send_replace(Status::Active(Stage::Connected));
                 driver::drive(
                     stream,
@@ -297,6 +319,8 @@ impl Session {
                     visibility,
                     sizes,
                     transfers,
+                    media_rx,
+                    quality::Monitor::new(samples, tunneled),
                 )
                 .await
             };
@@ -309,6 +333,7 @@ impl Session {
         });
         (
             Self {
+                quality,
                 input,
                 clipboard,
                 grant: None,
@@ -323,6 +348,11 @@ impl Session {
                 certificates,
             },
         )
+    }
+
+    /// Listen for measurements without competing with frame or input delivery.
+    pub fn quality(&self) -> watch::Receiver<ConnectionQuality> {
+        self.quality.clone()
     }
 
     pub fn set_visible(&self, visible: bool) {

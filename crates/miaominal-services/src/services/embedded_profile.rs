@@ -109,7 +109,8 @@ impl RdpService {
             expected.port,
             &username,
             password,
-        )?;
+        )?
+        .with_preferences(expected.preferences);
         Ok(PreparedDesktop {
             profile: expected.clone(),
             connection,

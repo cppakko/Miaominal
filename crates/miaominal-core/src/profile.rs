@@ -36,6 +36,8 @@ pub struct RdpProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_profile_id: Option<String>,
     pub open_mode: RdpOpenMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<crate::rdp::RdpPreferences>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

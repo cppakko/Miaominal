@@ -7,6 +7,7 @@ mod input;
 mod opening;
 mod pointer;
 mod profile;
+mod quality;
 mod surface;
 mod toolbar;
 mod tunnel;
@@ -77,6 +78,7 @@ pub struct Desktop {
     ime_marked: String,
     last_pointer: Option<Point<Pixels>>,
     modifiers: Modifiers,
+    pressed_keys: std::collections::HashSet<u16>,
     buttons: u8,
     _subscriptions: Vec<Subscription>,
 }
@@ -156,6 +158,7 @@ impl Desktop {
             ime_marked: String::new(),
             last_pointer: None,
             modifiers: Default::default(),
+            pressed_keys: Default::default(),
             buttons: 0,
             _subscriptions: subscriptions,
         }
@@ -335,6 +338,7 @@ impl Desktop {
         self.last_pointer = None;
         self.buttons = 0;
         self.modifiers = Modifiers::default();
+        self.pressed_keys.clear();
         self.viewport.set(None);
         self.pointer.clear_window(window);
         if let Some(mut screen) = self.screen.take() {
@@ -450,7 +454,11 @@ impl Render for Desktop {
             && self.focus.is_focused(window)
             && window.is_window_active()
         {
-            self.capture(window, cx);
+            if self.preferences().fullscreen {
+                self.enter_fullscreen(window, cx);
+            } else {
+                self.capture(window, cx);
+            }
         }
         let mut page = div().relative().size_full();
         if let Some(screen) = &self.screen {
@@ -459,11 +467,22 @@ impl Render for Desktop {
                 .track_focus(&self.pan_focus)
                 .on_key_down(cx.listener(Self::pan_key))
                 .child(self.remote_surface(screen, window, cx));
-            page = page.child(
-                desktop.when(self.workspace.is_none() && !self.is_immersive(), |column| {
+            if self.workspace.is_some() && !self.is_immersive() {
+                use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+                page = page.bg(ShellColors::current().chrome).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                        .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
+                        .overflow_hidden()
+                        .child(desktop),
+                );
+            } else {
+                page = page.child(desktop.when(!self.is_immersive(), |column| {
                     column.child(self.example_footer(screen, cx))
-                }),
-            );
+                }));
+            }
             if self.is_immersive() {
                 page = page.child(self.fullscreen_controls(screen, window, cx));
             }
@@ -534,6 +553,8 @@ fn error_text(error: Failure) -> String {
             return string_args("rdp.desktop.timeout", &[("step", &step_text(stage))]);
         }
         Failure::Redirect => "rdp.desktop.redirect",
+        Failure::DevicePermission => "rdp.desktop.permission_error",
+        Failure::CameraUnavailable => "rdp.desktop.camera_error",
         Failure::UnsupportedInput | Failure::UnsupportedDisplay => "rdp.desktop.unsupported",
         Failure::InputOverflow => "rdp.desktop.input_error",
     })

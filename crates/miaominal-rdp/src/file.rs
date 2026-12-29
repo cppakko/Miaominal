@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use miaominal_core::rdp::{RdpAudio, RdpDisplayMode, RdpPreferences, RdpShortcuts};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -75,16 +76,57 @@ pub fn render_connection_file(
     username: &str,
     prompt: bool,
 ) -> Result<String> {
-    validate_value(username)?;
-    Ok(format!(
-        "full address:s:{}\r\nusername:s:{}\r\nscreen mode id:i:2\r\nuse multimon:i:0\r\ndynamic resolution:i:1\r\nredirectclipboard:i:1\r\ndrivestoredirect:s:\r\nredirectdrives:i:0\r\naudiomode:i:0\r\naudiocapturemode:i:0\r\nauthentication level:i:2\r\nprompt for credentials:i:{}\r\nautoreconnection enabled:i:1\r\n",
-        endpoint.address(),
+    render_with_preferences(
+        endpoint,
         username,
+        prompt,
+        RdpPreferences::external_defaults(),
+    )
+}
+
+pub(crate) fn render_with_preferences(
+    endpoint: &RdpEndpoint,
+    username: &str,
+    prompt: bool,
+    s: RdpPreferences,
+) -> Result<String> {
+    validate_value(username)?;
+    let size = s
+        .fixed_size()
+        .map(|(w, h)| format!("desktopwidth:i:{w}\r\ndesktopheight:i:{h}\r\n"))
+        .unwrap_or_default();
+    let audio = match s.audio {
+        RdpAudio::Local => 0,
+        RdpAudio::Remote => 1,
+        RdpAudio::Disabled => 2,
+    };
+    let keyboard = match s.shortcuts {
+        RdpShortcuts::Local => 0,
+        RdpShortcuts::Remote => 1,
+        RdpShortcuts::Fullscreen => 2,
+    };
+    Ok(format!(
+        "full address:s:{}\r\nusername:s:{username}\r\nscreen mode id:i:{}\r\nuse multimon:i:0\r\n\
+         {size}dynamic resolution:i:{}\r\nsmart sizing:i:{}\r\nkeyboardhook:i:{keyboard}\r\n\
+         redirectclipboard:i:{}\r\ndrivestoredirect:s:\r\nredirectdrives:i:0\r\n\
+         audiomode:i:{audio}\r\naudiocapturemode:i:{}\r\ncamerastoredirect:s:{}\r\n\
+         authentication level:i:2\r\nprompt for credentials:i:{}\r\nautoreconnection enabled:i:1\r\n",
+        endpoint.address(),
+        if s.fullscreen { 2 } else { 1 },
+        u8::from(s.display == RdpDisplayMode::Dynamic),
+        u8::from(s.display == RdpDisplayMode::Fit),
+        u8::from(s.clipboard),
+        u8::from(s.microphone),
+        if s.camera { "*" } else { "" },
         u8::from(prompt)
     ))
 }
 
-pub(crate) fn render_remmina_file(endpoint: &RdpEndpoint, username: &str) -> Result<String> {
+pub(crate) fn render_remmina_file(
+    endpoint: &RdpEndpoint,
+    username: &str,
+    s: RdpPreferences,
+) -> Result<String> {
     validate_value(username)?;
     // GKeyFile uses backslash escapes, including in Windows domain usernames.
     let escape = |value: &str| value.replace('\\', "\\\\").replace(' ', "\\s");
@@ -94,11 +136,37 @@ pub(crate) fn render_remmina_file(endpoint: &RdpEndpoint, username: &str) -> Res
         Some((domain, user)) if !domain.is_empty() && !user.is_empty() => (domain, user),
         _ => ("", username),
     };
+    let audio = match s.audio {
+        RdpAudio::Disabled => "off",
+        RdpAudio::Local => "local",
+        RdpAudio::Remote => "remote",
+    };
+    // Remmina exposes one keyboard grab flag for the initial view.
+    let grab = match s.shortcuts {
+        RdpShortcuts::Local => false,
+        RdpShortcuts::Remote => true,
+        RdpShortcuts::Fullscreen => s.fullscreen,
+    };
+    let scale = match s.display {
+        RdpDisplayMode::Actual => 0,
+        RdpDisplayMode::Fit => 1,
+        RdpDisplayMode::Dynamic => 2,
+    };
+    let size = match s.fixed_size() {
+        Some((w, h)) => format!("resolution_mode=0\nresolution_width={w}\nresolution_height={h}"),
+        None => "resolution_mode=2".to_owned(),
+    };
     Ok(format!(
-        "[remmina]\nname=Remote Desktop\nprotocol=RDP\nserver={}\nusername={}\ndomain={}\nviewmode=4\nmultimon=0\nspan=0\ndisableclipboard=0\nsharefolder=\nsound=local\nmicrophone=0\ncert_ignore=0\ndisablepasswordstoring=1\n",
+        "[remmina]\nname=Remote Desktop\nprotocol=RDP\nserver={}\nusername={}\ndomain={}\n\
+         viewmode={}\nkeyboard_grab={}\nscale={scale}\n{size}\nmultimon=0\nspan=0\ndisableclipboard={}\n\
+         sharefolder=\nsound={audio}\nmicrophone={}\ncert_ignore=0\ndisablepasswordstoring=1\n",
         escape(&endpoint.address()),
         escape(username),
-        escape(domain)
+        escape(domain),
+        if s.fullscreen { 4 } else { 1 },
+        u8::from(grab),
+        u8::from(!s.clipboard),
+        if s.microphone { "format:1" } else { "0" }
     ))
 }
 
@@ -289,17 +357,76 @@ mod tests {
     }
 
     #[test]
+    fn external_files_respect_profile_devices_input_and_fixed_size() {
+        let endpoint = RdpEndpoint::new("rdp.example", 3389).unwrap();
+        let defaults = render_connection_file(&endpoint, "user", true).unwrap();
+        assert!(defaults.contains("audiocapturemode:i:0\r\ncamerastoredirect:s:\r\n"));
+        let s = RdpPreferences {
+            audio: RdpAudio::Remote,
+            microphone: true,
+            camera: true,
+            clipboard: false,
+            shortcuts: RdpShortcuts::Local,
+            resolution: miaominal_core::rdp::RdpResolution::FullHd,
+            ..Default::default()
+        };
+        let file = render_with_preferences(&endpoint, "user", false, s).unwrap();
+        for field in [
+            "screen mode id:i:1",
+            "desktopwidth:i:1920",
+            "desktopheight:i:1080",
+            "dynamic resolution:i:0",
+            "smart sizing:i:1",
+            "keyboardhook:i:0",
+            "redirectclipboard:i:0",
+            "audiomode:i:1",
+            "audiocapturemode:i:1",
+            "camerastoredirect:s:*",
+        ] {
+            assert!(file.lines().any(|line| line == field), "{field}");
+        }
+        let file = render_remmina_file(&endpoint, "user", s).unwrap();
+        for field in [
+            "disableclipboard=1",
+            "viewmode=1",
+            "keyboard_grab=0",
+            "scale=1",
+            "resolution_width=1920",
+            "resolution_height=1080",
+            "sound=remote",
+            "microphone=format:1",
+        ] {
+            assert!(file.lines().any(|line| line == field), "{field}");
+        }
+    }
+
+    #[test]
     fn native_files_use_correct_encoding_and_are_deleted_on_drop() {
         let directory = tempfile::tempdir().unwrap();
         let endpoint = RdpEndpoint::new("::1", 3389).unwrap();
-        let contents = render_remmina_file(&endpoint, "域\\用 户").unwrap();
+        let contents =
+            render_remmina_file(&endpoint, "域\\用 户", RdpPreferences::external_defaults())
+                .unwrap();
         assert!(contents.contains("username=用\\s户\ndomain=域\n"));
-        let upn = render_remmina_file(&endpoint, "user@corp.example").unwrap();
+        let upn = render_remmina_file(
+            &endpoint,
+            "user@corp.example",
+            RdpPreferences::external_defaults(),
+        )
+        .unwrap();
         assert!(upn.contains("username=user@corp.example\ndomain=\n"));
-        let odd = render_remmina_file(&endpoint, "\\user").unwrap();
+        let odd =
+            render_remmina_file(&endpoint, "\\user", RdpPreferences::external_defaults()).unwrap();
         assert!(odd.contains("username=\\\\user\ndomain=\n"));
         assert!(contents.contains("cert_ignore=0\n"));
-        assert!(render_remmina_file(&endpoint, "user\npassword=x").is_err());
+        assert!(
+            render_remmina_file(
+                &endpoint,
+                "user\npassword=x",
+                RdpPreferences::external_defaults()
+            )
+            .is_err()
+        );
         let native = ConnectionFile::write(directory.path(), &contents, true).unwrap();
         assert_eq!(fs::read_to_string(native.path()).unwrap(), contents);
         let path = native.path().to_owned();
@@ -359,7 +486,9 @@ mod tests {
         let home_with_spaces = home.path().join("home with spaces 用户");
         let cache = snap_remmina_cache_directory(&home_with_spaces);
         let endpoint = RdpEndpoint::new("127.0.0.2", 49152).unwrap();
-        let contents = render_remmina_file(&endpoint, "域\\用户").unwrap();
+        let contents =
+            render_remmina_file(&endpoint, "域\\用户", RdpPreferences::external_defaults())
+                .unwrap();
         let file = ConnectionFile::remmina_with_home(
             &contents,
             Path::new("/snap/bin/remmina"),

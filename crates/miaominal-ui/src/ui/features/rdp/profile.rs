@@ -2,6 +2,13 @@ use super::*;
 use miaominal_services::embedded_rdp::DesktopTarget;
 
 impl Desktop {
+    pub(super) fn preferences(&self) -> miaominal_core::rdp::RdpPreferences {
+        self.profile
+            .as_ref()
+            .map(|profile| profile.preferences)
+            .unwrap_or_default()
+    }
+
     pub(in crate::ui) fn is_running(&self) -> bool {
         matches!(self.status, Status::Active(_))
     }
@@ -27,6 +34,7 @@ impl Desktop {
             session.set_visible(active && window.visibility() != WindowVisibility::Hidden);
         }
         if !active {
+            self.opening.capture_on_reveal = false;
             self.exit_fullscreen(window, cx);
             self.hide_password(window, cx);
             self.release(window, cx);
@@ -56,6 +64,7 @@ impl Desktop {
         let ready = entered.is_some() || target.has_stored_password;
         self.password
             .update(cx, |field, cx| field.set_value("", window, cx));
+        self.display = target.preferences.display;
         self.profile = Some(target);
         if ready {
             self.prepare(entered, window, cx);

@@ -215,7 +215,11 @@ pub(super) fn start(stage: &mut ActiveStage, request: Request) -> Option<Vec<u8>
 }
 
 /// Run immediately after processing a packet. Never poll the local clipboard.
-pub(super) async fn respond(stage: &mut ActiveStage, stream: &mut Stream) -> Result<(), Failure> {
+pub(super) async fn respond(
+    stage: &mut ActiveStage,
+    stream: &mut Stream,
+    monitor: &mut super::quality::Monitor,
+) -> Result<(), Failure> {
     let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() else {
         return Ok(());
     };
@@ -264,9 +268,9 @@ pub(super) async fn respond(stage: &mut ActiveStage, stream: &mut Stream) -> Res
         let bytes = stage
             .process_svc_processor_messages(failed)
             .map_err(|_| Failure::Stream)?;
-        return write_frame(stream, &bytes).await;
+        return write_frame(stream, &bytes, monitor).await;
     }
-    write_frame(stream, &bytes).await?;
+    write_frame(stream, &bytes, monitor).await?;
     if let Some(request) = sent {
         request.finish(Ok(ClipboardResult::Sent));
     }

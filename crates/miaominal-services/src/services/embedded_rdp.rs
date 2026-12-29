@@ -7,8 +7,8 @@ use zeroize::Zeroizing;
 
 pub use miaominal_rdp::embedded::{
     Button, CertificateIssue, CertificatePrompt, ClipboardAction, ClipboardError, ClipboardResult,
-    Failure, Frame, Input, PointerBitmap, PointerUpdate, Session, Stage, Status, TILE_SIZE,
-    TilePatch, Update, Updates,
+    ConnectionQuality, Failure, Frame, Input, PointerBitmap, PointerUpdate, Session, Stage, Status,
+    TILE_SIZE, TilePatch, Update, Updates,
 };
 
 /// Safe to retain in a closed tab. SSH shortcuts never carry a password or consent to reuse one.
@@ -29,6 +29,7 @@ pub struct DesktopTarget {
     pub mode: RdpConnectionMode,
     pub ssh_profile_id: Option<String>,
     pub has_stored_password: bool,
+    pub preferences: miaominal_core::rdp::RdpPreferences,
 }
 
 impl DesktopSource {
@@ -66,6 +67,15 @@ impl DesktopSource {
             username,
             mode,
             ssh_profile_id,
+            preferences: if profile.is_rdp() {
+                profile
+                    .rdp
+                    .as_ref()
+                    .and_then(|r| r.desktop)
+                    .unwrap_or_default()
+            } else {
+                Default::default()
+            },
             has_stored_password: profile.is_rdp() && profile.has_stored_password,
         })
     }

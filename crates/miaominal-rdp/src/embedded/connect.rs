@@ -15,6 +15,7 @@ use ironrdp::{
     },
 };
 use ironrdp_tokio::{NetworkClient, TokioFramed};
+use miaominal_core::rdp::{RdpAudio, RdpPreferences};
 use tokio::{
     net::TcpStream,
     sync::{mpsc, watch},
@@ -70,6 +71,7 @@ fn nla_failure(error: connector::ConnectorError) -> Failure {
 
 async fn negotiate(
     target: &Connection,
+    media_tx: &mpsc::Sender<super::media::Packet>,
     state: &watch::Sender<Status>,
 ) -> Result<
     (
@@ -94,16 +96,7 @@ async fn negotiate(
     let mut raw = TokioFramed::new(tcp);
     // Don't put the username into a cleartext X.224 cookie. The connector and
     // its reactivation factory never contain a copy of the user's password.
-    let display = ironrdp::displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new()));
-    let gfx = ironrdp_egfx::client::GraphicsPipelineClient::new(Box::new(EgfxHandler), None);
-    let mut connector = ClientConnector::new(config(target.desktop_size), local)
-        .with_static_channel(
-            ironrdp::dvc::DrdynvcClient::new()
-                .with_max_transport_message_size(4 * 1024 * 1024)
-                .with_dynamic_channel(display)
-                .with_dynamic_channel(gfx),
-        )
-        .with_static_channel(super::clipboard::channel());
+    let mut connector = build_connector(target.desktop_size, local, target.preferences, media_tx)?;
     let upgrade = phase(
         state,
         Stage::Negotiating,
@@ -129,10 +122,11 @@ pub(super) async fn open(
     mut target: Connection,
     state: &watch::Sender<Status>,
     prompts: mpsc::Sender<CertificatePrompt>,
+    media_tx: mpsc::Sender<super::media::Packet>,
 ) -> Result<(Stream, ConnectionResult), Failure> {
     let mut approved = None;
     let (mut connector, selected_protocol, mut stream, public_key) = loop {
-        let (mut connector, protocol, tcp, upgrade) = negotiate(&target, state).await?;
+        let (mut connector, protocol, tcp, upgrade) = negotiate(&target, &media_tx, state).await?;
         match certificate::upgrade(tcp, &target, state, approved.take()).await? {
             certificate::Upgrade::Ready(tls, key) => {
                 let _upgraded = ironrdp_tokio::mark_as_upgraded(upgrade, &mut connector);
@@ -199,8 +193,29 @@ pub(super) async fn open(
     }
 }
 
+fn build_connector(
+    size: (u16, u16),
+    local: std::net::SocketAddr,
+    settings: RdpPreferences,
+    media_tx: &mpsc::Sender<super::media::Packet>,
+) -> Result<ClientConnector, Failure> {
+    let display = ironrdp::displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new()));
+    let gfx = ironrdp_egfx::client::GraphicsPipelineClient::new(Box::new(EgfxHandler), None);
+    let mut channels = ironrdp::dvc::DrdynvcClient::new()
+        .with_max_transport_message_size(4 * 1024 * 1024)
+        .with_dynamic_channel(display)
+        .with_dynamic_channel(gfx);
+    let mut connector = ClientConnector::new(config(size, settings), local);
+    super::media::attach(&mut connector, &mut channels, settings, media_tx)?;
+    connector.attach_static_channel(channels);
+    if settings.clipboard {
+        connector.attach_static_channel(super::clipboard::channel());
+    }
+    Ok(connector)
+}
+
 #[expect(deprecated, reason = "IronRDP Config requires the legacy audio field")]
-fn config((width, height): (u16, u16)) -> connector::Config {
+fn config((width, height): (u16, u16), settings: RdpPreferences) -> connector::Config {
     connector::Config {
         credentials: Credentials::UsernamePassword {
             username: String::new(),
@@ -216,7 +231,8 @@ fn config((width, height): (u16, u16)) -> connector::Config {
         keyboard_subtype: 0,
         keyboard_layout: 0,
         keyboard_functional_keys_count: 12,
-        connection_type: ConnectionType::Lan,
+        // Let the server measure the link via IronRDP's auto-detect channel.
+        connection_type: ConnectionType::Autodetect,
         ime_file_name: String::new(),
         dig_product_id: String::new(),
         desktop_size: connector::DesktopSize { width, height },
@@ -235,10 +251,14 @@ fn config((width, height): (u16, u16)) -> connector::Config {
         enable_server_pointer: true,
         request_data: None,
         autologon: false,
-        enable_audio_playback: false,
-        enable_audio_capture: false,
+        enable_audio_playback: settings.audio == RdpAudio::Local,
+        enable_audio_capture: settings.microphone,
         redirect_multiple_audio_devices: false,
-        audio_playback_mode: Some(connector::AudioPlaybackMode::Disabled),
+        audio_playback_mode: Some(match settings.audio {
+            RdpAudio::Disabled => connector::AudioPlaybackMode::Disabled,
+            RdpAudio::Local => connector::AudioPlaybackMode::Client,
+            RdpAudio::Remote => connector::AudioPlaybackMode::Server,
+        }),
         compression_type: Some(CompressionType::Rdp61),
         pointer_software_rendering: false,
         multitransport_flags: None,
@@ -259,5 +279,84 @@ fn config((width, height): (u16, u16)) -> connector::Config {
         work_dir: String::new(),
         remote_application_mode: false,
         rail_support_level: ironrdp::pdu::rdp::capability_sets::RailSupportLevel::empty(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ironrdp::{cliprdr::CliprdrClient, rdpsnd::client::Rdpsnd};
+    use miaominal_core::rdp::{RdpDisplayMode, RdpResolution};
+
+    #[test]
+    fn profile_controls_channel_negotiation_without_opening_devices() {
+        let (tx, _rx) = mpsc::channel(1);
+        let local = "127.0.0.1:0".parse().unwrap();
+        for (audio, mode) in [
+            (RdpAudio::Disabled, connector::AudioPlaybackMode::Disabled),
+            (RdpAudio::Local, connector::AudioPlaybackMode::Client),
+            (RdpAudio::Remote, connector::AudioPlaybackMode::Server),
+        ] {
+            let preferences = RdpPreferences {
+                audio,
+                clipboard: audio == RdpAudio::Disabled,
+                microphone: audio == RdpAudio::Remote,
+                // The macOS factory is lazy. Windows enumerates real devices on attach.
+                camera: cfg!(target_os = "macos") && audio == RdpAudio::Local,
+                ..Default::default()
+            };
+            let mut c = build_connector((1920, 1080), local, preferences, &tx).unwrap();
+            assert_eq!(c.config.connection_type, ConnectionType::Autodetect);
+            assert_eq!(c.config.audio_playback_mode, Some(mode));
+            assert_eq!(c.config.enable_audio_capture, preferences.microphone);
+            assert_eq!(
+                c.get_static_channel_processor::<CliprdrClient>().is_some(),
+                preferences.clipboard
+            );
+            assert_eq!(
+                c.get_static_channel_processor::<Rdpsnd>().is_some(),
+                audio == RdpAudio::Local
+            );
+            let dvc = c
+                .get_static_channel_processor::<ironrdp::dvc::DrdynvcClient>()
+                .unwrap();
+            assert_eq!(
+                dvc.has_registered_dvc::<ironrdp::rdpsnd::client::RdpsndDvc>(),
+                audio == RdpAudio::Local
+            );
+            assert_eq!(
+                dvc.has_registered_dvc::<ironrdp_rdpeai::client::RdpeaiClient>(),
+                preferences.microphone
+            );
+            #[cfg(any(windows, target_os = "macos"))]
+            assert_eq!(
+                dvc.has_registered_dvc::<ironrdp_rdpecam::client::EnumerationClient>(),
+                preferences.camera
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_resolution_overrides_viewport_except_in_dynamic_mode() {
+        for (display, size) in [
+            (RdpDisplayMode::Fit, (3840, 2160)),
+            (RdpDisplayMode::Actual, (3840, 2160)),
+            (RdpDisplayMode::Dynamic, (1200, 800)),
+        ] {
+            let target = Connection::new(
+                "example.test",
+                3389,
+                "test",
+                zeroize::Zeroizing::new("fixture".into()),
+            )
+            .unwrap()
+            .with_preferences(RdpPreferences {
+                display,
+                resolution: RdpResolution::Uhd,
+                ..Default::default()
+            })
+            .with_desktop_size((1200, 800));
+            assert_eq!(target.desktop_size, size);
+        }
     }
 }

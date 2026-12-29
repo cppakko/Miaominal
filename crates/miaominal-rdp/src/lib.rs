@@ -7,7 +7,7 @@ mod file;
 
 pub use client::{
     ClientProcessState, LaunchedClient, PasswordDelivery, RdpClientInfo, detect_clients, launch,
-    resolve_client,
+    launch_with_preferences, resolve_client,
 };
 pub use file::{RdpEndpoint, cleanup_stale_files, render_connection_file};
 

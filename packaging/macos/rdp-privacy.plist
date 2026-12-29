@@ -1,0 +1,4 @@
+<key>NSMicrophoneUsageDescription</key>
+<string>Share microphone audio with a remote desktop when enabled in its profile.</string>
+<key>NSCameraUsageDescription</key>
+<string>Share camera video with a remote desktop when enabled in its profile.</string>

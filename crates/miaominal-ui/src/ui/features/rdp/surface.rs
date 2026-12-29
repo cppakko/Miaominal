@@ -172,13 +172,7 @@ impl Screen {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum DisplayMode {
-    #[default]
-    Fit,
-    Actual,
-    Dynamic,
-}
+pub(super) use miaominal_core::rdp::RdpDisplayMode as DisplayMode;
 
 #[derive(Clone, Copy)]
 pub(super) struct Viewport {
@@ -285,7 +279,15 @@ impl Desktop {
             };
         let dpi = window.scale_factor();
         let viewport = window.viewport_size();
-        let width = (f32::from(viewport.width) * dpi).round();
+        let gutters = if self.workspace.is_some() {
+            space(ShellMetrics::WORKSPACE_MARGIN)
+                .to_pixels(window.rem_size())
+                .round()
+                * 2.
+        } else {
+            Pixels::ZERO
+        };
+        let width = (f32::from(viewport.width - gutters) * dpi).round();
         let height =
             (f32::from(viewport.height - space(chrome).to_pixels(window.rem_size())) * dpi).round();
         if width < 200. || height < 200. {
@@ -473,6 +475,81 @@ mod tests {
     };
 
     #[gpui_kit::test]
+    fn rdp_workspace_insets_match_footer_and_disappear_in_fullscreen(cx: &mut TestAppContext) {
+        use crate::ui::components::shell_tokens::{ShellMetrics, space};
+        use miaominal_core::{
+            profile::SessionProfile,
+            rdp::{RdpPreferences, RdpResolution, RdpShortcuts},
+        };
+        use miaominal_services::embedded_rdp::DesktopSource;
+        cx.update(gpui_kit::init);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let service = miaominal_services::RdpService::new(
+            runtime.handle().clone(),
+            miaominal_secrets::SecretStore::new_locked_vault(),
+            miaominal_storage::KnownHostsStore::with_path(directory.path().join("known_hosts")),
+        );
+        let (handle, desktop) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Desktop::new(runtime.handle().clone(), window, cx))
+            });
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            desktop.update(cx, |view, cx| {
+                view.bind_workspace(
+                    crate::ui::contracts::TabId::new(1),
+                    service,
+                    |_, _| false,
+                    |_, _| {},
+                    cx,
+                );
+                let mut host = SessionProfile::blank_rdp("desktop", 1);
+                host.rdp.as_mut().unwrap().desktop = Some(RdpPreferences {
+                    resolution: RdpResolution::Hd,
+                    shortcuts: RdpShortcuts::Fullscreen,
+                    ..Default::default()
+                });
+                view.profile = DesktopSource::saved(host.id.clone()).resolve(&host);
+                view.status = Status::Active(Stage::Connected);
+                view.opening.started -= Duration::from_secs(3);
+                view.opening.finished = Some(view.opening.started + Duration::from_secs(1));
+                view.screen = Some(Screen {
+                    width: 1280,
+                    height: 720,
+                    tile_size: 256,
+                    cols: 5,
+                    rows: 3,
+                    tiles: vec![None; 15],
+                    first_paint: Default::default(),
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let id = ("rdp-viewport", desktop.entity_id());
+            let bounds = window.find(id).bounds();
+            let inset = space(ShellMetrics::WORKSPACE_MARGIN)
+                .to_pixels(window.rem_size())
+                .round();
+            assert_eq!(bounds.left(), inset);
+            assert_eq!(bounds.right(), window.viewport_size().width - inset);
+            desktop.update(cx, |view, cx| {
+                let shortcut = Keystroke::parse("ctrl-t").unwrap();
+                view.capture(window, cx);
+                assert!(!view.intercept(&shortcut, window, cx));
+                view.enter_fullscreen(window, cx);
+                assert!(view.intercept(&shortcut, window, cx));
+                assert_eq!(view.effective_display(), DisplayMode::Fit);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find(id).bounds().size, window.viewport_size());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn fullscreen_hides_tools_and_restores_window_and_display_mode(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -508,6 +585,17 @@ mod tests {
             let button = ("rdp-fullscreen", desktop.entity_id());
             assert_eq!(desktop.read(cx).resolution(), Some((1024, 768)));
             assert!(window.find(button).bounds().center().y > window.viewport_size().height / 2.);
+            let quality = ("rdp-quality", desktop.entity_id());
+            desktop.update(cx, |view, cx| view.capture(window, cx));
+            window.click(quality, cx);
+            assert!(!desktop.read(cx).focus.is_focused(window));
+            let panel = window.find("rdp-quality-panel").bounds();
+            assert!(panel.bottom() <= window.find(quality).bounds().top());
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("rdp-quality-panel").is_none());
+            assert!(desktop.read(cx).focus.is_focused(window));
+            assert!(desktop.read(cx).captured);
             window.click(button, cx);
             assert!(window.is_fullscreen());
             assert!(desktop.read(cx).is_immersive());
@@ -522,6 +610,13 @@ mod tests {
             assert!(bar.size.height < window.rem_size() * 3.);
             #[cfg(target_os = "macos")]
             assert!(bar.top() >= gpui_kit::px(72.));
+            window.click(quality, cx);
+            window.hover("rdp-quality-panel", cx);
+            assert!(window.find("rdp-quality-panel").bounds().top() >= bar.bottom());
+            assert!(window.find("rdp-fullscreen-toolbar").visible());
+            window.press("escape", cx);
+            window.render_frame(cx);
+            window.hover("rdp-fullscreen-edge", cx);
             window.click(("rdp-actions", desktop.entity_id()), cx);
             window.hover("popup-menu", cx);
             assert!(window.find("rdp-fullscreen-toolbar").visible());

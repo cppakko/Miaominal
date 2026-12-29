@@ -50,7 +50,7 @@ not guaranteed. No desktop pixels or credentials are persisted by this path.
 | Linux x64 GNU | openssl-probe for roots, AWS-LC, libz-sys | Dependency tree only | Pending |
 
 Allow for a native C toolchain for AWS-LC and zlib. The SSPI graph also brings
-`cryptoki-sys` through smart card dependencies, without enabling RDP device
+`cryptoki-sys` through smart card dependencies, without enabling smart card
 redirection. Packaging, signing, third-party notices and minimum compiler for
 the entire resolved graph require verification before shipping.
 
@@ -86,21 +86,52 @@ cross-window transfers exclude desktop tabs. Runtime interaction is pending.
 
 ## Display and input (P3)
 
+The RDP host editor stores display mode, initial resolution, full screen,
+shortcut routing and device access separately for each host. Reconnect to
+apply edits. The embedded client keeps Ctrl+Alt+Esc local. Other Ctrl, Alt
+and platform shortcuts can stay local, go to the desktop, or go there only
+in full screen. The OS may intercept some keys before delivery.
+
+Embedded audio playback uses RDPSND. Microphone input uses AUDIO_INPUT.
+Both microphone and camera sharing start disabled, including on copies.
+Enabling either lets the remote computer request it throughout the session,
+including while the tab is in the background. Camera redirection uses
+RDPECAM with one camera on macOS (640 × 480 MJPEG) or Windows. Linux builds
+need ALSA development headers for audio and omit the embedded camera backend.
+The remote host must support and allow the corresponding channels.
+
+External clients receive settings through temporary connection files. An
+enabled camera in a .rdp file requests all cameras. Remmina uses the initial
+view mode to determine keyboard grab and receives no camera setting.
+
 Right-click the desktop tab and choose **Resolution** to select Fit, Actual size
 (device pixels), or Dynamic. The footer shows the current remote dimensions.
 Dynamic uses Display Control when available and otherwise scales locally.
 Use the scrollbars or Alt+wheel to pan an actual-size desktop. The footer menu
-sends Ctrl+Alt+Del and offers one-shot clipboard transfers. Each explicit send
+sends Ctrl+Alt+Del and offers one-shot clipboard transfers when enabled. Each explicit send
 or receive grants one session up to 15 seconds to transfer Unicode text, capped
 at 256 KiB. Releasing control, hiding the tab, or losing focus revokes pending
 access. Bytes already sent cannot be withdrawn. File transfers are disabled.
 Click the desktop to capture input. Press `Ctrl+Alt+Esc` to release it.
 The fullscreen button hides the tab bar and footer and temporarily enables
-dynamic resolution. Move the pointer to the top center for the host name,
+dynamic resolution for automatic sizes. Fixed resolutions stay fixed. Move the pointer to the top center for the host name,
 resolution, desktop actions and exit button. Press `Ctrl+Alt+Esc` to exit and
 release input. Closing the tab ends the session. Cancelling setup closes the
 tab. A remote disconnect keeps the tab open with the reason and a reconnect
 action. A takeover is reported only when the server identifies it explicitly.
+
+## Connection quality
+
+Click the waveform in the footer or full-screen toolbar. Each embedded session
+samples the active RDP channel once per second. The panel shows elapsed time,
+upload and download rates (excluding TLS and SSH overhead), and the number
+of changed frame batches delivered to the UI. A static screen can show zero fps.
+
+The client advertises network auto-detection during RDP negotiation.
+Server-reported average RTT and estimated bandwidth expire after 30 seconds.
+Direct sessions can also show the operating system's smoothed TCP RTT. A
+tunneled session never substitutes loopback latency for end-to-end latency.
+A dash means there is no measurement. Opening the panel sends no extra probes.
 
 ## SSH transport and lifecycle (P4)
 

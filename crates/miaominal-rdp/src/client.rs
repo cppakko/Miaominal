@@ -1,9 +1,10 @@
 use crate::{
     RdpEndpoint,
     credentials::CredentialLease,
-    file::{ConnectionFile, render_connection_file, render_remmina_file, validate_value},
+    file::{ConnectionFile, render_remmina_file, render_with_preferences, validate_value},
 };
 use anyhow::{Context, Result, bail};
+use miaominal_core::rdp::RdpPreferences;
 use miaominal_settings::{RdpClientKind, RdpClientSettings};
 use std::{
     ffi::{OsStr, OsString},
@@ -291,6 +292,22 @@ pub fn launch(
     username: &str,
     password: Option<&str>,
 ) -> Result<LaunchedClient> {
+    launch_with_preferences(
+        client,
+        endpoint,
+        username,
+        password,
+        RdpPreferences::external_defaults(),
+    )
+}
+
+pub fn launch_with_preferences(
+    client: &RdpClientInfo,
+    endpoint: &RdpEndpoint,
+    username: &str,
+    password: Option<&str>,
+    preferences: RdpPreferences,
+) -> Result<LaunchedClient> {
     validate_value(username)?;
     if let Some(password) = password {
         validate_value(password)?;
@@ -311,12 +328,16 @@ pub fn launch(
     let from_stdin =
         client.kind == RdpClientKind::SdlFreeRdp && password.is_some_and(|p| p.len() < 511);
     let file = if client.kind == RdpClientKind::Remmina {
-        ConnectionFile::remmina(&render_remmina_file(endpoint, username)?, &client.path)?
+        ConnectionFile::remmina(
+            &render_remmina_file(endpoint, username, preferences)?,
+            &client.path,
+        )?
     } else {
-        ConnectionFile::new(&render_connection_file(
+        ConnectionFile::new(&render_with_preferences(
             endpoint,
             username,
             lease.is_none() && !from_stdin,
+            preferences,
         )?)?
     };
     let mut command = if client.kind == RdpClientKind::WindowsApp {

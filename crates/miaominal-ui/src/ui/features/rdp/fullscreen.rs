@@ -23,7 +23,7 @@ impl Desktop {
     }
 
     pub(super) fn effective_display(&self) -> DisplayMode {
-        if self.is_immersive() {
+        if self.is_immersive() && self.preferences().fixed_size().is_none() {
             DisplayMode::Dynamic
         } else {
             self.display
@@ -73,6 +73,7 @@ impl Desktop {
         }
         self.viewport.set(None);
         if self.display != DisplayMode::Dynamic
+            && self.preferences().fixed_size().is_none()
             && let Some(session) = &self.session
         {
             session.set_resolution(Some(state.original_size));
@@ -162,6 +163,7 @@ impl Desktop {
                                             .child(format!("{} × {}", screen.width, screen.height)),
                                     )
                                 })
+                                .child(self.quality_button(&cx.entity(), cx))
                                 .child(self.desktop_commands(&cx.entity(), cx))
                                 .child(
                                     footer_tool_button("rdp-exit-fullscreen", false, cx)

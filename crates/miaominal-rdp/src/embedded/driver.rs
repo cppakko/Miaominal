@@ -288,7 +288,15 @@ pub(super) async fn drive(
     mut visibility: watch::Receiver<bool>,
     mut sizes: watch::Receiver<Option<(u16, u16)>>,
     mut transfers: mpsc::Receiver<clipboard::Request>,
+    mut media: mpsc::Receiver<super::media::Packet>,
+    mut monitor: super::quality::Monitor,
 ) -> Result<(), Failure> {
+    monitor.start(&stream, connection.network_characteristics);
+    let mut sample_tick = time::interval_at(
+        time::Instant::now() + Duration::from_secs(1),
+        Duration::from_secs(1),
+    );
+    sample_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut image = surface(connection.desktop_size, connection.input_flags)?;
     let mut tiles = TileGrid::new(image.width(), image.height());
     let mut stage = ActiveStageBuilder {
@@ -318,6 +326,10 @@ pub(super) async fn drive(
         // read_pdu retains incomplete reads on cancellation. All protocol deltas
         // are processed in wire order, even when the consumer is hidden or busy.
         let output = tokio::select! {
+            _ = sample_tick.tick() => {
+                monitor.publish(&stream);
+                continue;
+            }
             changed = visibility.changed() => {
                 if changed.is_err() { return Ok(()); }
                 visible = *visibility.borrow_and_update();
@@ -356,10 +368,15 @@ pub(super) async fn drive(
                 if let Ok(slot) = frames.try_reserve() {
                     let frame = tiles.extract(&image);
                     slot.send(frame);
+                    monitor.frames += 1;
                     // Only clear dirty tiles after handing them to the UI so no patch is ever lost.
                     tiles.clear_dirty();
                 }
                 continue;
+            }
+            Some(packet) = media.recv() => {
+                let Some(messages)=packet.into_messages(&stage) else {continue;};
+                stage.encode_dvc_messages(messages).map(|bytes| vec![ActiveStageOutput::ResponseFrame(bytes)])
             }
             event = input.recv() => {
                 let Some(event) = event else {return Ok(())};
@@ -368,6 +385,7 @@ pub(super) async fn drive(
             }
             packet = stream.read_pdu() => {
                 let (action, bytes) = packet.map_err(|_| Failure::Stream)?;
+                monitor.received += bytes.len() as u64;
                 stage.process(&mut image, action, &bytes, stream.last_read_at())
             }
         }.map_err(|_| Failure::Stream)?;
@@ -386,7 +404,10 @@ pub(super) async fn drive(
         }
         for event in output {
             match event {
-                ActiveStageOutput::ResponseFrame(bytes) => write_frame(&mut stream, &bytes).await?,
+                ActiveStageOutput::AutoDetect(report) => monitor.report(report),
+                ActiveStageOutput::ResponseFrame(bytes) => {
+                    write_frame(&mut stream, &bytes, &mut monitor).await?
+                }
                 ActiveStageOutput::GraphicsUpdate(rect) => {
                     if !has_exact_damage {
                         tiles.mark_rect(rect);
@@ -428,18 +449,24 @@ pub(super) async fn drive(
                 _ => {}
             }
         }
-        clipboard::respond(&mut stage, &mut stream).await?;
+        clipboard::respond(&mut stage, &mut stream, &mut monitor).await?;
     }
 }
 
-pub(super) async fn write_frame(stream: &mut Stream, bytes: &[u8]) -> Result<(), Failure> {
+pub(super) async fn write_frame(
+    stream: &mut Stream,
+    bytes: &[u8],
+    monitor: &mut super::quality::Monitor,
+) -> Result<(), Failure> {
     if bytes.is_empty() {
         return Ok(());
     }
     timeout(Duration::from_secs(15), stream.write_all(bytes))
         .await
         .map_err(|_| Failure::Timeout(Stage::Connected))?
-        .map_err(|_| Failure::Stream)
+        .map_err(|_| Failure::Stream)?;
+    monitor.sent += bytes.len() as u64;
+    Ok(())
 }
 
 async fn reactivate(

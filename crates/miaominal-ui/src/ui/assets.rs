@@ -19,6 +19,8 @@ gpui_kit::assets::icon_assets!(
         Bookmark,
         Clock,
         CodeXml,
+        Headphones,
+        Keyboard,
         MessageSquareText,
         ShieldCheck,
         Type
@@ -196,6 +198,8 @@ mod tests {
             IconName::Bookmark,
             IconName::Clock,
             IconName::CodeXml,
+            IconName::Headphones,
+            IconName::Keyboard,
             IconName::MessageSquareText,
             IconName::ShieldCheck,
             IconName::Type,

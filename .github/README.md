@@ -121,6 +121,8 @@ Create an **RDP** host with the Windows host name, port and username. The standa
 
 Right-click the tab and choose **Resolution** to change the display mode. The footer shows the remote resolution, desktop actions and the full-screen button. Click the desktop to control it. Press `Ctrl+Alt+Esc` to release input and leave full screen, or move the pointer to the top center for the host name, resolution, desktop actions and exit button. Close the tab to disconnect. If the remote computer ends the connection, the tab stays open with a message and a reconnect button.
 
+Each RDP host has its own resolution, scaling, full screen, shortcuts, clipboard and audio settings. Reconnect to apply changes. In a tab, use the footer menu to send or receive clipboard text once. Microphone and camera access start disabled. If enabled, the remote PC can use them throughout the session, including in background tabs. Embedded camera redirection is available on macOS and Windows. External clients may share all cameras.
+
 Change the device default in **Settings → Connections → Remote desktop client** or override it with **Open with** in the host editor. Existing hosts set to **Default** follow the current device setting. If a connection fails, choose **Open externally…** on the error screen. Supported clients include `mstsc` on Windows, Windows App / Microsoft Remote Desktop on macOS, and Remmina / SDL3 FreeRDP on Linux.
 
 For a temporary connection, choose **Remote desktop…** from an SSH host's context menu. The embedded tab asks for Windows credentials separately. Keep Miaominal running while using a tunnel. Manage connections in the footer **Status** center.

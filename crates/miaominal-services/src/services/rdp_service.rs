@@ -988,8 +988,10 @@ impl RdpService {
                             && current
                                 .rdp
                                 .as_ref()
-                                .map(|r| (r.connection_mode, &r.ssh_profile_id))
-                                == rdp.as_ref().map(|r| (r.connection_mode, &r.ssh_profile_id))
+                                .map(|r| (r.connection_mode, &r.ssh_profile_id, r.desktop))
+                                == rdp
+                                    .as_ref()
+                                    .map(|r| (r.connection_mode, &r.ssh_profile_id, r.desktop))
                     } else {
                         current.username == username
                             && (!use_password
@@ -1014,11 +1016,17 @@ impl RdpService {
                 };
                 check_target()?;
                 // The borrowed password lives only until launch returns.
-                miaominal_rdp::launch(
+                let preferences = rdp
+                    .as_ref()
+                    .filter(|_| standalone)
+                    .and_then(|r| r.desktop)
+                    .unwrap_or_else(miaominal_core::rdp::RdpPreferences::external_defaults);
+                miaominal_rdp::launch_with_preferences(
                     &client,
                     &endpoint,
                     &username,
                     password.as_ref().map(|p| p.as_str()),
+                    preferences,
                 )
             })
             .await

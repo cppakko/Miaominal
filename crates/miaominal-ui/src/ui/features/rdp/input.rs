@@ -1,7 +1,24 @@
 use super::*;
+use miaominal_core::rdp::RdpShortcuts;
 use miaominal_services::embedded_rdp::{Button as RemoteButton, Input as RemoteInput};
 
+fn redirect_shortcuts(mode: RdpShortcuts, fullscreen: bool) -> bool {
+    match mode {
+        RdpShortcuts::Remote => true,
+        RdpShortcuts::Local => false,
+        RdpShortcuts::Fullscreen => fullscreen,
+    }
+}
+
 impl Desktop {
+    fn redirects_shortcuts(&self) -> bool {
+        redirect_shortcuts(self.preferences().shortcuts, self.is_immersive())
+    }
+    fn local_shortcut(&self, key: &Keystroke) -> bool {
+        let m = key.modifiers;
+        !self.redirects_shortcuts() && (m.control || m.alt || m.platform) && !release_key(key)
+    }
+
     pub(super) fn bind_input(
         &self,
         mut area: Stateful<Div>,
@@ -116,7 +133,7 @@ impl Desktop {
             return false;
         }
         // Standalone modifier transitions are handled by on_modifiers_changed.
-        if key.is_modifier_key() {
+        if key.is_modifier_key() || self.local_shortcut(key) {
             return false;
         }
         // Let the OS IME own keystrokes while composing preedit text.
@@ -137,6 +154,7 @@ impl Desktop {
         self.captured = false;
         self.buttons = 0;
         self.modifiers = Modifiers::default();
+        self.pressed_keys.clear();
         if self.focus.is_focused(window) {
             window.blur(cx);
         }
@@ -194,6 +212,14 @@ impl Desktop {
         if !self.captured {
             return;
         }
+        let next = if self.redirects_shortcuts() {
+            next
+        } else {
+            Modifiers {
+                shift: next.shift,
+                ..Default::default()
+            }
+        };
         let old = std::mem::replace(&mut self.modifiers, next);
         for (code, before, now) in [
             (0x1d, old.control, next.control),
@@ -224,10 +250,23 @@ impl Desktop {
             self.leave_control(window, cx);
             return;
         }
+        // Pair releases with the original destination even if a modifier
+        // was released first or full screen changed while a key was held.
+        let code = scancode(&key.key);
+        if down {
+            if self.local_shortcut(key) {
+                return;
+            }
+            if let Some(code) = code {
+                self.pressed_keys.insert(code);
+            }
+        } else if !code.is_some_and(|code| self.pressed_keys.remove(&code)) {
+            return;
+        }
         window.prevent_default();
         cx.stop_propagation();
         self.sync_modifiers(key.modifiers, window, cx);
-        if let Some(code) = scancode(&key.key) {
+        if let Some(code) = code {
             self.send(RemoteInput::Key(code, down), window, cx);
         } else if down
             && !key.modifiers.control
@@ -351,6 +390,16 @@ fn split_wheel_units(total: i32) -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::{MAX_WHEEL_CHUNKS, scancode, split_wheel_units};
+
+    #[test]
+    fn shortcut_routing_obeys_window_state() {
+        use super::{RdpShortcuts::*, redirect_shortcuts};
+        for fullscreen in [true, false] {
+            assert!(redirect_shortcuts(Remote, fullscreen));
+            assert!(!redirect_shortcuts(Local, fullscreen));
+            assert_eq!(redirect_shortcuts(Fullscreen, fullscreen), fullscreen);
+        }
+    }
 
     #[test]
     fn split_wheel_units_preserves_standard_scroll_without_truncation() {
