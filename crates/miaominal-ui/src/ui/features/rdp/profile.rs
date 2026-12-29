@@ -194,6 +194,53 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn remote_takeover_keeps_the_tab_and_offers_reconnect(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (handle, desktop) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Desktop::new(runtime.handle().clone(), window, cx))
+            });
+        let notified = Rc::new(Cell::new(false));
+        let reconnected = Rc::new(Cell::new(false));
+        let notice = notified.clone();
+        let retry = reconnected.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&desktop, move |_, event: &DesktopEvent, _| match event {
+                DesktopEvent::Close => panic!("remote takeover closed the tab"),
+                DesktopEvent::Interrupted(message) => {
+                    assert_eq!(message, &super::tr("rdp.desktop.session_replaced"));
+                    notice.set(true);
+                }
+                DesktopEvent::Reconnect => retry.set(true),
+                _ => {}
+            })
+        });
+        cx.update_window(handle, |_, window, cx| {
+            let mut profile = SessionProfile::blank_rdp("windows", 1);
+            profile.host = "desktop.invalid".into();
+            profile.username = "demo".into();
+            profile.has_stored_password = true;
+            desktop.update(cx, |view, cx| {
+                view.profile = DesktopSource::saved(profile.id.clone()).resolve(&profile);
+                view.set_active(false, window, cx);
+                view.end(Status::Failed(Failure::SessionReplaced), window, cx);
+                view.opening.started -= Duration::from_secs(3);
+                view.opening.finished = Some(view.opening.started + Duration::from_secs(1));
+                view.set_active(true, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("rdp-enter-credentials").is_none());
+            window.click("rdp-reconnect", cx);
+        })
+        .unwrap();
+        assert!(notified.get());
+        assert!(reconnected.get());
+    }
+
+    #[gpui_kit::test]
     fn unsaved_password_uses_the_current_connection_overlay(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let runtime = tokio::runtime::Builder::new_current_thread()

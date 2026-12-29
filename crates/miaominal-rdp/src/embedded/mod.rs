@@ -107,6 +107,8 @@ pub enum Failure {
     UnsupportedDisplay,
     UnsupportedInput,
     InputOverflow,
+    RemoteDisconnect,
+    SessionReplaced,
     Stream,
 }
 

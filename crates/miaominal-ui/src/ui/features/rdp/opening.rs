@@ -70,6 +70,7 @@ impl Desktop {
             });
         }
         match self.status {
+            Status::Failed(_) if self.interrupted() => tr("rdp.stopped"),
             Status::Failed(_) => tr("session.workspace.connection_failed"),
             Status::Disconnected => tr("rdp.desktop.preparing"),
             Status::Active(_) if self.screen.is_some() => tr("rdp.desktop.connected"),
@@ -106,7 +107,7 @@ impl Desktop {
                     let _ = external.update(cx, |_, cx| cx.emit(DesktopEvent::External));
                 },
             ))
-            .when(saved || rejected, |actions| {
+            .when(!self.interrupted() && (saved || rejected), |actions| {
                 actions.child(editor_footer_button(
                     "rdp-enter-credentials",
                     tr("rdp.desktop.enter_credentials"),

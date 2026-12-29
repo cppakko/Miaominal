@@ -37,6 +37,7 @@ use zeroize::Zeroizing;
 pub(in crate::ui) enum DesktopEvent {
     Status(String),
     Connected,
+    Interrupted(String),
     ChromeChanged,
     Close,
     Feedback(String),
@@ -240,7 +241,7 @@ impl Desktop {
                 let update = updates
                     .next()
                     .await
-                    .unwrap_or(Update::State(Status::Disconnected));
+                    .unwrap_or(Update::State(Status::Failed(Failure::Stream)));
                 let keep = view
                     .update_in(cx, |this, window, cx| {
                         if this.generation != generation {
@@ -248,7 +249,8 @@ impl Desktop {
                         }
                         match update {
                             Update::State(Status::Disconnected) => {
-                                this.disconnect(window, cx);
+                                // Local cancellation retires this generation before dropping the session.
+                                this.end(Status::Failed(Failure::RemoteDisconnect), window, cx);
                                 return false;
                             }
                             Update::State(status @ Status::Failed(_)) => {
@@ -341,10 +343,29 @@ impl Desktop {
         if self.active && self.profile.is_none() && self.focus.is_focused(window) {
             window.focus(&self.password.focus_handle(cx), cx);
         }
-        if matches!(status, Status::Failed(_)) {
-            cx.emit(DesktopEvent::Status(tr("session.status.error")));
+        if let Status::Failed(error) = status {
+            if self.interrupted() {
+                cx.emit(DesktopEvent::Status(tr("rdp.stopped")));
+                if !self.active || !window.is_window_active() {
+                    cx.emit(DesktopEvent::Interrupted(error_text(error)));
+                }
+            } else {
+                cx.emit(DesktopEvent::Status(tr("session.status.error")));
+            }
         }
         cx.notify();
+    }
+
+    fn interrupted(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Failed(
+                Failure::SessionReplaced
+                    | Failure::RemoteDisconnect
+                    | Failure::Stream
+                    | Failure::At(Stage::Connected)
+            )
+        )
     }
 
     fn login(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -444,7 +465,7 @@ impl Render for Desktop {
                 }),
             );
             if self.is_immersive() {
-                page = page.child(self.fullscreen_controls(cx));
+                page = page.child(self.fullscreen_controls(screen, window, cx));
             }
         } else {
             page = page.track_focus(&self.focus).on_key_down(cx.listener(
@@ -506,6 +527,8 @@ fn error_text(error: Failure) -> String {
         Failure::NlaDisconnected => "rdp.desktop.auth_disconnected",
         Failure::At(Stage::Authenticating) => "rdp.desktop.auth_error",
         Failure::At(Stage::Activating) => "rdp.desktop.activation_error",
+        Failure::SessionReplaced => "rdp.desktop.session_replaced",
+        Failure::RemoteDisconnect => "rdp.desktop.remote_disconnect",
         Failure::At(Stage::Connected) | Failure::Stream => "rdp.desktop.stream_error",
         Failure::Timeout(stage) => {
             return string_args("rdp.desktop.timeout", &[("step", &step_text(stage))]);

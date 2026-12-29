@@ -11,8 +11,12 @@ use ironrdp::{
     graphics::{image_processing::PixelFormat, pointer::DecodedPointer},
     input::{Database, MouseButton, MousePosition, Operation},
     pdu::{
-        geometry::InclusiveRectangle, input::fast_path::FastPathInputEvent,
-        rdp::capability_sets::InputFlags,
+        geometry::InclusiveRectangle,
+        input::fast_path::FastPathInputEvent,
+        rdp::{
+            capability_sets::InputFlags,
+            server_error_info::{ErrorInfo, ProtocolIndependentCode},
+        },
     },
     session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, image::DecodedImage},
 };
@@ -263,6 +267,17 @@ fn events(input: Input, db: &mut Database, image: &DecodedImage) -> Vec<FastPath
     .into_vec()
 }
 
+// A peer can end a session cleanly when a different client takes over.
+// Keep the structured reason and never forward server text to the UI.
+fn remote_disconnect(info: Option<ErrorInfo>) -> Failure {
+    match info {
+        Some(ErrorInfo::ProtocolIndependentCode(
+            ProtocolIndependentCode::DisconnectedByOtherconnection,
+        )) => Failure::SessionReplaced,
+        _ => Failure::RemoteDisconnect,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn drive(
     mut stream: Stream,
@@ -394,7 +409,9 @@ pub(super) async fn drive(
                         let _ = pointers.try_send(PointerUpdate::Bitmap(bitmap));
                     }
                 }
-                ActiveStageOutput::Terminate(_) => return Ok(()),
+                ActiveStageOutput::Terminate(_) => {
+                    return Err(remote_disconnect(stage.take_server_error_info()));
+                }
                 ActiveStageOutput::ServerRedirection(_) => return Err(Failure::Redirect),
                 ActiveStageOutput::DeactivateAll => {
                     clipboard::reset(&mut stage, ClipboardError::Unavailable);
@@ -467,6 +484,21 @@ async fn reactivate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_takeover_is_reported_as_another_connection() {
+        assert_eq!(
+            remote_disconnect(Some(ErrorInfo::from(5))),
+            Failure::SessionReplaced
+        );
+        for reason in [
+            None,
+            Some(ErrorInfo::from(3)),
+            Some(ErrorInfo::Unknown(0xffff)),
+        ] {
+            assert_eq!(remote_disconnect(reason), Failure::RemoteDisconnect);
+        }
+    }
 
     #[test]
     fn tile_grid_tracks_only_touched_tiles_and_preserves_partial_edges() {

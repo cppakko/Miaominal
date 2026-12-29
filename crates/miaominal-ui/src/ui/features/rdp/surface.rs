@@ -516,6 +516,26 @@ mod tests {
             assert!(window.try_find(button).is_none());
             let surface = window.find(("rdp-viewport", desktop.entity_id())).bounds();
             assert_eq!(surface.size, window.viewport_size());
+            assert!(window.try_find("rdp-fullscreen-toolbar").is_none());
+            window.hover("rdp-fullscreen-edge", cx);
+            let bar = window.find("rdp-fullscreen-toolbar").bounds();
+            assert!(bar.size.height < window.rem_size() * 3.);
+            #[cfg(target_os = "macos")]
+            assert!(bar.top() >= gpui_kit::px(72.));
+            window.click(("rdp-actions", desktop.entity_id()), cx);
+            window.hover("popup-menu", cx);
+            assert!(window.find("rdp-fullscreen-toolbar").visible());
+            assert!(window.find("popup-menu").bounds().top() >= bar.bottom());
+            window.press("escape", cx);
+        })
+        .unwrap();
+        // PopupMenu closes through a deferred DismissEvent.
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("popup-menu").is_none());
+            window.hover(("rdp-viewport", desktop.entity_id()), cx);
+            assert!(window.try_find("rdp-fullscreen-toolbar").is_none());
             window.hover("rdp-fullscreen-edge", cx);
             window.click("rdp-exit-fullscreen", cx);
             assert!(!window.is_fullscreen());

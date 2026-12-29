@@ -102,7 +102,10 @@ fn tab_is_error_status(tab: &TabDescriptor, session: Option<&SessionTabSnapshot>
         }
         TabKindTag::Hosts => false,
         #[cfg(feature = "embedded-rdp")]
-        TabKindTag::Rdp => tab.status == i18n::string("session.status.error"),
+        TabKindTag::Rdp => {
+            tab.status == i18n::string("session.status.error")
+                || tab.status == i18n::string("rdp.stopped")
+        }
     }
 }
 
@@ -932,7 +935,7 @@ impl ChromeAppViewExt for AppView {
                     .aria_selected(is_active)
                     .track_focus(&tab_focus)
                     .tab_stop(is_active)
-                    .focus(move |style| style.border_1().border_color(colors.primary))
+                    .focus_visible(move |style| style.border_1().border_color(colors.primary))
                     .when(is_armed_for_detach, |element| {
                         element.opacity(visibility * 0.45)
                     })

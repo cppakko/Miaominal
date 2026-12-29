@@ -56,6 +56,18 @@ impl AppView {
                             this.close_tab(index, window, cx);
                         }
                     }
+                    DesktopEvent::Interrupted(message) => {
+                        if let Some(tab) = this.workspace.tabs.get(id) {
+                            super::session::push_session_notification(
+                                SessionNotificationTone::Error,
+                                format!("{} · {}", tab.title, i18n::string("rdp.stopped")),
+                                message.clone(),
+                                format!("rdp-interrupted-{id}"),
+                                window,
+                                cx,
+                            );
+                        }
+                    }
                     DesktopEvent::Feedback(message) => {
                         this.shell.status_message.clone_from(message);
                         cx.notify();

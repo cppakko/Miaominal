@@ -119,7 +119,7 @@ Create local or remote forwarding rules for saved SSH hosts, then quickly connec
 
 Create an **RDP** host with the Windows host name, port and username. The standard build opens it in a tab by default, directly or through an SSH tunnel. The embedded client requires NLA and prompts for an unsaved password on the connection screen. For a self-signed certificate or a similar trust warning, verify the SHA-256 fingerprint with your administrator before selecting **Accept once**.
 
-Right-click the tab and choose **Resolution** to change the display mode. The footer shows the remote resolution, desktop actions and the full-screen button. Click the desktop to control it. Press `Ctrl+Alt+Esc` to release input and leave full screen, or move the pointer to the top center to reveal the exit button. Close the tab to disconnect.
+Right-click the tab and choose **Resolution** to change the display mode. The footer shows the remote resolution, desktop actions and the full-screen button. Click the desktop to control it. Press `Ctrl+Alt+Esc` to release input and leave full screen, or move the pointer to the top center for the host name, resolution, desktop actions and exit button. Close the tab to disconnect. If the remote computer ends the connection, the tab stays open with a message and a reconnect button.
 
 Change the device default in **Settings → Connections → Remote desktop client** or override it with **Open with** in the host editor. Existing hosts set to **Default** follow the current device setting. If a connection fails, choose **Open externally…** on the error screen. Supported clients include `mstsc` on Windows, Windows App / Microsoft Remote Desktop on macOS, and Remmina / SDL3 FreeRDP on Linux.
 

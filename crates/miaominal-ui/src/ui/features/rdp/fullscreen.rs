@@ -1,11 +1,20 @@
 use super::*;
+use crate::ui::{
+    assets::AppIcon,
+    components::{
+        footer_tool_button,
+        shell_tokens::{ShellColors, space},
+    },
+};
+use gpui_kit::component::Icon;
 use surface::DisplayMode;
 
 pub(super) struct Fullscreen {
     was_fullscreen: bool,
     entered: bool,
     original_size: (u16, u16),
-    show_controls: bool,
+    hovered: bool,
+    menu_open: bool,
 }
 
 impl Desktop {
@@ -36,7 +45,8 @@ impl Desktop {
             was_fullscreen,
             entered: window.is_fullscreen(),
             original_size,
-            show_controls: false,
+            hovered: false,
+            menu_open: false,
         });
         self.capture(window, cx);
         cx.emit(DesktopEvent::ChromeChanged);
@@ -71,11 +81,34 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn fullscreen_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn set_fullscreen_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.fullscreen {
+            state.menu_open = open;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn fullscreen_controls(
+        &self,
+        screen: &Screen,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let shown = self
             .fullscreen
             .as_ref()
-            .is_some_and(|state| state.show_controls);
+            .is_some_and(|state| state.hovered || state.menu_open || self.transfer.is_some());
+        // AppKit overlays both the menu bar and native title bar on top of
+        // fullscreen content. GPUI's safe area alone can be zero on macOS.
+        let inset = window
+            .insets()
+            .safe_area
+            .top
+            .max(px(if cfg!(target_os = "macos") { 72. } else { 6. }));
+        let height = space(32.).to_pixels(window.rem_size());
+        let width = space(416.)
+            .to_pixels(window.rem_size())
+            .min(window.viewport_size().width);
         div()
             .absolute()
             .top_0()
@@ -85,37 +118,78 @@ impl Desktop {
             .justify_center()
             .child(
                 div()
-                    .id("rdp-fullscreen-edge")
-                    .test_support()
-                    .w(rems(17.))
-                    .h(rems(if shown { 3. } else { 0.35 }))
-                    .occlude()
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if let Some(state) = &mut this.fullscreen {
-                            state.show_controls = *hovered;
-                            cx.notify();
-                        }
-                    }))
-                    .when(shown, |edge| {
-                        edge.flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_b_lg()
-                            .bg(cx.theme().background)
-                            .shadow_md()
-                            .child(
-                                Button::new("rdp-exit-fullscreen")
-                                    .ghost()
-                                    .small()
-                                    .label(format!(
-                                        "{}   Ctrl+Alt+Esc",
-                                        tr("rdp.desktop.exit_fullscreen")
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.exit_fullscreen(window, cx)
-                                    })),
-                            )
-                    }),
+                    .relative()
+                    .w(width)
+                    .h(inset + if shown { height } else { px(6.) })
+                    .when(shown, |layer| {
+                        let colors = ShellColors::current();
+                        let name = self
+                            .profile
+                            .as_ref()
+                            .map(|profile| profile.name.clone())
+                            .unwrap_or_else(|| self.host.read(cx).value().to_string());
+                        let exit = tr("rdp.desktop.exit_fullscreen");
+                        layer.child(
+                            h_flex()
+                                .id("rdp-fullscreen-toolbar")
+                                .test_support()
+                                .absolute()
+                                .top(inset)
+                                .w_full()
+                                .h(height)
+                                .px(space(6.))
+                                .pl(space(10.))
+                                .gap(space(6.))
+                                .rounded(space(10.))
+                                .bg(colors.footer)
+                                .text_color(colors.foreground)
+                                .text_size(space(12.))
+                                .line_height(space(16.))
+                                .shadow_md()
+                                .occlude()
+                                .cursor_default()
+                                .child(
+                                    Icon::new(AppIcon::Rdp)
+                                        .size(space(16.))
+                                        .text_color(colors.primary),
+                                )
+                                .child(div().flex_1().min_w_0().truncate().child(name))
+                                .when(self.transfer.is_none(), |row| {
+                                    row.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(colors.muted)
+                                            .child(format!("{} × {}", screen.width, screen.height)),
+                                    )
+                                })
+                                .child(self.desktop_commands(&cx.entity(), cx))
+                                .child(
+                                    footer_tool_button("rdp-exit-fullscreen", false, cx)
+                                        .size(space(26.))
+                                        .icon(AppIcon::Restore)
+                                        .accessibility_label(exit.clone())
+                                        .tooltip(format!("{exit}  Ctrl+Alt+Esc"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.exit_fullscreen(window, cx)
+                                        })),
+                                ),
+                        )
+                    })
+                    // A transparent hover target above the toolbar bridges the
+                    // menu-bar gap without stealing clicks from the desktop.
+                    .child(
+                        div()
+                            .id("rdp-fullscreen-edge")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if let Some(state) = &mut this.fullscreen {
+                                    state.hovered = *hovered;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
             )
     }
 }

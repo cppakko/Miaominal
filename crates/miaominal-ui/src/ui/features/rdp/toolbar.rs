@@ -125,9 +125,15 @@ impl Desktop {
             .into_any_element()
     }
 
-    fn desktop_commands(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
+    pub(super) fn desktop_commands(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
         let owner = entity.downgrade();
         let generation = self.generation;
+        let immersive = self.is_immersive();
+        let size = space(if immersive {
+            26.
+        } else {
+            ShellMetrics::TOOL_SIZE
+        });
         if let Some(transfer) = &self.transfer {
             let hint = transfer.label();
             return h_flex()
@@ -135,6 +141,7 @@ impl Desktop {
                 .child(hint)
                 .child(
                     footer_tool_button(("rdp-cancel-clipboard", entity.entity_id()), false, cx)
+                        .size(size)
                         .icon(AppIcon::Close)
                         .accessibility_label(tr("rdp.desktop.cancel_transfer"))
                         .tooltip(tr("rdp.desktop.cancel_transfer"))
@@ -150,11 +157,18 @@ impl Desktop {
                 .into_any_element();
         }
         let standalone = self.workspace.is_none();
+        let popup_owner = owner.clone();
+        let anchor = if immersive {
+            Anchor::TopRight
+        } else {
+            Anchor::BottomRight
+        };
         footer_tool_button(("rdp-actions", entity.entity_id()), false, cx)
+            .size(size)
             .icon(AppIcon::MoreHorizontal)
             .accessibility_label(tr("rdp.desktop.commands"))
             .tooltip(tr("rdp.desktop.commands"))
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, window, cx| {
+            .dropdown_menu_with_anchor(anchor, move |mut menu, window, cx| {
                 let item = |key, command| {
                     let owner = owner.clone();
                     PopupMenuItem::new(tr(key)).on_click(move |_, window, cx| {
@@ -188,7 +202,10 @@ impl Desktop {
                         });
                     })
                 };
-                if standalone && let Some(entity) = owner.upgrade() {
+                if standalone
+                    && !immersive
+                    && let Some(entity) = owner.upgrade()
+                {
                     menu = Self::display_menu(&entity, menu, window, cx).separator();
                 }
                 menu.item(item("rdp.reconnect", Command::Reconnect))
@@ -200,6 +217,15 @@ impl Desktop {
                     .label(tr("rdp.desktop.clipboard_once"))
                     .item(item("rdp.desktop.send_text", Command::SendText))
                     .item(item("rdp.desktop.receive_text", Command::ReceiveText))
+            })
+            .on_open_change(move |open, _, cx| {
+                if immersive {
+                    let _ = popup_owner.update(cx, |this, cx| {
+                        if this.generation == generation {
+                            this.set_fullscreen_menu_open(*open, cx);
+                        }
+                    });
+                }
             })
             .into_any_element()
     }

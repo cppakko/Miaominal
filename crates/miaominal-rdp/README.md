@@ -96,10 +96,11 @@ at 256 KiB. Releasing control, hiding the tab, or losing focus revokes pending
 access. Bytes already sent cannot be withdrawn. File transfers are disabled.
 Click the desktop to capture input. Press `Ctrl+Alt+Esc` to release it.
 The fullscreen button hides the tab bar and footer and temporarily enables
-dynamic resolution. Move the pointer to the top center to exit, or use
-`Ctrl+Alt+Esc` to exit and release input. Closing the tab ends the session.
-Cancellation or a normal remote disconnect closes the tab. Connection failures
-keep the error and recovery actions visible.
+dynamic resolution. Move the pointer to the top center for the host name,
+resolution, desktop actions and exit button. Press `Ctrl+Alt+Esc` to exit and
+release input. Closing the tab ends the session. Cancelling setup closes the
+tab. A remote disconnect keeps the tab open with the reason and a reconnect
+action. A takeover is reported only when the server identifies it explicitly.
 
 ## SSH transport and lifecycle (P4)
 
