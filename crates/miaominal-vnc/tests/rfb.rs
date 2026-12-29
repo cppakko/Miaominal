@@ -73,7 +73,7 @@ async fn password_only_fragmented_handshakes_and_idle_input() {
             .await
             .unwrap();
             peer.read_exact(&mut [0; 20]).await.unwrap();
-            expect(&mut peer, &[2, 0, 0, 1, 0, 0, 0, 0]).await;
+            assert_eq!(encodings(&mut peer).await, [1, 16, 7, 0, -223, -308, -224]);
             expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 2, 0, 1]).await;
             assert_eq!(state(&mut updates).await, Status::Connected);
             peer.write_all(&[
@@ -212,3 +212,298 @@ async fn password_length_is_checked_in_bytes() {
         ));
     }
 }
+
+async fn encodings(peer: &mut DuplexStream) -> Vec<i32> {
+    expect(peer, &[2, 0]).await;
+    let count = peer.read_u16().await.unwrap();
+    let mut list = Vec::new();
+    for _ in 0..count {
+        list.push(peer.read_i32().await.unwrap());
+    }
+    list
+}
+
+use miaominal_vnc::{Frame, SessionOptions};
+
+async fn connected(options: SessionOptions) -> (Session, Updates, DuplexStream) {
+    let (local, mut peer) = duplex(8192);
+    let (session, mut updates) = Session::over_stream_with_options(
+        &Handle::current(),
+        local,
+        Zeroizing::new("testonly".into()),
+        options,
+    )
+    .unwrap();
+    handshake_started(&mut updates).await;
+    authenticate(&mut peer, V38).await;
+    peer.write_u32(0).await.unwrap();
+    expect(&mut peer, &[options.shared as u8]).await;
+    peer.write_all(&[
+        0, 5, 0, 1, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])
+    .await
+    .unwrap();
+    peer.read_exact(&mut [0; 20]).await.unwrap();
+    assert_eq!(encodings(&mut peer).await, [1, 16, 7, 0, -223, -308, -224]);
+    expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 5, 0, 1]).await;
+    assert_eq!(state(&mut updates).await, Status::Connected);
+    (session, updates, peer)
+}
+
+async fn next_frame(updates: &mut Updates) -> Frame {
+    match updates.next().await {
+        Some(Update::Image(frame)) => frame,
+        Some(Update::State(state)) => panic!("unexpected state {state:?}"),
+        None => panic!("connection closed without pixels"),
+    }
+}
+
+fn rectangle(x: u16, w: u16, h: u16, encoding: i32, data: &[u8]) -> Vec<u8> {
+    let mut rect = Vec::new();
+    for n in [x, 0, w, h] {
+        rect.extend(n.to_be_bytes());
+    }
+    rect.extend(encoding.to_be_bytes());
+    rect.extend(data);
+    rect
+}
+
+async fn update(peer: &mut DuplexStream, rectangles: &[Vec<u8>]) {
+    let mut wire = vec![0, 0];
+    wire.extend((rectangles.len() as u16).to_be_bytes());
+    wire.extend(rectangles.concat());
+    peer.write_all(&wire).await.unwrap();
+}
+
+const INCREMENTAL: &[u8] = &[3, 1, 0, 0, 0, 0, 0, 5, 0, 1];
+const FULL: &[u8] = &[3, 0, 0, 0, 0, 0, 0, 5, 0, 1];
+
+#[tokio::test(start_paused = true)]
+async fn mixed_encodings_keep_wire_order_and_channels() {
+    timeout(Duration::from_secs(3), async {
+        let (_session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+        let mut zip = flate2::Compress::new(flate2::Compression::default(), true);
+        let mut bytes = Vec::with_capacity(256);
+        zip.compress_vec(&[1, 4, 5, 6], &mut bytes, flate2::FlushCompress::Sync)
+            .unwrap();
+        let mut zrle = (bytes.len() as u32).to_be_bytes().to_vec();
+        zrle.extend(bytes);
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100)
+            .encode(&[255, 0, 0], 1, 1, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut tight = vec![
+            0x90,
+            (jpeg.len() & 127) as u8 | 128,
+            (jpeg.len() >> 7) as u8,
+        ];
+        tight.extend(jpeg);
+        update(
+            &mut peer,
+            &[
+                rectangle(0, 1, 1, 0, &[1, 2, 3, 0]),
+                rectangle(1, 1, 1, 1, &[0, 0, 0, 0]),
+                rectangle(2, 1, 1, 16, &zrle),
+                rectangle(3, 1, 1, 7, &[0x80, 9, 8, 7]),
+                rectangle(4, 1, 1, 7, &tight),
+            ],
+        )
+        .await;
+        let frame = next_frame(&mut updates).await;
+        assert_eq!(
+            &frame.bgra[..16],
+            &[1, 2, 3, 255, 1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255]
+        );
+        assert!(
+            frame.bgra[16] < 4
+                && frame.bgra[17] < 4
+                && frame.bgra[18] > 250
+                && frame.bgra[19] == 255
+        );
+        expect(&mut peer, INCREMENTAL).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn resizing_invalidates_stale_snapshots_but_same_size_preserves_pixels() {
+    timeout(Duration::from_secs(3), async {
+        let (_session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+        update(&mut peer, &[rectangle(0, 1, 1, 0, &[4, 5, 6, 0])]).await;
+        expect(&mut peer, INCREMENTAL).await;
+        update(&mut peer, &[rectangle(0, 5, 1, -308, &[0; 4])]).await;
+        assert!(
+            timeout(Duration::from_millis(100), peer.read_u8())
+                .await
+                .is_err()
+        );
+        update(&mut peer, &[rectangle(1, 1, 1, 1, &[0, 0, 0, 0])]).await;
+        expect(&mut peer, INCREMENTAL).await;
+        let f = next_frame(&mut updates).await;
+        assert_eq!(&f.bgra[..8], &[4, 5, 6, 255, 4, 5, 6, 255]);
+        update(&mut peer, &[rectangle(0, 1, 1, 0, &[9, 8, 7, 0])]).await;
+        expect(&mut peer, INCREMENTAL).await;
+        update(&mut peer, &[rectangle(0, 2, 2, -223, &[])]).await;
+        expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 2, 0, 2]).await;
+        assert!(
+            timeout(Duration::from_millis(100), updates.next())
+                .await
+                .is_err()
+        );
+        update(&mut peer, &[rectangle(0, 2, 2, 0, &[5; 16])]).await;
+        let f = next_frame(&mut updates).await;
+        assert_eq!((f.width, f.height), (2, 2));
+        assert_eq!(f.bgra, [5, 5, 5, 255].repeat(4));
+        expect(&mut peer, &[3, 1, 0, 0, 0, 0, 0, 2, 0, 2]).await;
+        update(&mut peer, &[rectangle(0, 3, 1, -308, &[0; 4])]).await;
+        expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 3, 0, 1]).await;
+    })
+    .await
+    .unwrap();
+}
+
+fn held_input(session: &mut Session) {
+    session
+        .send(Input::Key {
+            keysym: 65,
+            down: true,
+        })
+        .unwrap();
+    session
+        .send(Input::Pointer {
+            x: 9,
+            y: 4,
+            buttons: 5,
+        })
+        .unwrap();
+}
+const PRESSED: &[u8] = &[4, 1, 0, 0, 0, 0, 0, 65, 5, 5, 0, 4, 0, 0];
+const RELEASED: &[u8] = &[4, 0, 0, 0, 0, 0, 0, 65, 5, 0, 0, 4, 0, 0];
+
+#[tokio::test(start_paused = true)]
+async fn view_only_and_hidden_sessions_release_and_suppress_input() {
+    timeout(Duration::from_secs(3), async {
+        let (mut session, mut updates, mut peer) = connected(SessionOptions {
+            shared: false,
+            view_only: true,
+            visible: true,
+        })
+        .await;
+        held_input(&mut session);
+        session.send(Input::Refresh).unwrap();
+        expect(&mut peer, FULL).await;
+        session.set_view_only(false).unwrap();
+        held_input(&mut session);
+        expect(&mut peer, PRESSED).await;
+        session.set_view_only(true).unwrap();
+        expect(&mut peer, RELEASED).await;
+        held_input(&mut session);
+        session.set_view_only(false).unwrap();
+        session.send(Input::Refresh).unwrap();
+        expect(&mut peer, FULL).await;
+        held_input(&mut session);
+        expect(&mut peer, PRESSED).await;
+        session.set_visible(false).unwrap();
+        expect(&mut peer, RELEASED).await;
+        held_input(&mut session);
+        update(&mut peer, &[rectangle(0, 1, 1, 0, &[1, 2, 3, 4])]).await;
+        assert!(
+            timeout(Duration::from_millis(100), updates.next())
+                .await
+                .is_err()
+        );
+        assert!(
+            timeout(Duration::from_millis(100), peer.read_u8())
+                .await
+                .is_err()
+        );
+        session.set_visible(true).unwrap();
+        expect(&mut peer, FULL).await;
+        assert_eq!(&next_frame(&mut updates).await.bgra[..4], &[1, 2, 3, 255]);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_consumers_disconnect_and_release_on_drop() {
+    timeout(Duration::from_secs(3), async {
+        let (mut a, mut events_a, mut peer_a) = connected(SessionOptions::default()).await;
+        let (mut b, events_b, mut peer_b) = connected(SessionOptions::default()).await;
+        held_input(&mut a);
+        expect(&mut peer_a, PRESSED).await;
+        drop(a);
+        expect(&mut peer_a, RELEASED).await;
+        assert_eq!(state(&mut events_a).await, Status::Closed);
+        assert_eq!(peer_a.read(&mut [0]).await.unwrap(), 0);
+        held_input(&mut b);
+        expect(&mut peer_b, PRESSED).await;
+        drop(events_b);
+        expect(&mut peer_b, RELEASED).await;
+        assert_eq!(peer_b.read(&mut [0]).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_geometry_and_compressed_rectangles_end_session() {
+    for rect in [
+        rectangle(0, 8193, 1, -223, &[]),
+        rectangle(0, 3840, 2161, -308, &[0; 4]),
+        rectangle(5, 1, 1, 0, &[0; 4]),
+        rectangle(0, 1, 1, 1, &[0, 5, 0, 0]),
+        rectangle(0, 1, 1, 7, &[0x90, 2, 1, 2]),
+        rectangle(0, 1, 1, 16, &u32::MAX.to_be_bytes()),
+    ] {
+        timeout(Duration::from_secs(3), async {
+            let (_session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+            update(&mut peer, &[rect]).await;
+            assert_eq!(state(&mut updates).await, Status::Failed(Failure::Display));
+            assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn apple_banner_only_allows_standard_password_mode() {
+    for offered in [2_u8, 30] {
+        let (_session, mut updates, mut peer) = start();
+        handshake_started(&mut updates).await;
+        peer.write_all(b"RFB 003.889\n").await.unwrap();
+        expect(&mut peer, V38).await;
+        peer.write_all(&[2, 1, offered]).await.unwrap();
+        if offered == 2 {
+            expect(&mut peer, &[2]).await;
+        } else {
+            assert_eq!(
+                state(&mut updates).await,
+                Status::Failed(Failure::UnsupportedSecurity)
+            );
+            assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_flushes_releases_on_worker_threads() {
+    timeout(Duration::from_secs(10), async {
+        for _ in 0..50 {
+            let (mut session, mut events, mut peer) = connected(SessionOptions::default()).await;
+            held_input(&mut session);
+            expect(&mut peer, PRESSED).await;
+            drop(session);
+            expect(&mut peer, RELEASED).await;
+            assert_eq!(state(&mut events).await, Status::Closed);
+            assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[path = "rfb/endurance.rs"]
+mod endurance;

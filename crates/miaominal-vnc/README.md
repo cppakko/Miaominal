@@ -1,4 +1,4 @@
-# VNC prototype
+# Embedded VNC
 
 Start the standalone desktop from the workspace root.
 
@@ -23,9 +23,15 @@ In-app SSH routing and saved hosts are outside this prototype.
   negotiates RFB 3.3, 3.7 or 3.8 on the original stream and permits only
   VncAuth. It presents the checked offer to the connector and consumes its
   duplicate version echo. No upstream fork or local listener is required.
-- Only Raw is advertised. The driver applies every rectangle to an opaque
-  BGRA buffer and limits delivery to one queued snapshot. It issues another
-  incremental request after publishing a changed image.
+- Raw, CopyRect, ZRLE and Tight (including JPEG) update an opaque BGRA
+  framebuffer in wire order. A screen can be up to 8192 pixels on either
+  side and 8,294,400 pixels total. JPEG dimensions must match the rectangle.
+  Legacy and extended server resizes are accepted. Same-size announcements
+  preserve pixels. The client never requests a resolution change.
+- The driver publishes the latest changed snapshot at up to 30 Hz and
+  throttles refresh requests. Hidden sessions retain the framebuffer and
+  stop publishing. Read-only mode blocks input at the protocol boundary.
+  Hiding, enabling read-only mode or disconnecting releases held inputs.
 - The application filters the upstream `vnc` log target because the decoder
   can log server-controlled content. The example installs no logger. The
   connector and input widget may hold temporary password allocations.
@@ -63,3 +69,13 @@ separate copy of the current configuration directory and restore
 `sessions.pre-vnc.toml` as `sessions.toml`. Changes since the snapshot
 will be absent. This restores configuration only. Re-enter credentials
 that were removed during a protocol change.
+
+Two ignored release-mode checks exercise full-screen Tight fills and four
+simulated desktops. The latter runs for two hours. Both use in-memory
+duplex streams. Timing covers protocol processing and delivery of CPU
+snapshots, excluding GPU presentation and real network latency.
+
+```sh
+cargo test --locked --release -p miaominal-vnc --test rfb synthetic_frame_rate -- --ignored --nocapture
+cargo test --locked --release -p miaominal-vnc --test rfb four_sessions_two_hours -- --ignored --nocapture
+```

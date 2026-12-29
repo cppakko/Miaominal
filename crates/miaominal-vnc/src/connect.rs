@@ -5,24 +5,82 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::sync::watch;
+use vnc::X11Event;
 use vnc::{PixelFormat, VncClient, VncConnector, VncEncoding, VncError};
 use zeroize::Zeroizing;
 
 const VNC_AUTH: u8 = 2;
+const ENCODINGS: [VncEncoding; 7] = [
+    VncEncoding::CopyRect,
+    VncEncoding::Zrle,
+    VncEncoding::Tight,
+    VncEncoding::Raw,
+    VncEncoding::DesktopSizePseudo,
+    VncEncoding::ExtendedDesktopSizePseudo,
+    VncEncoding::LastRectPseudo,
+];
+
+/// vnc-rs input() acknowledges enqueue, while close() can preempt its writer.
+/// Count accepted wire bytes so teardown can wait for releases without storing
+/// any input data or holding the receive lock. No server reply is required.
+pub(crate) struct Client {
+    pub inner: VncClient,
+    written: watch::Receiver<u64>,
+    queued: u64,
+}
+
+impl Client {
+    pub async fn send(&mut self, event: X11Event) -> Result<(), Failure> {
+        let bytes = match event {
+            X11Event::KeyEvent(_) => 8,
+            X11Event::PointerEvent(_) => 6,
+            X11Event::Refresh | X11Event::FullRefresh => 10,
+            _ => return Err(Failure::InputStalled),
+        };
+        self.inner
+            .input(event)
+            .await
+            .map_err(|_| Failure::Disconnected)?;
+        self.queued += bytes;
+        Ok(())
+    }
+
+    pub async fn drain(&mut self) {
+        let _ = self
+            .written
+            .wait_for(|written| *written >= self.queued)
+            .await;
+    }
+}
 
 pub(crate) async fn handshake<S>(
     stream: S,
     mut password: Zeroizing<String>,
-) -> Result<VncClient, Failure>
+    shared: bool,
+) -> Result<Client, Failure>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
     let stream = PasswordStream::negotiate(stream).await?;
-    VncConnector::new(stream)
+    let written = stream.written.subscribe();
+    // The adapter consumes the version echo. Remaining writes are the security
+    // selection (3.7+), response, ClientInit, pixel format, encodings and initial request.
+    let queued = u64::from(stream.echo != b"RFB 003.003\n")
+        + 16
+        + 1
+        + 20
+        + 4
+        + 4 * ENCODINGS.len() as u64
+        + 10;
+    let mut connector = VncConnector::new(stream)
         .set_auth_method(async move { Ok(std::mem::take(&mut *password)) })
-        .allow_shared(true)
-        .set_pixel_format(PixelFormat::bgra())
-        .add_encoding(VncEncoding::Raw)
+        .allow_shared(shared)
+        .set_pixel_format(PixelFormat::bgra());
+    for encoding in ENCODINGS {
+        connector = connector.add_encoding(encoding);
+    }
+    let inner = connector
         .build()
         .map_err(|_| Failure::Handshake)?
         .try_start()
@@ -32,7 +90,12 @@ where
             VncError::WrongPassword | VncError::General(_) => Failure::Authentication,
             VncError::InvalidImageData | VncError::WrongPixelFormat => Failure::Display,
             _ => Failure::Handshake,
-        })
+        })?;
+    Ok(Client {
+        inner,
+        written,
+        queued,
+    })
 }
 
 // vnc-rs 0.6.1 prefers None even with a password callback. Check the actual
@@ -43,6 +106,7 @@ struct PasswordStream<S> {
     stream: S,
     preface: io::Cursor<Vec<u8>>,
     echo: &'static [u8],
+    written: watch::Sender<u64>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> PasswordStream<S> {
@@ -55,7 +119,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PasswordStream<S> {
         let banner: &'static [u8; 12] = match &version {
             b"RFB 003.003\n" => b"RFB 003.003\n",
             b"RFB 003.007\n" => b"RFB 003.007\n",
-            b"RFB 003.008\n" => b"RFB 003.008\n",
+            // Apple's 003.889 banner also accepts a standard 3.8 offer.
+            // Only password mode is supported, never ARD account authentication.
+            b"RFB 003.008\n" | b"RFB 003.889\n" => b"RFB 003.008\n",
             _ => return Err(Failure::Handshake),
         };
         stream
@@ -86,6 +152,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PasswordStream<S> {
             stream,
             preface: io::Cursor::new(preface),
             echo: banner,
+            written: watch::channel(0).0,
         })
     }
 }
@@ -111,7 +178,11 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PasswordStream<S> {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         if self.echo.is_empty() {
-            return Pin::new(&mut self.stream).poll_write(cx, buf);
+            let result = Pin::new(&mut self.stream).poll_write(cx, buf);
+            if let Poll::Ready(Ok(count)) = result {
+                self.written.send_modify(|n| *n += count as u64);
+            }
+            return result;
         }
         let n = buf.len().min(self.echo.len());
         if buf[..n] != self.echo[..n] {

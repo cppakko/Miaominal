@@ -6,10 +6,12 @@ license.workspace = true
 publish = false
 
 [dependencies]
+image = { workspace = true, features = ["jpeg"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 vnc.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

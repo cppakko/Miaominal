@@ -1,5 +1,9 @@
 use crate::{Failure, Frame, Input, connect, input};
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
@@ -7,7 +11,7 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::{MissedTickBehavior, interval, timeout},
 };
-use vnc::{VncClient, VncEvent, X11Event};
+use vnc::{VncEvent, X11Event};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,22 +30,72 @@ pub enum Update {
 
 pub struct Updates {
     status: mpsc::UnboundedReceiver<Status>,
-    frames: mpsc::Receiver<Frame>,
+    ready: mpsc::Receiver<()>,
+    latest: Latest,
 }
 
-impl Updates {
-    pub async fn next(&mut self) -> Option<Update> {
-        tokio::select! {
-            biased;
-            status = self.status.recv() => status.map(Update::State),
-            Some(image) = self.frames.recv() => Some(Update::Image(image)),
+// The signal and the full snapshot are separate so a slow consumer takes
+// the newest frame, without blocking on decode or an extra pixel copy.
+type Latest = Arc<Mutex<Option<Frame>>>;
+
+struct Images {
+    ready: mpsc::Sender<()>,
+    latest: Latest,
+}
+
+impl Images {
+    fn publish(&self, image: Option<Frame>) {
+        let notify = image.is_some();
+        let old = std::mem::replace(&mut *self.latest.lock().unwrap(), image);
+        drop(old);
+        if notify {
+            let _ = self.ready.try_send(());
         }
     }
 }
 
+impl Updates {
+    pub async fn next(&mut self) -> Option<Update> {
+        loop {
+            tokio::select! {
+                biased;
+                status = self.status.recv() => return status.map(Update::State),
+                Some(()) = self.ready.recv() => {
+                    if let Some(frame) = self.latest.lock().unwrap().take() {
+                        return Some(Update::Image(frame));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionOptions {
+    pub shared: bool,
+    pub view_only: bool,
+    pub visible: bool,
+}
+
+impl Default for SessionOptions {
+    fn default() -> Self {
+        Self {
+            shared: true,
+            view_only: false,
+            visible: true,
+        }
+    }
+}
+
+enum Command {
+    Input(Input),
+    ViewOnly(bool),
+    Visible(bool),
+}
+
 /// Dropping the handle cancels the connection, including a pending handshake.
 pub struct Session {
-    input: mpsc::Sender<Input>,
+    input: mpsc::Sender<Command>,
     stop: Option<oneshot::Sender<Failure>>,
 }
 
@@ -52,6 +106,16 @@ impl Session {
         host: &str,
         port: u16,
         password: Zeroizing<String>,
+    ) -> Result<(Self, Updates), Failure> {
+        Self::direct_with_options(runtime, host, port, password, SessionOptions::default())
+    }
+
+    pub fn direct_with_options(
+        runtime: &Handle,
+        host: &str,
+        port: u16,
+        password: Zeroizing<String>,
+        options: SessionOptions,
     ) -> Result<(Self, Updates), Failure> {
         let host = host.trim().to_owned();
         if host.is_empty() || port == 0 {
@@ -71,6 +135,7 @@ impl Session {
                 Ok(stream)
             },
             password,
+            options,
         )
     }
 
@@ -82,13 +147,26 @@ impl Session {
     where
         S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
     {
-        Self::start(runtime, async move { Ok(stream) }, password)
+        Self::over_stream_with_options(runtime, stream, password, SessionOptions::default())
+    }
+
+    pub fn over_stream_with_options<S>(
+        runtime: &Handle,
+        stream: S,
+        password: Zeroizing<String>,
+        options: SessionOptions,
+    ) -> Result<(Self, Updates), Failure>
+    where
+        S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
+    {
+        Self::start(runtime, async move { Ok(stream) }, password, options)
     }
 
     fn start<S>(
         runtime: &Handle,
         transport: impl Future<Output = Result<S, Failure>> + Send + 'static,
         password: Zeroizing<String>,
+        options: SessionOptions,
     ) -> Result<(Self, Updates), Failure>
     where
         S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
@@ -97,29 +175,58 @@ impl Session {
             return Err(Failure::InvalidPassword);
         }
         let (input, events) = mpsc::channel(256);
-        let (stop, cancel) = oneshot::channel();
+        let (stop, mut cancel) = oneshot::channel();
         // At most four transitions per session. Frames have their own bounded slot.
         let (states, status) = mpsc::unbounded_channel();
-        let (images, frames) = mpsc::channel(1);
+        let (notify, ready) = mpsc::channel(1);
+        let latest = Latest::default();
+        let images = Images {
+            ready: notify,
+            latest: latest.clone(),
+        };
         runtime.spawn(async move {
-            let run = async {
+            let connect = async {
                 let _ = states.send(Status::Connecting);
                 let stream = transport.await?;
                 let _ = states.send(Status::Handshaking);
-                let client = timeout(
+                timeout(
                     Duration::from_secs(20),
-                    connect::handshake(stream, password),
+                    connect::handshake(stream, password, options.shared),
                 )
                 .await
-                .map_err(|_| Failure::HandshakeTimeout)??;
-                let _ = states.send(Status::Connected);
-                drive(client, events, images).await
+                .map_err(|_| Failure::HandshakeTimeout)?
             };
+            let mut client = tokio::select! {
+                biased;
+                stop = &mut cancel => {
+                    let _ = states.send(stop.map_or(Status::Closed, Status::Failed));
+                    return;
+                }
+                _ = images.ready.closed() => return,
+                result = connect => match result {
+                    Ok(client) => client,
+                    Err(err) => {
+                        let _ = states.send(Status::Failed(err));
+                        return;
+                    }
+                }
+            };
+            let _ = states.send(Status::Connected);
+            let mut held = input::Held::default();
             let result = tokio::select! {
                 biased;
                 stop = cancel => stop.map_or(Status::Closed, Status::Failed),
-                result = run => result.map_or_else(Status::Failed, |_| Status::Closed),
+                result = drive(&mut client, &mut held, events, images, options) =>
+                    result.map_or_else(Status::Failed, |_| Status::Closed),
             };
+            // The receive future is gone. Give the network task a bounded
+            // chance to flush any synthetic releases before closing.
+            let _ = timeout(Duration::from_millis(100), async {
+                let _ = held.send(&mut client, Input::Release).await;
+                client.drain().await;
+            })
+            .await;
+            let _ = client.inner.close().await;
             let _ = states.send(result);
         });
         Ok((
@@ -127,12 +234,28 @@ impl Session {
                 input,
                 stop: Some(stop),
             },
-            Updates { status, frames },
+            Updates {
+                status,
+                ready,
+                latest,
+            },
         ))
     }
 
     pub fn send(&mut self, input: Input) -> Result<(), Failure> {
-        self.input.try_send(input).map_err(|err| match err {
+        self.enqueue(Command::Input(input))
+    }
+
+    pub fn set_view_only(&mut self, view_only: bool) -> Result<(), Failure> {
+        self.enqueue(Command::ViewOnly(view_only))
+    }
+
+    pub fn set_visible(&mut self, visible: bool) -> Result<(), Failure> {
+        self.enqueue(Command::Visible(visible))
+    }
+
+    fn enqueue(&mut self, command: Command) -> Result<(), Failure> {
+        self.input.try_send(command).map_err(|err| match err {
             mpsc::error::TrySendError::Full(_) => {
                 if let Some(stop) = self.stop.take() {
                     let _ = stop.send(Failure::InputStalled);
@@ -145,41 +268,101 @@ impl Session {
 }
 
 async fn drive(
-    client: VncClient,
-    mut input: mpsc::Receiver<Input>,
-    images: mpsc::Sender<Frame>,
+    client: &mut connect::Client,
+    held: &mut input::Held,
+    mut input: mpsc::Receiver<Command>,
+    images: Images,
+    mut options: SessionOptions,
 ) -> Result<(), Failure> {
     let mut frame = Frame::default();
     let mut dirty = false;
-    let mut held = input::Held::default();
-    let mut tick = interval(Duration::from_millis(33));
+    let mut refresh = None;
+    let mut tick = interval(Duration::from_secs_f64(1. / 30.));
+    tick.reset();
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
-        // recv_event holds vnc-rs's client lock. select! drops the losing
-        // future before input() runs, even if the remote screen is idle.
+        // recv_event holds the client's lock. Drop that future before any
+        // input, refresh or close, including when the server sends nothing.
         tokio::select! {
-            event = client.recv_event() => match event.map_err(|_| Failure::Disconnected)? {
-                VncEvent::SetResolution(screen) => frame.resize(screen)?,
-                VncEvent::RawImage(rect, bytes) => {
-                    frame.raw(rect, &bytes)?;
-                    dirty = true;
+            event = client.inner.recv_event() => {
+                let mut changed = true;
+                match event.map_err(|_| Failure::Disconnected)? {
+                    VncEvent::RawImage(rect, bytes) => frame.raw(rect, &bytes)?,
+                    VncEvent::Copy(dst, src) => frame.copy(dst, src)?,
+                    VncEvent::JpegImage(rect, bytes) => frame.jpeg(rect, &bytes)?,
+                    VncEvent::SetResolution(screen) => {
+                        let first = frame.width == 0;
+                        if frame.resize(screen)? && !first {
+                            dirty = false;
+                            images.publish(None);
+                            refresh = Some(X11Event::FullRefresh);
+                        }
+                        changed = false;
+                    }
+                    VncEvent::DesktopUpdate(update) => {
+                        if let Some(layout) = update.layout
+                            && frame.resize((layout.width, layout.height).into())?
+                        {
+                            dirty = false;
+                            images.publish(None);
+                            refresh = Some(X11Event::FullRefresh);
+                        }
+                        changed = false;
+                    }
+                    VncEvent::Bell | VncEvent::Text(_) => continue,
+                    _ => return Err(Failure::Display),
                 }
-                VncEvent::Bell | VncEvent::Text(_) => {}
-                VncEvent::Error(_) => return Err(Failure::Disconnected),
-                _ => return Err(Failure::Display),
+                if changed {
+                    dirty = true;
+                    refresh.get_or_insert(X11Event::Refresh);
+                }
             },
             command = input.recv() => {
-                timeout(Duration::from_secs(2), held.send(&client, command.ok_or(Failure::Disconnected)?))
+                let action = match command {
+                    Some(Command::Visible(visible)) => {
+                        if options.visible == visible { continue; }
+                        options.visible = visible;
+                        if visible {
+                            refresh = Some(X11Event::FullRefresh);
+                            continue;
+                        }
+                        images.publish(None);
+                        Input::Release
+                    }
+                    Some(Command::ViewOnly(value)) => {
+                        options.view_only = value;
+                        if !value { continue; }
+                        Input::Release
+                    }
+                    Some(Command::Input(Input::Refresh)) => {
+                        refresh = Some(X11Event::FullRefresh);
+                        continue;
+                    }
+                    Some(Command::Input(Input::Release)) => Input::Release,
+                    Some(Command::Input(_)) if !options.visible || options.view_only => continue,
+                    Some(Command::Input(Input::Pointer { x, y, buttons })) => {
+                        if frame.width == 0 { continue; }
+                        Input::Pointer { x: x.min(frame.width - 1), y: y.min(frame.height - 1), buttons }
+                    }
+                    Some(Command::Input(action)) => action,
+                    None => return Ok(()),
+                };
+                timeout(Duration::from_secs(2), held.send(client, action))
                     .await.map_err(|_| Failure::InputStalled)??;
             }
-            _ = tick.tick(), if dirty => {
-                if let Ok(slot) = images.try_reserve() {
-                    slot.send(frame.clone());
+            _ = tick.tick(), if options.visible && (dirty || refresh.is_some()) => {
+                // Merge only full display snapshots. Never skip an incremental
+                // rectangle or stall the decoder behind a slow/hidden view.
+                if dirty {
+                    images.publish(Some(frame.clone()));
                     dirty = false;
-                    input::send(&client, X11Event::Refresh).await?;
+                }
+                if let Some(request) = refresh.take() {
+                    timeout(Duration::from_secs(2), client.send(request))
+                        .await.map_err(|_| Failure::InputStalled)??;
                 }
             }
-            _ = images.closed() => return Err(Failure::Disconnected),
+            _ = images.ready.closed() => return Ok(()),
         }
     }
 }

@@ -6783,6 +6783,8 @@ dependencies = [
 name = "miaominal-vnc"
 version = "0.3.1"
 dependencies = [
+ "flate2",
+ "image",
  "thiserror 2.0.18",
  "tokio",
  "vnc-rs",
