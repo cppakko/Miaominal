@@ -103,7 +103,12 @@ impl TestForwardServer {
         let public_key = host_key.public_key().clone();
         let config = Arc::new(server::Config {
             server_id: SshId::Standard("SSH-2.0-Miaominal-Forward-Desktop-Test".into()),
-            methods: russh::MethodSet::from(&[russh::MethodKind::Password][..]),
+            methods: russh::MethodSet::from(
+                &[
+                    russh::MethodKind::Password,
+                    russh::MethodKind::KeyboardInteractive,
+                ][..],
+            ),
             auth_rejection_time: Duration::ZERO,
             auth_rejection_time_initial: Some(Duration::ZERO),
             keys: vec![host_key],
@@ -163,6 +168,35 @@ impl server::Handler for ForwardServerHandler {
             Auth::Accept
         } else {
             Auth::reject()
+        })
+    }
+
+    async fn auth_keyboard_interactive(
+        &mut self,
+        user: &str,
+        _: &str,
+        response: Option<server::Response<'_>>,
+    ) -> Result<Auth, Self::Error> {
+        if user != "tester" {
+            return Ok(Auth::reject());
+        }
+        if let Some(mut response) = response {
+            if response
+                .next()
+                .is_some_and(|value| value.as_ref() == b"fixture-answer")
+                && response.next().is_none()
+            {
+                self.state
+                    .authentications
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Ok(Auth::Accept);
+            }
+            return Ok(Auth::reject());
+        }
+        Ok(Auth::Partial {
+            name: "Test challenge".into(),
+            instructions: "One reply".into(),
+            prompts: vec![("Token".into(), false)].into(),
         })
     }
 
@@ -1379,3 +1413,7 @@ fn vnc_over_direct_tcpip_receives_pixels_and_closes_idle_channel() {
         .expect("RFB over SSH stalled");
     });
 }
+
+#[cfg(feature = "embedded-vnc")]
+#[path = "vnc/connection.rs"]
+mod vnc;

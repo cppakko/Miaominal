@@ -5,7 +5,7 @@ mod error;
 mod framebuffer;
 mod input;
 
-pub use driver::{Session, SessionOptions, Status, Update, Updates};
+pub use driver::{Frames, Session, SessionOptions, Status, Update, Updates};
 pub use error::Failure;
 pub use framebuffer::Frame;
 pub use input::Input;

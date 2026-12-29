@@ -29,6 +29,8 @@ pub struct AppServices {
     pub agent_service: AgentService,
     pub port_forward_manager: PortForwardManager,
     pub rdp_service: crate::RdpService,
+    #[cfg(feature = "embedded-vnc")]
+    pub vnc_service: crate::VncService,
     pub ssh_bridge_service: SshBridgeService,
     pub open_ssh_integration_service: OpenSshIntegrationService,
 }
@@ -62,6 +64,9 @@ impl AppServices {
             AgentService::new(runtime.clone(), secrets.clone(), known_hosts.clone());
         let port_forward_manager =
             PortForwardManager::new(runtime.clone(), secrets.clone(), known_hosts.clone());
+        #[cfg(feature = "embedded-vnc")]
+        let vnc_service =
+            crate::VncService::new(runtime.clone(), secrets.clone(), known_hosts.clone());
         let rdp_service =
             crate::RdpService::new(runtime.clone(), secrets.clone(), known_hosts.clone());
         runtime.spawn_blocking(|| {
@@ -117,6 +122,8 @@ impl AppServices {
             agent_service,
             port_forward_manager,
             rdp_service,
+            #[cfg(feature = "embedded-vnc")]
+            vnc_service,
             ssh_bridge_service,
             open_ssh_integration_service,
         }
@@ -264,6 +271,10 @@ impl AppServices {
             .refresh_routes(sessions.clone(), proxies.clone());
         services
             .port_forward_manager
+            .replace_catalogs(sessions.clone(), proxies.clone());
+        #[cfg(feature = "embedded-vnc")]
+        services
+            .vnc_service
             .replace_catalogs(sessions.clone(), proxies.clone());
         services
             .rdp_service

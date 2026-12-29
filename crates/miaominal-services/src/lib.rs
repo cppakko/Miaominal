@@ -8,7 +8,13 @@ mod app_services;
 #[path = "services/embedded_rdp.rs"]
 pub mod embedded_rdp;
 #[cfg(feature = "embedded-vnc")]
-pub use miaominal_vnc as embedded_vnc;
+#[path = "services/embedded_vnc.rs"]
+pub mod embedded_vnc;
+#[cfg(feature = "embedded-vnc")]
+#[path = "services/vnc_service.rs"]
+mod vnc_service;
+#[cfg(feature = "embedded-vnc")]
+pub use vnc_service::VncService;
 #[cfg(feature = "desktop")]
 #[path = "services/rdp_service.rs"]
 mod rdp_service;

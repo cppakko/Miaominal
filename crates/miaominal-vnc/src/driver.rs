@@ -30,6 +30,11 @@ pub enum Update {
 
 pub struct Updates {
     status: mpsc::UnboundedReceiver<Status>,
+    frames: Frames,
+}
+
+/// A single-consumer, latest-frame stream. A slow renderer cannot block status or input.
+pub struct Frames {
     ready: mpsc::Receiver<()>,
     latest: Latest,
 }
@@ -54,18 +59,27 @@ impl Images {
     }
 }
 
-impl Updates {
-    pub async fn next(&mut self) -> Option<Update> {
-        loop {
-            tokio::select! {
-                biased;
-                status = self.status.recv() => return status.map(Update::State),
-                Some(()) = self.ready.recv() => {
-                    if let Some(frame) = self.latest.lock().unwrap().take() {
-                        return Some(Update::Image(frame));
-                    }
-                }
+impl Frames {
+    pub async fn next(&mut self) -> Option<Frame> {
+        while self.ready.recv().await.is_some() {
+            if let Some(frame) = self.latest.lock().unwrap().take() {
+                return Some(frame);
             }
+        }
+        None
+    }
+}
+
+impl Updates {
+    pub fn split(self) -> (mpsc::UnboundedReceiver<Status>, Frames) {
+        (self.status, self.frames)
+    }
+
+    pub async fn next(&mut self) -> Option<Update> {
+        tokio::select! {
+            biased;
+            status = self.status.recv() => status.map(Update::State),
+            Some(frame) = self.frames.next() => Some(Update::Image(frame)),
         }
     }
 }
@@ -236,8 +250,7 @@ impl Session {
             },
             Updates {
                 status,
-                ready,
-                latest,
+                frames: Frames { ready, latest },
             },
         ))
     }
