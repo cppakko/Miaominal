@@ -120,37 +120,32 @@ impl SettingsStore {
     }
 
     pub fn update<F: FnOnce(&mut AppSettings)>(&mut self, f: F) -> bool {
+        self.update_inner(f, true).unwrap_or_else(|error| {
+            log::warn!("failed to update settings: {error:?}");
+            false
+        })
+    }
+
+    /// Commit through the normal locks without installing a process-global
+    /// theme. A background writer may finish after a newer UI preview.
+    pub fn update_unpublished(&mut self, f: impl FnOnce(&mut AppSettings)) -> Result<bool> {
+        self.update_inner(f, false)
+    }
+
+    fn update_inner(&mut self, f: impl FnOnce(&mut AppSettings), publish: bool) -> Result<bool> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
-        let _lock = match SettingsFileLock::acquire(&self.settings_file) {
-            Ok(lock) => lock,
-            Err(error) => {
-                log::warn!("failed to lock settings before update: {error:?}");
-                return false;
-            }
-        };
-        let latest = match self.latest_settings_unlocked() {
-            Ok(settings) => settings,
-            Err(error) => {
-                log::warn!("failed to reload settings before update: {error:?}");
-                return false;
-            }
-        };
+        let _lock = SettingsFileLock::acquire(&self.settings_file)?;
+        let latest = self.latest_settings_unlocked()?;
         let mut next = latest.clone();
         f(&mut next);
-        match self.replace_against_latest_unlocked(next, latest) {
-            Ok(changed) => changed,
-            Err(error) => {
-                log::warn!("failed to persist settings: {error:?}");
-                false
-            }
-        }
+        self.replace_against_latest_unlocked(next, latest, publish)
     }
 
     pub fn replace(&mut self, settings: AppSettings) -> Result<bool> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
         let _lock = SettingsFileLock::acquire(&self.settings_file)?;
         let latest = self.latest_settings_unlocked()?;
-        self.replace_against_latest_unlocked(settings, latest)
+        self.replace_against_latest_unlocked(settings, latest, true)
     }
 
     fn latest_settings_unlocked(&self) -> Result<AppSettings> {
@@ -165,6 +160,7 @@ impl SettingsStore {
         &mut self,
         mut settings: AppSettings,
         latest: AppSettings,
+        publish: bool,
     ) -> Result<bool> {
         settings.sanitize();
         validate_settings(&settings)?;
@@ -174,7 +170,9 @@ impl SettingsStore {
             persist_settings_document_unlocked(&self.settings_file, &settings)?;
         }
         self.settings = settings;
-        install(self.settings.clone());
+        if publish {
+            install(self.settings.clone());
+        }
         Ok(settings_changed)
     }
 

@@ -3556,6 +3556,7 @@ mod tests {
                         0.0,
                     ),
                     24.0,
+                    crate::ui::components::animation::WorkspaceEntrance::COMPLETE,
                 ))
         }
     }
@@ -4609,6 +4610,7 @@ mod tests {
                                 0.0,
                             ),
                             24.0,
+                            crate::ui::components::animation::WorkspaceEntrance::COMPLETE,
                         ),
                     ))
             }

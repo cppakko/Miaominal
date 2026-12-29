@@ -1084,8 +1084,12 @@ impl AppView {
             }
             AppCommand::ImportProfilesRequested(source) => {
                 let controller = self.controllers.hosts.clone();
+                let settings = self.controllers.settings.clone();
+                let callback = settings
+                    .read(cx)
+                    .onboarding_import_callback(settings.clone());
                 controller.update(cx, |controller, cx| {
-                    controller.import_profiles_from_source(*source, window, cx);
+                    controller.import_profiles_from_source(*source, callback, window, cx);
                 });
             }
             AppCommand::SessionEventApplied { tab_id, outcome } => {

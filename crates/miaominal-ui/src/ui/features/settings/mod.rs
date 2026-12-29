@@ -36,13 +36,8 @@ use crate::ui::contracts::settings::{
 use crate::ui::i18n;
 use crate::ui::utils::format_local_timestamp;
 use gpui_kit::component::{
-    Icon, IconName, Sizable as _,
-    color_picker::{ColorPicker, ColorPickerState},
-    h_flex,
-    input::InputState,
-    scroll::ScrollableElement,
-    select::SelectState,
-    v_flex,
+    Icon, IconName, Sizable as _, color_picker::ColorPicker, h_flex, input::InputState,
+    scroll::ScrollableElement, select::SelectState, v_flex,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -76,7 +71,7 @@ mod rdp;
 mod sync_status;
 use bridge_security_notification::*;
 use labels::*;
-pub(in crate::ui) use onboarding::render_onboarding_page;
+pub(in crate::ui) use onboarding::{render_onboarding_page, render_workspace_entrance};
 pub(in crate::ui) use page::render_settings_page;
 use provider_labels::*;
 pub(in crate::ui) use sync_status::sync_status_summary;

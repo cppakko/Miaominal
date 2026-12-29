@@ -495,6 +495,7 @@ impl HostsController {
         on_add_port_forwarding: impl Fn(String, &mut Window, &mut App) + 'static,
         layout: CatalogLayout,
         inset: f32,
+        entrance: crate::ui::components::animation::WorkspaceEntrance,
     ) -> gpui_kit::AnyElement {
         let colors = ShellColors::current();
         let actions =
@@ -509,6 +510,7 @@ impl HostsController {
                 .size(layout.empty_state_size)
                 .build_page()
                 .pb(space(layout.nav_clearance))
+                .opacity(entrance.reveal(0.46, 0.83))
                 .id("hosts-empty-region")
                 .test_support()
         };
@@ -554,6 +556,7 @@ impl HostsController {
                 .collect();
             body = body.child(
                 div()
+                    .opacity(entrance.reveal(0.38, 0.66))
                     .w_full()
                     .flex_shrink_0()
                     .px(space(inset))
@@ -592,7 +595,8 @@ impl HostsController {
         let items = page
             .visible
             .into_iter()
-            .map(|index| {
+            .enumerate()
+            .map(|(order, index)| {
                 let profile = &profiles[index];
                 let marker = page
                     .groups
@@ -601,7 +605,7 @@ impl HostsController {
                     .unwrap_or_default();
                 (
                     SharedString::from(format!("library-host-{}-layout", profile.id)),
-                    (index, marker),
+                    (order, index, marker),
                 )
             })
             .collect();
@@ -611,7 +615,7 @@ impl HostsController {
             layout.columns(),
             1.0,
             items,
-            move |(index, marker), width, height, cx| {
+            move |(order, index, marker), width, height, cx| {
                 let profiles = controller.read(cx).profiles();
                 let Some(profile) = profiles.get(index) else {
                     return div().into_any_element();
@@ -622,7 +626,7 @@ impl HostsController {
                 } else {
                     marker.for_profile(profile)
                 };
-                profile_item(
+                let card = profile_item(
                     controller.clone(),
                     actions.clone(),
                     profile,
@@ -634,7 +638,19 @@ impl HostsController {
                     },
                     is_editing,
                     cx,
-                )
+                );
+                if !entrance.active() {
+                    return card;
+                }
+                let start = 0.46 + (order.min(7) as f32) * 0.032;
+                let t = entrance.reveal(start, start + 0.30);
+                div()
+                    .size_full()
+                    .relative()
+                    .top(space(17.0 * (1.0 - t)))
+                    .opacity(t)
+                    .child(card)
+                    .into_any_element()
             },
         );
         body.child(
@@ -642,6 +658,7 @@ impl HostsController {
                 .flex_shrink_0()
                 .px(space(inset))
                 .pb(space(ShellMetrics::SEARCH_GAP))
+                .opacity(entrance.reveal(0.42, 0.7))
                 .child(controls),
         )
         .child(

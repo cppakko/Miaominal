@@ -309,6 +309,7 @@ pub(in crate::ui::shell) struct TabDragDetachState {
 }
 
 pub(in crate::ui::shell) struct ShellState {
+    pub(in crate::ui::shell) entrance: crate::ui::components::animation::WorkspaceEntrance,
     pub(in crate::ui::shell) sidebar_section: SidebarSection,
     pub(in crate::ui::shell) page_editor_sidebar_transition: Option<PageEditorSidebarTransition>,
     pub(in crate::ui::shell) visible_page_editor_sidebar: Option<PageEditorSidebarKind>,
@@ -319,6 +320,7 @@ pub(in crate::ui::shell) struct ShellState {
 impl Default for ShellState {
     fn default() -> Self {
         Self {
+            entrance: crate::ui::components::animation::WorkspaceEntrance::COMPLETE,
             sidebar_section: SidebarSection::Hosts,
             page_editor_sidebar_transition: None,
             visible_page_editor_sidebar: None,

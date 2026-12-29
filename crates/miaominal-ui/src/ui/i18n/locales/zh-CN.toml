@@ -444,18 +444,41 @@ message = "本地数据已经清除，但当前窗口无法自动重建。"
 
 [onboarding.hero]
 title = "欢迎使用 Miaominal"
-subtitle = "集 SSH 会话、SFTP 传输与加密配置同步于一体的桌面终端。"
+subtitle = "连接远程主机、传输文件，或让 AI 助手解读终端输出。"
 
 [onboarding.import]
+openssh = "SSH 配置文件"
+putty = "注册表文件 · .reg"
+securecrt = "会话文件 · .xml"
+finalshell = "连接文件 · .json"
+back = "返回"
+retry = "重新选择文件"
+total = "累计导入 {count} 个配置"
+done = "已导入 {count} 个配置"
+later = "稍后导入"
+busy = "等待选择或读取配置文件…"
+success = "成功导入 {count} 个配置"
+success_note = "已另存为新的 SSH 配置，原有配置保持不变。"
+partial = "已导入 {count} 个配置，存在 {issues} 条警告"
+partial_note = "请查看下面的问题，避免重复导入已保存的配置。"
+failed = "导入失败，未新增配置"
+expand = "查看详情"
+collapse = "收起详情"
 title = "导入已有配置"
-subtitle = "从其他终端导入已有主机配置，也可稍后在设置中导入。"
-supported_sources = "支持导入格式"
+subtitle = "选择来源并打开配置文件，也可以稍后在设置中导入。"
 
 [onboarding.preferences]
-title = "基础外观与排版"
-subtitle = "选择主题配色与常用字体，调整会立即生效。"
+accent = "主题色"
+size = "终端字号"
+amber = "琥珀"
+blue = "蓝色"
+indigo = "靛蓝"
+jade = "青绿"
+violet = "紫色"
+rose = "玫瑰"
+title = "外观与排版"
+subtitle = "选一个主题色，试试终端里的文字大小。"
 advanced_title = "更多字体与鼠标选项"
-advanced_description = "字体回退、终端行高与右键菜单行为"
 
 [onboarding.security]
 title = "保护 Portable 数据"
@@ -471,10 +494,7 @@ status_ready = "已解锁"
 
 [onboarding.finish]
 title = "一切就绪"
-congratulations_description = "基础设置已经完成，随时可以开始使用 Miaominal。"
-summary_language = "界面语言"
-summary_theme = "界面外观"
-summary_security = "本地机密库"
+congratulations_description = "你可以随时在设置中调整这些选项。"
 summary_security_ready = "已解锁"
 
 [onboarding.steps]
@@ -484,17 +504,12 @@ security = "安全"
 import = "导入"
 finish = "完成"
 
-[onboarding.rail]
-portable_badge = "便携模式"
-step_optional = "可选"
-
 [onboarding.navigation]
 step_counter = "第 {current} 步，共 {total} 步"
 back = "上一步"
 next = "下一步"
 get_started = "开始设置"
-finish = "开始使用 Miaominal"
-security_gate_hint = "请先完成上方安全存储配置"
+finish = "进入工作区"
 
 [settings.key_bindings.workspace_group]
 title = "工作区"

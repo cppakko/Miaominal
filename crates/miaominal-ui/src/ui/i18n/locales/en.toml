@@ -448,18 +448,41 @@ message = "Local data was cleared, but the window could not be rebuilt automatic
 
 [onboarding.hero]
 title = "Welcome to Miaominal"
-subtitle = "A desktop terminal for SSH sessions, SFTP transfers, and encrypted configuration sync."
+subtitle = "Connect to hosts, transfer files and explore terminal output with AI."
 
 [onboarding.import]
-title = "Import existing profiles"
-subtitle = "Bring in hosts from another client, or skip and import later in Settings."
-supported_sources = "Supported formats"
+openssh = "SSH config"
+putty = "Registry · .reg"
+securecrt = "Sessions · .xml"
+finalshell = "Connections · .json"
+back = "Back"
+retry = "Choose another file"
+total = "{count} profiles imported in total"
+done = "{count} profiles imported"
+later = "Import later"
+busy = "Waiting for a file or reading configurations…"
+success = "Imported {count} profiles"
+success_note = "Saved as new SSH profiles. Existing profiles are unchanged."
+partial = "Imported {count} profiles with {issues} warnings"
+partial_note = "Review the issues below before retrying to avoid duplicates."
+failed = "Import failed. No profiles added."
+expand = "Show details"
+collapse = "Hide details"
+title = "Import existing configurations"
+subtitle = "Choose a source and a file, or import later in Settings."
 
 [onboarding.preferences]
-title = "Tune the basics"
-subtitle = "Pick a theme palette and comfortable fonts. Every change applies immediately."
+accent = "Accent"
+size = "Font size"
+amber = "Amber"
+blue = "Blue"
+indigo = "Indigo"
+jade = "Jade"
+violet = "Violet"
+rose = "Rose"
+title = "Appearance"
+subtitle = "Choose an accent and preview your terminal font size."
 advanced_title = "More typography & mouse options"
-advanced_description = "Font fallbacks, terminal line height, and right-click behavior"
 
 [onboarding.security]
 title = "Protect your Portable data"
@@ -475,10 +498,7 @@ status_ready = "Unlocked"
 
 [onboarding.finish]
 title = "Ready to go"
-congratulations_description = "Your workspace basics are configured. Open Miaominal whenever you are ready."
-summary_language = "Language"
-summary_theme = "Appearance"
-summary_security = "Local vault"
+congratulations_description = "You can change these options in Settings."
 summary_security_ready = "Unlocked"
 
 [onboarding.steps]
@@ -488,17 +508,12 @@ security = "Security"
 import = "Import"
 finish = "Finish"
 
-[onboarding.rail]
-portable_badge = "Portable"
-step_optional = "Optional"
-
 [onboarding.navigation]
 step_counter = "Step {current} of {total}"
 back = "Back"
 next = "Continue"
 get_started = "Get started"
-finish = "Start using Miaominal"
-security_gate_hint = "Complete Security setup above to continue"
+finish = "Open workspace"
 
 [settings.key_bindings.workspace_group]
 title = "Workspace"

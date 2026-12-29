@@ -1146,6 +1146,7 @@ impl ChromeAppViewExt for AppView {
         let chrome_scroll = scroll.clone();
         let chrome_entity = entity.clone();
         let bar_geometry = drop_geometry.clone();
+        let tab_visibility = self.shell.shell_state.entrance.reveal(0.21, 0.55);
         topbar_drag_surface()
             .test_support()
             .on_scroll(move |event, _, cx| {
@@ -1170,6 +1171,9 @@ impl ChromeAppViewExt for AppView {
             .child(
                 h_flex()
                     .id("top-tabs-strip")
+                    .relative()
+                    .top(space(-12.0 * (1.0 - tab_visibility)))
+                    .opacity(tab_visibility)
                     .w(space(strip_width))
                     .flex_shrink_0()
                     .min_w_0()
@@ -1191,6 +1195,7 @@ impl ChromeAppViewExt for AppView {
             .child(
                 h_flex()
                     .h_full()
+                    .opacity(tab_visibility)
                     .child(topbar_add_button(entity.clone(), scroll)),
             )
             .child(div().flex_1().min_w_0().h_full())
@@ -1429,6 +1434,7 @@ impl ChromeAppViewExt for AppView {
             .px(space(8.0))
             .pb(space(8.0))
             .bg(colors.chrome)
+            .opacity(self.shell.shell_state.entrance.reveal(0.56, 0.86))
             .child(
                 h_flex()
                     .w_full()

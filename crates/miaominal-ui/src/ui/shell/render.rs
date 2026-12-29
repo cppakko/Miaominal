@@ -95,7 +95,15 @@ impl Render for AppView {
                 .child(overlays)
                 .into_any_element();
         }
+        let entrance = self.controllers.settings.read(cx).workspace_entrance(cx);
+        self.shell.shell_state.entrance = entrance;
         let desired_primary_view = self.desired_primary_view_kind(cx);
+        if entrance.active() {
+            // The wizard owns this transition, including when reopened from Settings.
+            self.workspace.visible_primary_view = Some(desired_primary_view);
+            self.workspace.primary_view_transition = None;
+            window.request_animation_frame();
+        }
         #[cfg(feature = "embedded-rdp")]
         let immersive = matches!(desired_primary_view, PrimaryViewKind::Rdp(id)
             if self.shell.desktops[&id].desktop.read(cx).is_immersive());
@@ -195,9 +203,39 @@ impl Render for AppView {
         } else {
             0.0
         };
+        let reserved = if local_width > 0.0 {
+            (local_width + ShellMetrics::SEARCH_GAP) * (1.0 - search_visibility)
+        } else {
+            0.0
+        };
+        let entrance_layer = entrance.active().then(|| {
+            // Use the exact same inset, width cap and local shortcut as the real search row.
+            let row_center = (viewport - 12.0 - drawer_width / interface_scale) / 2.0;
+            let target = gpui_kit::Bounds::new(
+                gpui_kit::point(
+                    px((row_center - search_width / 2.0) * interface_scale),
+                    px(
+                        (ShellMetrics::TOPBAR_HEIGHT + ShellMetrics::MANAGEMENT_TOP_INSET)
+                            * interface_scale,
+                    ),
+                ),
+                gpui_kit::size(
+                    px((search_width - reserved) * interface_scale),
+                    px(ShellMetrics::SEARCH_HEIGHT * interface_scale),
+                ),
+            );
+            pages::render_workspace_entrance(
+                self.controllers.settings.clone(),
+                entrance,
+                target,
+                window,
+                cx,
+            )
+        });
         let mut search_bar = (search_visible || leaving_hosts).then(|| {
             div()
                 .absolute()
+                .opacity(entrance.reveal(0.54, 0.69))
                 .top(space(if leaving_hosts {
                     0.0
                 } else {
@@ -220,12 +258,7 @@ impl Render for AppView {
                         .child(
                             div()
                                 .w_full()
-                                .when(local_width > 0.0, |row| {
-                                    row.pr(space(
-                                        (local_width + ShellMetrics::SEARCH_GAP)
-                                            * (1.0 - search_visibility),
-                                    ))
-                                })
+                                .pr(space(reserved))
                                 .child(self.shell.search.clone()),
                         ),
                 )
@@ -400,6 +433,7 @@ impl Render for AppView {
                 )
             })
             .children(search_bar)
+            .children(entrance_layer)
             .child(overlays)
             .into_any_element()
     }
@@ -696,6 +730,7 @@ impl AppView {
                     },
                     layout,
                     inset,
+                    self.shell.shell_state.entrance,
                 )
             }
             SidebarSection::Keychain => {
@@ -986,7 +1021,8 @@ impl AppView {
         // Keep the fading dock and its hitboxes on the catalog side of the
         // moving edge. Both the offset and opacity retrace on a reversal.
         let drawer_progress = page_editor_sidebar.map_or(0.0, |sidebar| sidebar.visibility);
-        let navigation_visibility = (1.0 - drawer_progress / NAVIGATION_FADE_TRAVEL).max(0.0);
+        let navigation_visibility = (1.0 - drawer_progress / NAVIGATION_FADE_TRAVEL).max(0.0)
+            * self.shell.shell_state.entrance.reveal(0.60, 1.0);
 
         div()
             .flex_1()
@@ -1044,7 +1080,12 @@ impl AppView {
         cx: &App,
     ) -> gpui_kit::Div {
         let visibility = visibility.clamp(0.0, 1.0);
-        let hidden_offset = (1.0 - visibility) * NAVIGATION_HIDDEN_OFFSET;
+        let hidden_offset = (1.0 - visibility)
+            * if self.shell.shell_state.entrance.active() {
+                24.0
+            } else {
+                NAVIGATION_HIDDEN_OFFSET
+            };
 
         div()
             .absolute()

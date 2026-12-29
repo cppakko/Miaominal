@@ -1,8 +1,11 @@
-use super::import_labels::localized_profile_import_source_label;
+use super::import_labels::{
+    localized_profile_import_issue_reason, localized_profile_import_source_label,
+};
 use crate::ui::components::notifications::{
     ValidationNotificationKind, success_notification, validation_notification, warning_notification,
 };
 use crate::ui::contracts::commands::AppCommand;
+use crate::ui::contracts::settings::{ProfileImportCallback, ProfileImportReport};
 use crate::ui::features::hosts::{HostsController, PendingProfileImportResultState};
 use crate::ui::i18n;
 use gpui_kit::{Context, Window};
@@ -10,7 +13,7 @@ use miaominal_core::profile::{ImportSourceKind, ImportedBatch};
 use miaominal_services::ImportedProfilesResult;
 use miaominal_storage::config_store::import::import_profiles_from_path;
 use rfd::AsyncFileDialog;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProfileImportPresentation {
@@ -32,10 +35,75 @@ fn profile_import_presentation(
     }
 }
 
+fn read_batch(source: ImportSourceKind, path: &Path) -> Result<ImportedBatch, String> {
+    if !source.accepts_path(path) {
+        return Err(i18n::string_args(
+            "settings.connections.import_messages.file_type_mismatch",
+            &[("source", &localized_profile_import_source_label(source))],
+        ));
+    }
+    import_profiles_from_path(source, path)
+        .map_err(|error| import_error(source, &error.to_string()))
+}
+
+fn import_error(source: ImportSourceKind, error: &str) -> String {
+    i18n::string_args(
+        "settings.connections.import_messages.failed",
+        &[
+            ("source", &localized_profile_import_source_label(source)),
+            ("error", error),
+        ],
+    )
+}
+
+fn no_profiles(source: ImportSourceKind) -> String {
+    i18n::string_args(
+        "settings.connections.import_messages.no_profiles",
+        &[("source", &localized_profile_import_source_label(source))],
+    )
+}
+
+fn inline_report(
+    source: ImportSourceKind,
+    file: String,
+    names: Vec<String>,
+    result: Result<ImportedProfilesResult, String>,
+) -> ProfileImportReport {
+    let (imported, issues) = match result {
+        Err(message) => (0, vec![message]),
+        Ok(result) if result.imported_count == 0 && result.issues.is_empty() => {
+            (0, vec![no_profiles(source)])
+        }
+        Ok(result) => (
+            result.imported_count,
+            result
+                .issues
+                .iter()
+                .map(|issue| {
+                    let reason = localized_profile_import_issue_reason(&issue.reason);
+                    if issue.entry_name.is_empty() {
+                        reason
+                    } else {
+                        format!("{} · {reason}", issue.entry_name)
+                    }
+                })
+                .collect(),
+        ),
+    };
+    ProfileImportReport {
+        file,
+        source,
+        imported,
+        names: names.into_iter().take(imported).collect(),
+        issues,
+    }
+}
+
 impl HostsController {
     pub(in crate::ui) fn import_profiles_from_source(
         &self,
         source: ImportSourceKind,
+        callback: Option<ProfileImportCallback>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -43,14 +111,60 @@ impl HostsController {
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let Some(file) = dialog.pick_file().await else {
+                if let Some(callback) = callback {
+                    cx.update(move |cx| callback(None, cx));
+                }
                 return;
             };
             let path = file.path().to_path_buf();
+            let file_name = file.file_name();
+            let batch = cx
+                .background_executor()
+                .spawn(async move { read_batch(source, &path) })
+                .await;
             cx.update(move |cx| {
-                let this_for_window = this.clone();
                 if let Err(error) = window_handle.update(cx, move |_, window, cx| {
-                    let _ = this_for_window.update(cx, |controller, cx| {
-                        controller.import_profiles_from_selected_path(source, path, window, cx);
+                    let _ = this.update(cx, |controller, cx| {
+                        let names = if callback.is_some() {
+                            batch
+                                .as_ref()
+                                .map(|batch| {
+                                    batch
+                                        .sessions
+                                        .iter()
+                                        .take(3)
+                                        .map(|s| s.name.clone())
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        let result = batch.and_then(|batch| {
+                            if batch.sessions.is_empty() {
+                                Ok(ImportedProfilesResult {
+                                    imported_count: 0,
+                                    issues: batch.issues,
+                                })
+                            } else {
+                                controller
+                                    .import_profiles(batch, cx)
+                                    .map_err(|error| import_error(source, &error.to_string()))
+                            }
+                        });
+                        if let Some(callback) = callback {
+                            callback(Some(inline_report(source, file_name, names, result)), cx);
+                            cx.notify();
+                            return;
+                        }
+                        match result {
+                            Ok(result) => {
+                                controller.present_profile_import(source, result, window, cx)
+                            }
+                            Err(message) => {
+                                controller.report_profile_import_validation(message, window, cx)
+                            }
+                        }
                     });
                 }) {
                     log::debug!("failed to apply selected profile import file: {error:?}");
@@ -60,100 +174,31 @@ impl HostsController {
         .detach();
     }
 
-    fn import_profiles_from_selected_path(
+    fn present_profile_import(
         &self,
         source: ImportSourceKind,
-        path: PathBuf,
+        result: ImportedProfilesResult,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !source.accepts_path(&path) {
-            self.report_profile_import_validation(
-                i18n::string_args(
-                    "settings.connections.import_messages.file_type_mismatch",
-                    &[("source", &localized_profile_import_source_label(source))],
-                ),
-                window,
-                cx,
-            );
-            return;
-        }
-
-        match import_profiles_from_path(source, &path) {
-            Ok(batch) => self.apply_imported_profiles(source, batch, window, cx),
-            Err(error) => {
-                self.report_profile_import_validation(
-                    i18n::string_args(
-                        "settings.connections.import_messages.failed",
-                        &[
-                            ("source", &localized_profile_import_source_label(source)),
-                            ("error", &error.to_string()),
-                        ],
-                    ),
-                    window,
-                    cx,
-                );
-            }
-        }
-    }
-
-    fn apply_imported_profiles(
-        &self,
-        source: ImportSourceKind,
-        batch: ImportedBatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if batch.sessions.is_empty() {
-            if matches!(
-                profile_import_presentation(0, batch.issues.len()),
-                ProfileImportPresentation::FailedWithIssues
-            ) {
-                let message = i18n::string_args(
-                    "settings.connections.import_messages.no_profiles",
-                    &[("source", &localized_profile_import_source_label(source))],
-                );
-                cx.emit(AppCommand::Feedback(message));
-                self.set_pending_profile_import_result(Some(PendingProfileImportResultState {
-                    source,
-                    imported_count: 0,
-                    issues: batch.issues,
-                }));
-                cx.notify();
-                return;
-            }
-            self.report_profile_import_validation(
-                i18n::string_args(
-                    "settings.connections.import_messages.no_profiles",
-                    &[("source", &localized_profile_import_source_label(source))],
-                ),
-                window,
-                cx,
-            );
-            return;
-        }
-
         let ImportedProfilesResult {
             imported_count,
             issues,
-        } = match self.import_profiles(batch, cx) {
-            Ok(result) => result,
-            Err(error) => {
-                self.report_profile_import_validation(
-                    i18n::string_args(
-                        "settings.connections.import_messages.failed",
-                        &[
-                            ("source", &localized_profile_import_source_label(source)),
-                            ("error", &error.to_string()),
-                        ],
-                    ),
-                    window,
-                    cx,
-                );
-                return;
+        } = result;
+        if imported_count == 0 {
+            if issues.is_empty() {
+                self.report_profile_import_validation(no_profiles(source), window, cx);
+            } else {
+                cx.emit(AppCommand::Feedback(no_profiles(source)));
+                self.set_pending_profile_import_result(Some(PendingProfileImportResultState {
+                    source,
+                    imported_count,
+                    issues,
+                }));
+                cx.notify();
             }
-        };
-
+            return;
+        }
         let warning_count = issues.len();
         let imported_count_value = imported_count;
         let imported_count = imported_count_value.to_string();
@@ -260,6 +305,37 @@ fn default_ssh_config_directory() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use miaominal_core::profile::{ImportIssue, ImportIssueKind, ImportIssueReason};
+
+    #[test]
+    fn onboarding_only_reports_committed_profiles_and_keeps_warnings() {
+        let source = ImportSourceKind::OpenSshConfig;
+        let report = |result| inline_report(source, "config".into(), vec!["dev".into()], result);
+        let failed = report(Err("Save failed".into()));
+        assert_eq!(failed.imported, 0);
+        assert!(failed.names.is_empty());
+        assert_eq!(failed.issues, ["Save failed"]);
+
+        let empty = report(Ok(ImportedProfilesResult {
+            imported_count: 0,
+            issues: vec![],
+        }));
+        assert!(empty.names.is_empty());
+        assert_eq!(empty.issues, [no_profiles(source)]);
+
+        let partial = report(Ok(ImportedProfilesResult {
+            imported_count: 1,
+            issues: vec![ImportIssue {
+                kind: ImportIssueKind::UnsupportedFeature,
+                entry_name: "dev".into(),
+                reason: ImportIssueReason::ProxyJumpNotImported,
+            }],
+        }));
+        assert_eq!(partial.imported, 1);
+        assert_eq!(partial.names, ["dev"]);
+        assert_eq!(partial.issues.len(), 1);
+        assert!(partial.issues[0].starts_with("dev · "));
+    }
 
     #[test]
     fn import_result_presentation_distinguishes_all_ui_outcomes() {

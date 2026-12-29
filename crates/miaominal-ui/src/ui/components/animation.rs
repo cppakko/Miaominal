@@ -9,6 +9,37 @@ use gpui_kit::{Animation, AnimationExt as _, ease_in_out, linear};
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, Window, div, prelude::*, px};
 use std::time::{Duration, Instant};
 
+/// One clock drives the shared panorama, tab strip, host cards and dock.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::ui) struct WorkspaceEntrance(f32);
+
+impl WorkspaceEntrance {
+    pub const COMPLETE: Self = Self(1.0);
+    const DURATION: Duration = Duration::from_millis(820);
+
+    pub fn sample(start: Instant, now: Instant, reduced: bool) -> Self {
+        let elapsed = now.saturating_duration_since(start);
+        if reduced || elapsed >= Self::DURATION {
+            return Self::COMPLETE;
+        }
+        Self(elapsed.as_secs_f32() / Self::DURATION.as_secs_f32())
+    }
+
+    pub fn active(self) -> bool {
+        self.0 < 1.0
+    }
+
+    pub fn reveal(self, start: f32, end: f32) -> f32 {
+        let t = ((self.0 - start) / (end - start)).clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    pub fn glide(self) -> f32 {
+        let t = ((self.0 - 0.02) / 0.58).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
 pub(in crate::ui) const SHORT_FEEDBACK_DURATION: Duration = Duration::from_millis(120);
 pub(in crate::ui) const CONTAINER_TRANSITION_DURATION: Duration = Duration::from_millis(180);
 pub(in crate::ui) const OVERLAY_ENTER_DURATION: Duration = Duration::from_millis(220);
@@ -148,6 +179,18 @@ impl VisibilityMotion {
 #[cfg(test)]
 mod motion_tests {
     use super::*;
+
+    #[test]
+    fn workspace_entrance_lands_before_the_dock_and_respects_reduced_motion() {
+        let start = Instant::now();
+        let at = |ms| WorkspaceEntrance::sample(start, start + Duration::from_millis(ms), false);
+        assert_eq!(at(0).glide(), 0.0);
+        assert!((0.0..1.0).contains(&at(250).glide()));
+        assert_eq!(at(500).glide(), 1.0);
+        assert!(at(500).reveal(0.60, 1.0) < 1.0);
+        assert!(!at(820).active());
+        assert!(!WorkspaceEntrance::sample(start, start, true).active());
+    }
 
     #[gpui_kit::test]
     fn exiting_drawer_keeps_only_the_last_mounted_selection(cx: &mut gpui_kit::TestAppContext) {

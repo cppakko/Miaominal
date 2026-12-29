@@ -19,7 +19,7 @@ impl ShellTypography {
     pub const SEARCH_CATEGORY_LINE_HEIGHT: f32 = 16.0;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::ui) struct ShellColors {
     pub chrome: Hsla,
     pub canvas: Hsla,
@@ -40,6 +40,37 @@ pub(in crate::ui) struct ShellColors {
     pub footer: Hsla,
     pub chip: Hsla,
     pub scrim: Hsla,
+}
+
+impl gpui_kit::base::motion::Interpolate for ShellColors {
+    fn interpolate(&self, target: &Self, progress: f32) -> Self {
+        use super::button::mix;
+        Self {
+            chrome: mix(self.chrome, target.chrome, progress),
+            canvas: mix(self.canvas, target.canvas, progress),
+            navigation: mix(self.navigation, target.navigation, progress),
+            navigation_bar: mix(self.navigation_bar, target.navigation_bar, progress),
+            on_navigation_bar: mix(self.on_navigation_bar, target.on_navigation_bar, progress),
+            selected: mix(self.selected, target.selected, progress),
+            on_selected: mix(self.on_selected, target.on_selected, progress),
+            card: mix(self.card, target.card, progress),
+            hover: mix(self.hover, target.hover, progress),
+            foreground: mix(self.foreground, target.foreground, progress),
+            muted: mix(self.muted, target.muted, progress),
+            primary: mix(self.primary, target.primary, progress),
+            on_primary: mix(self.on_primary, target.on_primary, progress),
+            danger: mix(self.danger, target.danger, progress),
+            primary_container: mix(self.primary_container, target.primary_container, progress),
+            on_primary_container: mix(
+                self.on_primary_container,
+                target.on_primary_container,
+                progress,
+            ),
+            footer: mix(self.footer, target.footer, progress),
+            chip: mix(self.chip, target.chip, progress),
+            scrim: mix(self.scrim, target.scrim, progress),
+        }
+    }
 }
 
 impl ShellColors {

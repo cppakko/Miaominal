@@ -3,6 +3,7 @@ use super::*;
 mod dialogs;
 #[path = "overlays.rs"]
 mod overlays;
+use crate::ui::components::animation::WorkspaceEntrance;
 use crate::ui::components::{
     FontFamilyPickerState, new_font_family_picker, sync_font_family_picker,
 };
@@ -11,6 +12,7 @@ use overlays::{SettingsOverlay, SettingsOverlayPresentation};
 
 use super::{AppCommand, CatalogQueryPort};
 use crate::ui::contracts::preferences::ai_provider_kind_chat_supported;
+use crate::ui::contracts::settings::{ProfileImportCallback, ProfileImportReport};
 use crate::ui::i18n;
 use anyhow::{Result, anyhow};
 use gpui_kit::component::{
@@ -197,6 +199,7 @@ fn proxy_management_label(proxy: &ProxyProfile) -> String {
 mod ai_providers;
 mod local_data_reset;
 mod local_vault;
+mod onboarding_appearance;
 mod popup_forms;
 mod proxies;
 mod secret_visibility;
@@ -478,6 +481,8 @@ pub(in crate::ui) struct PendingProxyConfigPopupState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) struct OnboardingState {
     pub(in crate::ui) show_onboarding: bool,
+    pub(super) imported: usize,
+    pub(super) importing: bool,
     pub(in crate::ui) onboarding_step: OnboardingStep,
     pub(in crate::ui) visible_onboarding_step: OnboardingStep,
     pub(in crate::ui) onboarding_step_transition: Option<OnboardingStepTransition>,
@@ -696,6 +701,9 @@ pub(in crate::ui) struct SettingsController {
     pub(super) forms: SettingsForms,
     sync: SyncUiState,
     onboarding: OnboardingState,
+    pending_appearance: Option<onboarding_appearance::AppearanceChange>,
+    workspace_entrance_start: Cell<Option<Instant>>,
+    pub(super) import_report: Option<ProfileImportReport>,
     local_vault_status: LocalVaultStatus,
     local_vault_operation_results: std::collections::VecDeque<LocalVaultOperationResult>,
     local_vault_operation_task: Option<gpui_kit::Task<()>>,
@@ -769,6 +777,10 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) -> SettingsBootstrap {
         let settings = settings_store.settings();
+        let show_onboarding = settings.should_show_onboarding();
+        if show_onboarding {
+            onboarding::preload_artwork(cx);
+        }
         let sync_secrets = sync_engine
             .config_store
             .get_secrets()
@@ -1327,7 +1339,9 @@ impl SettingsController {
                 sync_passphrase_configured,
             },
             onboarding: OnboardingState {
-                show_onboarding: settings.should_show_onboarding(),
+                show_onboarding,
+                imported: 0,
+                importing: false,
                 onboarding_step: OnboardingStep::Welcome,
                 visible_onboarding_step: OnboardingStep::Welcome,
                 onboarding_step_transition: None,
@@ -2072,6 +2086,9 @@ impl SettingsController {
             forms,
             sync: bootstrap.sync,
             onboarding: bootstrap.onboarding,
+            pending_appearance: None,
+            workspace_entrance_start: Cell::new(None),
+            import_report: None,
             local_vault_status: bootstrap.local_vault_status,
             local_vault_operation_results: std::collections::VecDeque::new(),
             local_vault_operation_task: None,
@@ -2596,12 +2613,59 @@ impl SettingsController {
         cx.emit(AppCommand::ImportProfilesRequested(source));
     }
 
+    pub(super) fn choose_onboarding_file(
+        &mut self,
+        source: ImportSourceKind,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding.importing
+            || self.onboarding.onboarding_step != OnboardingStep::Import
+            || !self.can_visit_onboarding_step(OnboardingStep::Import)
+        {
+            return;
+        }
+        self.import_report = None;
+        self.onboarding.importing = true;
+        cx.emit(AppCommand::ImportProfilesRequested(source));
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn onboarding_import_callback(
+        &self,
+        settings: Entity<Self>,
+    ) -> Option<ProfileImportCallback> {
+        if !self.onboarding.importing {
+            return None;
+        }
+        Some(Box::new(move |report, cx| {
+            settings.update(cx, |controller, cx| {
+                controller.onboarding.importing = false;
+                if let Some(report) = report {
+                    controller.onboarding.imported += report.imported;
+                    controller.import_report = Some(report);
+                }
+                cx.notify();
+            });
+        }))
+    }
+
     pub(in crate::ui) fn onboarding_state(&self) -> OnboardingState {
         self.onboarding
     }
 
     pub(in crate::ui) fn replace_onboarding_state(&mut self, onboarding: OnboardingState) {
         self.onboarding = onboarding;
+    }
+
+    pub(in crate::ui) fn workspace_entrance(&self, cx: &App) -> WorkspaceEntrance {
+        let Some(start) = self.workspace_entrance_start.get() else {
+            return WorkspaceEntrance::COMPLETE;
+        };
+        let motion = WorkspaceEntrance::sample(start, Instant::now(), cx.reduce_motion());
+        if !motion.active() {
+            self.workspace_entrance_start.set(None);
+        }
+        motion
     }
 
     pub(in crate::ui) fn show_onboarding(&self) -> bool {
@@ -2617,17 +2681,23 @@ impl SettingsController {
     }
 
     pub(in crate::ui) fn open_onboarding(&mut self, cx: &mut Context<Self>) {
+        onboarding::preload_artwork(cx);
         self.onboarding.show_onboarding = true;
         self.reset_onboarding_steps();
         cx.notify();
     }
 
     pub(in crate::ui) fn finish_onboarding(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.can_finish_onboarding() {
+        if !self.show_onboarding()
+            || self.onboarding.onboarding_step != OnboardingStep::Finish
+            || !self.can_finish_onboarding()
+        {
             return false;
         }
         self.onboarding.show_onboarding = false;
-        self.reset_onboarding_steps();
+        self.workspace_entrance_start
+            .set((!cx.reduce_motion()).then(Instant::now));
+        cx.emit(AppCommand::SidebarSectionRequested(SidebarSection::Hosts));
         let mut settings_store = self.settings_store.clone();
         settings_store.update(|settings| settings.mark_current_onboarding_completed());
         self.replace_settings_store(settings_store, cx);
@@ -2640,12 +2710,7 @@ impl SettingsController {
         let Some(next_step) = self.onboarding.onboarding_step.next(portable) else {
             return false;
         };
-        if !onboarding_step_is_allowed(portable, self.local_vault_status, next_step) {
-            return false;
-        }
-        self.onboarding.onboarding_step = next_step;
-        cx.notify();
-        true
+        self.set_onboarding_step(next_step, cx)
     }
 
     pub(in crate::ui) fn previous_onboarding_step(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2653,9 +2718,7 @@ impl SettingsController {
         let Some(previous_step) = self.onboarding.onboarding_step.previous(portable) else {
             return false;
         };
-        self.onboarding.onboarding_step = previous_step;
-        cx.notify();
-        true
+        self.set_onboarding_step(previous_step, cx)
     }
 
     pub(in crate::ui) fn set_onboarding_step(
@@ -2663,9 +2726,13 @@ impl SettingsController {
         step: OnboardingStep,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.onboarding.onboarding_step == step || !self.can_visit_onboarding_step(step) {
+        if self.onboarding.importing
+            || self.onboarding.onboarding_step == step
+            || !self.can_visit_onboarding_step(step)
+        {
             return false;
         }
+        self.import_report = None;
         self.onboarding.onboarding_step = step;
         cx.notify();
         true
@@ -2699,6 +2766,10 @@ impl SettingsController {
     }
 
     fn reset_onboarding_steps(&mut self) {
+        self.import_report = None;
+        self.onboarding.imported = 0;
+        self.onboarding.importing = false;
+        self.workspace_entrance_start.set(None);
         self.onboarding.onboarding_step = OnboardingStep::Welcome;
         self.onboarding.visible_onboarding_step = OnboardingStep::Welcome;
         self.onboarding.onboarding_step_transition = None;
@@ -3272,6 +3343,9 @@ impl SettingsController {
         normalized: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.show_onboarding() || self.pending_appearance.is_some() {
+            return self.preview_appearance(None, Some(normalized), cx);
+        }
         let changed = self.settings_store.update(|settings| {
             settings.seed_color = normalized.clone();
             settings.terminal_color_scheme = miaominal_settings::TerminalColorScheme::ThemeDefault;
@@ -3325,6 +3399,10 @@ impl SettingsController {
     }
 
     pub(in crate::ui) fn set_theme(&mut self, theme_id: ThemeId, cx: &mut Context<Self>) {
+        if self.show_onboarding() || self.pending_appearance.is_some() {
+            self.preview_appearance(Some(theme_id), None, cx);
+            return;
+        }
         if self.settings_store.update(|settings| {
             settings.theme_id = theme_id;
             settings.terminal_color_scheme = miaominal_settings::TerminalColorScheme::ThemeDefault;

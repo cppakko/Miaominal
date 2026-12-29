@@ -12,10 +12,15 @@ embedded-rdp = ["miaominal-services/embedded-rdp"]
 name = "rdp"
 required-features = ["embedded-rdp"]
 
+[build-dependencies]
+flate2.workspace = true
+resvg.workspace = true
+
 [dependencies]
 alacritty_terminal.workspace = true
 anyhow.workspace = true
 base64.workspace = true
+flate2.workspace = true
 futures.workspace = true
 gpui-kit = { workspace = true, features = [
     "assets",

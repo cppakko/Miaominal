@@ -371,3 +371,15 @@ impl std::fmt::Debug for LocalVaultActionRequest {
             .finish_non_exhaustive()
     }
 }
+
+/// Feedback for the originating wizard, without retaining credentials or the full path.
+pub(in crate::ui) struct ProfileImportReport {
+    pub file: String,
+    pub source: miaominal_core::profile::ImportSourceKind,
+    pub imported: usize,
+    pub names: Vec<String>,
+    pub issues: Vec<String>,
+}
+
+pub(in crate::ui) type ProfileImportCallback =
+    Box<dyn FnOnce(Option<ProfileImportReport>, &mut App)>;
