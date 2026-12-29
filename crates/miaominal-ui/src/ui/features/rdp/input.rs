@@ -20,13 +20,17 @@ impl Desktop {
                     .get()
                     .and_then(|v| v.remote(event.position, this.buttons != 0))
             {
+                this.last_pointer = Some(event.position);
+                if this.pointer.set_local_position((x, y)) {
+                    cx.notify();
+                }
                 this.send(RemoteInput::Move(x, y), window, cx);
             }
         }))
         .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
             // Actual size has a local two-axis scroll owner. A captured wheel
             // still belongs to Windows unless the user explicitly pans.
-            if this.display == surface::DisplayMode::Actual
+            if this.effective_display() == surface::DisplayMode::Actual
                 && (!this.captured || event.modifiers.alt)
             {
                 let delta = event.delta.pixel_delta(window.line_height());
@@ -54,11 +58,9 @@ impl Desktop {
             };
             for (amount, vertical) in [(delta.y, true), (-delta.x, false)] {
                 if amount.abs() >= 0.5 {
-                    this.send(
-                        RemoteInput::Wheel(amount.round() as i16, vertical, x, y),
-                        window,
-                        cx,
-                    );
+                    for step in split_wheel_units(amount.round() as i32) {
+                        this.send(RemoteInput::Wheel(step, vertical, x, y), window, cx);
+                    }
                 }
             }
             cx.stop_propagation();
@@ -67,6 +69,11 @@ impl Desktop {
             this.sync_modifiers(e.modifiers, window, cx)
         }))
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+            // In workspace mode, key-down events for captured desktops are routed
+            // exclusively through AppView's keystroke interceptor to prevent duplicate delivery.
+            if this.workspace.is_some() {
+                return;
+            }
             this.key(&e.keystroke, true, window, cx)
         }))
         .on_key_up(
@@ -89,7 +96,31 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Focus can return to the tab bar after an authentication overlay closes.
+        if self.active
+            && self.is_running()
+            && self.screen.is_none()
+            && self.prompt.is_none()
+            && key.key == "escape"
+            && key.modifiers == Modifiers::default()
+        {
+            self.disconnect(window, cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if self.active && self.is_immersive() && release_key(key) {
+            self.leave_control(window, cx);
+            return true;
+        }
         if !self.active || !self.captured || !self.focus.is_focused(window) {
+            return false;
+        }
+        // Standalone modifier transitions are handled by on_modifiers_changed.
+        if key.is_modifier_key() {
+            return false;
+        }
+        // Let the OS IME own keystrokes while composing preedit text.
+        if !self.ime_marked.is_empty() {
             return false;
         }
         self.key(key, true, window, cx);
@@ -97,7 +128,8 @@ impl Desktop {
     }
 
     pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_clipboard();
+        self.cancel_clipboard(cx);
+        self.ime_marked.clear();
         if !self.captured {
             return;
         }
@@ -131,6 +163,10 @@ impl Desktop {
             return;
         };
         self.capture(window, cx);
+        self.last_pointer = Some(event.position);
+        if self.pointer.set_local_position((x, y)) {
+            cx.notify();
+        }
         self.buttons |= bit;
         self.sync_modifiers(event.modifiers, window, cx);
         self.send(RemoteInput::Button(button, true, x, y), window, cx);
@@ -170,19 +206,26 @@ impl Desktop {
             }
         }
     }
+    fn leave_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.prevent_default();
+        cx.stop_propagation();
+        self.exit_fullscreen(window, cx);
+        self.release(window, cx);
+        if self.screen.is_some() {
+            window.focus(&self.pan_focus, cx);
+        }
+    }
+
     fn key(&mut self, key: &Keystroke, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.captured {
+        if !self.captured || !self.ime_marked.is_empty() {
+            return;
+        }
+        if down && release_key(key) {
+            self.leave_control(window, cx);
             return;
         }
         window.prevent_default();
         cx.stop_propagation();
-        if key.modifiers.control && key.modifiers.alt && key.key == "escape" {
-            self.release(window, cx);
-            if self.screen.is_some() {
-                window.focus(&self.toolbar_focus, cx);
-            }
-            return;
-        }
         self.sync_modifiers(key.modifiers, window, cx);
         if let Some(code) = scancode(&key.key) {
             self.send(RemoteInput::Key(code, down), window, cx);
@@ -197,6 +240,10 @@ impl Desktop {
         }
     }
 }
+fn release_key(key: &Keystroke) -> bool {
+    key.modifiers.control && key.modifiers.alt && key.key == "escape"
+}
+
 fn button(button: MouseButton) -> Option<(RemoteButton, u8)> {
     Some(match button {
         MouseButton::Left => (RemoteButton::Left, 1),
@@ -253,6 +300,24 @@ fn scancode(key: &str) -> Option<u16> {
         "f12" => 88,
         "numlock" => 69,
         "scrolllock" => 70,
+        "printscreen" => 0xe037,
+        "contextmenu" | "apps" => 0xe05d,
+        "numpad0" => 82,
+        "numpad1" => 79,
+        "numpad2" => 80,
+        "numpad3" => 81,
+        "numpad4" => 75,
+        "numpad5" => 76,
+        "numpad6" => 77,
+        "numpad7" => 71,
+        "numpad8" => 72,
+        "numpad9" => 73,
+        "numpaddecimal" => 83,
+        "numpadadd" => 78,
+        "numpadsubtract" => 74,
+        "numpadmultiply" => 55,
+        "numpaddivide" => 0xe035,
+        "numpadenter" => 0xe01c,
         _ => {
             let n = key.strip_prefix('f')?.parse::<u16>().ok()?;
             if !(1..=10).contains(&n) {
@@ -261,4 +326,55 @@ fn scancode(key: &str) -> Option<u16> {
             58 + n
         }
     })
+}
+
+/// Fast-Path wheel rotation units fit in 9-bit signed integers (-256..=255).
+/// Split larger deltas (e.g. standard 3-line = 360) into full 240-unit chunks
+/// instead of silently truncating them, while bounding per-event bursts.
+const MAX_WHEEL_STEP: i32 = 240;
+const MAX_WHEEL_CHUNKS: usize = 8;
+
+fn split_wheel_units(total: i32) -> Vec<i16> {
+    let mut remaining = total.clamp(
+        -MAX_WHEEL_STEP * MAX_WHEEL_CHUNKS as i32,
+        MAX_WHEEL_STEP * MAX_WHEEL_CHUNKS as i32,
+    );
+    let mut chunks = Vec::new();
+    while remaining != 0 && chunks.len() < MAX_WHEEL_CHUNKS {
+        let step = remaining.clamp(-MAX_WHEEL_STEP, MAX_WHEEL_STEP);
+        chunks.push(step as i16);
+        remaining -= step;
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_WHEEL_CHUNKS, scancode, split_wheel_units};
+
+    #[test]
+    fn split_wheel_units_preserves_standard_scroll_without_truncation() {
+        assert_eq!(split_wheel_units(120), vec![120]);
+        assert_eq!(split_wheel_units(-120), vec![-120]);
+        assert_eq!(split_wheel_units(360), vec![240, 120]);
+        assert_eq!(split_wheel_units(-360), vec![-240, -120]);
+        assert!(split_wheel_units(0).is_empty());
+        let extreme = split_wheel_units(10_000);
+        assert_eq!(extreme.len(), MAX_WHEEL_CHUNKS);
+        assert!(extreme.iter().all(|&step| (-256..=255).contains(&step)));
+    }
+
+    #[test]
+    fn scancode_maps_common_and_extended_keys() {
+        assert_eq!(scancode("a"), Some(30));
+        assert_eq!(scancode("A"), Some(30));
+        assert_eq!(scancode("escape"), Some(1));
+        assert_eq!(scancode("delete"), Some(0xe053));
+        assert_eq!(scancode("printscreen"), Some(0xe037));
+        assert_eq!(scancode("apps"), Some(0xe05d));
+        assert_eq!(scancode("numpadenter"), Some(0xe01c));
+        assert_eq!(scancode("f1"), Some(59));
+        assert_eq!(scancode("f12"), Some(88));
+        assert_eq!(scancode("f13"), None);
+    }
 }

@@ -2,13 +2,15 @@
 //! Retained views remain renderable while stale actions cannot touch a new request.
 use crate::ui::components::animation::render_basic_dialog;
 use crate::ui::components::overlay_target::OverlayTarget;
-use crate::ui::components::{BasicDialogActionTone, HintedInput, basic_dialog_action_button};
+use crate::ui::components::{
+    BasicDialogActionTone, authentication_field, basic_dialog_action_button,
+};
 use crate::ui::contracts::overlay::OverlaySnapshot;
 use crate::ui::contracts::workspace::TabId;
 use crate::ui::features::session::SessionController;
 use crate::ui::i18n;
-use gpui_kit::component::{Sizable as _, h_flex, input::InputState, v_flex};
-use gpui_kit::{App, Entity, Focusable as _, SharedString, div, prelude::*, px, rgb};
+use gpui_kit::component::{h_flex, input::InputState, v_flex};
+use gpui_kit::{App, Entity, Focusable as _, prelude::*};
 use miaominal_ssh::{HostKeyDecision, HostKeyPrompt, KbiChallenge};
 
 pub(in crate::ui::features::session) fn host_key_overlay_snapshot(
@@ -100,7 +102,6 @@ fn render_keyboard_interactive_prompt(
     inputs: &[Entity<InputState>],
     exit_progress: Option<f32>,
 ) -> gpui_kit::AnyElement {
-    let roles = miaominal_settings::current_theme().material.roles;
     let title = if challenge.name.is_empty() {
         i18n::string("prompts.authentication_challenge")
     } else {
@@ -129,34 +130,16 @@ fn render_keyboard_interactive_prompt(
             owner.cancel_keyboard_interactive(tab_id, cx)
         });
     });
-    let body = v_flex()
-        .w_full()
-        .gap_4()
-        .children(challenge.prompts.iter().zip(inputs).map(|(prompt, input)| {
-            v_flex()
-                .id(SharedString::from(format!(
-                    "keyboard-interactive-prompt-{:?}",
-                    input.entity_id()
-                )))
-                .w_full()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(miaominal_settings::FontSize::Body.scaled())
-                        .text_color(rgb(roles.on_surface_variant))
-                        .child(prompt.prompt.clone()),
-                )
-                .child(
-                    HintedInput::new(input)
-                        .large()
-                        .w_full()
-                        .border_0()
-                        .rounded(px(14.0))
-                        .bg(rgb(roles.surface_container_low)),
-                )
-                .into_any_element()
-        }))
-        .into_any_element();
+    let body =
+        v_flex()
+            .w_full()
+            .gap_4()
+            .children(
+                challenge.prompts.iter().zip(inputs).map(|(prompt, input)| {
+                    authentication_field(prompt.prompt.clone(), input, false)
+                }),
+            )
+            .into_any_element();
     render_basic_dialog(
         "keyboard-interactive",
         title,

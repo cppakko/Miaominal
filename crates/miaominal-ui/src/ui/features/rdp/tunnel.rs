@@ -1,71 +1,63 @@
-//! Each connection attempt leases its own loopback listener. The controller
-//! handles SSH prompts, while the desktop owns the lifetime of the lease.
+//! The workspace owns SSH prompts. Each desktop owns its own forward.
 use super::*;
-use crate::ui::{contracts::workspace::TabId, features::session::SessionController};
-use miaominal_core::profile::{RdpConnectionMode, SessionProfile};
+use crate::ui::contracts::TabId;
+use miaominal_services::{RdpConnectionMode, RdpSessionSnapshot, embedded_rdp::DesktopTarget};
 
-pub(super) struct PromptOwner {
-    session: WeakEntity<SessionController>,
-    id: TabId,
-}
+type TrackPrompt = dyn Fn(RdpSessionSnapshot, &mut App) -> bool;
+type ReleasePrompt = dyn Fn(&str, &mut App);
 
-pub(super) struct Tunnel {
-    id: String,
-    service: RdpService,
-    session: WeakEntity<SessionController>,
+pub(super) struct DesktopWorkspace {
+    pub(super) tab_id: TabId,
+    pub(super) service: RdpService,
+    track: Box<TrackPrompt>,
+    release: Box<ReleasePrompt>,
 }
 
 impl Desktop {
-    pub(in crate::ui) fn set_prompt_owner(
+    pub(in crate::ui) fn bind_workspace(
         &mut self,
-        session: WeakEntity<SessionController>,
-        id: TabId,
+        tab_id: TabId,
+        service: RdpService,
+        track: impl Fn(RdpSessionSnapshot, &mut App) -> bool + 'static,
+        release: impl Fn(&str, &mut App) + 'static,
+        cx: &mut App,
     ) {
-        self.prompts = Some(PromptOwner { session, id });
+        self.close_tunnel(cx);
+        self.workspace = Some(DesktopWorkspace {
+            tab_id,
+            service,
+            track: Box::new(track),
+            release: Box::new(release),
+        });
     }
 
     pub(super) fn open_tunnel(
         &mut self,
-        profile: &SessionProfile,
-        service: &RdpService,
+        profile: &DesktopTarget,
         cx: &mut Context<Self>,
     ) -> Result<Option<String>, Failure> {
-        if !profile
-            .rdp
-            .as_ref()
-            .is_some_and(|r| r.connection_mode == RdpConnectionMode::SshTunnel)
-        {
+        if profile.mode != RdpConnectionMode::SshTunnel {
             return Ok(None);
         }
-        let prompts = self.prompts.as_ref().ok_or(Failure::Tunnel)?;
-        let session = prompts.session.upgrade().ok_or(Failure::Tunnel)?;
-        let snapshot = service
-            .launch_tunnel(&profile.id)
+        let workspace = self.workspace.as_ref().ok_or(Failure::Tunnel)?;
+        let snapshot = workspace
+            .service
+            .launch_tunnel(profile)
             .map_err(|_| Failure::Tunnel)?;
         let id = snapshot.id().to_owned();
-        self.tunnel = Some(Tunnel {
-            id: id.clone(),
-            service: service.clone(),
-            session: prompts.session.clone(),
-        });
-        session.update(cx, |session, cx| {
-            session.track_desktop_tunnel(prompts.id, snapshot, cx)
-        });
+        if !(workspace.track)(snapshot, cx) {
+            workspace.service.forget(&id);
+            return Err(Failure::Tunnel);
+        }
+        self.tunnel = Some(id.clone());
         cx.emit(DesktopEvent::Status(tr("rdp.connecting_tunnel")));
         Ok(Some(id))
     }
 
     pub(super) fn close_tunnel(&mut self, cx: &mut App) {
-        if let Some(tunnel) = self.tunnel.take() {
-            if tunnel
-                .session
-                .update(cx, |session, cx| {
-                    session.forget_desktop_tunnel(&tunnel.id, cx)
-                })
-                .is_err()
-            {
-                tunnel.service.forget(&tunnel.id);
-            }
+        if let (Some(id), Some(workspace)) = (self.tunnel.take(), self.workspace.as_ref()) {
+            workspace.service.forget(&id);
+            (workspace.release)(&id, cx);
         }
     }
 }

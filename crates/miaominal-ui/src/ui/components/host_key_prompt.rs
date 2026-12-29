@@ -1,4 +1,4 @@
-//! Shared host-key decision surface for SSH sessions and SFTP connections.
+//! Fingerprint verification shared by SSH, SFTP and remote desktops.
 
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::render_bottom_popup;
@@ -18,8 +18,6 @@ pub(in crate::ui) fn render_host_key_prompt(
     bottom_popup_viewport_height: f32,
     stable_key: impl AsRef<str>,
 ) -> gpui_kit::AnyElement {
-    let material = miaominal_settings::current_theme().material;
-    let roles = material.roles;
     let mismatch = prompt.previous_fingerprint.is_some();
     let title = if mismatch {
         i18n::string("session.status.host_key_mismatch")
@@ -40,56 +38,20 @@ pub(in crate::ui) fn render_host_key_prompt(
         )
     };
 
-    let icon_tint = if mismatch {
-        roles.error
-    } else {
-        material.extended.warning.color
-    };
-
-    let summary = h_flex()
-        .w_full()
-        .gap_4()
-        .items_start()
-        .child(
-            div()
-                .size(px(52.0))
-                .rounded(px(16.0))
-                .bg(color_with_alpha(icon_tint, 0x28))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgb(icon_tint))
-                .child(Icon::new(AppIcon::FingerPrint).size(px(24.0))),
-        )
-        .child(
-            v_flex().flex_1().min_w(px(0.0)).justify_center().child(
-                div()
-                    .text_size(miaominal_settings::FontSize::Subheading.scaled())
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(roles.on_surface))
-                    .child(format!("{}:{}", prompt.host, prompt.port)),
-            ),
-        );
-
-    let mut details = v_flex()
-        .w_full()
-        .gap_2()
-        .child(detail_row(
+    let mut rows = vec![
+        (
             i18n::string("trusted.details.algorithm"),
-            &prompt.algorithm,
-        ))
-        .child(detail_row(
+            prompt.algorithm.as_str(),
+        ),
+        (
             i18n::string("trusted.details.fingerprint_sha256"),
-            &prompt.fingerprint,
-        ));
-
-    if let Some(previous) = prompt.previous_fingerprint.as_ref() {
-        details = details.child(detail_row(
-            i18n::string("trusted.details.previously_trusted"),
-            previous,
-        ));
+            prompt.fingerprint.as_str(),
+        ),
+    ];
+    if let Some(previous) = prompt.previous_fingerprint.as_deref() {
+        rows.push((i18n::string("trusted.details.previously_trusted"), previous));
     }
-
+    let body = fingerprint_body(format!("{}:{}", prompt.host, prompt.port), mismatch, rows);
     let on_reject = on_decision.clone();
     let on_once = on_decision.clone();
     let on_save = on_decision;
@@ -132,7 +94,63 @@ pub(in crate::ui) fn render_host_key_prompt(
             }),
         );
 
-    let body = v_flex()
+    render_bottom_popup(
+        bottom_popup_panel(
+            title.to_string(),
+            Some(subtitle),
+            Some(body),
+            actions.into_any_element(),
+            bottom_popup_viewport_height,
+        ),
+        stable_key,
+        exit_progress,
+        |_window, _cx| {},
+    )
+}
+
+pub(in crate::ui) fn fingerprint_body<'a>(
+    endpoint: String,
+    mismatch: bool,
+    rows: impl IntoIterator<Item = (String, &'a str)>,
+) -> gpui_kit::AnyElement {
+    let material = miaominal_settings::current_theme().material;
+    let roles = material.roles;
+    let icon_tint = if mismatch {
+        roles.error
+    } else {
+        material.extended.warning.color
+    };
+
+    let summary = h_flex()
+        .w_full()
+        .gap_4()
+        .items_start()
+        .child(
+            div()
+                .size(px(52.0))
+                .rounded(px(16.0))
+                .bg(color_with_alpha(icon_tint, 0x28))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(icon_tint))
+                .child(Icon::new(AppIcon::FingerPrint).size(px(24.0))),
+        )
+        .child(
+            v_flex().flex_1().min_w(px(0.0)).justify_center().child(
+                div()
+                    .text_size(miaominal_settings::FontSize::Subheading.scaled())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(roles.on_surface))
+                    .child(endpoint),
+            ),
+        );
+
+    let details = v_flex().w_full().gap_2().children(
+        rows.into_iter()
+            .map(|(label, value)| detail_row(label, value)),
+    );
+    v_flex()
         .w_full()
         .gap_5()
         .child(
@@ -151,20 +169,7 @@ pub(in crate::ui) fn render_host_key_prompt(
                 .p_4()
                 .child(details),
         )
-        .into_any_element();
-
-    render_bottom_popup(
-        bottom_popup_panel(
-            title.to_string(),
-            Some(subtitle),
-            Some(body),
-            actions.into_any_element(),
-            bottom_popup_viewport_height,
-        ),
-        stable_key,
-        exit_progress,
-        |_window, _cx| {},
-    )
+        .into_any_element()
 }
 
 fn detail_row(label: String, value: &str) -> gpui_kit::AnyElement {

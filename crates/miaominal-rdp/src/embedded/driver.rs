@@ -1,13 +1,19 @@
-use super::{Button, ClipboardError, Failure, Frame, Input, Stage, clipboard, connect::Stream};
+use super::{
+    Button, ClipboardError, Failure, Frame, Input, PointerBitmap, PointerUpdate, Stage, TILE_SIZE,
+    TilePatch, clipboard, connect::Stream,
+};
 use ironrdp::{
     connector::{
         ConnectionResult, DesktopSize,
         connection_activation::{ConnectionActivationFactory, ConnectionActivationState},
     },
     core::WriteBuf,
-    graphics::image_processing::PixelFormat,
+    graphics::{image_processing::PixelFormat, pointer::DecodedPointer},
     input::{Database, MouseButton, MousePosition, Operation},
-    pdu::{input::fast_path::FastPathInputEvent, rdp::capability_sets::InputFlags},
+    pdu::{
+        geometry::InclusiveRectangle, input::fast_path::FastPathInputEvent,
+        rdp::capability_sets::InputFlags,
+    },
     session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, image::DecodedImage},
 };
 use ironrdp_tokio::FramedWrite;
@@ -19,6 +25,7 @@ use tokio::{
 
 const MAX_EDGE: u16 = 4096;
 const MAX_AREA: u32 = 4096 * 2160;
+const MAX_POINTER_EDGE: u16 = 256;
 
 // Preserve the viewport aspect ratio, including portrait monitors. MS-RDPEDISP
 // requires an even width and dimensions >= 200. Never ask for a surface that
@@ -35,17 +42,22 @@ pub(super) fn display_size((w, h): (u16, u16)) -> Option<(u16, u16)> {
     (width >= 200 && height >= 200).then_some((width, height))
 }
 
+fn validate_surface_size(width: u16, height: u16) -> Result<(), Failure> {
+    if !(1..=MAX_EDGE).contains(&width)
+        || !(1..=MAX_EDGE).contains(&height)
+        || u32::from(width) * u32::from(height) > MAX_AREA
+    {
+        return Err(Failure::UnsupportedDisplay);
+    }
+    Ok(())
+}
+
 fn surface(size: DesktopSize, flags: InputFlags) -> Result<DecodedImage, Failure> {
     if !flags.intersects(InputFlags::FASTPATH_INPUT | InputFlags::FASTPATH_INPUT_2) {
         return Err(Failure::UnsupportedInput);
     }
     // Bound the decoder and texture allocations even when the peer changes resolution.
-    if !(1..=MAX_EDGE).contains(&size.width)
-        || !(1..=MAX_EDGE).contains(&size.height)
-        || u32::from(size.width) * u32::from(size.height) > MAX_AREA
-    {
-        return Err(Failure::UnsupportedDisplay);
-    }
+    validate_surface_size(size.width, size.height)?;
     Ok(DecodedImage::new(
         PixelFormat::BgrA32,
         size.width,
@@ -53,14 +65,154 @@ fn surface(size: DesktopSize, flags: InputFlags) -> Result<DecodedImage, Failure
     ))
 }
 
+/// Tracks dirty 256×256 tiles across the current framebuffer so only modified
+/// regions are copied and uploaded to the GPU.
+struct TileGrid {
+    width: u16,
+    height: u16,
+    cols: u16,
+    rows: u16,
+    dirty: Vec<bool>,
+    full_reset: bool,
+    has_dirty: bool,
+}
+
+impl TileGrid {
+    fn new(width: u16, height: u16) -> Self {
+        let cols = width.div_ceil(TILE_SIZE);
+        let rows = height.div_ceil(TILE_SIZE);
+        Self {
+            width,
+            height,
+            cols,
+            rows,
+            dirty: vec![false; usize::from(cols) * usize::from(rows)],
+            full_reset: true,
+            has_dirty: false,
+        }
+    }
+
+    fn size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
+    fn reset(&mut self, width: u16, height: u16) {
+        *self = Self::new(width, height);
+    }
+
+    fn mark_all(&mut self) {
+        self.dirty.fill(true);
+        self.has_dirty = !self.dirty.is_empty();
+    }
+
+    fn mark_rect(&mut self, rect: InclusiveRectangle) {
+        if self.width == 0 || self.height == 0 || rect.left > rect.right || rect.top > rect.bottom {
+            return;
+        }
+        let left = rect.left.min(self.width - 1);
+        let top = rect.top.min(self.height - 1);
+        let right = rect.right.min(self.width - 1);
+        let bottom = rect.bottom.min(self.height - 1);
+        let col_start = left / TILE_SIZE;
+        let col_end = right / TILE_SIZE;
+        let row_start = top / TILE_SIZE;
+        let row_end = bottom / TILE_SIZE;
+        let cols = usize::from(self.cols);
+        for row in row_start..=row_end {
+            let row_offset = usize::from(row) * cols;
+            for col in col_start..=col_end {
+                self.dirty[row_offset + usize::from(col)] = true;
+            }
+        }
+        self.has_dirty = true;
+    }
+
+    fn extract(&self, image: &DecodedImage) -> Frame {
+        let start = Instant::now();
+        let stride = image.stride();
+        let bpp = image.bytes_per_pixel();
+        let data = image.data();
+        let mut tiles = Vec::new();
+        let cols = usize::from(self.cols);
+        for row in 0..self.rows {
+            let y = row * TILE_SIZE;
+            let tile_h = (self.height - y).min(TILE_SIZE);
+            let row_offset = usize::from(row) * cols;
+            for col in 0..self.cols {
+                if !self.full_reset && !self.dirty[row_offset + usize::from(col)] {
+                    continue;
+                }
+                let x = col * TILE_SIZE;
+                let tile_w = (self.width - x).min(TILE_SIZE);
+                let row_bytes = usize::from(tile_w) * bpp;
+                let mut bgra = Vec::with_capacity(row_bytes * usize::from(tile_h));
+                for dy in 0..usize::from(tile_h) {
+                    let src_offset = (usize::from(y) + dy) * stride + usize::from(x) * bpp;
+                    bgra.extend_from_slice(&data[src_offset..src_offset + row_bytes]);
+                }
+                tiles.push(TilePatch {
+                    col,
+                    row,
+                    x,
+                    y,
+                    width: tile_w,
+                    height: tile_h,
+                    bgra,
+                });
+            }
+        }
+        Frame {
+            width: self.width,
+            height: self.height,
+            tile_size: TILE_SIZE,
+            full_reset: self.full_reset,
+            tiles,
+            copy_time: start.elapsed(),
+        }
+    }
+
+    fn clear_dirty(&mut self) {
+        self.dirty.fill(false);
+        self.full_reset = false;
+        self.has_dirty = false;
+    }
+}
+
+fn decode_pointer_bitmap(pointer: &DecodedPointer) -> Option<PointerBitmap> {
+    if pointer.width == 0
+        || pointer.height == 0
+        || pointer.width > MAX_POINTER_EDGE
+        || pointer.height > MAX_POINTER_EDGE
+    {
+        return None;
+    }
+    let expected = usize::from(pointer.width) * usize::from(pointer.height) * 4;
+    if pointer.bitmap_data.len() != expected {
+        return None;
+    }
+    // IronRDP decodes pointers in RGBA; GPUI RenderImage uploads BGRA.
+    let mut bgra = Vec::with_capacity(expected);
+    let (pixels, _) = pointer.bitmap_data.as_chunks::<4>();
+    for &[r, g, b, a] in pixels {
+        bgra.extend_from_slice(&[b, g, r, a]);
+    }
+    Some(PointerBitmap {
+        width: pointer.width,
+        height: pointer.height,
+        hotspot_x: pointer.hotspot_x.min(pointer.width - 1),
+        hotspot_y: pointer.hotspot_y.min(pointer.height - 1),
+        bgra,
+    })
+}
+
 fn events(input: Input, db: &mut Database, image: &DecodedImage) -> Vec<FastPathInputEvent> {
     use Operation::*;
-    // A DeactivateAll may have replaced the remote surface while input for
-    // the preceding frame was queued. Never send an out-of-range coordinate.
+    // A DeactivateAll or EGFX ResetGraphics may have replaced the remote surface
+    // while input for the preceding frame was queued. Never send out-of-range coordinates.
     let position = |x: u16, y: u16| {
         MouseMove(MousePosition {
-            x: x.min(image.width() - 1),
-            y: y.min(image.height() - 1),
+            x: x.min(image.width().saturating_sub(1)),
+            y: y.min(image.height().saturating_sub(1)),
         })
     };
     match input {
@@ -111,16 +263,19 @@ fn events(input: Input, db: &mut Database, image: &DecodedImage) -> Vec<FastPath
     .into_vec()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn drive(
     mut stream: Stream,
     connection: ConnectionResult,
     mut input: mpsc::Receiver<Input>,
     frames: &mpsc::Sender<Frame>,
+    pointers: &mpsc::Sender<PointerUpdate>,
     mut visibility: watch::Receiver<bool>,
     mut sizes: watch::Receiver<Option<(u16, u16)>>,
     mut transfers: mpsc::Receiver<clipboard::Request>,
 ) -> Result<(), Failure> {
     let mut image = surface(connection.desktop_size, connection.input_flags)?;
+    let mut tiles = TileGrid::new(image.width(), image.height());
     let mut stage = ActiveStageBuilder {
         static_channels: connection.static_channels,
         user_channel_id: connection.user_channel_id,
@@ -133,7 +288,6 @@ pub(super) async fn drive(
     }
     .build();
     let mut db = Database::new();
-    let mut dirty = false;
     let mut visible = *visibility.borrow_and_update();
     let mut next = time::Instant::now();
     let mut first_frame = Some(next + Duration::from_secs(30));
@@ -182,18 +336,13 @@ pub(super) async fn drive(
                 Ok(vec![ActiveStageOutput::ResponseFrame(bytes)])
             }
             _ = time::sleep_until(first_frame.unwrap_or(next)), if first_frame.is_some() => return Err(Failure::Timeout(Stage::Connected)),
-            _ = time::sleep_until(next), if dirty && visible => {
+            _ = time::sleep_until(next), if tiles.has_dirty && visible => {
                 next = time::Instant::now() + Duration::from_millis(33);
                 if let Ok(slot) = frames.try_reserve() {
-                    let start = Instant::now();
-                    let bgra = image.data().to_vec();
-                    slot.send(Frame {
-                        width: image.width(),
-                        height: image.height(),
-                        bgra,
-                        copy_time: start.elapsed(),
-                    });
-                    dirty = false;
+                    let frame = tiles.extract(&image);
+                    slot.send(frame);
+                    // Only clear dirty tiles after handing them to the UI so no patch is ever lost.
+                    tiles.clear_dirty();
                 }
                 continue;
             }
@@ -207,25 +356,57 @@ pub(super) async fn drive(
                 stage.process(&mut image, action, &bytes, stream.last_read_at())
             }
         }.map_err(|_| Failure::Stream)?;
+        // Handle EGFX ResetGraphics output resize before folding damage rects into the tile grid.
+        if let Some((w, h)) = stage.take_graphics_output_reset() {
+            validate_surface_size(w, h)?;
+            tiles.reset(w, h);
+        } else if (image.width(), image.height()) != tiles.size() {
+            validate_surface_size(image.width(), image.height())?;
+            tiles.reset(image.width(), image.height());
+        }
+        let damage_regions = stage.take_damage_regions();
+        let has_exact_damage = !damage_regions.is_empty();
+        for rect in damage_regions {
+            tiles.mark_rect(rect);
+        }
         for event in output {
             match event {
                 ActiveStageOutput::ResponseFrame(bytes) => write_frame(&mut stream, &bytes).await?,
-                ActiveStageOutput::GraphicsUpdate(_) => {
-                    dirty = true;
+                ActiveStageOutput::GraphicsUpdate(rect) => {
+                    if !has_exact_damage {
+                        tiles.mark_rect(rect);
+                    } else if tiles.full_reset {
+                        tiles.mark_all();
+                    }
                     first_frame = None;
+                }
+                ActiveStageOutput::PointerDefault => {
+                    let _ = pointers.try_send(PointerUpdate::Default);
+                }
+                ActiveStageOutput::PointerHidden => {
+                    let _ = pointers.try_send(PointerUpdate::Hidden);
+                }
+                ActiveStageOutput::PointerPosition { x, y } => {
+                    let _ = pointers.try_send(PointerUpdate::Position { x, y });
+                }
+                ActiveStageOutput::PointerBitmap(pointer) => {
+                    if let Some(bitmap) = decode_pointer_bitmap(&pointer) {
+                        let _ = pointers.try_send(PointerUpdate::Bitmap(bitmap));
+                    }
                 }
                 ActiveStageOutput::Terminate(_) => return Ok(()),
                 ActiveStageOutput::ServerRedirection(_) => return Err(Failure::Redirect),
                 ActiveStageOutput::DeactivateAll => {
-                    clipboard::cancel(&mut stage, ClipboardError::Unavailable);
+                    clipboard::reset(&mut stage, ClipboardError::Unavailable);
                     image = timeout(
                         Duration::from_secs(20),
                         reactivate(&mut stream, &mut stage, &connection.activation_factory),
                     )
                     .await
                     .map_err(|_| Failure::Timeout(Stage::Activating))??;
+                    tiles.reset(image.width(), image.height());
+                    let _ = pointers.try_send(PointerUpdate::Default);
                     first_frame = Some(time::Instant::now() + Duration::from_secs(30));
-                    dirty = false;
                 }
                 _ => {}
             }
@@ -280,5 +461,83 @@ async fn reactivate(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tile_grid_tracks_only_touched_tiles_and_preserves_partial_edges() {
+        let image = DecodedImage::new(PixelFormat::BgrA32, 600, 300);
+        let mut grid = TileGrid::new(600, 300);
+        assert_eq!((grid.cols, grid.rows), (3, 2));
+        // Initial reset emits all 6 tiles even when only one rect arrived.
+        grid.mark_rect(InclusiveRectangle {
+            left: 10,
+            top: 10,
+            right: 20,
+            bottom: 20,
+        });
+        let first = grid.extract(&image);
+        assert!(first.is_full_reset());
+        assert_eq!(first.tile_count(), 6);
+        grid.clear_dirty();
+
+        // Subsequent small update touches only a single interior tile.
+        grid.mark_rect(InclusiveRectangle {
+            left: 260,
+            top: 10,
+            right: 300,
+            bottom: 40,
+        });
+        let patch = grid.extract(&image);
+        assert!(!patch.is_full_reset());
+        assert_eq!(patch.tile_count(), 1);
+        let tile = patch.into_tiles().into_iter().next().unwrap();
+        assert_eq!((tile.col(), tile.row()), (1, 0));
+        assert_eq!(tile.origin(), (256, 0));
+        assert_eq!(tile.size(), (256, 256));
+
+        // Edge tile clips cleanly to the framebuffer dimensions.
+        grid.clear_dirty();
+        grid.mark_rect(InclusiveRectangle {
+            left: 590,
+            top: 290,
+            right: 700,
+            bottom: 400,
+        });
+        let edge = grid.extract(&image);
+        assert_eq!(edge.tile_count(), 1);
+        let tile = edge.into_tiles().into_iter().next().unwrap();
+        assert_eq!((tile.col(), tile.row()), (2, 1));
+        assert_eq!(tile.origin(), (512, 256));
+        assert_eq!(tile.size(), (88, 44));
+        assert_eq!(tile.into_bgra().len(), 88 * 44 * 4);
+    }
+
+    #[test]
+    fn decode_pointer_bitmap_converts_rgba_to_bgra_and_clamps_hotspot() {
+        let pointer = DecodedPointer {
+            width: 2,
+            height: 1,
+            hotspot_x: 5,
+            hotspot_y: 0,
+            bitmap_data: vec![10, 20, 30, 255, 40, 50, 60, 128],
+        };
+        let bitmap = decode_pointer_bitmap(&pointer).unwrap();
+        assert_eq!(bitmap.size(), (2, 1));
+        assert_eq!(bitmap.hotspot(), (1, 0));
+        assert_eq!(bitmap.bgra(), &[30, 20, 10, 255, 60, 50, 40, 128]);
+
+        let oversized = DecodedPointer {
+            width: MAX_POINTER_EDGE + 1,
+            height: 1,
+            hotspot_x: 0,
+            hotspot_y: 0,
+            bitmap_data: vec![0; usize::from(MAX_POINTER_EDGE + 1) * 4],
+        };
+        assert!(decode_pointer_bitmap(&oversized).is_none());
     }
 }

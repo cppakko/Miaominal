@@ -38,3 +38,5 @@ fn display_control_preserves_supported_sizes_and_bounds_large_requests() {
         assert!(u32::from(width) * u32::from(height) <= 4096 * 2160);
     }
 }
+
+mod certificates;

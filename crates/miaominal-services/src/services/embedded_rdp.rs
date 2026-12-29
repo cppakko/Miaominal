@@ -1,20 +1,89 @@
 //! Desktop-only, transient sessions. No external client detection, persisted credentials or logs.
-use crate::RdpService;
+use crate::{RdpConnectionMode, RdpService};
+use miaominal_core::profile::SessionProfile;
 use miaominal_rdp::embedded::Connection;
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
 pub use miaominal_rdp::embedded::{
-    Button, ClipboardAction, ClipboardError, ClipboardResult, Failure, Frame, Input, Session,
-    Stage, Status, Update, Updates,
+    Button, CertificateIssue, CertificatePrompt, ClipboardAction, ClipboardError, ClipboardResult,
+    Failure, Frame, Input, PointerBitmap, PointerUpdate, Session, Stage, Status, TILE_SIZE,
+    TilePatch, Update, Updates,
 };
+
+/// Safe to retain in a closed tab. SSH shortcuts never carry a password or consent to reuse one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopSource {
+    pub profile_id: String,
+    pub shortcut: Option<(RdpConnectionMode, u16)>,
+}
+
+/// Only Windows connection metadata crosses into the desktop view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopTarget {
+    pub source: DesktopSource,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub mode: RdpConnectionMode,
+    pub ssh_profile_id: Option<String>,
+    pub has_stored_password: bool,
+}
+
+impl DesktopSource {
+    pub fn saved(profile_id: String) -> Self {
+        Self {
+            profile_id,
+            shortcut: None,
+        }
+    }
+
+    pub fn resolve(&self, profile: &SessionProfile) -> Option<DesktopTarget> {
+        if self.profile_id != profile.id {
+            return None;
+        }
+        let (mode, port, username, ssh_profile_id) = match self.shortcut {
+            Some((mode, port)) if profile.is_ssh() && port != 0 => {
+                (mode, port, profile.username.clone(), None)
+            }
+            None if profile.is_rdp() => {
+                let route = profile.rdp.as_ref();
+                (
+                    route.map(|r| r.connection_mode).unwrap_or_default(),
+                    profile.port,
+                    profile.rdp_username(),
+                    route.and_then(|r| r.ssh_profile_id.clone()),
+                )
+            }
+            _ => return None,
+        };
+        Some(DesktopTarget {
+            source: self.clone(),
+            name: profile.connection_label(),
+            host: profile.host.clone(),
+            port,
+            username,
+            mode,
+            ssh_profile_id,
+            has_stored_password: profile.is_rdp() && profile.has_stored_password,
+        })
+    }
+}
 
 /// Binds the credential-bearing request to its validated host and optional
 /// tunnel. Only the service can construct or consume it.
 pub struct PreparedDesktop {
-    pub(crate) profile: miaominal_core::profile::SessionProfile,
+    pub(crate) profile: DesktopTarget,
     pub(crate) connection: Connection,
     pub(crate) tunnel: Option<(String, std::net::SocketAddr)>,
+}
+
+impl PreparedDesktop {
+    pub fn with_desktop_size(mut self, size: (u16, u16)) -> Self {
+        self.connection = self.connection.with_desktop_size(size);
+        self
+    }
 }
 
 impl RdpService {
@@ -27,6 +96,21 @@ impl RdpService {
         password: Zeroizing<String>,
     ) -> Result<(Session, Updates), Failure> {
         let target = Connection::new(host, port, username, password)?;
+        Ok(Session::start(runtime, target))
+    }
+
+    pub fn connect_direct_with_size(
+        runtime: &Handle,
+        host: &str,
+        port: u16,
+        username: &str,
+        password: Zeroizing<String>,
+        desktop_size: Option<(u16, u16)>,
+    ) -> Result<(Session, Updates), Failure> {
+        let mut target = Connection::new(host, port, username, password)?;
+        if let Some(size) = desktop_size {
+            target = target.with_desktop_size(size);
+        }
         Ok(Session::start(runtime, target))
     }
 }

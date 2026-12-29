@@ -96,6 +96,11 @@ impl Render for AppView {
                 .into_any_element();
         }
         let desired_primary_view = self.desired_primary_view_kind(cx);
+        #[cfg(feature = "embedded-rdp")]
+        let immersive = matches!(desired_primary_view, PrimaryViewKind::Rdp(id)
+            if self.shell.desktops[&id].desktop.read(cx).is_immersive());
+        #[cfg(not(feature = "embedded-rdp"))]
+        let immersive = false;
         let has_active_session = matches!(desired_primary_view, PrimaryViewKind::Terminal(_));
         let edge_to_edge = !matches!(
             desired_primary_view,
@@ -310,7 +315,9 @@ impl Render for AppView {
             .capture_any_mouse_down(
                 cx.listener(|this, _, window, cx| this.remember_overlay_trigger_focus(window, cx)),
             )
-            .child(self.render_top_bar(entity.clone(), window, cx))
+            .when(!immersive, |root| {
+                root.child(self.render_top_bar(entity.clone(), window, cx))
+            })
             .child(
                 div()
                     .flex_1()
@@ -330,7 +337,9 @@ impl Render for AppView {
                     })
                     .child(shell_body),
             )
-            .child(self.render_status_footer(entity.clone(), window, cx))
+            .when(!immersive, |root| {
+                root.child(self.render_status_footer(entity.clone(), window, cx))
+            })
             .child(
                 gpui_kit::canvas(
                     |_, _, _| {},
@@ -527,19 +536,23 @@ impl AppView {
                 }
             }
             self.workspace.visible_primary_view = Some(desired);
-            if self.should_animate_primary_view_transition(from, desired) {
-                let connection_open = match (from, desired) {
-                    (
-                        PrimaryViewKind::Sidebar(SidebarSection::Hosts),
-                        PrimaryViewKind::Terminal(id),
-                    ) => self.controllers.session.read(cx).is_opening_terminal(id),
-                    (
-                        PrimaryViewKind::Sidebar(SidebarSection::Hosts)
-                        | PrimaryViewKind::Terminal(_),
-                        PrimaryViewKind::Sftp(id),
-                    ) => self.controllers.sftp.read(cx).is_opening(id),
-                    _ => false,
-                };
+            let connection_open = match (from, desired) {
+                (
+                    PrimaryViewKind::Sidebar(SidebarSection::Hosts),
+                    PrimaryViewKind::Terminal(id),
+                ) => self.controllers.session.read(cx).is_opening_terminal(id),
+                (
+                    PrimaryViewKind::Sidebar(SidebarSection::Hosts) | PrimaryViewKind::Terminal(_),
+                    PrimaryViewKind::Sftp(id),
+                ) => self.controllers.sftp.read(cx).is_opening(id),
+                #[cfg(feature = "embedded-rdp")]
+                (
+                    PrimaryViewKind::Sidebar(SidebarSection::Hosts) | PrimaryViewKind::Terminal(_),
+                    PrimaryViewKind::Rdp(id),
+                ) => self.shell.desktops[&id].desktop.read(cx).is_opening(),
+                _ => false,
+            };
+            if connection_open || self.should_animate_primary_view_transition(from, desired) {
                 self.workspace.primary_view_transition = Some(PrimaryViewTransition {
                     from,
                     to: desired,
@@ -582,7 +595,11 @@ impl AppView {
                 }),
                 PrimaryViewKind::Sftp(id) => self.controllers.sftp.read(cx).opening_interrupted(id),
                 #[cfg(feature = "embedded-rdp")]
-                PrimaryViewKind::Rdp(_) => false,
+                PrimaryViewKind::Rdp(id) => self
+                    .shell
+                    .desktops
+                    .get(&id)
+                    .is_none_or(|tab| tab.desktop.read(cx).needs_attention()),
                 PrimaryViewKind::Sidebar(_) => false,
             };
         if eased >= 1.0
@@ -1160,10 +1177,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let sftp = matches!(transition.to, PrimaryViewKind::Sftp(_));
+        let framed = !matches!(transition.to, PrimaryViewKind::Terminal(_));
         let surface = PrimarySurfaceRenderState {
-            has_active_session: !sftp,
-            edge_to_edge: sftp,
+            has_active_session: !framed,
+            edge_to_edge: framed,
         };
         let incoming = self.render_primary_view_shell(transition.to, None, surface, window, cx);
         let editor = self
@@ -1177,19 +1194,19 @@ impl AppView {
             });
         let outgoing = self.render_primary_view_shell(transition.from, editor, surface, window, cx);
         let from_terminal = matches!(transition.from, PrimaryViewKind::Terminal(_));
-        let inset = space(if sftp {
+        let inset = space(if framed {
             0.0
         } else {
             ShellMetrics::WORKSPACE_TOP_INSET - ShellMetrics::MANAGEMENT_TOP_INSET
         });
         let progress = transition.visibility;
-        // SFTP owns the entire area between the tab bar and footer. Restore
+        // A framed page owns the entire area between the tab bar and footer. Restore
         // the old view's outer gutters only on the outgoing layer.
         let previous = div()
             .absolute()
             .inset_0()
             .when(!from_terminal, |layer| layer.right(space(12.0)))
-            .when(sftp, |layer| {
+            .when(framed, |layer| {
                 layer
                     .mx(space(ShellMetrics::WORKSPACE_MARGIN))
                     .top(space(if from_terminal {
@@ -1213,7 +1230,7 @@ impl AppView {
                 div()
                     .absolute()
                     .inset_0()
-                    .when(sftp, |layer| {
+                    .when(framed, |layer| {
                         let colors = ShellColors::current();
                         layer.bg(colors.chrome).child(
                             div()
@@ -1233,10 +1250,12 @@ impl AppView {
                         .absolute()
                         .inset_0()
                         .top(inset)
-                        .when(sftp, |mask| mask.mx(space(ShellMetrics::WORKSPACE_MARGIN)))
-                        .when(!sftp, |mask| mask.mx_2())
+                        .when(framed, |mask| {
+                            mask.mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                        })
+                        .when(!framed, |mask| mask.mx_2())
                         .overflow_hidden()
-                        .child(entry_mask(progress, sftp)),
+                        .child(entry_mask(progress, framed)),
                 ),
             )
             .into_any_element()

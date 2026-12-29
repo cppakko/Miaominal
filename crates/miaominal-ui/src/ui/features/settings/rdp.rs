@@ -111,22 +111,30 @@ impl SettingFieldElement for RdpClientField {
         }
         let entity = self.entity.clone();
         let browse_entity = self.entity.clone();
-        let embed = controller.settings().embed_rdp;
+        let embed = crate::ui::contracts::preferences::use_embedded_rdp(
+            Default::default(),
+            controller.settings().embed_rdp,
+        );
         let preference = self.entity.clone();
         v_flex()
             .w_full()
             .gap_3()
-            .when(cfg!(feature="embedded-rdp") || embed, |view| {
-                view.child(gpui_kit::component::checkbox::Checkbox::new("rdp-embedded-default")
-                    .checked(embed)
-                    .label(i18n::string("rdp.desktop.default"))
-                    .on_click(move |checked, _, cx| {
-                        preference.update(cx, |owner,cx| {
-                            owner.settings_store.update(|settings| settings.embed_rdp = *checked);
-                            cx.notify();
-                        });
-                    }))
+            .when(cfg!(feature = "embedded-rdp") || embed, |view| {
+                view.child(
+                    gpui_kit::component::checkbox::Checkbox::new("rdp-embedded-default")
+                        .checked(embed)
+                        .label(i18n::string("rdp.desktop.default"))
+                        .on_click(move |checked, _, cx| {
+                            preference.update(cx, |owner, cx| {
+                                owner.settings_store.update(|settings| {
+                                    settings.embed_rdp = Some(*checked);
+                                });
+                                cx.notify();
+                            });
+                        }),
+                )
             })
+            .child(div().text_sm().child(i18n::string("rdp.external_path")))
             .child(buttons)
             .when(kind != RdpClientKind::Auto, |view| {
                 view.child(
@@ -148,6 +156,8 @@ impl SettingFieldElement for RdpClientField {
                                     let dialog = rfd::AsyncFileDialog::new()
                                         .set_parent(window)
                                         .set_title(i18n::string("rdp.browse_title"));
+                                    #[cfg(target_os = "macos")]
+                                    let dialog = dialog.set_directory("/Applications");
                                     let window_handle = window.window_handle();
                                     let entity = browse_entity.clone();
                                     cx.spawn(async move |cx| {

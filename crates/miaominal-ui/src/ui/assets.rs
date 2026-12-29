@@ -19,6 +19,7 @@ pub(in crate::ui) fn terminal_icon() -> Icon {
 pub enum AppIcon {
     ArrowUpDown,
     Computer,
+    Rdp,
     ChevronDown,
     ChevronLeft,
     ChevronUp,
@@ -75,6 +76,7 @@ impl IconNamed for AppIcon {
             Self::Vault => "icons/vault.svg",
             Self::FolderOpen => "icons/folder-open.svg",
             Self::Computer => "icons/computer.svg",
+            Self::Rdp => "icons/rdp.svg",
             Self::ChevronDown => "icons/chevron-down.svg",
             Self::ChevronLeft => "icons/chevron-left.svg",
             Self::ChevronUp => "icons/chevron-up.svg",
@@ -166,6 +168,13 @@ impl AssetSource for AppAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rdp_icon_is_bundled() {
+        let path = AppIcon::Rdp.path();
+        let svg = AppAssets.load(path.as_ref()).unwrap().unwrap();
+        assert!(std::str::from_utf8(&svg).unwrap().contains("<svg"));
+    }
 
     #[test]
     fn radio_icon_loads_embedded_svg() {

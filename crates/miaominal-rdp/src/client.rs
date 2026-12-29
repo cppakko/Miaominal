@@ -182,6 +182,7 @@ const HANDOFF_WINDOW: Duration = Duration::from_secs(10);
 /// Owns the launched child and its temporary resources, never the external application's lifetime.
 pub struct LaunchedClient {
     child: Option<Child>,
+    exited: bool,
     trackable: bool,
     /// The launched process exited within [`HANDOFF_WINDOW`].
     handed_off: bool,
@@ -199,6 +200,10 @@ impl LaunchedClient {
     /// The client program that was started.
     pub fn program(&self) -> &Path {
         &self.program
+    }
+    /// `true` once the child process has exited and all temporary files and leases are gone.
+    pub fn is_cleanup_complete(&self) -> bool {
+        self.exited && self.file.is_none() && self.lease.is_none()
     }
     /// State right after launch, without polling the child. Use [`Self::poll`] afterwards.
     pub fn initial_process_state(&self) -> ClientProcessState {
@@ -218,26 +223,32 @@ impl LaunchedClient {
         if self.started.elapsed() >= Duration::from_secs(30) {
             self.lease.take();
         }
-        let exited = self
-            .child
-            .as_mut()
-            .map(|child| child.try_wait())
-            .transpose()?
-            .flatten()
-            .is_some();
-        if exited && self.trackable && self.started.elapsed() < HANDOFF_WINDOW {
-            self.handed_off = true;
+        if !self.exited
+            && self
+                .child
+                .as_mut()
+                .map(|child| child.try_wait())
+                .transpose()?
+                .flatten()
+                .is_some()
+        {
+            self.exited = true;
+            // Already reaped by try_wait; drop without spawning a reaper thread.
+            self.child = None;
+            if self.trackable && self.started.elapsed() < HANDOFF_WINDOW {
+                self.handed_off = true;
+            }
         }
         let tracked = self.trackable && !self.handed_off;
         // A handed-off instance may read the connection file later; keep it until expiry.
-        if exited && tracked && self.started.elapsed() >= Duration::from_secs(30)
+        if self.exited && tracked && self.started.elapsed() >= Duration::from_secs(30)
             || self.started.elapsed() >= Duration::from_secs(600)
         {
             self.file.take();
         }
         Ok(if !tracked {
             ClientProcessState::Untracked
-        } else if exited {
+        } else if self.exited {
             ClientProcessState::Exited
         } else {
             ClientProcessState::Running
@@ -295,10 +306,10 @@ pub fn launch(
     } else {
         None
     };
-    // FreeRDP's forced stdin reader has a fixed 512-byte buffer. Let its GUI ask
-    // for longer passwords rather than silently truncating one.
+    // FreeRDP's forced stdin reader has a fixed 512-byte buffer (including newline
+    // and trailing NUL). Let its GUI ask for longer passwords rather than truncating one.
     let from_stdin =
-        client.kind == RdpClientKind::SdlFreeRdp && password.is_some_and(|p| p.len() < 512);
+        client.kind == RdpClientKind::SdlFreeRdp && password.is_some_and(|p| p.len() < 511);
     let file = if client.kind == RdpClientKind::Remmina {
         ConnectionFile::remmina(&render_remmina_file(endpoint, username)?, &client.path)?
     } else {
@@ -350,6 +361,7 @@ pub fn launch(
     };
     Ok(LaunchedClient {
         child: Some(child),
+        exited: false,
         trackable: matches!(
             client.kind,
             RdpClientKind::Mstsc | RdpClientKind::SdlFreeRdp
@@ -378,6 +390,7 @@ mod tests {
         child.wait().unwrap();
         LaunchedClient {
             child: Some(child),
+            exited: false,
             trackable: true,
             handed_off: false,
             handoff_reported: false,
@@ -403,6 +416,8 @@ mod tests {
 
         let mut late = exited_client(HANDOFF_WINDOW + Duration::from_secs(5));
         assert_eq!(late.poll().unwrap(), ClientProcessState::Exited);
+        assert!(late.child.is_none(), "reaped child handle is released");
+        assert!(late.is_cleanup_complete());
         assert!(!late.take_handoff_notice());
     }
     #[test]

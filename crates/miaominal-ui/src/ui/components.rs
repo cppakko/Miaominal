@@ -56,8 +56,8 @@ pub(crate) use badge::{badge, compact_badge};
 pub(in crate::ui) use card_grid::CatalogLayout;
 pub(crate) use card_surface::card_surface;
 pub(crate) use dialog::{
-    BasicDialogActionTone, BasicDialogHeaderAlignment, BasicDialogIcon, basic_dialog_action_button,
-    basic_dialog_panel, bottom_popup_panel,
+    BasicDialogActionTone, BasicDialogHeaderAlignment, BasicDialogIcon, authentication_field,
+    basic_dialog_action_button, basic_dialog_panel, bottom_popup_panel,
 };
 pub(crate) use editor_button::{editor_button, editor_button_with_id};
 pub(crate) use editor_footer_actions::{

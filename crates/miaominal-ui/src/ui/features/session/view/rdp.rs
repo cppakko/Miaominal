@@ -228,10 +228,30 @@ pub(in crate::ui::features::session) fn launch_overlay(
                         ))
                     })
             });
-            let body = v_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .gap_6()
+            #[cfg(feature = "embedded-rdp")]
+            let opening = {
+                let target = target.clone();
+                v_flex()
+                    .gap_2()
+                    .child(section_label(i18n::string("rdp.desktop.open_mode"), roles))
+                    .child(
+                        crate::ui::components::SegmentedSwitch::new("rdp-shortcut-open")
+                            .width(280.)
+                            .height(38.)
+                            .selected_index(usize::from(!draft.embedded))
+                            .item(i18n::string("rdp.desktop.embedded"))
+                            .item(i18n::string("rdp.desktop.external_client"))
+                            .on_click(move |index, _, cx| {
+                                target.update(cx, |owner, cx| {
+                                    owner.select_rdp_client(index == 0, cx)
+                                });
+                            }),
+                    )
+            };
+            let body = v_flex().w_full().min_w(px(0.0)).gap_4();
+            #[cfg(feature = "embedded-rdp")]
+            let body = body.child(opening);
+            let body = body
                 .child(
                     v_flex()
                         .w_full()
@@ -245,7 +265,13 @@ pub(in crate::ui::features::session) fn launch_overlay(
                         .w_full()
                         .gap_3()
                         .child(section_label(i18n::string("rdp.credentials_label"), roles))
-                        .child(reuse),
+                        .when(draft.embedded, |section| {
+                            section.child(supporting_text(
+                                i18n::string("rdp.desktop.shortcut_login"),
+                                roles.on_surface_variant,
+                            ))
+                        })
+                        .when(!draft.embedded, |section| section.child(reuse)),
                 )
                 .into_any_element();
             let actions = h_flex()

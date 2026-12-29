@@ -1,8 +1,12 @@
 use super::*;
-use gpui_kit::component::{
-    IconName,
-    menu::{DropdownMenu, PopupMenuItem},
+use crate::ui::{
+    assets::AppIcon,
+    components::{
+        footer_tool_button,
+        shell_tokens::{ShellMetrics, space},
+    },
 };
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use miaominal_services::embedded_rdp::Input as RemoteInput;
 use surface::DisplayMode;
 
@@ -10,6 +14,7 @@ use surface::DisplayMode;
 enum Command {
     CtrlAltDel,
     Reconnect,
+    External,
     SendText,
     ReceiveText,
 }
@@ -32,30 +37,36 @@ impl Desktop {
             && self.focus.is_rendered(window)
     }
 
-    pub(super) fn display_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = self.display;
-        let generation = self.generation;
-        let owner = cx.weak_entity();
-        Button::new(("rdp-display-mode", cx.entity_id()))
-            .small()
-            .ghost()
-            .track_focus(&self.toolbar_focus)
-            .label(current.label())
-            .dropdown_caret(true)
-            .tooltip(tr(if current == DisplayMode::Actual {
-                "rdp.desktop.pan_hint"
-            } else {
-                "rdp.desktop.dynamic_hint"
-            }))
-            .dropdown_menu(move |mut menu, _, _| {
+    pub(in crate::ui) fn display_hint(&self) -> String {
+        let hint = tr(match self.display {
+            DisplayMode::Fit => "rdp.desktop.fit_hint",
+            DisplayMode::Actual => "rdp.desktop.pan_hint",
+            DisplayMode::Dynamic => "rdp.desktop.dynamic_hint",
+        });
+        format!("{} · {hint}", self.display.label())
+    }
+
+    pub(in crate::ui) fn display_menu(
+        entity: &Entity<Self>,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let current = entity.read(cx).display;
+        let owner = entity.downgrade();
+        menu.submenu(
+            tr("rdp.desktop.resolution"),
+            window,
+            cx,
+            move |mut menu, _, _| {
                 for mode in [DisplayMode::Fit, DisplayMode::Actual, DisplayMode::Dynamic] {
                     let owner = owner.clone();
                     menu = menu.item(
                         PopupMenuItem::new(mode.label())
                             .checked(current == mode)
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |_, _, cx| {
                                 let _ = owner.update(cx, |this, cx| {
-                                    if this.generation != generation || !this.foreground(window) {
+                                    if this.display == mode || this.is_immersive() {
                                         return;
                                     }
                                     this.display = mode;
@@ -65,57 +76,85 @@ impl Desktop {
                                     {
                                         session.set_resolution(None);
                                     }
-                                    window.focus(&this.toolbar_focus, cx);
+                                    cx.emit(DesktopEvent::ChromeChanged);
                                     cx.notify();
                                 });
                             }),
                     );
                 }
                 menu
-            })
+            },
+        )
     }
 
-    pub(super) fn fullscreen_button(&self, window: &Window, cx: &mut Context<Self>) -> Button {
-        let (icon, label) = if window.is_fullscreen() {
-            (IconName::Minimize, tr("rdp.desktop.exit_fullscreen"))
-        } else {
-            (IconName::Maximize, tr("rdp.desktop.fullscreen"))
-        };
-        Button::new(("rdp-fullscreen", cx.entity_id()))
-            .small()
-            .ghost()
-            .icon(icon)
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .on_click(|_, window, _| window.toggle_fullscreen())
+    pub(super) fn example_footer(&self, screen: &Screen, cx: &Context<Self>) -> impl IntoElement {
+        h_flex()
+            .h(space(ShellMetrics::FOOTER_HEIGHT))
+            .flex_shrink_0()
+            .justify_end()
+            .px_3()
+            .gap_2()
+            .text_sm()
+            .child(format!("{} × {}", screen.width, screen.height))
+            .child(self.footer_tools(&cx.entity(), cx))
     }
 
-    pub(super) fn desktop_commands(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Replace, rather than append to, the actions menu: wrapping to another
-        // row could otherwise trigger a Display Control resize mid-transfer.
+    pub(in crate::ui) fn footer_tools(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
+        let owner = entity.downgrade();
+        let generation = self.generation;
+        let label = tr("rdp.desktop.fullscreen");
+        h_flex()
+            .gap(space(4.))
+            .child(self.desktop_commands(entity, cx))
+            .child(
+                footer_tool_button(("rdp-fullscreen", entity.entity_id()), false, cx)
+                    .icon(AppIcon::Maximize)
+                    .accessibility_label(label.clone())
+                    .tooltip(format!(
+                        "{label} · {} Ctrl+Alt+Esc",
+                        tr("rdp.desktop.exit_fullscreen")
+                    ))
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            if this.generation == generation && this.foreground(window) {
+                                this.enter_fullscreen(window, cx);
+                            }
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn desktop_commands(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
+        let owner = entity.downgrade();
+        let generation = self.generation;
         if let Some(transfer) = &self.transfer {
             let hint = transfer.label();
-            return Button::new(("rdp-cancel-clipboard", cx.entity_id()))
-                .small()
-                .outline()
-                .icon(IconName::Close)
-                .label(tr("dialogs.common.cancel"))
-                .accessibility_label(tr("rdp.desktop.cancel_transfer"))
-                .tooltip(hint)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_clipboard();
-                    cx.notify();
-                }))
+            return h_flex()
+                .gap_1()
+                .child(hint)
+                .child(
+                    footer_tool_button(("rdp-cancel-clipboard", entity.entity_id()), false, cx)
+                        .icon(AppIcon::Close)
+                        .accessibility_label(tr("rdp.desktop.cancel_transfer"))
+                        .tooltip(tr("rdp.desktop.cancel_transfer"))
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if this.generation == generation {
+                                    this.cancel_clipboard(cx);
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                )
                 .into_any_element();
         }
-        let owner = cx.weak_entity();
-        let generation = self.generation;
-        Button::new(("rdp-actions", cx.entity_id()))
-            .small()
-            .ghost()
-            .label(tr("rdp.desktop.commands"))
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
+        let standalone = self.workspace.is_none();
+        footer_tool_button(("rdp-actions", entity.entity_id()), false, cx)
+            .icon(AppIcon::MoreHorizontal)
+            .accessibility_label(tr("rdp.desktop.commands"))
+            .tooltip(tr("rdp.desktop.commands"))
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, window, cx| {
                 let item = |key, command| {
                     let owner = owner.clone();
                     PopupMenuItem::new(tr(key)).on_click(move |_, window, cx| {
@@ -124,11 +163,12 @@ impl Desktop {
                                 return;
                             }
                             match command {
+                                Command::External => cx.emit(DesktopEvent::External),
                                 Command::Reconnect => {
-                                    this.disconnect(window, cx);
                                     if this.profile.is_some() {
                                         cx.emit(DesktopEvent::Reconnect);
                                     } else {
+                                        this.disconnect(window, cx);
                                         window.focus(&this.password.focus_handle(cx), cx);
                                     }
                                 }
@@ -148,7 +188,13 @@ impl Desktop {
                         });
                     })
                 };
+                if standalone && let Some(entity) = owner.upgrade() {
+                    menu = Self::display_menu(&entity, menu, window, cx).separator();
+                }
                 menu.item(item("rdp.reconnect", Command::Reconnect))
+                    .when(!standalone, |menu| {
+                        menu.item(item("rdp.desktop.external", Command::External))
+                    })
                     .item(item("rdp.desktop.send_ctrl_alt_del", Command::CtrlAltDel))
                     .separator()
                     .label(tr("rdp.desktop.clipboard_once"))
@@ -165,8 +211,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if self.captured
-            || self.display != DisplayMode::Actual
-            || !self.toolbar_focus.is_focused(window)
+            || self.effective_display() != DisplayMode::Actual
+            || !self.pan_focus.is_focused(window)
         {
             return;
         }

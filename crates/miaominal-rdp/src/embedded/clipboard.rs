@@ -15,6 +15,9 @@ use tokio::{sync::oneshot, time::Instant};
 use zeroize::Zeroizing;
 
 const TEXT_LIMIT: usize = 256 * 1024;
+// Generous SVC reassembly ceiling so copying >256 KiB of remote text returns
+// ClipboardError::TooLarge in decode_text instead of killing the entire RDP stream.
+const MAX_SVC_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
 const LIFETIME: Duration = Duration::from_secs(15);
 const TEXT: ClipboardFormatId = ClipboardFormatId::CF_UNICODETEXT;
 
@@ -28,7 +31,7 @@ pub enum ClipboardResult {
     Received(Zeroizing<String>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardError {
     Unavailable,
     NoText,
@@ -64,7 +67,7 @@ impl Session {
     pub fn clipboard(&mut self, action: ClipboardAction) -> impl Future<Output = Outcome> + use<> {
         let (reply, result) = oneshot::channel();
         let invalid = match &action {
-            ClipboardAction::Send(text) => validate(text).err(),
+            ClipboardAction::Send(text) => validate_send(text).err(),
             ClipboardAction::Receive => None,
         };
         let action = Arc::new(action);
@@ -135,6 +138,21 @@ pub(super) fn cancel(stage: &mut ActiveStage, reason: ClipboardError) {
     }
 }
 
+/// Reset all in-flight clipboard state after session deactivation / reactivation.
+pub(super) fn reset(stage: &mut ActiveStage, reason: ClipboardError) {
+    if let Some(clipboard) = backend(stage) {
+        if let Some(request) = clipboard.pending.take() {
+            request.finish(Err(reason));
+        }
+        clipboard.initialize = false;
+        clipboard.remote_text = false;
+        clipboard.awaiting_data = false;
+        clipboard.awaiting_offer = false;
+        clipboard.offer_accepted = false;
+        clipboard.requested = None;
+    }
+}
+
 pub(super) fn start(stage: &mut ActiveStage, request: Request) -> Option<Vec<u8>> {
     let Some(channel) = stage
         .get_svc_processor_mut::<CliprdrClient>()
@@ -157,34 +175,42 @@ pub(super) fn start(stage: &mut ActiveStage, request: Request) -> Option<Vec<u8>
         request.finish(Err(ClipboardError::Busy));
         return None;
     }
-    let messages = match action.as_ref() {
-        ClipboardAction::Send(_) => {
-            // Do not treat an earlier offer's delayed ACK as acceptance of a new snapshot.
-            if clipboard.awaiting_offer {
-                request.finish(Err(ClipboardError::Busy));
-                return None;
-            }
-            clipboard.remote_text = false;
-            clipboard.awaiting_offer = true;
-            clipboard.offer_accepted = false;
-            channel.initiate_copy(&[ClipboardFormat::new(TEXT)])
+    let is_send = matches!(action.as_ref(), ClipboardAction::Send(_));
+    let messages = if is_send {
+        // Do not treat an earlier offer's delayed ACK as acceptance of a new snapshot.
+        if clipboard.awaiting_offer {
+            request.finish(Err(ClipboardError::Busy));
+            return None;
         }
-        ClipboardAction::Receive => {
-            if clipboard.awaiting_data {
-                request.finish(Err(ClipboardError::Busy));
-                return None;
-            }
-            if !clipboard.remote_text {
-                request.finish(Err(ClipboardError::NoText));
-                return None;
-            }
-            clipboard.awaiting_data = true;
-            channel.initiate_paste(TEXT)
+        channel.initiate_copy(&[ClipboardFormat::new(TEXT)])
+    } else {
+        if clipboard.awaiting_data {
+            request.finish(Err(ClipboardError::Busy));
+            return None;
         }
+        if !clipboard.remote_text {
+            request.finish(Err(ClipboardError::NoText));
+            return None;
+        }
+        channel.initiate_paste(TEXT)
+    };
+    let Ok(messages) = messages else {
+        request.finish(Err(ClipboardError::Unavailable));
+        return None;
+    };
+    let Ok(bytes) = stage.process_svc_processor_messages(messages) else {
+        request.finish(Err(ClipboardError::Unavailable));
+        return None;
+    };
+    let clipboard = backend(stage)?;
+    if is_send {
+        clipboard.remote_text = false;
+        clipboard.awaiting_offer = true;
+        clipboard.offer_accepted = false;
+    } else {
+        clipboard.awaiting_data = true;
     }
-    .ok()?;
-    let bytes = stage.process_svc_processor_messages(messages).ok()?;
-    backend(stage)?.pending = Some(request);
+    clipboard.pending = Some(request);
     Some(bytes)
 }
 
@@ -249,8 +275,9 @@ pub(super) async fn respond(stage: &mut ActiveStage, stream: &mut Stream) -> Res
 
 impl CliprdrBackend for TextClipboard {
     fn max_message_size(&self) -> Option<usize> {
-        // Bound SVC reassembly before any remote format/data parsing.
-        Some(2 * TEXT_LIMIT + 2 + 8)
+        // Bound SVC reassembly before any remote format/data parsing while leaving
+        // headroom so oversized remote text reports TooLarge instead of dropping the session.
+        Some(MAX_SVC_MESSAGE_SIZE)
     }
     fn temporary_directory(&self) -> &str {
         ""
@@ -263,7 +290,10 @@ impl CliprdrBackend for TextClipboard {
     fn on_request_format_list(&mut self) {
         self.initialize = true;
         self.remote_text = false;
+        self.awaiting_data = false;
+        self.awaiting_offer = false;
         self.offer_accepted = false;
+        self.requested = None;
         self.pending = None;
     }
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
@@ -310,10 +340,20 @@ impl CliprdrBackend for TextClipboard {
     fn on_unlock(&mut self, _: LockDataId) {}
 }
 
-fn validate(text: &str) -> Result<(), ClipboardError> {
+fn validate_send(text: &str) -> Result<(), ClipboardError> {
     if text.len() > TEXT_LIMIT
         || text.len() + text.matches('\n').count() - text.matches("\r\n").count() > TEXT_LIMIT
     {
+        Err(ClipboardError::TooLarge)
+    } else if text.is_empty() || text.contains('\0') {
+        Err(ClipboardError::NoText)
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_receive(text: &str) -> Result<(), ClipboardError> {
+    if text.len() > TEXT_LIMIT {
         Err(ClipboardError::TooLarge)
     } else if text.is_empty() || text.contains('\0') {
         Err(ClipboardError::NoText)
@@ -327,17 +367,95 @@ fn decode_text(response: FormatDataResponse<'_>) -> Result<Zeroizing<String>, Cl
     if response.is_error() || !data.len().is_multiple_of(2) {
         return Err(ClipboardError::NoText);
     }
-    let bytes = data.strip_suffix(&[0, 0]).ok_or(ClipboardError::NoText)?;
-    let units = bytes
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]));
+    // Win32 CF_UNICODETEXT is NUL-terminated and may include trailing NUL padding
+    // from allocator alignment. Truncate at the first UTF-16 NUL code unit.
+    let mut terminated = false;
     let mut text = Zeroizing::new(String::new());
+    let (chunks, _) = data.as_chunks::<2>();
+    let units = chunks
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .take_while(|&unit| {
+            if unit == 0 {
+                terminated = true;
+                false
+            } else {
+                true
+            }
+        });
     for ch in char::decode_utf16(units) {
         text.push(ch.map_err(|_| ClipboardError::NoText)?);
         if text.len() > TEXT_LIMIT {
             return Err(ClipboardError::TooLarge);
         }
     }
-    validate(&text)?;
+    if !terminated {
+        return Err(ClipboardError::NoText);
+    }
+    validate_receive(&text)?;
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utf16_response(units: &[u16]) -> OwnedFormatDataResponse {
+        let bytes: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        OwnedFormatDataResponse::new_data(bytes)
+    }
+
+    #[test]
+    fn decode_text_handles_trailing_nul_padding_and_lf_at_limit() {
+        let mut units: Vec<u16> = "hello\n世界".encode_utf16().collect();
+        units.extend_from_slice(&[0, 0, 0]);
+        let response = utf16_response(&units);
+        assert_eq!(decode_text(response).unwrap().as_str(), "hello\n世界");
+
+        // Unterminated CF_UNICODETEXT is rejected.
+        let unterminated = utf16_response(&"abc".encode_utf16().collect::<Vec<_>>());
+        assert!(matches!(
+            decode_text(unterminated),
+            Err(ClipboardError::NoText)
+        ));
+
+        // Receiving LF-only text right at TEXT_LIMIT must not fail send-side CRLF expansion checks.
+        let lf_limit = "\n".repeat(TEXT_LIMIT);
+        let mut lf_units: Vec<u16> = lf_limit.encode_utf16().collect();
+        lf_units.push(0);
+        let response = utf16_response(&lf_units);
+        assert_eq!(decode_text(response).unwrap().len(), TEXT_LIMIT);
+        assert!(matches!(
+            validate_send(&lf_limit),
+            Err(ClipboardError::TooLarge)
+        ));
+
+        // Oversized remote text reports TooLarge rather than NoText.
+        let oversized = "a".repeat(TEXT_LIMIT + 1);
+        let mut over_units: Vec<u16> = oversized.encode_utf16().collect();
+        over_units.push(0);
+        assert!(matches!(
+            decode_text(utf16_response(&over_units)),
+            Err(ClipboardError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn channel_reinit_clears_inflight_clipboard_flags() {
+        let mut backend = TextClipboard {
+            remote_text: true,
+            awaiting_data: true,
+            awaiting_offer: true,
+            offer_accepted: true,
+            requested: Some(TEXT),
+            ..Default::default()
+        };
+        backend.on_request_format_list();
+        assert!(backend.initialize);
+        assert!(!backend.remote_text);
+        assert!(!backend.awaiting_data);
+        assert!(!backend.awaiting_offer);
+        assert!(!backend.offer_accepted);
+        assert!(backend.requested.is_none());
+    }
 }

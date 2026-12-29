@@ -293,6 +293,11 @@ impl HintedInput {
         self
     }
 
+    pub(crate) fn mask_toggle(mut self) -> Self {
+        self.input = self.input.mask_toggle();
+        self
+    }
+
     pub(crate) fn hint_left(mut self, left: Pixels) -> Self {
         self.hint_left = Some(left);
         self

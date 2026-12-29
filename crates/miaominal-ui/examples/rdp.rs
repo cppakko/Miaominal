@@ -6,7 +6,7 @@ fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(miaominal_ui::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             miaominal_ui::i18n::init();

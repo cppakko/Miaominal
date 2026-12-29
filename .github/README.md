@@ -25,7 +25,7 @@
 - **SFTP file transfer:** Browse local and remote files side by side, upload and download, save path favorites, and pause, resume, or cancel transfers.
 - **Session Agent:** Ask questions using terminal context, read files, run commands, and edit files under the selected approval mode, with attachments and background tasks.
 - **Forwarding and monitoring:** Manage local and remote port forwarding, and view CPU, memory, disk, network, and load metrics for SSH hosts.
-- **Remote desktop:** Launch external RDP clients directly or through SSH tunnels.
+- **Remote desktop:** Open RDP in a tab or an external client, directly or through SSH tunnels.
 - **OpenSSH integration:** Use saved SSH hosts from external clients through exported configuration or Bridge connections.
 - **Configuration sync:** Sync manually or automatically through GitHub Gist or WebDAV, with sensitive fields encrypted before upload.
 
@@ -117,9 +117,13 @@ Create local or remote forwarding rules for saved SSH hosts, then quickly connec
 
 ### Remote Desktop (RDP)
 
-Choose **Remote desktop…** from an SSH host's context menu to launch an external client directly or through an SSH tunnel. Supported clients include `mstsc` on Windows, Windows App / Microsoft Remote Desktop on macOS, and Remmina / SDL3 FreeRDP on Linux.
+Create an **RDP** host with the Windows host name, port and username. The standard build opens it in a tab by default, directly or through an SSH tunnel. The embedded client requires NLA and prompts for an unsaved password on the connection screen. For a self-signed certificate or a similar trust warning, verify the SHA-256 fingerprint with your administrator before selecting **Accept once**.
 
-SSH tunnels reuse the host's proxies and jump route to reach the RDP service on the final SSH host. Keep Miaominal running while using a tunnel. Manage clients and tunnels in the footer **Status** center.
+Right-click the tab and choose **Resolution** to change the display mode. The footer shows the remote resolution, desktop actions and the full-screen button. Click the desktop to control it. Press `Ctrl+Alt+Esc` to release input and leave full screen, or move the pointer to the top center to reveal the exit button. Close the tab to disconnect.
+
+Change the device default in **Settings → Connections → Remote desktop client** or override it with **Open with** in the host editor. Existing hosts set to **Default** follow the current device setting. If a connection fails, choose **Open externally…** on the error screen. Supported clients include `mstsc` on Windows, Windows App / Microsoft Remote Desktop on macOS, and Remmina / SDL3 FreeRDP on Linux.
+
+For a temporary connection, choose **Remote desktop…** from an SSH host's context menu. The embedded tab asks for Windows credentials separately. Keep Miaominal running while using a tunnel. Manage connections in the footer **Status** center.
 
 ### OpenSSH Integration
 

@@ -1157,6 +1157,10 @@ impl HostsController {
                             cx.notify();
                         })
                     });
+                let embedded = crate::ui::contracts::preferences::use_embedded_rdp(
+                    host_editor.rdp_route.open_mode,
+                    miaominal_settings::current_settings().embed_rdp,
+                );
                 let selected = match host_editor.rdp_route.open_mode {
                     RdpOpenMode::Default => 0,
                     RdpOpenMode::Embedded => 1,
@@ -1250,14 +1254,23 @@ impl HostsController {
                             .text_color(ShellColors::current().muted)
                             .child(i18n::string("rdp.desktop.local")),
                     )
-                    .when(selected == 1 && !cfg!(feature = "embedded-rdp"), |body| {
-                        body.child(
-                            div()
-                                .text_sm()
-                                .text_color(ShellColors::current().muted)
-                                .child(i18n::string("rdp.desktop.unavailable")),
-                        )
-                    })
+                    .when(
+                        selected == 0 || (embedded && !cfg!(feature = "embedded-rdp")),
+                        |body| {
+                            body.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(ShellColors::current().muted)
+                                    .child(i18n::string(if !embedded {
+                                        "rdp.desktop.default_external"
+                                    } else if cfg!(feature = "embedded-rdp") {
+                                        "rdp.desktop.default_embedded"
+                                    } else {
+                                        "rdp.desktop.unavailable"
+                                    })),
+                            )
+                        },
+                    )
             })
             .when(kind_layout.shows_credentials(), |body| {
                 body.child(credentials_section())

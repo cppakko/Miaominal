@@ -771,6 +771,21 @@ impl AppView {
                     controller.open_rdp_launch(profile_id, cx)
                 });
             }
+            #[cfg(feature = "embedded-rdp")]
+            TabOpenRequest::EmbeddedDesktop(source) => {
+                let source = source.clone();
+                let entity = cx.entity();
+                let window_handle = self.controllers.hosts.read(cx).owner_window();
+                cx.defer(move |cx| {
+                    if let Err(error) = window_handle.update(cx, move |_, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.open_embedded_profile(source, None, window, cx);
+                        })
+                    }) {
+                        log::debug!("failed to open remote desktop tab: {error:?}");
+                    }
+                });
+            }
             TabOpenRequest::RdpConnect {
                 profile_id,
                 options,

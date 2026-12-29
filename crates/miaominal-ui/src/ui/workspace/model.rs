@@ -160,9 +160,7 @@ impl TabDescriptor {
 pub(crate) enum ClosedTabBundle {
     Hosts,
     #[cfg(feature = "embedded-rdp")]
-    Rdp {
-        profile_id: String,
-    },
+    Rdp(miaominal_services::embedded_rdp::DesktopSource),
     Sftp {
         profile: SessionProfile,
     },

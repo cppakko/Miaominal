@@ -82,6 +82,9 @@ mod tests {
     fn client_settings_are_local_and_survive_sync() {
         let original = AppSettings::default();
         let mut local = original.clone();
+        assert_eq!(toml::from_str::<AppSettings>("").unwrap().embed_rdp, None);
+        local.embed_rdp = Some(false);
+        assert!(changed(&original, &local));
         local.rdp_client =
             RdpClientSettings::new(RdpClientKind::Mstsc, "C:/custom client/mstsc.exe");
         assert!(changed(&original, &local));
@@ -89,6 +92,7 @@ mod tests {
         let saved = toml::to_string(&local).unwrap();
         let mut restored: AppSettings = toml::from_str(&saved).unwrap();
         restored.apply_synced_settings(&original.synced_settings());
+        assert_eq!(restored.embed_rdp, Some(false));
         assert_eq!(restored.rdp_client, local.rdp_client);
         assert!(
             !serde_json::to_string(&local.synced_settings())

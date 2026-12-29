@@ -343,21 +343,31 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         if profile.is_rdp() {
-            use miaominal_core::profile::RdpOpenMode;
+            use crate::ui::contracts::preferences::use_embedded_rdp;
             let open_mode = profile
                 .rdp
                 .as_ref()
                 .map(|rdp| rdp.open_mode)
                 .unwrap_or_default();
-            if open_mode == RdpOpenMode::Embedded
-                || (open_mode == RdpOpenMode::Default
-                    && miaominal_settings::current_settings().embed_rdp)
-            {
+            if use_embedded_rdp(open_mode, miaominal_settings::current_settings().embed_rdp) {
                 #[cfg(feature = "embedded-rdp")]
-                self.open_embedded_profile(profile.id, None, window, cx);
+                self.open_embedded_profile(
+                    miaominal_services::embedded_rdp::DesktopSource::saved(profile.id),
+                    None,
+                    window,
+                    cx,
+                );
                 #[cfg(not(feature = "embedded-rdp"))]
                 {
                     self.shell.status_message = i18n::string("rdp.desktop.unavailable");
+                    push_session_notification(
+                        SessionNotificationTone::Error,
+                        i18n::string("rdp.failed_title"),
+                        self.shell.status_message.clone(),
+                        format!("rdp-unavailable-{}", profile.id),
+                        window,
+                        cx,
+                    );
                     cx.notify();
                 }
                 return;
@@ -522,9 +532,9 @@ impl AppView {
         match kind {
             TabKindTag::Hosts => Some(ClosedTabBundle::Hosts),
             #[cfg(feature = "embedded-rdp")]
-            TabKindTag::Rdp => Some(ClosedTabBundle::Rdp {
-                profile_id: self.shell.desktops.get(&tab_id)?.profile_id.clone(),
-            }),
+            TabKindTag::Rdp => Some(ClosedTabBundle::Rdp(
+                self.shell.desktops.get(&tab_id)?.source.clone(),
+            )),
             TabKindTag::Sftp => {
                 let profile = self
                     .controllers
@@ -676,8 +686,8 @@ impl AppView {
         match bundle {
             ClosedTabBundle::Hosts => self.open_hosts_tab(cx),
             #[cfg(feature = "embedded-rdp")]
-            ClosedTabBundle::Rdp { profile_id } => {
-                self.reopen_rdp_profile(profile_id, window, cx);
+            ClosedTabBundle::Rdp(source) => {
+                self.open_embedded_profile(source, None, window, cx);
             }
             ClosedTabBundle::Sftp { profile } => {
                 if !profile.is_ssh() || self.terminal_profile_changed(&profile, cx) {

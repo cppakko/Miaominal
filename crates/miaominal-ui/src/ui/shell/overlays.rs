@@ -249,6 +249,15 @@ impl AppView {
             &visible,
             cx,
         );
+        #[cfg(feature = "embedded-rdp")]
+        if let Some(id) = self.active_rdp_tab_id()
+            && !self.controllers.settings.read(cx).show_onboarding()
+        {
+            let desktop = &self.shell.desktops[&id].desktop;
+            if let Some(prompt) = desktop.read(cx).prompt_overlay(desktop.clone(), cx) {
+                snapshots.insert(0, prompt);
+            }
+        }
         for surface in [
             self.controllers
                 .hosts

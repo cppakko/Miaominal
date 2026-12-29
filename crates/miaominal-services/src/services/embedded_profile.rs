@@ -1,25 +1,21 @@
 use super::*;
-use crate::embedded_rdp::{Failure, PreparedDesktop, Session, Updates};
+use crate::embedded_rdp::{DesktopTarget, Failure, PreparedDesktop, Session, Updates};
 use std::net::SocketAddr;
 use zeroize::Zeroizing;
 
 impl RdpService {
     /// A delayed keyring read must never authorize a different protocol or endpoint.
-    fn current_desktop(&self, expected: &SessionProfile) -> Result<(), Failure> {
+    fn current_desktop(&self, expected: &DesktopTarget) -> Result<(), Failure> {
         let catalog = self.inner.catalog.read().map_err(|_| Failure::Changed)?;
         let current = catalog
             .profiles
             .iter()
-            .find(|p| p.id == expected.id)
+            .find(|p| p.id == expected.source.profile_id)
             .ok_or(Failure::Changed)?;
-        if !current.is_rdp()
-            || !expected.is_rdp()
-            || current.host != expected.host
-            || current.port != expected.port
-            || current.username != expected.username
-            || current.rdp != expected.rdp
-            || current.has_stored_password != expected.has_stored_password
-        {
+        let mut resolved = expected.source.resolve(current).ok_or(Failure::Changed)?;
+        // The tab title is presentation only.
+        resolved.name.clone_from(&expected.name);
+        if &resolved != expected {
             return Err(Failure::Changed);
         }
         Ok(())
@@ -28,17 +24,24 @@ impl RdpService {
     async fn wait_for_listener(
         &self,
         id: &str,
-        profile: &SessionProfile,
+        profile: &DesktopTarget,
     ) -> Result<SocketAddr, Failure> {
-        let target =
-            RdpEndpoint::new(&profile.host, profile.port).map_err(|_| Failure::InvalidTarget)?;
+        let target = RdpEndpoint::new(
+            if profile.source.shortcut.is_some() {
+                "127.0.0.1"
+            } else {
+                &profile.host
+            },
+            profile.port,
+        )
+        .map_err(|_| Failure::InvalidTarget)?;
         let mut snapshots = self.subscribe();
         loop {
             {
                 let snapshot = snapshots.borrow_and_update();
                 let entry = snapshot.session(id).ok_or(Failure::Tunnel)?;
                 if !entry.tunnel_only()
-                    || entry.profile_id() != profile.id
+                    || entry.profile_id() != profile.source.profile_id
                     || entry.mode() != RdpConnectionMode::SshTunnel
                     || entry.remote_host() != target.host()
                     || entry.remote_port() != profile.port
@@ -58,22 +61,20 @@ impl RdpService {
     /// Run blocking vault work off the UI thread. Return an opaque request, never a password.
     pub async fn prepare_desktop(
         &self,
-        expected: &SessionProfile,
+        expected: &DesktopTarget,
         entered: Option<Zeroizing<String>>,
+        entered_user: Option<String>,
         tunnel: Option<String>,
     ) -> Result<PreparedDesktop, Failure> {
         self.current_desktop(expected)?;
-        // Profile metadata is retained only for identity checks. One-shot credentials
-        // must arrive separately and expire with the prepared request.
-        if !expected.password.is_empty() || !expected.passphrase.is_empty() {
-            return Err(Failure::Credentials);
-        }
-        let mode = expected
-            .rdp
-            .as_ref()
-            .map(|rdp| rdp.connection_mode)
-            .unwrap_or_default();
-        let tunnel = match (mode, tunnel) {
+        // An override belongs to this attempt only. Never pair an edited
+        // username with a password fetched for the saved account.
+        let username = match (expected.source.shortcut, entered_user) {
+            (_, Some(user)) if entered.is_some() => user,
+            (None, None) => expected.username.clone(),
+            _ => return Err(Failure::Credentials),
+        };
+        let tunnel = match (expected.mode, tunnel) {
             (RdpConnectionMode::Direct, None) => None,
             (RdpConnectionMode::SshTunnel, Some(id)) => {
                 let address = self.wait_for_listener(&id, expected).await?;
@@ -95,7 +96,7 @@ impl RdpService {
                     let _guard = miaominal_secrets::lock_sync_data();
                     service.current_desktop(&expected)?;
                     service
-                        .stored_password(&expected.id, true)
+                        .stored_password(&expected.source.profile_id, true)
                         .ok()
                         .flatten()
                         .ok_or(Failure::Credentials)
@@ -106,7 +107,7 @@ impl RdpService {
         let connection = miaominal_rdp::embedded::Connection::new(
             &expected.host,
             expected.port,
-            &expected.rdp_username(),
+            &username,
             password,
         )?;
         Ok(PreparedDesktop {
@@ -127,9 +128,10 @@ impl RdpService {
             if entry.stopping
                 || !entry.snapshot.tunnel_only()
                 || !entry.snapshot.state().is_active()
-                || entry.snapshot.profile_id() != request.profile.id
+                || entry.snapshot.profile_id() != request.profile.source.profile_id
                 || entry.snapshot.local_port() != Some(address.port())
-                || entry.snapshot.local_host() != address.ip().to_string()
+                || entry.snapshot.local_host().parse::<std::net::IpAddr>().ok()
+                    != Some(address.ip())
             {
                 return Err(Failure::Tunnel);
             }

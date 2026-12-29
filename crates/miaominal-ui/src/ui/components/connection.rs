@@ -10,6 +10,8 @@ use gpui_kit::{
 use std::time::{Duration, Instant};
 
 mod error;
+#[cfg(feature = "embedded-rdp")]
+pub(in crate::ui) use error::copy_error_action;
 pub(in crate::ui) use error::{copy_error_button, opening_error_details, opening_error_lines};
 
 pub(in crate::ui) const WORKSPACE_SPREAD: Duration = Duration::from_millis(540);

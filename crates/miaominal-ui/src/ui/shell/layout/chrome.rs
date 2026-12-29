@@ -81,7 +81,7 @@ fn topbar_tab_icon(kind: TopbarTabVisualKind) -> Option<AppIcon> {
         TopbarTabVisualKind::Sftp => Some(AppIcon::FolderSymlink),
         TopbarTabVisualKind::LocalTerminal => Some(AppIcon::Computer),
         #[cfg(feature = "embedded-rdp")]
-        TopbarTabVisualKind::Rdp => Some(AppIcon::Computer),
+        TopbarTabVisualKind::Rdp => Some(AppIcon::Rdp),
     }
 }
 
@@ -656,17 +656,10 @@ impl ChromeAppViewExt for AppView {
                     TabKindTag::Rdp => TopbarTabVisualKind::Rdp,
                 };
 
-                let title = tab.title.clone();
-                #[cfg(feature = "embedded-rdp")]
-                let title = if kind == TopbarTabVisualKind::Rdp {
-                    format!("RDP · {title}")
-                } else {
-                    title
-                };
                 TopbarTabSnapshot {
                     tab_id: tab.id,
                     tab_index,
-                    title,
+                    title: tab.title.clone(),
                     kind,
                     status_color: tab_status_indicator_color(&tab, session.as_ref(), has_activity),
                 }
@@ -1044,7 +1037,15 @@ impl ChromeAppViewExt for AppView {
                             }
                         })
                     })
-                    .context_menu(move |popup, _, _| {
+                    .context_menu(move |popup, _window, _cx| {
+                        #[cfg(feature = "embedded-rdp")]
+                        let popup = if let Some(tab) = menu.read(_cx).shell.desktops.get(&tab_id) {
+                            let desktop = tab.desktop.clone();
+                            crate::ui::RdpDesktop::display_menu(&desktop, popup, _window, _cx)
+                                .separator()
+                        } else {
+                            popup
+                        };
                         build_tab_context_menu(
                             popup,
                             menu.clone(),
@@ -1240,10 +1241,12 @@ impl ChromeAppViewExt for AppView {
         let connected = session.as_ref().is_some_and(|session| session.connected())
             || sftp.as_ref().is_some_and(|(_, state)| state.connected());
         #[cfg(feature = "embedded-rdp")]
-        let connected = connected
-            || active_tab.is_some_and(|tab| {
-                tab.kind == TabKindTag::Rdp && tab.status == i18n::string("rdp.desktop.connected")
-            });
+        let desktop = active_tab
+            .and_then(|tab| self.shell.desktops.get(&tab.id))
+            .map(|tab| &tab.desktop)
+            .and_then(|view| view.read(cx).resolution().map(|size| (view, size)));
+        #[cfg(feature = "embedded-rdp")]
+        let connected = connected || desktop.is_some();
         let profile = active_tab.and_then(|tab| {
             self.controllers
                 .session
@@ -1280,6 +1283,14 @@ impl ChromeAppViewExt for AppView {
                 .map(|(_, state)| (state.uploaded(), state.downloaded())),
             local,
         );
+        #[cfg(feature = "embedded-rdp")]
+        let dimensions = desktop
+            .map(|(_, (width, height))| format!("{width} × {height}"))
+            .or(dimensions);
+        #[cfg(feature = "embedded-rdp")]
+        let desktop_tools = desktop.map(|(view, _)| view.read(cx).footer_tools(view, cx));
+        #[cfg(not(feature = "embedded-rdp"))]
+        let desktop_tools: Option<AnyElement> = None;
         let profiles = self.controllers.hosts.read(cx).profiles();
         let context = if workspace {
             if self.shell.status_message.is_empty() {
@@ -1462,9 +1473,20 @@ impl ChromeAppViewExt for AppView {
                             .text_color(colors.muted)
                             .child(context),
                     )
-                    .when(workspace && wide, |row| {
+                    .when(workspace && (wide || desktop_tools.is_some()), |row| {
                         row.when_some(dimensions, |row, value| {
-                            row.child(div().text_color(colors.muted).child(value))
+                            let size = div().flex_shrink_0().text_color(colors.muted).child(value);
+                            #[cfg(feature = "embedded-rdp")]
+                            if let Some((view, _)) = desktop {
+                                let hint = view.read(cx).display_hint();
+                                return row.child(size.id("rdp-resolution").tooltip(
+                                    move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(hint.clone())
+                                            .build(window, cx)
+                                    },
+                                ));
+                            }
+                            row.child(size)
                         })
                         .when_some(traffic, |row, value| {
                             row.child(div().text_color(colors.muted).child(value))
@@ -1474,6 +1496,7 @@ impl ChromeAppViewExt for AppView {
                         h_flex()
                             .flex_shrink_0()
                             .gap(space(4.0))
+                            .children(desktop_tools)
                             .when(workspace, |row| {
                                 row.when(workspace_is_split, |row| {
                                     row.child(
@@ -1648,6 +1671,19 @@ mod tests {
     use gpui_kit::{Render, TestAppContext};
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[cfg(feature = "embedded-rdp")]
+    #[test]
+    fn rdp_tab_has_a_distinct_icon() {
+        assert_eq!(
+            topbar_tab_icon(TopbarTabVisualKind::Rdp),
+            Some(AppIcon::Rdp)
+        );
+        assert_ne!(
+            topbar_tab_icon(TopbarTabVisualKind::Rdp),
+            topbar_tab_icon(TopbarTabVisualKind::LocalTerminal)
+        );
+    }
 
     #[test]
     fn local_terminal_footer_targets_use_the_shell_file_name() {

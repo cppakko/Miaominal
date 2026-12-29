@@ -223,3 +223,36 @@ pub(crate) fn basic_dialog_action_button(
 fn dialog_color_with_alpha(color: u32, alpha: u8) -> gpui_kit::Rgba {
     gpui_kit::rgba(((color & 0x00ff_ffff) << 8) | alpha as u32)
 }
+
+pub(crate) fn authentication_field(
+    label: String,
+    input: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
+    show_mask_toggle: bool,
+) -> AnyElement {
+    use super::HintedInput;
+    use gpui_kit::{InteractiveElement as _, component::Sizable as _};
+    let roles = miaominal_settings::current_theme().material.roles;
+    v_flex()
+        .id(SharedString::from(format!(
+            "keyboard-interactive-prompt-{:?}",
+            input.entity_id()
+        )))
+        .w_full()
+        .gap_1()
+        .child(
+            div()
+                .text_size(miaominal_settings::FontSize::Body.scaled())
+                .text_color(rgb(roles.on_surface_variant))
+                .child(label),
+        )
+        .child(
+            HintedInput::new(input)
+                .when(show_mask_toggle, HintedInput::mask_toggle)
+                .large()
+                .w_full()
+                .border_0()
+                .rounded(px(14.0))
+                .bg(rgb(roles.surface_container_low)),
+        )
+        .into_any_element()
+}

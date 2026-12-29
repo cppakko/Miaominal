@@ -482,11 +482,24 @@ impl RdpService {
     /// `local_port()` on the subscription, then call `forget` on every exit path.
     /// A lost SSH transport ends this session; reconnecting requires a new tunnel.
     #[cfg(feature = "embedded-rdp")]
-    pub fn launch_tunnel(&self, profile_id: &str) -> Result<RdpSessionSnapshot> {
+    pub fn launch_tunnel(
+        &self,
+        target: &crate::embedded_rdp::DesktopTarget,
+    ) -> Result<RdpSessionSnapshot> {
+        let kind = if target.source.shortcut.is_some() {
+            ProfileKind::Ssh
+        } else {
+            ProfileKind::Rdp
+        };
         let mut options = RdpLaunchOptions::new(RdpConnectionMode::SshTunnel, Default::default())
-            .with_profile_kind(ProfileKind::Rdp);
+            .with_profile_kind(kind)
+            .with_port(target.port);
         options.tunnel_only = true;
-        self.start(uuid::Uuid::new_v4().to_string(), profile_id, options)
+        self.start(
+            uuid::Uuid::new_v4().to_string(),
+            &target.source.profile_id,
+            options,
+        )
     }
     pub fn restart(&self, id: &str, client: RdpClientSettings) -> Result<RdpSessionSnapshot> {
         let (profile_id, mut options) = {
@@ -971,7 +984,12 @@ impl RdpService {
                         .find(|p| p.id == profile_id)
                         .context("remote desktop host is no longer available")?;
                     let same_account = if standalone {
-                        current.rdp == rdp && current.rdp_username() == username
+                        current.rdp_username() == username
+                            && current
+                                .rdp
+                                .as_ref()
+                                .map(|r| (r.connection_mode, &r.ssh_profile_id))
+                                == rdp.as_ref().map(|r| (r.connection_mode, &r.ssh_profile_id))
                     } else {
                         current.username == username
                             && (!use_password
@@ -1072,6 +1090,7 @@ impl RdpService {
         let _close = CloseConnection(connection.as_ref().map(|c| c.commands.clone()));
         let result = async {
             let mut clients = Vec::new();
+            let mut initial_client_launched = false;
             let mut activity = Activity::default();
             let mut endpoint = None;
             if options.mode == RdpConnectionMode::Direct {
@@ -1079,6 +1098,7 @@ impl RdpService {
                 let client = self.open_client(id, generation, &profile, &options, direct).await?;
                 let message = launch_log(&options, &client);
                 clients.push(client);
+                initial_client_launched = true;
                 self.update(id, generation, |entry| {
                     entry.snapshot.state = RdpRuntimeState::ClientRunning;
                     append_log(&mut entry.snapshot.log, message);
@@ -1107,11 +1127,27 @@ impl RdpService {
                         }
                         if activity.reconnecting { continue; }
                         if let Some(endpoint) = endpoint.clone() {
-                            match self.open_client(id, generation, &profile, &options, endpoint).await {
+                            // Refresh from the live catalog so a password saved after launch is seen,
+                            // while open_client still validates that the endpoint/account didn't drift.
+                            let latest_profile = self
+                                .inner
+                                .catalog
+                                .read()
+                                .ok()
+                                .and_then(|catalog| {
+                                    catalog
+                                        .profiles
+                                        .iter()
+                                        .find(|p| p.id == profile.id)
+                                        .cloned()
+                                })
+                                .unwrap_or_else(|| profile.clone());
+                            match self.open_client(id, generation, &latest_profile, &options, endpoint).await {
                                 Ok(client) => {
                                     let state = client.initial_process_state();
                                     let message = launch_log(&options, &client);
                                     clients.push(client);
+                                    initial_client_launched = true;
                                     activity.reopened(Instant::now());
                                     activity.process(state, Instant::now());
                                     self.update(id, generation, |entry| {
@@ -1143,10 +1179,13 @@ impl RdpService {
                             if options.tunnel_only && endpoint.is_some() {
                                 break Err(anyhow!("the desktop SSH listener changed"));
                             }
-                            if !options.tunnel_only && clients.is_empty() {
+                            if !options.tunnel_only && !initial_client_launched {
                                 let client = self.open_client(id, generation, &profile, &options, next.clone()).await?;
+                                let state = client.initial_process_state();
                                 let message = launch_log(&options, &client);
                                 clients.push(client);
+                                initial_client_launched = true;
+                                activity.process(state, Instant::now());
                                 self.update(id, generation, |entry| {
                                     append_log(&mut entry.snapshot.log, message);
                                 });
@@ -1235,6 +1274,7 @@ impl RdpService {
                         }
                         handed_off |= client.take_handoff_notice();
                     }
+                    clients.retain(|client| !client.is_cleanup_complete());
                     if handed_off {
                         self.update(id, generation, |entry| {
                             entry.snapshot.client_handed_off = true;
@@ -1410,7 +1450,10 @@ fn route_identity(profile_id: &str, catalog: &Catalog) -> Option<Vec<String>> {
                 &target.host,
                 target.port,
                 target.rdp_username(),
-                &target.rdp
+                target
+                    .rdp
+                    .as_ref()
+                    .map(|rdp| (&rdp.ssh_profile_id, rdp.connection_mode))
             )
         ));
     }
@@ -1684,6 +1727,8 @@ mod tests {
         assert!(route_identity("desktop", &catalog).is_none());
         catalog.profiles.push(SessionProfile::blank("entry", 2));
         let original = route_identity("desktop", &catalog).unwrap();
+        catalog.profiles[0].rdp.as_mut().unwrap().open_mode = RdpOpenMode::Embedded;
+        assert_eq!(route_identity("desktop", &catalog).unwrap(), original);
         catalog.profiles[0].port += 1;
         assert_ne!(route_identity("desktop", &catalog).unwrap(), original);
         catalog.profiles[0].port -= 1;
@@ -1790,6 +1835,154 @@ mod tests {
             stopping: false,
         }
     }
+    #[cfg(feature = "embedded-rdp")]
+    #[tokio::test]
+    async fn desktop_retry_never_uses_the_saved_password_for_a_different_identity() {
+        use crate::embedded_rdp::{DesktopSource, Failure};
+        use miaominal_secrets::{CredentialStore, credential_backend::CredentialBackend};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use zeroize::Zeroizing;
+
+        struct SavedPassword(Arc<AtomicUsize>);
+        impl CredentialBackend for SavedPassword {
+            fn name(&self) -> &'static str {
+                "rdp-test"
+            }
+            fn get(&self, _: &str, account: &str) -> Result<Option<String>> {
+                assert_eq!(account, "desktop:password");
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(" fixture-测试! ".into()))
+            }
+            fn set(&self, _: &str, _: &str, _: &str) -> Result<()> {
+                panic!("a temporary login must not update the vault")
+            }
+            fn delete(&self, _: &str, _: &str) -> Result<()> {
+                panic!("a temporary login must not remove the saved password")
+            }
+        }
+
+        let reads = Arc::new(AtomicUsize::new(0));
+        let directory = tempfile::tempdir().unwrap();
+        let service = RdpService::new(
+            Handle::current(),
+            SecretStore::with_credentials(CredentialStore::with_backend(
+                "rdp-test",
+                SavedPassword(reads.clone()),
+            )),
+            KnownHostsStore::with_path(directory.path().join("known_hosts")),
+        );
+        let mut profile = SessionProfile::blank_rdp("desktop", 1);
+        profile.host = "desktop.invalid".into();
+        profile.username = "demo".into();
+        profile.has_stored_password = true;
+        service.replace_catalogs(vec![profile.clone()], vec![]);
+        let target = DesktopSource::saved(profile.id.clone())
+            .resolve(&profile)
+            .unwrap();
+        service
+            .prepare_desktop(&target, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        let user = || Some(r"WIN-PC\other".to_owned());
+        assert!(matches!(
+            service.prepare_desktop(&target, None, user(), None).await,
+            Err(Failure::Credentials)
+        ));
+        let temporary = service
+            .prepare_desktop(
+                &target,
+                Some(Zeroizing::new("temporary".into())),
+                user(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(temporary.profile, target);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        profile.username = "changed".into();
+        service.replace_catalogs(vec![profile], vec![]);
+        assert!(matches!(
+            service.start_desktop(temporary),
+            Err(Failure::Changed)
+        ));
+    }
+
+    #[cfg(feature = "embedded-rdp")]
+    #[tokio::test]
+    async fn embedded_ssh_shortcut_uses_windows_credentials_and_the_selected_port() {
+        use crate::embedded_rdp::{DesktopSource, Failure};
+        use zeroize::Zeroizing;
+        let directory = tempfile::tempdir().unwrap();
+        let service = RdpService::new(
+            Handle::current(),
+            SecretStore::new_locked_vault(),
+            KnownHostsStore::with_path(directory.path().join("known_hosts")),
+        );
+        let mut ssh = SessionProfile::blank("profile", 1);
+        ssh.host = "desktop.invalid".into();
+        ssh.username = "ssh-user".into();
+        ssh.password = "ssh-only".into();
+        ssh.has_stored_password = true;
+        service.replace_catalogs(vec![ssh.clone()], vec![]);
+        let mut source = DesktopSource {
+            profile_id: ssh.id.clone(),
+            shortcut: Some((RdpConnectionMode::Direct, 3391)),
+        };
+        assert!(DesktopSource::saved(ssh.id.clone()).resolve(&ssh).is_none());
+        let target = source.resolve(&ssh).unwrap();
+        assert!(!target.has_stored_password);
+        let user = || Some(r"LAB\windows-user".to_owned());
+        let password = || Some(Zeroizing::new("windows-only".to_owned()));
+        assert!(matches!(
+            service.prepare_desktop(&target, None, user(), None).await,
+            Err(Failure::Credentials)
+        ));
+        let direct = service
+            .prepare_desktop(&target, password(), user(), None)
+            .await
+            .unwrap();
+        assert!(direct.tunnel.is_none());
+        assert_eq!(direct.profile.port, 3391);
+        source.shortcut = Some((RdpConnectionMode::SshTunnel, 3391));
+        let target = source.resolve(&ssh).unwrap();
+        let mut entry = test_entry("desktop", "127.0.0.1", RdpRuntimeState::WaitingForClient);
+        entry.snapshot.tunnel_only = true;
+        entry.snapshot.remote_port = 3391;
+        entry.snapshot.local_port = Some(50000);
+        entry.identity = route_identity("profile", &service.inner.catalog.read().unwrap()).unwrap();
+        {
+            let mut entries = service.inner.entries.lock().unwrap();
+            entries.insert("desktop".into(), entry);
+            service.publish(&entries);
+        }
+        let request = service
+            .prepare_desktop(&target, password(), user(), Some("desktop".into()))
+            .await
+            .unwrap();
+        assert_eq!(request.tunnel.unwrap().1.port(), 50000);
+        let mut wrong_port = source.clone();
+        wrong_port.shortcut = Some((RdpConnectionMode::SshTunnel, 3389));
+        assert!(matches!(
+            service
+                .prepare_desktop(
+                    &wrong_port.resolve(&ssh).unwrap(),
+                    password(),
+                    user(),
+                    Some("desktop".into())
+                )
+                .await,
+            Err(Failure::Tunnel)
+        ));
+        let desktop = SessionProfile::blank_rdp("profile", 1);
+        assert!(source.resolve(&desktop).is_none());
+        service.replace_catalogs(vec![desktop], vec![]);
+        assert!(matches!(
+            service.start_desktop(direct),
+            Err(Failure::Changed)
+        ));
+    }
+
     #[test]
     fn tunnel_hosts_are_stable_per_profile_and_unique_among_active_sessions() {
         let mut entries = HashMap::new();

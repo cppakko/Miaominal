@@ -23,6 +23,20 @@ pub(in crate::ui) fn copy_error_button<T: EventEmitter<AppCommand> + 'static>(
     original_error: SharedString,
     weak: gpui_kit::WeakEntity<T>,
 ) -> Button {
+    copy_error_action(id, original_error, move |cx| {
+        let _ = weak.update(cx, |_, cx| {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "session.workspace.error_copied",
+            )));
+        });
+    })
+}
+
+pub(in crate::ui) fn copy_error_action(
+    id: SharedString,
+    original_error: SharedString,
+    copied: impl Fn(&mut App) + 'static,
+) -> Button {
     let roles = miaominal_settings::current_theme().material.roles;
     let copy_label = SharedString::from(i18n::string("session.workspace.copy_error"));
     Button::new(id)
@@ -43,11 +57,7 @@ pub(in crate::ui) fn copy_error_button<T: EventEmitter<AppCommand> + 'static>(
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 original_error.to_string(),
             ));
-            let _ = weak.update(cx, |_, cx| {
-                cx.emit(AppCommand::Feedback(i18n::string(
-                    "session.workspace.error_copied",
-                )));
-            });
+            copied(cx);
         })
 }
 
@@ -55,7 +65,7 @@ pub(in crate::ui) fn opening_error_details(
     tab_id: TabId,
     error: &str,
     copy: Button,
-    retry: Button,
+    retry: impl IntoElement + Styled,
 ) -> AnyElement {
     let roles = miaominal_settings::current_theme().material.roles;
     let (cause, context) = opening_error_lines(error);

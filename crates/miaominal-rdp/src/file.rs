@@ -34,7 +34,7 @@ impl RdpEndpoint {
                 .context("invalid RDP IPv6 address")?;
         } else if host
             .chars()
-            .any(|ch| !ch.is_alphanumeric() && !matches!(ch, '.' | '-' | '_'))
+            .any(|ch| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '-' | '_'))
         {
             // The name is also used as a Windows credential target. In particular,
             // never create a wildcard credential or interpret a URI as a host.
@@ -273,6 +273,7 @@ mod tests {
         assert!(RdpEndpoint::new("host", 0).is_err());
         assert!(RdpEndpoint::new("[]", 3389).is_err());
         assert!(RdpEndpoint::new("[::1", 3389).is_err());
+        assert!(RdpEndpoint::new("主机.example", 3389).is_err());
     }
     #[test]
     fn connection_files_enable_dynamic_resolution_by_default() {

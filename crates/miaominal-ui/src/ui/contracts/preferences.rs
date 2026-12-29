@@ -4,8 +4,32 @@
 //! when it wires Agent; consumers retain no Settings controller or form handles.
 
 use gpui_kit::{App, Window};
+use miaominal_core::profile::RdpOpenMode;
 use miaominal_settings::{AiProviderConfig, AiProviderKind, AiReasoningEffort};
 use std::rc::Rc;
+
+/// An explicit embedded preference must surface an error on external-only builds.
+pub(in crate::ui) fn use_embedded_rdp(mode: RdpOpenMode, preference: Option<bool>) -> bool {
+    match mode {
+        RdpOpenMode::Default => preference.unwrap_or(cfg!(feature = "embedded-rdp")),
+        RdpOpenMode::Embedded => true,
+        RdpOpenMode::External => false,
+    }
+}
+
+#[test]
+fn rdp_host_overrides_device_preference_and_missing_setting_follows_build() {
+    use RdpOpenMode::*;
+    assert_eq!(
+        use_embedded_rdp(Default, None),
+        cfg!(feature = "embedded-rdp")
+    );
+    for preference in [false, true] {
+        assert_eq!(use_embedded_rdp(Default, Some(preference)), preference);
+        assert!(use_embedded_rdp(Embedded, Some(preference)));
+        assert!(!use_embedded_rdp(External, Some(preference)));
+    }
+}
 
 #[derive(Clone, Default)]
 pub(in crate::ui) struct AgentPreferencesSnapshot {

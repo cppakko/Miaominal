@@ -1,11 +1,17 @@
 # Remote desktop clients
 
-The default build keeps the external clients. The standalone GPUI prototype uses
+The desktop application includes embedded RDP and external client support by default.
+Use `cargo build --locked -p miaominal --no-default-features` for an external-only build.
+The standalone GPUI example uses
 `cargo run --locked -p miaominal-ui --features embedded-rdp --example rdp`.
 Enter the certificate's DNS name or matching IP, port, username (optionally
 `DOMAIN\user` or UPN) and password in the window. Enter connects, Escape
 cancels setup and Ctrl+Alt+Esc releases control. Click the desktop to resume.
 The example has no saved profiles and takes no credential arguments.
+
+Bare usernames stay unqualified unless the profile specifies a domain.
+After a sign-in failure, **Re-enter credentials** lets you try a different
+username and password once without changing the saved profile.
 
 ## P0 implementation evidence
 
@@ -18,10 +24,22 @@ API gives this implementation control of the destination and each handshake
 step, including reactivation. It rejects redirects and legacy logons.
 
 By source inspection, only HYBRID / HYBRID_EX are accepted. Rustls Strict uses
-WebPKI with platform roots and name verification. Untrusted certificates fail
-closed. CredSSP uses the TLS peer key and NTLM within TLS. Kerberos-only sites
-and servers lacking Fast-Path input are unsupported. The RDP connector retains
-no password for reactivation. The UI clears the masked field on submission.
+WebPKI with platform roots and name verification. An unknown issuer, a CA
+certificate used as the server certificate, a name mismatch or a validity date
+error prompts for a one-time decision on the opening screen. Check the endpoint
+and SHA-256 fingerprint with the administrator before accepting. Declining,
+closing the tab or waiting 120 seconds cancels the request. Approval retries
+the handshake once and requires the same leaf certificate before sending
+credentials. No exception is saved. The server must still present a supported
+X.509 v3 certificate and prove possession of its private key. Other TLS failures
+remain fatal.
+
+IronRDP handles CredSSP with NTLM inside the TLS connection, including over SSH.
+The client checks the TLS peer key binding before delegating credentials and
+waits for early authorization with HYBRID_EX. Kerberos-only sites and servers
+lacking Fast-Path input are unsupported. The RDP connector retains no password
+for reactivation. The sign-in dialog can reveal the current input locally. It
+hides it again on tab or window deactivation and clears it on submission.
 The toolkit and SSPI own additional temporary allocations whose erasure is
 not guaranteed. No desktop pixels or credentials are persisted by this path.
 
@@ -44,7 +62,7 @@ win over a separate domain. A password uses the host ID's secret store slot.
 Duplicating a host creates a new ID without credentials. Switching into or out
 of RDP allocates a fresh host ID and clears the old credential slots. This
 keeps stale SSH reconnects from reading a desktop password. References to the
-old host need to be updated. SSH shortcut password reuse requires explicit opt-in.
+old host need to be updated. External SSH shortcuts require explicit consent to reuse a password.
 Clients that cannot accept credentials securely request them themselves.
 
 Until older writers preserve the RDP configuration, standalone RDP hosts and
@@ -55,38 +73,46 @@ client launches, credential rollback and sync round trips remain unverified.
 
 ## Workspace integration (P2)
 
-Build the application with `cargo run --locked -p miaominal --features embedded-rdp`.
-In the RDP host editor choose **In a tab**, or select the device default in
-remote desktop settings. **Default** follows that local setting, initially
-external to preserve upgrades. A build without the engine reports an explicit
-embedded preference as unavailable. No client detection is required to connect
-in a tab. An unsaved password is requested in the tab. The status center and
-tab operate on the same session. A closed tab remembers only the host ID.
+Run the application with `cargo run --locked -p miaominal`. **Default** follows
+the preference in **Settings → Connections → Remote desktop client**. An unset
+preference uses the embedded engine when available, including for existing hosts
+set to **Default**. **External** and **In a tab** override that setting. A build
+without the engine reports an explicit embedded preference as unavailable.
+The tab prompts for an unsaved password and offers **Open externally…** on failure.
+The status center and tab operate on the same session. A closed desktop tab
+remembers the host ID and, for SSH shortcuts, the connection mode and RDP port.
 Reopening resolves the profile and credentials again. Terminal splits and
 cross-window transfers exclude desktop tabs. Runtime interaction is pending.
 
 ## Display and input (P3)
 
-The display menu selects Fit, Actual size (device pixels), or Dynamic. Dynamic
-uses the Display Control channel when available and otherwise keeps local fit.
-Use the scrollbars or Alt+wheel to pan an actual-size desktop. The actions menu
+Right-click the desktop tab and choose **Resolution** to select Fit, Actual size
+(device pixels), or Dynamic. The footer shows the current remote dimensions.
+Dynamic uses Display Control when available and otherwise scales locally.
+Use the scrollbars or Alt+wheel to pan an actual-size desktop. The footer menu
 sends Ctrl+Alt+Del and offers one-shot clipboard transfers. Each explicit send
 or receive grants one session up to 15 seconds to transfer Unicode text, capped
 at 256 KiB. Releasing control, hiding the tab, or losing focus revokes pending
 access. Bytes already sent cannot be withdrawn. File transfers are disabled.
-Disconnect returns to the sign-in view for a manual reconnect. Fullscreen acts
-on the current window. These controls require real-window verification.
+Click the desktop to capture input. Press `Ctrl+Alt+Esc` to release it.
+The fullscreen button hides the tab bar and footer and temporarily enables
+dynamic resolution. Move the pointer to the top center to exit, or use
+`Ctrl+Alt+Esc` to exit and release input. Closing the tab ends the session.
+Cancellation or a normal remote disconnect closes the tab. Connection failures
+keep the error and recovery actions visible.
 
 ## SSH transport and lifecycle (P4)
 
 Select **SSH tunnel** and a saved SSH host in the RDP editor. The SSH exit
 opens the Windows host and port using the existing forwarding service, including
 its jump chain, host key checks and interactive authentication. The SSH shortcut
-still targets loopback on that SSH host. Both modes use the SSH profile for
-SSH authentication and the desktop profile for Windows sign-in when present.
+targets loopback on that SSH host when tunneled. The embedded shortcut prompts
+for Windows credentials in the tab and only uses SSH credentials for SSH.
+Both direct and tunneled connections verify the certificate against the host name.
+Changing the launch preference leaves running tunnels in place.
 
 Each embedded connection owns a separate ephemeral loopback listener. Only TCP
-uses its address. Strict TLS and CredSSP identify the Windows destination.
+uses its address. TLS and CredSSP identify the Windows destination.
 Changing or losing the route stops the forward. A manual reconnect resolves the
 profile and creates a fresh listener. External clients may reuse their own
 matching tunnel and may show a certificate warning because they see the
@@ -110,4 +136,4 @@ and after closing. Record hardware, OS, display scale, server version and load.
 Verify scaling, pointer overlap with the OS cursor, non-US layouts, composition,
 key release, bad credentials, untrusted and changed certificates, network loss,
 timeouts, cancellation and re-opening on each platform. No runtime measurements
-or live sign-ins have been performed. Keep this engine opt-in pending evidence.
+or live sign-ins have been performed.

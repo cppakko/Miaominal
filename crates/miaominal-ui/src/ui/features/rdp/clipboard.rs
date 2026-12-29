@@ -19,11 +19,13 @@ impl Transfer {
 }
 
 impl Desktop {
-    pub(super) fn cancel_clipboard(&mut self) {
+    pub(super) fn cancel_clipboard(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.session.as_mut() {
             session.cancel_clipboard();
         }
-        self.transfer = None;
+        if self.transfer.take().is_some() {
+            cx.emit(DesktopEvent::ChromeChanged);
+        }
     }
 
     // A menu owns focus while it is open. Transfer control back to this
@@ -78,7 +80,7 @@ impl Desktop {
                 {
                     return;
                 }
-                this.cancel_clipboard();
+                this.cancel_clipboard(cx);
                 cx.notify();
                 if !this.clipboard_focused(window) {
                     return;
@@ -111,6 +113,7 @@ impl Desktop {
             identity,
             sending,
         });
+        cx.emit(DesktopEvent::ChromeChanged);
         cx.notify();
     }
 }

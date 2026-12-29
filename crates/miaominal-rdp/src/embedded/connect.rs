@@ -1,4 +1,6 @@
-use super::{Connection, Failure, Stage, Status, phase};
+use super::{
+    CertificatePrompt, Connection, Failure, Stage, Status, certificate, phase, phase_with_error,
+};
 use ironrdp::{
     connector::{
         self, ClientConnector, ClientConnectorState, ConnectionOutcome, ConnectionResult,
@@ -12,9 +14,11 @@ use ironrdp::{
         rdp::{capability_sets::MajorPlatformType, client_info::CompressionType},
     },
 };
-use ironrdp_tls::CertificateValidation;
 use ironrdp_tokio::{NetworkClient, TokioFramed};
-use tokio::{net::TcpStream, sync::watch};
+use tokio::{
+    net::TcpStream,
+    sync::{mpsc, watch},
+};
 
 pub(super) type Stream = TokioFramed<ironrdp_tls::TlsStream<TcpStream>>;
 
@@ -31,10 +35,51 @@ impl NetworkClient for NoSideChannel {
     }
 }
 
-pub(super) async fn open(
-    mut target: Connection,
+/// EGFX handler using IronRDP's built-in software codecs (ClearCodec, Planar,
+/// RemoteFX, RemoteFX Progressive, ZGFX) and ActiveStage compositor integration.
+struct EgfxHandler;
+impl ironrdp_egfx::client::GraphicsPipelineHandler for EgfxHandler {}
+
+fn nla_failure(error: connector::ConnectorError) -> Failure {
+    use connector::ConnectorErrorKind;
+    use std::{error::Error as _, io};
+
+    match error.kind() {
+        ConnectorErrorKind::Credssp(sspi) => match sspi.nstatus {
+            Some(status) => Failure::NlaStatus(status.0),
+            None => Failure::NlaPackage(sspi.error_type as u32),
+        },
+        ConnectorErrorKind::AccessDenied => Failure::NlaDenied,
+        _ => match error
+            .source()
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .map(io::Error::kind)
+        {
+            Some(
+                io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::NotConnected,
+            ) => Failure::NlaDisconnected,
+            Some(io::ErrorKind::TimedOut) => Failure::Timeout(Stage::Authenticating),
+            _ => Failure::At(Stage::Authenticating),
+        },
+    }
+}
+
+async fn negotiate(
+    target: &Connection,
     state: &watch::Sender<Status>,
-) -> Result<(Stream, ConnectionResult), Failure> {
+) -> Result<
+    (
+        ClientConnector,
+        SecurityProtocol,
+        TcpStream,
+        ironrdp_tokio::ShouldUpgrade,
+    ),
+    Failure,
+> {
     let tcp = phase(state, Stage::Transport, async {
         match target.listener {
             Some(listener) => TcpStream::connect(listener).await,
@@ -50,11 +95,13 @@ pub(super) async fn open(
     // Don't put the username into a cleartext X.224 cookie. The connector and
     // its reactivation factory never contain a copy of the user's password.
     let display = ironrdp::displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new()));
-    let mut connector = ClientConnector::new(config(), local)
+    let gfx = ironrdp_egfx::client::GraphicsPipelineClient::new(Box::new(EgfxHandler), None);
+    let mut connector = ClientConnector::new(config(target.desktop_size), local)
         .with_static_channel(
             ironrdp::dvc::DrdynvcClient::new()
-                .with_max_transport_message_size(64 * 1024)
-                .with_dynamic_channel(display),
+                .with_max_transport_message_size(4 * 1024 * 1024)
+                .with_dynamic_channel(display)
+                .with_dynamic_channel(gfx),
         )
         .with_static_channel(super::clipboard::channel());
     let upgrade = phase(
@@ -75,21 +122,28 @@ pub(super) async fn open(
     {
         return Err(Failure::At(Stage::Negotiating));
     }
-    let (tls, cert) = phase(
-        state,
-        Stage::Verifying,
-        ironrdp_tls::upgrade_with_certificate_validation(
-            tcp,
-            &target.host,
-            CertificateValidation::Strict,
-        ),
-    )
-    .await?;
-    let public_key = ironrdp_tls::extract_tls_server_public_key(&cert)
-        .ok_or(Failure::At(Stage::Verifying))?
-        .to_vec();
-    let _upgraded = ironrdp_tokio::mark_as_upgraded(upgrade, &mut connector);
-    let mut stream = TokioFramed::new(tls);
+    Ok((connector, selected_protocol, tcp, upgrade))
+}
+
+pub(super) async fn open(
+    mut target: Connection,
+    state: &watch::Sender<Status>,
+    prompts: mpsc::Sender<CertificatePrompt>,
+) -> Result<(Stream, ConnectionResult), Failure> {
+    let mut approved = None;
+    let (mut connector, selected_protocol, mut stream, public_key) = loop {
+        let (mut connector, protocol, tcp, upgrade) = negotiate(&target, state).await?;
+        match certificate::upgrade(tcp, &target, state, approved.take()).await? {
+            certificate::Upgrade::Ready(tls, key) => {
+                let _upgraded = ironrdp_tokio::mark_as_upgraded(upgrade, &mut connector);
+                break (connector, protocol, TokioFramed::new(*tls), key);
+            }
+            certificate::Upgrade::Untrusted(challenge) => {
+                approved = Some(challenge.confirm(&target, &prompts).await?);
+            }
+        }
+    };
+    drop(prompts);
     let name = connector::ServerName::new(target.host);
     let (domain, username) = match target.username.split_once('\\') {
         Some((domain, user)) => (Some(domain.to_owned()), user.to_owned()),
@@ -104,25 +158,30 @@ pub(super) async fn open(
         username,
         password: std::mem::take(&mut *target.password),
     };
-    phase(state, Stage::Authenticating, async {
-        let (sequence, request) = CredsspSequence::init(
-            credentials,
-            connector.config.domain.as_deref(),
-            selected_protocol,
-            name,
-            public_key,
-            CredsspAuth::Ntlm,
-        )?;
-        let completed = ironrdp_tokio::perform_credssp_with_context(
-            &mut stream,
-            &mut NoSideChannel,
-            &mut WriteBuf::new(),
-            sequence,
-            request,
-        )
-        .await?;
-        connector.complete_credssp(completed)
-    })
+    phase_with_error(
+        state,
+        Stage::Authenticating,
+        async {
+            let (sequence, request) = CredsspSequence::init(
+                credentials,
+                connector.config.domain.as_deref(),
+                selected_protocol,
+                name,
+                public_key,
+                CredsspAuth::Ntlm,
+            )?;
+            let completed = ironrdp_tokio::perform_credssp_with_context(
+                &mut stream,
+                &mut NoSideChannel,
+                &mut WriteBuf::new(),
+                sequence,
+                request,
+            )
+            .await?;
+            connector.complete_credssp(completed)
+        },
+        nla_failure,
+    )
     .await?;
     let outcome = phase(state, Stage::Activating, async {
         let mut buffer = WriteBuf::new();
@@ -141,7 +200,7 @@ pub(super) async fn open(
 }
 
 #[expect(deprecated, reason = "IronRDP Config requires the legacy audio field")]
-fn config() -> connector::Config {
+fn config((width, height): (u16, u16)) -> connector::Config {
     connector::Config {
         credentials: Credentials::UsernamePassword {
             username: String::new(),
@@ -160,10 +219,7 @@ fn config() -> connector::Config {
         connection_type: ConnectionType::Lan,
         ime_file_name: String::new(),
         dig_product_id: String::new(),
-        desktop_size: connector::DesktopSize {
-            width: 1920,
-            height: 1080,
-        },
+        desktop_size: connector::DesktopSize { width, height },
         monitor_layout: None,
         bitmap: None,
         client_build: 0,
@@ -184,9 +240,9 @@ fn config() -> connector::Config {
         redirect_multiple_audio_devices: false,
         audio_playback_mode: Some(connector::AudioPlaybackMode::Disabled),
         compression_type: Some(CompressionType::Rdp61),
-        pointer_software_rendering: true,
+        pointer_software_rendering: false,
         multitransport_flags: None,
-        support_dyn_vc_gfx_protocol: false,
+        support_dyn_vc_gfx_protocol: true,
         rdp_version: RdpVersion::V5_PLUS,
         performance_flags: Default::default(),
         desktop_scale_factor: 0,

@@ -114,6 +114,8 @@ pub(in crate::ui) enum TabOpenRequest {
     Rdp {
         profile_id: String,
     },
+    #[cfg(feature = "embedded-rdp")]
+    EmbeddedDesktop(miaominal_services::embedded_rdp::DesktopSource),
     RdpConnect {
         profile_id: String,
         options: miaominal_services::RdpLaunchOptions,
@@ -150,7 +152,7 @@ pub(in crate::ui) enum SessionDeferredCommand {
     RestartRdp(String),
     #[cfg(feature = "embedded-rdp")]
     EmbeddedRdp {
-        profile_id: String,
+        source: miaominal_services::embedded_rdp::DesktopSource,
         tab_id: Option<TabId>,
     },
     OpenRdp {

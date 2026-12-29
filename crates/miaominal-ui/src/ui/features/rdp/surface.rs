@@ -1,13 +1,14 @@
 use super::*;
-use miaominal_services::embedded_rdp::Frame;
+use miaominal_services::embedded_rdp::{Frame, TilePatch};
 use std::time::{Duration, Instant};
 
-/// Optional, local prototype counters. Count only the first paint of each image,
-/// not redraws of the same texture on mouse movement or window exposure.
+/// Optional, local prototype counters. Count only the first paint of each update,
+/// not redraws of the same textures on mouse movement or window exposure.
 pub(super) struct Metrics {
     start: Instant,
     first: bool,
     count: u32,
+    tiles: usize,
     copy: Duration,
     paint: Duration,
 }
@@ -17,25 +18,28 @@ impl Metrics {
             start: Instant::now(),
             first: true,
             count: 0,
+            tiles: 0,
             copy: Duration::ZERO,
             paint: Duration::ZERO,
         }
     }
-    fn painted(&mut self, copy: Duration, paint: Duration) {
+    fn painted(&mut self, copy: Duration, tiles: usize, paint: Duration) {
         let elapsed = self.start.elapsed();
         if self.first {
-            eprintln!("RDP first frame: {elapsed:?}");
+            eprintln!("RDP first frame: {elapsed:?} ({tiles} tiles)");
             self.first = false;
             self.start = Instant::now();
             return;
         }
         self.count += 1;
+        self.tiles += tiles;
         self.copy += copy;
         self.paint += paint;
         if elapsed >= Duration::from_secs(5) {
             eprintln!(
-                "RDP {:.1} fps, mean copy {:?}, mean paint submission {:?}",
+                "RDP {:.1} fps, mean {:.1} tiles/frame, mean copy {:?}, mean paint submission {:?}",
                 f64::from(self.count) / elapsed.as_secs_f64(),
+                self.tiles as f64 / f64::from(self.count),
                 self.copy / self.count,
                 self.paint / self.count
             );
@@ -47,25 +51,124 @@ impl Metrics {
     }
 }
 
+#[derive(Clone)]
+struct TileSlot {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+    image: Arc<RenderImage>,
+}
+
 pub(super) struct Screen {
-    pub(super) image: Arc<RenderImage>,
+    tiles: Vec<Option<TileSlot>>,
+    tile_size: u16,
+    cols: u16,
+    rows: u16,
     pub(super) width: u16,
     pub(super) height: u16,
-    first_paint: Rc<Cell<Option<Duration>>>,
+    first_paint: Rc<Cell<Option<(Duration, usize)>>>,
 }
+
 impl Screen {
+    fn build_tile(patch: TilePatch) -> Option<(u16, u16, TileSlot)> {
+        let (col, row) = (patch.col(), patch.row());
+        let (x, y) = patch.origin();
+        let (width, height) = patch.size();
+        // RenderImage uploads its backing buffer as BGRA, despite the image crate's type name.
+        let data = image::RgbaImage::from_raw(width.into(), height.into(), patch.into_bgra())?;
+        let image = Arc::new(RenderImage::new([image::Frame::new(data)]));
+        Some((
+            col,
+            row,
+            TileSlot {
+                x,
+                y,
+                width,
+                height,
+                image,
+            },
+        ))
+    }
+
     pub(super) fn new(frame: Frame) -> Option<Self> {
         let (width, height) = frame.size();
-        let first_paint = Rc::new(Cell::new(Some(frame.copy_time())));
-        // RenderImage uploads its backing buffer as BGRA, despite the image crate's type name.
-        let data = image::RgbaImage::from_raw(width.into(), height.into(), frame.into_bgra())?;
-        let image = Arc::new(RenderImage::new([image::Frame::new(data)]));
+        let tile_size = frame.tile_size();
+        if width == 0 || height == 0 || tile_size == 0 {
+            return None;
+        }
+        let cols = width.div_ceil(tile_size);
+        let rows = height.div_ceil(tile_size);
+        let copy_time = frame.copy_time();
+        let tile_count = frame.tile_count();
+        let mut tiles = vec![None; usize::from(cols) * usize::from(rows)];
+        for patch in frame.into_tiles() {
+            let (col, row, slot) = Self::build_tile(patch)?;
+            let index = usize::from(row) * usize::from(cols) + usize::from(col);
+            let target = tiles.get_mut(index)?;
+            *target = Some(slot);
+        }
         Some(Self {
-            image,
-            first_paint,
+            tiles,
+            tile_size,
+            cols,
+            rows,
             width,
             height,
+            first_paint: Rc::new(Cell::new(Some((copy_time, tile_count)))),
         })
+    }
+
+    pub(super) fn apply(&mut self, frame: Frame, window: &mut Window) -> bool {
+        let (width, height) = frame.size();
+        let tile_size = frame.tile_size();
+        if width == 0 || height == 0 || tile_size == 0 {
+            return false;
+        }
+        let copy_time = frame.copy_time();
+        let tile_count = frame.tile_count();
+        if frame.is_full_reset()
+            || (width, height) != (self.width, self.height)
+            || tile_size != self.tile_size
+        {
+            self.drop_all_window(window);
+            self.width = width;
+            self.height = height;
+            self.tile_size = tile_size;
+            self.cols = width.div_ceil(tile_size);
+            self.rows = height.div_ceil(tile_size);
+            self.tiles = vec![None; usize::from(self.cols) * usize::from(self.rows)];
+        }
+        for patch in frame.into_tiles() {
+            let Some((col, row, slot)) = Self::build_tile(patch) else {
+                return false;
+            };
+            let index = usize::from(row) * usize::from(self.cols) + usize::from(col);
+            let Some(cell) = self.tiles.get_mut(index) else {
+                return false;
+            };
+            if let Some(previous) = cell.replace(slot) {
+                let _ = window.drop_image(previous.image);
+            }
+        }
+        self.first_paint.set(Some((copy_time, tile_count)));
+        true
+    }
+
+    pub(super) fn drop_all_window(&mut self, window: &mut Window) {
+        for slot in self.tiles.drain(..) {
+            if let Some(slot) = slot {
+                let _ = window.drop_image(slot.image);
+            }
+        }
+    }
+
+    pub(super) fn drop_all_app(&mut self, cx: &mut App) {
+        for slot in self.tiles.drain(..) {
+            if let Some(slot) = slot {
+                cx.drop_image(slot.image, None);
+            }
+        }
     }
 }
 
@@ -81,6 +184,11 @@ pub(super) enum DisplayMode {
 pub(super) struct Viewport {
     bounds: Bounds<Pixels>,
     visible: Bounds<Pixels>,
+    origin_device_x: f32,
+    origin_device_y: f32,
+    image_device_w: f32,
+    image_device_h: f32,
+    dpi: f32,
     width: u16,
     height: u16,
     target: Option<(u16, u16)>,
@@ -110,10 +218,9 @@ impl Viewport {
         };
         let image_w = (f32::from(width) * scale).round().max(1.);
         let image_h = (f32::from(height) * scale).round().max(1.);
-        let origin = point(
-            logical(device(area.left()) + ((w - image_w) / 2.).floor()),
-            logical(device(area.top()) + ((h - image_h) / 2.).floor()),
-        );
+        let origin_device_x = device(area.left()) + ((w - image_w) / 2.).floor();
+        let origin_device_y = device(area.top()) + ((h - image_h) / 2.).floor();
+        let origin = point(logical(origin_device_x), logical(origin_device_y));
         let bounds = Bounds::new(origin, size(logical(image_w), logical(image_h)));
         let visible = bounds.intersect(&window.content_mask().bounds);
         if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
@@ -122,11 +229,35 @@ impl Viewport {
         Some(Self {
             bounds,
             visible,
+            origin_device_x,
+            origin_device_y,
+            image_device_w: image_w,
+            image_device_h: image_h,
+            dpi,
             width,
             height,
             target: (mode == DisplayMode::Dynamic).then_some((w as u16, h as u16)),
         })
     }
+
+    /// Maps a desktop rectangle to device-pixel-snapped logical bounds so adjacent
+    /// tiles share the exact same boundary coordinates without 1px seams.
+    fn rect_bounds(self, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        let sx = self.image_device_w / f32::from(self.width);
+        let sy = self.image_device_h / f32::from(self.height);
+        let left = self.origin_device_x + (x * sx).round();
+        let top = self.origin_device_y + (y * sy).round();
+        let right = self.origin_device_x + ((x + w) * sx).round();
+        let bottom = self.origin_device_y + ((y + h) * sy).round();
+        Bounds::new(
+            point(px(left / self.dpi), px(top / self.dpi)),
+            size(
+                px((right - left).max(1.) / self.dpi),
+                px((bottom - top).max(1.) / self.dpi),
+            ),
+        )
+    }
+
     pub(super) fn remote(self, position: Point<Pixels>, clamp: bool) -> Option<(u16, u16)> {
         if !clamp && !self.visible.contains(&position) {
             return None;
@@ -140,21 +271,51 @@ impl Viewport {
 }
 
 impl Desktop {
+    pub(in crate::ui) fn resolution(&self) -> Option<(u16, u16)> {
+        self.screen.as_ref().map(|s| (s.width, s.height))
+    }
+
+    pub(super) fn initial_desktop_size(&self, window: &Window) -> Option<(u16, u16)> {
+        use crate::ui::components::shell_tokens::{ShellMetrics, space};
+        let chrome = ShellMetrics::FOOTER_HEIGHT
+            + if self.workspace.is_some() {
+                ShellMetrics::TOPBAR_HEIGHT
+            } else {
+                0.
+            };
+        let dpi = window.scale_factor();
+        let viewport = window.viewport_size();
+        let width = (f32::from(viewport.width) * dpi).round();
+        let height =
+            (f32::from(viewport.height - space(chrome).to_pixels(window.rem_size())) * dpi).round();
+        if width < 200. || height < 200. {
+            return None;
+        }
+        Some((
+            width.min(f32::from(u16::MAX)) as u16,
+            height.min(f32::from(u16::MAX)) as u16,
+        ))
+    }
+
     pub(super) fn remote_surface(
         &self,
         screen: &Screen,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (width, height, image) = (screen.width, screen.height, screen.image.clone());
+        let (width, height) = (screen.width, screen.height);
+        let tiles = screen.tiles.clone();
         let dpi = window.scale_factor();
-        let mode = self.display;
+        let mode = self.effective_display();
         let viewport = self.viewport.clone();
         let owner = cx.weak_entity();
         let resize_owner = owner.clone();
         let generation = self.generation;
         let focus = self.focus.clone();
         let captured = self.captured;
+        let last_pointer = self.last_pointer;
+        let cursor_style = self.pointer.cursor_style(captured);
+        let custom_pointer = captured.then(|| self.pointer.custom_overlay()).flatten();
         let metrics = self.metrics.clone();
         let first_paint = screen.first_paint.clone();
         let bitmap = canvas(
@@ -166,7 +327,7 @@ impl Desktop {
                     window.defer(cx, move |_, cx| {
                         let _ = resize_owner.update(cx, |this, _| {
                             if this.generation == generation
-                                && this.display == mode
+                                && this.effective_display() == mode
                                 && let Some(session) = &this.session
                             {
                                 session.set_resolution(target);
@@ -181,21 +342,66 @@ impl Desktop {
                     return;
                 };
                 if captured {
+                    let ime_origin = last_pointer
+                        .filter(|point| view.visible.contains(point))
+                        .unwrap_or(view.visible.origin);
                     window.handle_input(
                         &focus,
                         ime::Ime {
                             owner: owner.clone(),
                             generation,
-                            bounds: Bounds::new(view.visible.origin, size(px(1.), px(1.))),
+                            bounds: Bounds::new(ime_origin, size(px(1.), px(1.))),
                         },
                         cx,
                     );
                 }
                 let start = Instant::now();
-                if window
-                    .paint_image(area, view.bounds, Default::default(), image, 0, false)
-                    .is_err()
-                {
+                let mut failed = false;
+                for tile in tiles.iter().flatten() {
+                    let tile_bounds = view.rect_bounds(
+                        f32::from(tile.x),
+                        f32::from(tile.y),
+                        f32::from(tile.width),
+                        f32::from(tile.height),
+                    );
+                    if !tile_bounds.intersects(&view.visible) {
+                        continue;
+                    }
+                    if window
+                        .paint_image(
+                            tile_bounds.intersect(&area),
+                            tile_bounds,
+                            Default::default(),
+                            tile.image.clone(),
+                            0,
+                            false,
+                        )
+                        .is_err()
+                    {
+                        failed = true;
+                        break;
+                    }
+                }
+                if !failed && let Some((pointer, (px_x, px_y))) = custom_pointer {
+                    let pointer_bounds = view.rect_bounds(
+                        f32::from(px_x) - f32::from(pointer.hotspot_x),
+                        f32::from(px_y) - f32::from(pointer.hotspot_y),
+                        f32::from(pointer.width),
+                        f32::from(pointer.height),
+                    );
+                    let clipped = pointer_bounds.intersect(&view.visible);
+                    if clipped.size.width > Pixels::ZERO && clipped.size.height > Pixels::ZERO {
+                        let _ = window.paint_image(
+                            clipped,
+                            pointer_bounds,
+                            Default::default(),
+                            pointer.image,
+                            0,
+                            false,
+                        );
+                    }
+                }
+                if failed {
                     window.defer(cx, move |window, cx| {
                         let _ = owner.update(cx, |this, cx| {
                             if this.generation == generation {
@@ -203,8 +409,8 @@ impl Desktop {
                             }
                         });
                     });
-                } else if let (Some(metrics), Some(copy)) = (metrics, first_paint.take()) {
-                    metrics.borrow_mut().painted(copy, start.elapsed());
+                } else if let (Some(metrics), Some((copy, count))) = (metrics, first_paint.take()) {
+                    metrics.borrow_mut().painted(copy, count, start.elapsed());
                 }
             },
         )
@@ -213,6 +419,7 @@ impl Desktop {
         let surface = div()
             .id(("rdp-display", cx.entity_id()))
             .size_full()
+            .cursor(cursor_style)
             .when(actual, |el| {
                 // External raster dimensions: one remote pixel per device pixel.
                 el.flex_none()
@@ -224,11 +431,16 @@ impl Desktop {
             .child(bitmap);
         let area = div()
             .id(("rdp-viewport", cx.entity_id()))
+            .test_support()
             .size_full()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .bg(cx.theme().muted)
+            .bg(if self.is_immersive() {
+                rgb(0).into()
+            } else {
+                cx.theme().muted
+            })
             .overflow_hidden()
             .child(self.bind_input(surface, cx));
         if !actual {
@@ -250,5 +462,85 @@ impl Desktop {
             )
             .scrollbar(&self.pan, component::scroll::ScrollbarAxis::Both)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Desktop, DisplayMode, Duration, Screen, Stage, Status};
+    use gpui_kit::{
+        AppContext as _, Keystroke, TestAppContext, WindowOptions, test::TestWindowExt as _,
+    };
+
+    #[gpui_kit::test]
+    fn fullscreen_hides_tools_and_restores_window_and_display_mode(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (handle, desktop) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Desktop::new(runtime.handle().clone(), window, cx))
+            });
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            desktop.update(cx, |view, cx| {
+                view.status = Status::Active(Stage::Connected);
+                view.opening.started -= Duration::from_secs(3);
+                view.opening.finished = Some(view.opening.started + Duration::from_secs(1));
+                view.display = DisplayMode::Actual;
+                view.screen = Some(Screen {
+                    width: 1024,
+                    height: 768,
+                    tile_size: 256,
+                    cols: 4,
+                    rows: 3,
+                    tiles: vec![None; 12],
+                    first_paint: Default::default(),
+                });
+                cx.notify();
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let button = ("rdp-fullscreen", desktop.entity_id());
+            assert_eq!(desktop.read(cx).resolution(), Some((1024, 768)));
+            assert!(window.find(button).bounds().center().y > window.viewport_size().height / 2.);
+            window.click(button, cx);
+            assert!(window.is_fullscreen());
+            assert!(desktop.read(cx).is_immersive());
+            assert!(desktop.read(cx).effective_display() == DisplayMode::Dynamic);
+            window.render_frame(cx);
+            assert!(window.try_find(button).is_none());
+            let surface = window.find(("rdp-viewport", desktop.entity_id())).bounds();
+            assert_eq!(surface.size, window.viewport_size());
+            window.hover("rdp-fullscreen-edge", cx);
+            window.click("rdp-exit-fullscreen", cx);
+            assert!(!window.is_fullscreen());
+            assert!(!desktop.read(cx).is_immersive());
+            assert!(desktop.read(cx).effective_display() == DisplayMode::Actual);
+
+            window.toggle_fullscreen();
+            desktop.update(cx, |view, cx| {
+                view.enter_fullscreen(window, cx);
+                let key = Keystroke::parse("ctrl-alt-escape").unwrap();
+                assert!(view.intercept(&key, window, cx));
+                assert!(!view.captured);
+                assert!(!view.is_immersive());
+                assert!(window.is_fullscreen());
+                view.enter_fullscreen(window, cx);
+                window.toggle_fullscreen();
+                view.sync_fullscreen(window, cx);
+                assert!(!view.is_immersive());
+                assert!(!window.is_fullscreen());
+                view.enter_fullscreen(window, cx);
+                view.set_active(false, window, cx);
+                assert!(!view.is_immersive());
+                assert!(!window.is_fullscreen());
+            });
+        })
+        .unwrap();
     }
 }

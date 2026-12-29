@@ -2,22 +2,23 @@
 use super::*;
 use crate::ui::{RdpDesktop, features::rdp::DesktopEvent, i18n};
 use gpui_kit::{Keystroke, component::WindowExt as _};
+use miaominal_services::embedded_rdp::DesktopSource;
 
 pub(super) struct DesktopTab {
     pub(super) desktop: Entity<RdpDesktop>,
-    pub(super) profile_id: String,
+    pub(super) source: DesktopSource,
     events: Subscription,
 }
 
 impl AppView {
     pub(super) fn insert_rdp_tab(
         &mut self,
-        profile_id: String,
+        source: DesktopSource,
         title: String,
         desktop: Entity<RdpDesktop>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> TabId {
         let id = self.workspace.allocate_tab_id();
         let title = self.unique_topbar_tab_title(&title, None);
         let events = cx.subscribe_in(
@@ -36,14 +37,43 @@ impl AppView {
                             && &tab.status != status
                         {
                             tab.status.clone_from(status);
+                        }
+                        if this.active_rdp_tab_id() == Some(id) {
+                            this.sync_window_overlays(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    DesktopEvent::OverlayDismissed(snapshot) => {
+                        this.start_dialog_exit(snapshot.clone(), cx);
+                    }
+                    DesktopEvent::ChromeChanged => {
+                        if this.active_rdp_tab_id() == Some(id) {
                             cx.notify();
                         }
                     }
+                    DesktopEvent::Close => {
+                        if let Some(index) = this.workspace.tabs.index_of(id) {
+                            this.close_tab(index, window, cx);
+                        }
+                    }
+                    DesktopEvent::Feedback(message) => {
+                        this.shell.status_message.clone_from(message);
+                        cx.notify();
+                    }
+                    DesktopEvent::Connected => {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        crate::ui::application::application_state(cx).update(cx, |app, cx| {
+                            app.record_connection(tab.source.profile_id.clone(), now, cx)
+                        });
+                    }
                     DesktopEvent::Reconnect => {
-                        this.reconnect_rdp_tab(id, tab.profile_id.clone(), window, cx);
+                        this.open_embedded_profile(tab.source.clone(), Some(id), window, cx);
                     }
                     DesktopEvent::External => {
-                        this.external_rdp_profile(tab.profile_id.clone(), window, cx);
+                        this.external_rdp_profile(tab.source.clone(), window, cx);
                     }
                 }
             },
@@ -53,7 +83,7 @@ impl AppView {
             id,
             DesktopTab {
                 desktop,
-                profile_id,
+                source,
                 events,
             },
         );
@@ -65,6 +95,7 @@ impl AppView {
             TabPlacement::TopLevel,
         ));
         self.activate_tab(self.workspace.tabs.len() - 1, window, cx);
+        id
     }
 
     pub(super) fn active_rdp_tab_id(&self) -> Option<TabId> {

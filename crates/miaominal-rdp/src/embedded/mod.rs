@@ -1,10 +1,12 @@
 //! A session is owned by a single consumer. Dropping it cancels even a pending handshake.
+mod certificate;
 mod clipboard;
 mod connect;
 mod driver;
 #[cfg(test)]
 mod tests;
 
+pub use certificate::{CertificateIssue, CertificatePrompt};
 pub use clipboard::{ClipboardAction, ClipboardError, ClipboardResult};
 
 use std::time::Duration;
@@ -23,6 +25,7 @@ pub struct Connection {
     port: u16,
     username: String,
     password: Zeroizing<String>,
+    desktop_size: (u16, u16),
 }
 
 impl Connection {
@@ -52,6 +55,7 @@ impl Connection {
             port,
             username: username.into(),
             password,
+            desktop_size: (1920, 1080),
         })
     }
 
@@ -61,6 +65,15 @@ impl Connection {
         }
         self.listener = Some(address);
         Ok(self)
+    }
+
+    /// Set the initial requested desktop dimensions in pixels (normalized to valid
+    /// RDP bounds). Falls back to 1920 × 1080 when out of range.
+    pub fn with_desktop_size(mut self, size: (u16, u16)) -> Self {
+        if let Some(normalized) = driver::display_size(size) {
+            self.desktop_size = normalized;
+        }
+        self
     }
 }
 
@@ -79,6 +92,13 @@ pub enum Stage {
 pub enum Failure {
     InvalidTarget,
     Credentials,
+    /// Codes reported by the remote CredSSP server and the local security
+    /// package have separate namespaces. Never expose their raw messages.
+    NlaStatus(u32),
+    NlaPackage(u32),
+    NlaDenied,
+    NlaDisconnected,
+    CertificateChanged,
     Changed,
     Tunnel,
     At(Stage),
@@ -116,22 +136,97 @@ pub enum Input {
     Release,
 }
 
-pub struct Frame {
+/// Fixed tile edge length (in pixels) used for partial dirty-region uploads.
+pub const TILE_SIZE: u16 = 256;
+
+/// One updated BGRA tile slice of the remote desktop surface.
+pub struct TilePatch {
+    col: u16,
+    row: u16,
+    x: u16,
+    y: u16,
     width: u16,
     height: u16,
     bgra: Vec<u8>,
+}
+
+impl TilePatch {
+    pub fn col(&self) -> u16 {
+        self.col
+    }
+    pub fn row(&self) -> u16 {
+        self.row
+    }
+    pub fn origin(&self) -> (u16, u16) {
+        (self.x, self.y)
+    }
+    pub fn size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+    pub fn into_bgra(self) -> Vec<u8> {
+        self.bgra
+    }
+}
+
+/// An incremental (or full-reset) batch of dirty BGRA tiles for the current desktop surface.
+pub struct Frame {
+    width: u16,
+    height: u16,
+    tile_size: u16,
+    full_reset: bool,
+    tiles: Vec<TilePatch>,
     copy_time: Duration,
 }
 impl Frame {
     pub fn size(&self) -> (u16, u16) {
         (self.width, self.height)
     }
+    pub fn tile_size(&self) -> u16 {
+        self.tile_size
+    }
+    pub fn is_full_reset(&self) -> bool {
+        self.full_reset
+    }
+    pub fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
     pub fn copy_time(&self) -> Duration {
         self.copy_time
+    }
+    pub fn into_tiles(self) -> Vec<TilePatch> {
+        self.tiles
+    }
+}
+
+/// Decoded remote pointer bitmap in non-premultiplied BGRA pixel order.
+pub struct PointerBitmap {
+    width: u16,
+    height: u16,
+    hotspot_x: u16,
+    hotspot_y: u16,
+    bgra: Vec<u8>,
+}
+impl PointerBitmap {
+    pub fn size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+    pub fn hotspot(&self) -> (u16, u16) {
+        (self.hotspot_x, self.hotspot_y)
+    }
+    pub fn bgra(&self) -> &[u8] {
+        &self.bgra
     }
     pub fn into_bgra(self) -> Vec<u8> {
         self.bgra
     }
+}
+
+/// Server-driven remote pointer updates (sent with software pointer rendering disabled).
+pub enum PointerUpdate {
+    Default,
+    Hidden,
+    Position { x: u16, y: u16 },
+    Bitmap(PointerBitmap),
 }
 
 pub struct Session {
@@ -146,17 +241,23 @@ pub struct Session {
 pub struct Updates {
     state: watch::Receiver<Status>,
     frames: mpsc::Receiver<Frame>,
+    pointers: mpsc::Receiver<PointerUpdate>,
+    certificates: mpsc::Receiver<CertificatePrompt>,
 }
 pub enum Update {
     State(Status),
+    Certificate(CertificatePrompt),
+    Pointer(PointerUpdate),
     Image(Frame),
 }
 impl Updates {
-    /// Status stays independent of frame pressure, including during cancellation.
+    /// Status and pointer updates stay independent of frame pressure, including during cancellation.
     pub async fn next(&mut self) -> Option<Update> {
         tokio::select! {
             biased;
             state = self.state.changed() => state.ok().map(|_| Update::State(*self.state.borrow_and_update())),
+            Some(prompt) = self.certificates.recv() => Some(Update::Certificate(prompt)),
+            Some(pointer) = self.pointers.recv() => Some(Update::Pointer(pointer)),
             frame = self.frames.recv() => frame.map(Update::Image),
         }
     }
@@ -177,13 +278,25 @@ impl Session {
         let (resolution, sizes) = watch::channel(None);
         let (visible, visibility) = watch::channel(true);
         let (state, states) = watch::channel(Status::Active(Stage::Transport));
+        let (prompts, certificates) = mpsc::channel(1);
         let (frames, images) = mpsc::channel(1);
+        let (pointer_tx, pointers) = mpsc::channel(32);
         let (stop, mut cancel) = tokio::sync::oneshot::channel();
         runtime.spawn(async move {
             let run = async {
-                let (stream, result) = connect::open(connection, &state).await?;
+                let (stream, result) = connect::open(connection, &state, prompts).await?;
                 state.send_replace(Status::Active(Stage::Connected));
-                driver::drive(stream, result, inputs, &frames, visibility, sizes, transfers).await
+                driver::drive(
+                    stream,
+                    result,
+                    inputs,
+                    &frames,
+                    &pointer_tx,
+                    visibility,
+                    sizes,
+                    transfers,
+                )
+                .await
             };
             let status = tokio::select! {
                 biased;
@@ -204,6 +317,8 @@ impl Session {
             Updates {
                 state: states,
                 frames: images,
+                pointers,
+                certificates,
             },
         )
     }
@@ -237,9 +352,18 @@ async fn phase<T, E>(
     stage: Stage,
     operation: impl Future<Output = Result<T, E>>,
 ) -> Result<T, Failure> {
+    phase_with_error(state, stage, operation, |_| Failure::At(stage)).await
+}
+
+async fn phase_with_error<T, E>(
+    state: &watch::Sender<Status>,
+    stage: Stage,
+    operation: impl Future<Output = Result<T, E>>,
+    classify: impl FnOnce(E) -> Failure,
+) -> Result<T, Failure> {
     state.send_replace(Status::Active(stage));
     timeout(Duration::from_secs(20), operation)
         .await
         .map_err(|_| Failure::Timeout(stage))?
-        .map_err(|_| Failure::At(stage))
+        .map_err(classify)
 }

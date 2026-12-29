@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::{RdpDesktop, application::application_state, i18n};
-use miaominal_services::RdpLaunchOptions;
+use miaominal_services::{RdpConnectionMode, RdpLaunchOptions, embedded_rdp::DesktopSource};
 
 impl AppView {
     /// The status center operates on the same view as the tab. Look up the stable ID
@@ -17,8 +17,8 @@ impl AppView {
                 continue;
             };
             let activate = owner.downgrade();
-            let toggle = owner.downgrade();
-            let running = record.desktop.read(cx).is_running();
+            let retry = owner.downgrade();
+            let view = record.desktop.read(cx);
             let name = tab.title.clone();
             rows = rows.child(
                 h_flex()
@@ -47,34 +47,30 @@ impl AppView {
                                 });
                             }),
                     )
-                    .child(
-                        Button::new(("rdp-toggle", id.raw()))
-                            .ghost()
-                            .compact()
-                            .label(i18n::string(if running {
-                                "rdp.disconnect"
-                            } else {
-                                "rdp.reconnect"
-                            }))
-                            .on_click(move |_, window, cx| {
-                                let _ = toggle.update(cx, |this, cx| {
-                                    let Some(tab) = this.shell.desktops.get(&id) else {
-                                        return;
-                                    };
-                                    if running != tab.desktop.read(cx).is_running() {
-                                        return;
-                                    }
-                                    if running {
-                                        tab.desktop.update(cx, |desktop, cx| {
-                                            desktop.disconnect(window, cx)
-                                        });
-                                    } else {
-                                        let profile_id = tab.profile_id.clone();
-                                        this.reconnect_rdp_tab(id, profile_id, window, cx);
-                                    }
-                                });
-                            }),
-                    ),
+                    .when(!view.is_running() && !view.needs_attention(), |row| {
+                        row.child(
+                            Button::new(("rdp-reconnect", id.raw()))
+                                .ghost()
+                                .compact()
+                                .label(i18n::string("rdp.reconnect"))
+                                .on_click(move |_, window, cx| {
+                                    let _ = retry.update(cx, |this, cx| {
+                                        let Some(tab) = this.shell.desktops.get(&id) else {
+                                            return;
+                                        };
+                                        let view = tab.desktop.read(cx);
+                                        if !view.is_running() && !view.needs_attention() {
+                                            this.open_embedded_profile(
+                                                tab.source.clone(),
+                                                Some(id),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                }),
+                        )
+                    }),
             );
         }
         Some(
@@ -91,24 +87,30 @@ impl AppView {
     /// Resolve by ID again after unlock and reopen. Never reuse a closed view's credentials.
     pub(super) fn open_embedded_profile(
         &mut self,
-        profile_id: String,
+        source: DesktopSource,
         tab_id: Option<TabId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(profile) = application_state(cx)
+        let Some((mut profile, target)) = application_state(cx)
             .read(cx)
             .catalog_query()
-            .profile(&profile_id)
-            .filter(SessionProfile::is_rdp)
+            .profile(&source.profile_id)
+            .and_then(|profile| source.resolve(&profile).map(|target| (profile, target)))
         else {
             self.shell.status_message = i18n::string("trusted.messages.profile_not_found");
             cx.notify();
             return;
         };
-        if let Some(route) = profile.rdp.as_ref()
-            && route.connection_mode == miaominal_services::RdpConnectionMode::SshTunnel
-            && !route.ssh_profile_id.as_ref().is_some_and(|id| {
+        use zeroize::{Zeroize, Zeroizing};
+        let entered = (profile.is_rdp() && !profile.password.is_empty())
+            .then(|| Zeroizing::new(std::mem::take(&mut profile.password)));
+        profile.password.zeroize();
+        profile.passphrase.zeroize();
+        let profile_id = &source.profile_id;
+        if source.shortcut.is_none()
+            && target.mode == RdpConnectionMode::SshTunnel
+            && !target.ssh_profile_id.as_ref().is_some_and(|id| {
                 application_state(cx)
                     .read(cx)
                     .catalog_query()
@@ -132,95 +134,88 @@ impl AppView {
             .controllers
             .session
             .read(cx)
-            .rdp_profile_requires_unlock(&profile_id)
+            .rdp_profile_requires_unlock(&source)
         {
             self.prompt_local_vault_unlock_for_action(
-                DeferredAppCommand::Session(SessionDeferredCommand::EmbeddedRdp {
-                    profile_id,
-                    tab_id,
-                }),
+                DeferredAppCommand::Session(SessionDeferredCommand::EmbeddedRdp { source, tab_id }),
                 window,
                 cx,
             );
             return;
         }
-        let desktop = if let Some(tab_id) = tab_id {
+        let (id, desktop) = if let Some(tab_id) = tab_id {
             let Some(tab) = self
                 .shell
                 .desktops
                 .get(&tab_id)
-                .filter(|tab| tab.profile_id == profile_id)
+                .filter(|tab| tab.source == source)
             else {
                 return;
             };
-            tab.desktop.clone()
+            (tab_id, tab.desktop.clone())
         } else {
             let runtime = self.controllers.settings.read(cx).runtime();
             let desktop = cx.new(|cx| RdpDesktop::new(runtime, window, cx));
-            self.insert_rdp_tab(
-                profile_id,
-                profile.connection_label(),
+            let id = self.insert_rdp_tab(
+                source.clone(),
+                target.name.clone(),
                 desktop.clone(),
                 window,
                 cx,
             );
-            desktop
+            (id, desktop)
         };
-        let session = self.controllers.session.downgrade();
+        let track = self.controllers.session.downgrade();
+        let release = track.clone();
         let prompt_id = self.workspace.allocate_tab_id();
+        let service = crate::ui::application::rdp_service(cx);
         desktop.update(cx, |desktop, cx| {
-            desktop.set_prompt_owner(session, prompt_id);
-            desktop.open_profile(profile, window, cx)
+            desktop.bind_workspace(
+                id,
+                service,
+                move |snapshot, cx| {
+                    track
+                        .update(cx, |session, cx| {
+                            session.track_desktop_tunnel(prompt_id, snapshot, cx)
+                        })
+                        .unwrap_or(false)
+                },
+                move |id, cx| {
+                    let _ = release.update(cx, |session, cx| session.forget_desktop_tunnel(id, cx));
+                },
+                cx,
+            );
+            desktop.open_profile(target, entered, window, cx)
         });
-    }
-
-    pub(super) fn reopen_rdp_profile(
-        &mut self,
-        profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_embedded_profile(profile_id, None, window, cx);
-    }
-
-    pub(super) fn reconnect_rdp_tab(
-        &mut self,
-        tab_id: TabId,
-        profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_embedded_profile(profile_id, Some(tab_id), window, cx);
     }
 
     pub(super) fn external_rdp_profile(
         &mut self,
-        profile_id: String,
+        source: DesktopSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(profile) = application_state(cx)
+        let Some((kind, target)) = application_state(cx)
             .read(cx)
             .catalog_query()
-            .profile(&profile_id)
-            .filter(SessionProfile::is_rdp)
+            .profile(&source.profile_id)
+            .and_then(|profile| {
+                source
+                    .resolve(&profile)
+                    .map(|target| (profile.kind, target))
+            })
         else {
             self.shell.status_message = i18n::string("trusted.messages.profile_not_found");
             cx.notify();
             return;
         };
-        let mode = profile
-            .rdp
-            .as_ref()
-            .map(|rdp| rdp.connection_mode)
-            .unwrap_or_default();
         let options = RdpLaunchOptions::new(
-            mode,
+            target.mode,
             miaominal_settings::current_settings().rdp_client.clone(),
         )
-        .with_profile_kind(profile.kind)
-        .with_port(profile.port)
+        .with_profile_kind(kind)
+        .with_port(target.port)
         .explicit_external();
-        self.start_rdp_connection(profile_id, options, window, cx);
+        self.start_rdp_connection(source.profile_id, options, window, cx);
     }
 }
