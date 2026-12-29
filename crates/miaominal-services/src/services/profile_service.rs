@@ -1,5 +1,7 @@
 use anyhow::{Result, anyhow};
-use miaominal_core::profile::{ImportIssue, ImportedBatch, RdpConnectionMode, SessionProfile};
+use miaominal_core::profile::{
+    ImportIssue, ImportedBatch, RdpConnectionMode, SessionProfile, VncConnectionMode,
+};
 use miaominal_secrets::{SecretKind, SecretStore, StoredProfileSecrets};
 use miaominal_storage::config_store::store::SessionStore;
 use std::collections::HashSet;
@@ -110,14 +112,22 @@ impl ProfileService {
         {
             return Err(anyhow!("invalid or conflicting host ID"));
         }
-        if profile.is_rdp() {
+        if profile.is_vnc() {
+            profile = prepare_vnc_profile(profile, sessions)?;
+            if previous.is_none() {
+                profile.id = format!("vnc-{}", uuid::Uuid::new_v4());
+            }
+        } else if profile.is_rdp() {
             profile = prepare_rdp_profile(profile, previous, sessions)?;
         } else {
             profile.rdp = None;
+            profile.vnc = None;
         }
         let previous_secrets = self.secrets.get_profile_secrets(&profile.id)?;
         let same_protocol = previous.is_some_and(|old| old.kind == profile.kind);
-        if let Some(old) = previous.filter(|_| !same_protocol) {
+        let changed_vnc_target = profile.is_vnc()
+            && previous.is_some_and(|old| same_protocol && !old.same_vnc_target(&profile));
+        if let Some(old) = previous.filter(|_| !same_protocol || changed_vnc_target) {
             // A revealed password or a hydrated profile may have been copied
             // into the new draft. Never silently reuse that value across protocols.
             for value in [&profile.password, &profile.passphrase] {
@@ -128,7 +138,7 @@ impl ProfileService {
                         || previous_secrets.passphrase.as_ref() == Some(value))
                 {
                     return Err(anyhow!(
-                        "clear the previous credentials before changing protocol"
+                        "clear the previous credentials before changing protocol or target"
                     ));
                 }
             }
@@ -136,11 +146,19 @@ impl ProfileService {
         // A running SSH forward can retry with an old profile snapshot. Never put
         // a desktop password into the slot its worker can still read (or vice versa).
         let retired_id = previous
-            .filter(|old| old.is_rdp() != profile.is_rdp())
+            .filter(|old| {
+                !same_protocol && (old.is_remote_desktop() || profile.is_remote_desktop())
+            })
             .map(|old| old.id.clone());
         let empty = StoredProfileSecrets::default();
         let destination = if let Some(old_id) = &retired_id {
-            let prefix = if profile.is_rdp() { "rdp" } else { "session" };
+            let prefix = if profile.is_vnc() {
+                "vnc"
+            } else if profile.is_rdp() {
+                "rdp"
+            } else {
+                "session"
+            };
             profile.id = format!("{prefix}-{}", uuid::Uuid::new_v4());
             profile.last_connected_at = None;
             if self.secrets.get_profile_secrets(&profile.id)? != empty {
@@ -152,7 +170,7 @@ impl ProfileService {
             &previous_secrets
         };
 
-        let same_kind = previous.filter(|_| same_protocol);
+        let same_kind = previous.filter(|_| same_protocol && !changed_vnc_target);
         let mut updated = sessions.clone();
         let mut selection = previous_selection;
         let result = self
@@ -246,16 +264,12 @@ impl ProfileService {
     }
 
     pub fn next_profile_id(&self, sessions: &[SessionProfile]) -> String {
-        // A deleted SSH entry must not silently rebind an RDP tunnel to a
+        // A deleted SSH entry must not silently rebind a desktop tunnel to a
         // newly created, unrelated host that reused the same numeric ID.
         let existing_ids: HashSet<_> = sessions
             .iter()
             .map(|profile| profile.id.as_str())
-            .chain(
-                sessions
-                    .iter()
-                    .filter_map(|profile| profile.rdp.as_ref()?.ssh_profile_id.as_deref()),
-            )
+            .chain(sessions.iter().filter_map(SessionProfile::desktop_ssh_id))
             .map(str::to_ascii_lowercase)
             .collect();
         let mut next = sessions.len() + 1;
@@ -300,7 +314,12 @@ impl ProfileService {
         let mut duplicated = sessions[index].clone();
         // Duplicating is a metadata-only operation. Use a fresh slot even if a
         // deleted profile left credentials behind under a reusable numeric ID.
-        duplicated.id = format!("session-{}", uuid::Uuid::new_v4());
+        let prefix = if duplicated.is_vnc() {
+            "vnc"
+        } else {
+            "session"
+        };
+        duplicated.id = format!("{prefix}-{}", uuid::Uuid::new_v4());
         duplicated.password.clear();
         duplicated.passphrase.clear();
         duplicated.has_stored_password = false;
@@ -327,7 +346,7 @@ impl ProfileService {
     ) -> Option<DeleteProfileOutcome> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
         let profile = sessions.get(index)?;
-        if profile.is_rdp() {
+        if profile.is_remote_desktop() {
             // Keep the host if its password cannot be removed.
             self.delete_profile_credentials(&profile.id).ok()?;
         } else {
@@ -453,6 +472,54 @@ fn remove_profile(
         other => other,
     };
     DeleteProfileOutcome { removed }
+}
+
+fn prepare_vnc_profile(
+    profile: SessionProfile,
+    sessions: &[SessionProfile],
+) -> Result<SessionProfile> {
+    let mut vnc = profile.vnc.ok_or_else(|| anyhow!("missing VNC settings"))?;
+    if profile.host.trim().is_empty() || profile.port == 0 || profile.password.len() > 8 {
+        return Err(anyhow!("invalid VNC address, port or password length"));
+    }
+    if sessions.iter().any(|host| {
+        host.id != profile.id
+            && host
+                .proxy_jump_profile_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&profile.id))
+    }) {
+        return Err(anyhow!(
+            "remove this host from SSH jump chains before switching to VNC"
+        ));
+    }
+    match vnc.connection_mode {
+        VncConnectionMode::Direct => vnc.ssh_profile_id = None,
+        VncConnectionMode::SshTunnel => {
+            if !vnc.ssh_profile_id.as_ref().is_some_and(|id| {
+                !id.trim().is_empty()
+                    && !id.eq_ignore_ascii_case(&profile.id)
+                    && sessions
+                        .iter()
+                        .any(|entry| entry.is_ssh() && entry.id == *id)
+            }) {
+                return Err(anyhow!("select an available SSH host for the VNC tunnel"));
+            }
+        }
+    }
+    Ok(SessionProfile {
+        name: profile.name,
+        group: profile.group,
+        tags: profile.tags,
+        host: profile.host.trim().to_owned(),
+        port: profile.port,
+        password: profile.password,
+        vnc: Some(vnc),
+        icon: profile.icon,
+        is_favorite: profile.is_favorite,
+        last_connected_at: profile.last_connected_at,
+        ..SessionProfile::blank_vnc(profile.id, 1)
+    })
 }
 
 fn prepare_rdp_profile(
@@ -781,5 +848,129 @@ mod tests {
                 .map(String::as_str),
             Some("old-password")
         );
+    }
+
+    #[test]
+    fn vnc_owns_only_desktop_metadata_and_retires_credentials_on_a_route_change() {
+        let root = tempfile::tempdir().unwrap();
+        let secrets = SecretStore::with_credentials(CredentialStore::with_backend(
+            APP_CREDENTIAL_SERVICE,
+            FailPassphraseBackend::default(),
+        ));
+        let store = SessionStore::with_path(root.path().join("sessions.toml"));
+        let service = ProfileService::new(Some(store.clone()), secrets.clone());
+        let mut sessions = vec![profile("ssh-1", "Gateway")];
+        let mut selected = None;
+        let mut vnc = SessionProfile::blank_vnc("draft", 1);
+        vnc.host = "localhost".into();
+        vnc.username = "ssh-user".into();
+        vnc.password = "vnc-pass".into();
+        vnc.passphrase = "private".into();
+        vnc.private_key_path = "id_ecdsa".into();
+        vnc.startup_command = "never run".into();
+        vnc.proxy_jump_profile_ids.push("ssh-1".into());
+        vnc.vnc.as_mut().unwrap().ssh_profile_id = Some("ssh-1".into());
+        service
+            .save_profile(&mut sessions, &mut selected, vnc)
+            .unwrap();
+        let first = sessions[1].clone();
+        assert!(first.id.starts_with("vnc-") && first.has_stored_password);
+        assert!(
+            first.username.is_empty() && first.password.is_empty() && first.passphrase.is_empty()
+        );
+        assert!(
+            first.proxy_jump_profile_ids.is_empty()
+                && first.startup_command.is_empty()
+                && first.private_key_path.is_empty()
+        );
+        assert!(first.desktop_ssh_id().is_none());
+        let copy = service
+            .duplicate_profile(&mut sessions, 1, "copy".into())
+            .unwrap();
+        assert!(copy.id.starts_with("vnc-") && copy.id != first.id && !copy.has_stored_password);
+        let mut edit = first.clone();
+        edit.vnc.as_mut().unwrap().view_only = true;
+        service
+            .save_profile(&mut sessions, &mut selected, edit.clone())
+            .unwrap();
+        assert!(sessions[1].has_stored_password);
+        edit.vnc.as_mut().unwrap().connection_mode = VncConnectionMode::SshTunnel;
+        assert!(
+            service
+                .save_profile(&mut sessions, &mut selected, edit.clone())
+                .is_err()
+        );
+        edit.vnc.as_mut().unwrap().ssh_profile_id = Some("ssh-1".into());
+        service
+            .save_profile(&mut sessions, &mut selected, edit)
+            .unwrap();
+        assert!(!sessions[1].has_stored_password);
+        assert!(
+            secrets
+                .get(&first.id, SecretKind::Password)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(store.load(&secrets).unwrap(), sessions);
+    }
+
+    #[test]
+    fn desktop_protocol_changes_and_failed_deletion_restore_or_rotate_the_right_slot() {
+        let root = tempfile::tempdir().unwrap();
+        let secrets = SecretStore::with_credentials(CredentialStore::with_backend(
+            APP_CREDENTIAL_SERVICE,
+            FailPassphraseBackend::default(),
+        ));
+        let store = SessionStore::with_path(root.path().join("sessions.toml"));
+        let service = ProfileService::new(Some(store), secrets.clone());
+        let broken = ProfileService::new(
+            Some(SessionStore::with_path(root.path().to_owned())),
+            secrets.clone(),
+        );
+        let mut sessions = vec![profile("session-1", "source")];
+        let mut selected = Some(0);
+        for mut draft in [
+            SessionProfile::blank_vnc("draft", 1),
+            SessionProfile::blank_rdp("draft", 1),
+            SessionProfile::blank_vnc("draft", 1),
+            SessionProfile::blank("draft", 1),
+        ] {
+            let old = sessions[0].clone();
+            draft.id = old.id.clone();
+            draft.host = "desktop.invalid".into();
+            draft.password = if draft.is_vnc() { "vnc" } else { "other" }.into();
+            assert!(
+                broken
+                    .save_profile(&mut sessions, &mut selected, draft.clone())
+                    .is_err()
+            );
+            assert_eq!(sessions, [old.clone()]);
+            assert_eq!(selected, Some(0));
+            service
+                .save_profile(&mut sessions, &mut selected, draft.clone())
+                .unwrap();
+            assert_ne!(sessions[0].id, old.id);
+            assert!(
+                secrets
+                    .get(&old.id, SecretKind::Password)
+                    .unwrap()
+                    .is_none()
+            );
+            let saved = sessions.clone();
+            assert!(
+                broken
+                    .delete_and_persist_profile(&mut sessions, &mut selected, 0)
+                    .is_err()
+            );
+            assert_eq!(selected, Some(0));
+            assert_eq!(sessions, saved);
+            assert_eq!(
+                secrets
+                    .get(&saved[0].id, SecretKind::Password)
+                    .unwrap()
+                    .as_deref(),
+                Some(draft.password.as_str())
+            );
+        }
     }
 }

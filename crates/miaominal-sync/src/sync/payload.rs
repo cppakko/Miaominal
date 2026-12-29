@@ -36,7 +36,7 @@ pub fn build_payload(
     if plaintext
         .sessions
         .iter()
-        .any(|profile| local_only(profile) || profile.rdp.is_some())
+        .any(|profile| local_only(profile) || profile.rdp.is_some() || profile.vnc.is_some())
         || plaintext
             .secrets
             .profile_secrets
@@ -96,7 +96,7 @@ pub(super) fn build_plaintext_payload(
     secret_store: &SecretStore,
 ) -> Result<SyncPlaintextPayload> {
     // Filter before looking up credentials. Older clients cannot preserve the
-    // RDP configuration, so these hosts and their secret slots stay local.
+    // desktop configuration, so these hosts and their secret slots stay local.
     let mut payload_sessions = sessions.to_vec();
     retain_synced_sessions(&mut payload_sessions, &[])?;
     clear_session_local_state(&mut payload_sessions);
@@ -172,7 +172,7 @@ fn merge_local_session_state(
 }
 
 fn local_only(profile: &SessionProfile) -> bool {
-    profile.is_local() || profile.is_rdp()
+    profile.is_local() || profile.is_remote_desktop()
 }
 
 // A previously synced host can keep its ID when converted to a local-only kind.
@@ -196,8 +196,11 @@ fn retain_synced_sessions(
         anyhow::bail!("a device-only host conflicts with a synced host ID");
     }
     sessions.retain(|profile| !protected.contains(&profile.id.to_ascii_lowercase()));
-    if sessions.iter().any(|profile| profile.rdp.is_some()) {
-        anyhow::bail!("cannot sync RDP settings under another protocol");
+    if sessions
+        .iter()
+        .any(|profile| profile.rdp.is_some() || profile.vnc.is_some())
+    {
+        anyhow::bail!("cannot sync desktop settings under another protocol");
     }
     Ok(())
 }
@@ -1926,6 +1929,57 @@ mod tests {
         assert_eq!(restored.local_working_directory, "/tmp/work");
 
         drop(secret_store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn vnc_is_excluded_before_secret_lookup_and_survives_pull_and_cleanup() {
+        let root =
+            std::env::temp_dir().join(format!("miaominal-vnc-pull-{}", uuid::Uuid::new_v4()));
+        let store = SessionStore::with_path(root.join("sessions.toml"));
+        let secrets = test_secret_store(&root, "vnc-pull");
+        let mut local = SessionProfile::blank_vnc("SESSION-1", 1);
+        local.host = "127.0.0.1".into();
+        local.has_stored_password = true;
+        store.save(std::slice::from_ref(&local)).unwrap();
+        secrets
+            .set(&local.id, SecretKind::Password, "desktop")
+            .unwrap();
+        let outgoing = build_plaintext_payload(
+            std::slice::from_ref(&local),
+            &[],
+            &[],
+            &[],
+            &AppSettings::default().synced_settings(),
+            &secrets,
+        )
+        .unwrap();
+        assert!(outgoing.sessions.is_empty() && outgoing.secrets.profile_secrets.is_empty());
+        let mut settings = SettingsStore::load_with_path(root.join("settings.toml")).unwrap();
+        apply_plaintext_payload(
+            &sample_plaintext(),
+            &store,
+            &ProxyStore::with_path(root.join("proxies.toml")),
+            &SnippetStore::with_path(root.join("snippets.toml")),
+            &ManagedKeyStore::with_path(root.join("managed_keys.toml")),
+            &secrets,
+            &mut settings,
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(store.load(&secrets).unwrap(), [local.clone()]);
+        assert_eq!(
+            secrets
+                .get(&local.id, SecretKind::Password)
+                .unwrap()
+                .as_deref(),
+            Some("desktop")
+        );
+        let mut injection = sample_plaintext();
+        injection.sessions[0].vnc = local.vnc;
+        assert!(retain_synced_profiles(&mut injection, &[]).is_err());
+        assert!(build_payload("test", None, &injection, "test").is_err());
+        drop(secrets);
         let _ = std::fs::remove_dir_all(root);
     }
 }

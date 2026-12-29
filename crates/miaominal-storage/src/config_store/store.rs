@@ -49,13 +49,34 @@ impl SessionStore {
         let document: SessionsDocument = toml::from_str(content)
             .with_context(|| format!("failed to parse {}", self.sessions_file.display()))?;
 
-        validate_rdp_isolation(&document.sessions)?;
+        validate_desktop_isolation(&document.sessions)?;
         Ok(document.sessions)
+    }
+
+    /// Older clients cannot deserialize the VNC kind. Preserve one compatible
+    /// document before the first write, without legacy inline credentials.
+    fn backup_before_vnc(&self) -> Result<()> {
+        let backup = self.sessions_file.with_extension("pre-vnc.toml");
+        if backup.try_exists()? {
+            return Ok(());
+        }
+        let Some(content) = self.read_sessions_content()? else {
+            return Ok(());
+        };
+        if content.trim().is_empty() {
+            return Ok(());
+        }
+        let sessions = self.parse_sessions(&content)?;
+        if sessions.iter().any(SessionProfile::is_vnc) {
+            return Ok(());
+        }
+        let clean = toml::to_string_pretty(&SessionsDocument { sessions })?;
+        paths::atomic_write_user_only(backup, clean)
     }
 
     pub fn save(&self, sessions: &[SessionProfile]) -> Result<()> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
-        validate_rdp_isolation(sessions)?;
+        validate_desktop_isolation(sessions)?;
         if let Some(parent) = self.sessions_file.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
@@ -71,6 +92,9 @@ impl SessionStore {
         })
         .context("failed to serialize session profiles")?;
 
+        if sessions.iter().any(SessionProfile::is_vnc) {
+            self.backup_before_vnc()?;
+        }
         atomic_write(&self.sessions_file, content)?;
 
         Ok(())
@@ -79,33 +103,50 @@ impl SessionStore {
 
 // Profiles share credential slots by ID. Fail closed on ambiguous documents,
 // including ID aliases on platforms with case-insensitive keyring accounts.
-fn validate_rdp_isolation(sessions: &[SessionProfile]) -> Result<()> {
-    if sessions
+fn validate_desktop_isolation(sessions: &[SessionProfile]) -> Result<()> {
+    use miaominal_core::profile::VncConnectionMode;
+
+    let desktop_ids: std::collections::HashSet<_> = sessions
         .iter()
-        .any(|profile| profile.rdp.is_some() && !profile.is_rdp())
-    {
-        anyhow::bail!("RDP settings cannot be used with another protocol");
-    }
-    let rdp_ids: std::collections::HashSet<_> = sessions
-        .iter()
-        .filter(|profile| profile.is_rdp())
+        .filter(|profile| profile.is_remote_desktop())
         .map(|profile| profile.id.to_ascii_lowercase())
         .collect();
-    if rdp_ids.is_empty() {
-        return Ok(());
-    }
     let mut seen = std::collections::HashSet::new();
     for profile in sessions {
+        if (profile.rdp.is_some() && !profile.is_rdp()) || profile.vnc.is_some() != profile.is_vnc()
+        {
+            anyhow::bail!("desktop settings do not match the host protocol");
+        }
         let id = profile.id.to_ascii_lowercase();
-        if rdp_ids.contains(&id) && (id.trim().is_empty() || !seen.insert(id)) {
-            anyhow::bail!("RDP host IDs must be non-empty and unique");
+        if desktop_ids.contains(&id) && (id.trim().is_empty() || !seen.insert(id)) {
+            anyhow::bail!("desktop host IDs must be non-empty and unique");
         }
         if profile
             .proxy_jump_profile_ids
             .iter()
-            .any(|id| rdp_ids.contains(&id.to_ascii_lowercase()))
+            .any(|id| desktop_ids.contains(&id.to_ascii_lowercase()))
+            || profile
+                .desktop_ssh_id()
+                .is_some_and(|id| desktop_ids.contains(&id.to_ascii_lowercase()))
         {
-            anyhow::bail!("an RDP host cannot be used as an SSH jump host");
+            anyhow::bail!("a desktop host cannot be used as an SSH jump host");
+        }
+        if let Some(vnc) = &profile.vnc {
+            let valid_route = match vnc.connection_mode {
+                VncConnectionMode::Direct => vnc.ssh_profile_id.is_none(),
+                // A deleted SSH host can leave an unresolved reference. Preserve
+                // the ID so a sync or edit cannot silently make the route direct.
+                VncConnectionMode::SshTunnel => vnc.ssh_profile_id.as_ref().is_some_and(|id| {
+                    !id.trim().is_empty()
+                        && sessions
+                            .iter()
+                            .filter(|p| p.id.eq_ignore_ascii_case(id))
+                            .all(|p| p.is_ssh() && p.id == *id)
+                }),
+            };
+            if !valid_route || profile.host.trim().is_empty() || profile.port == 0 {
+                anyhow::bail!("invalid VNC address or SSH route");
+            }
         }
     }
     Ok(())
@@ -319,5 +360,79 @@ mod tests {
         let parsed: SnippetsDocument = toml::from_str(&content).expect("snippet should parse");
 
         assert_eq!(parsed.snippets, vec![snippet]);
+    }
+
+    #[test]
+    fn vnc_first_write_keeps_one_compatible_backup_without_legacy_secrets() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sessions.toml");
+        let backup = path.with_extension("pre-vnc.toml");
+        let store = SessionStore::with_path(path.clone());
+        fs::write(
+            &path,
+            r#"[[sessions]]
+id = "old"
+name = "Legacy"
+host = "ssh.invalid"
+username = "ssh"
+port = 22
+password = "legacy-secret"
+passphrase = "legacy-phrase"
+"#,
+        )
+        .unwrap();
+        let original = store
+            .parse_sessions(&fs::read_to_string(&path).unwrap())
+            .unwrap();
+        let mut sessions = original.clone();
+        let mut vnc = SessionProfile::blank_vnc("vnc-sample", 2);
+        vnc.host = "::1".into();
+        vnc.password = "new-pass".into();
+        sessions.push(vnc);
+        store.save(&sessions).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("kind = \"vnc\"") && saved.contains("auth_mode = \"password\""));
+        assert!(!saved.contains("new-pass"));
+        let parsed = store.parse_sessions(&saved).unwrap();
+        assert_eq!(parsed[1].port, 5900);
+        let config = parsed[1].vnc.as_ref().unwrap();
+        assert!(config.shared && !config.view_only && parsed[1].agent_suggests_only());
+        let before = fs::read_to_string(&backup).unwrap();
+        assert!(!before.contains("legacy-secret") && !before.contains("legacy-phrase"));
+        assert_eq!(store.parse_sessions(&before).unwrap(), original);
+        sessions[1].port = 5901;
+        store.save(&sessions).unwrap();
+        assert_eq!(before, fs::read_to_string(&backup).unwrap());
+        fs::copy(&backup, &path).unwrap();
+        assert_eq!(
+            store
+                .parse_sessions(&store.read_sessions_content().unwrap().unwrap())
+                .unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn vnc_rejects_ambiguous_slots_invalid_routes_and_cross_protocol_blocks() {
+        let mut vnc = SessionProfile::blank_vnc("vnc-1", 1);
+        vnc.host = "desktop".into();
+        let mut ssh = SessionProfile::blank("VNC-1", 2);
+        assert!(validate_desktop_isolation(&[vnc.clone(), ssh.clone()]).is_err());
+        ssh.id = "ssh".into();
+        ssh.proxy_jump_profile_ids.push("VNC-1".into());
+        assert!(validate_desktop_isolation(&[vnc.clone(), ssh.clone()]).is_err());
+        ssh.proxy_jump_profile_ids.clear();
+        ssh.vnc = vnc.vnc.clone();
+        assert!(validate_desktop_isolation(&[ssh]).is_err());
+        vnc.rdp = Some(Default::default());
+        assert!(validate_desktop_isolation(&[vnc.clone()]).is_err());
+        vnc.rdp = None;
+        vnc.vnc.as_mut().unwrap().connection_mode =
+            miaominal_core::profile::VncConnectionMode::SshTunnel;
+        vnc.vnc.as_mut().unwrap().ssh_profile_id = Some("VNC-1".to_string());
+        assert!(validate_desktop_isolation(&[vnc]).is_err());
+        assert!(
+            toml::from_str::<miaominal_core::profile::VncProfile>("auth_mode = 'none'").is_err()
+        );
     }
 }

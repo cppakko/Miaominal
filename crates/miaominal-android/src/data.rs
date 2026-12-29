@@ -222,11 +222,11 @@ impl MobileData {
             .session_store
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
-        // Android has no RDP editor or connection path. Keep these records in
+        // Android has no desktop editor or connection path. Keep these records in
         // the document, but never offer them to the host picker or editor.
         Ok(sessions
             .iter()
-            .filter(|profile| !profile.is_rdp())
+            .filter(|profile| !profile.is_remote_desktop())
             .map(host_to_dto)
             .collect())
     }
@@ -247,9 +247,9 @@ impl MobileData {
             Some(index) => sessions[index].clone(),
             None => SessionProfile::blank(update.id.clone(), sessions.len() + 1),
         };
-        if profile.is_rdp() || update.kind == Some(crate::dto::ProfileKindDto::Rdp) {
+        if profile.is_remote_desktop() || update.kind == Some(crate::dto::ProfileKindDto::Rdp) {
             return Err(BackendError::Unsupported {
-                capability: "RDP host editing".to_string(),
+                capability: "Remote desktop host editing".to_string(),
             });
         }
         apply_host_update(&mut profile, &update);
@@ -324,7 +324,7 @@ impl MobileData {
         }
         let Some(profile) = sessions
             .iter_mut()
-            .find(|profile| profile.id == profile_id && !profile.is_rdp())
+            .find(|profile| profile.id == profile_id && !profile.is_remote_desktop())
         else {
             return Err(BackendError::InvalidArgument {
                 detail: format!("host {profile_id} does not exist"),
@@ -352,12 +352,15 @@ impl MobileData {
             .map_err(BackendError::from_storage)?;
         let Some(index) = sessions
             .iter()
-            .position(|profile| profile.id == id && !profile.is_rdp())
+            .position(|profile| profile.id == id && !profile.is_remote_desktop())
         else {
             return Ok(false);
         };
         // Keep jump-chain references coherent without editing desktop-only hosts.
-        for profile in sessions.iter_mut().filter(|profile| !profile.is_rdp()) {
+        for profile in sessions
+            .iter_mut()
+            .filter(|profile| !profile.is_remote_desktop())
+        {
             profile
                 .proxy_jump_profile_ids
                 .retain(|candidate| candidate != id);
@@ -382,7 +385,7 @@ impl MobileData {
             .map_err(BackendError::from_storage)?;
         let Some(profile) = sessions
             .iter_mut()
-            .find(|profile| profile.id == profile_id && !profile.is_rdp())
+            .find(|profile| profile.id == profile_id && !profile.is_remote_desktop())
         else {
             return Err(BackendError::InvalidArgument {
                 detail: "host is not available on Android".to_string(),
@@ -430,9 +433,9 @@ impl MobileData {
             .session_store
             .load(&inner.secrets)
             .map_or(true, |sessions| {
-                sessions
-                    .iter()
-                    .any(|profile| profile.id == profile_id && profile.is_rdp())
+                sessions.iter().any(|profile| {
+                    profile.id.eq_ignore_ascii_case(profile_id) && profile.is_remote_desktop()
+                })
             })
         {
             return CredentialHealth::Missing;
@@ -875,7 +878,7 @@ impl MobileData {
             .load(&inner.secrets)
             .map_err(BackendError::from_storage)?;
         for profile in &mut sessions {
-            if !profile.is_rdp() && profile.managed_key_id == key_id {
+            if !profile.is_remote_desktop() && profile.managed_key_id == key_id {
                 profile.managed_key_id.clear();
                 if profile.auth_method == Some(miaominal_core::profile::AuthMethod::ManagedKey) {
                     profile.auth_method = Some(miaominal_core::profile::AuthMethod::Password);

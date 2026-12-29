@@ -280,6 +280,11 @@ impl AppView {
                 )
             } else if profile.is_telnet() {
                 (format!("Telnet · {}", profile.summary()), "telnet")
+            } else if profile.is_vnc() {
+                (
+                    format!("VNC · {}", profile.summary()),
+                    "vnc rfb remote desktop 远程桌面",
+                )
             } else if profile.is_rdp() {
                 (
                     format!("RDP · {}", profile.summary()),

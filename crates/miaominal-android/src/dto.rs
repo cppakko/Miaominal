@@ -292,6 +292,7 @@ pub(crate) fn profile_kind_to_dto(kind: ProfileKind) -> ProfileKindDto {
         ProfileKind::Ssh => ProfileKindDto::Ssh,
         ProfileKind::Telnet => ProfileKindDto::Telnet,
         ProfileKind::Rdp => ProfileKindDto::Rdp,
+        ProfileKind::Vnc => unreachable!("desktop-only profiles are filtered before conversion"),
         ProfileKind::Local => ProfileKindDto::Local,
     }
 }

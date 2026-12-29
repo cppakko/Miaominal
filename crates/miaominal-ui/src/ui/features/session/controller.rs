@@ -2228,7 +2228,7 @@ impl SessionQuerySource for SessionPortsAdapter {
             .pending_profile
             .clone()
             .or_else(|| catalog.profile(&session.profile_id))
-            .filter(|profile| !profile.is_rdp())
+            .filter(|profile| !profile.is_remote_desktop())
     }
 }
 
@@ -2394,7 +2394,7 @@ fn terminal_target(
         .find(|profile| profile.id == session.profile_id)
         .cloned()
         .or_else(|| session.pending_profile.clone())
-        .filter(|profile| !profile.is_rdp());
+        .filter(|profile| !profile.is_remote_desktop());
     SessionTerminalTarget {
         tab_id: session.tab_id,
         title: session.title.clone(),

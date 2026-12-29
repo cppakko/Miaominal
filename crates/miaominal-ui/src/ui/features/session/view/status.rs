@@ -48,7 +48,7 @@ pub(crate) fn session_summary(
 ) -> String {
     if let Some(profile) = sessions
         .iter()
-        .find(|profile| profile.id == session.profile_id && !profile.is_rdp())
+        .find(|profile| profile.id == session.profile_id && !profile.is_remote_desktop())
     {
         if profile.is_local() {
             return tab.title().to_owned();
@@ -80,7 +80,7 @@ impl SessionController {
     fn has_terminal_profile(&self, profile_id: &str) -> bool {
         self.profiles()
             .iter()
-            .any(|p| p.id == profile_id && !p.is_rdp())
+            .any(|p| p.id == profile_id && !p.is_remote_desktop())
     }
 
     pub(crate) fn reconnect_session_tab(
@@ -96,7 +96,10 @@ impl SessionController {
             .find(|profile| profile.id == profile_id)
             .cloned();
 
-        if profile.as_ref().is_some_and(SessionProfile::is_rdp) {
+        if profile
+            .as_ref()
+            .is_some_and(SessionProfile::is_remote_desktop)
+        {
             cx.emit(AppCommand::Feedback(i18n::string(
                 "rdp.terminal_unavailable",
             )));

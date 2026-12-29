@@ -566,7 +566,10 @@ impl AppView {
             return;
         }
         let active_profile = self.active_profile(cx);
-        if active_profile.as_ref().is_some_and(SessionProfile::is_rdp) {
+        if active_profile
+            .as_ref()
+            .is_some_and(SessionProfile::is_remote_desktop)
+        {
             self.shell.status_message = i18n::string("rdp.terminal_unavailable");
             cx.notify();
             return;

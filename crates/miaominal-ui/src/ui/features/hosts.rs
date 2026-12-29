@@ -1077,6 +1077,7 @@ impl HostsController {
             ProfileKind::Ssh => Some(22),
             ProfileKind::Rdp => Some(miaominal_services::RdpLaunchOptions::DEFAULT_PORT),
             ProfileKind::Telnet => Some(miaominal_core::telnet::DEFAULT_TELNET_PORT),
+            ProfileKind::Vnc => Some(miaominal_core::profile::DEFAULT_VNC_PORT),
             ProfileKind::Local => None,
         }
     }
@@ -2005,6 +2006,10 @@ impl HostsController {
             return;
         };
 
+        if profile.is_vnc() {
+            cx.emit(AppCommand::Feedback(i18n::string("vnc.unavailable")));
+            return;
+        }
         self.set_selected_profile(Some(index));
         self.populate_profile_inputs(&profile, managed_key_options, window, cx);
         self.set_host_editor_state(true, false);
@@ -2519,6 +2524,7 @@ impl HostsController {
                 tags,
                 kind: ProfileKind::Local,
                 rdp: None,
+                vnc: None,
                 host: String::new(),
                 port: 22,
                 username: String::new(),
@@ -2710,6 +2716,7 @@ impl HostsController {
             tags,
             kind: ProfileKind::Ssh,
             rdp: None,
+            vnc: None,
             host,
             port,
             username,

@@ -131,7 +131,7 @@ impl AppView {
         profile: &SessionProfile,
         cx: &App,
     ) -> bool {
-        profile.is_rdp()
+        profile.is_remote_desktop()
             || self
                 .controllers
                 .session
@@ -342,6 +342,11 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if profile.is_vnc() {
+            self.shell.status_message = i18n::string("vnc.unavailable");
+            cx.notify();
+            return;
+        }
         if profile.is_rdp() {
             use crate::ui::contracts::preferences::use_embedded_rdp;
             let open_mode = profile

@@ -90,6 +90,11 @@ where
             continue;
         };
 
+        // VNC has no legacy plaintext format. Never import a stray password
+        // from a hand-edited or cross-protocol record into its credential slot.
+        if profile.is_vnc() {
+            continue;
+        }
         if !legacy_profile.password.is_empty() {
             if let Err(error) =
                 secrets.set_secret(&profile.id, SecretKind::Password, &legacy_profile.password)
@@ -101,7 +106,7 @@ where
             }
         }
 
-        if !profile.is_rdp() && !legacy_profile.passphrase.is_empty() {
+        if !profile.is_remote_desktop() && !legacy_profile.passphrase.is_empty() {
             if let Err(error) = secrets.set_secret(
                 &profile.id,
                 SecretKind::Passphrase,

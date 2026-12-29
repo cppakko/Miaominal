@@ -49,3 +49,17 @@ confirmed key and pointer press/release pairs and the server observed
 disconnect. The protocol crate cross-built for Windows x64/ARM64, macOS
 ARM64 and Linux x86_64/ARM64. Native builds and interactive verification
 on those release targets remain pending.
+
+## Local profiles and rollback
+
+VNC records and password slots stay on the device. Disabling the feature
+keeps the profile format readable. The first VNC write makes a sanitized
+`sessions.pre-vnc.toml` next to an existing `sessions.toml`. It preserves the
+previous profiles without copying legacy plaintext passwords or passphrases.
+A new installation with no previous profiles needs no backup.
+
+Before launching a version that predates VNC, close all windows, keep a
+separate copy of the current configuration directory and restore
+`sessions.pre-vnc.toml` as `sessions.toml`. Changes since the snapshot
+will be absent. This restores configuration only. Re-enter credentials
+that were removed during a protocol change.

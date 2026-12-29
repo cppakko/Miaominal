@@ -65,7 +65,7 @@ impl SessionController {
             .find(|profile| profile.id == profile_id)
             .cloned()
             .or(pending_profile)
-            .filter(|profile| !profile.is_rdp())
+            .filter(|profile| !profile.is_remote_desktop())
     }
 
     pub(in crate::ui) fn reopen_profile_for_tab(&self, tab_id: TabId) -> Option<SessionProfile> {
@@ -81,7 +81,7 @@ impl SessionController {
             self.profiles
                 .borrow()
                 .iter()
-                .find(|profile| profile.id == profile_id && !profile.is_rdp())
+                .find(|profile| profile.id == profile_id && !profile.is_remote_desktop())
                 .cloned()
         })
     }
@@ -222,7 +222,7 @@ impl SessionController {
             .find(|profile| profile.id == profile_id)
             .cloned();
         if let Some(mut session) = self.tab_mut(tab_id) {
-            if let Some(profile) = profile.filter(|profile| !profile.is_rdp()) {
+            if let Some(profile) = profile.filter(|profile| !profile.is_remote_desktop()) {
                 session.commands = None;
                 session.pending_profile = Some(profile);
                 session.set_connection_state(SessionConnectionState::Connecting);

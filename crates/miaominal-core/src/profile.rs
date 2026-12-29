@@ -9,14 +9,50 @@ pub enum ProfileKind {
     Telnet,
     Rdp,
     Local,
+    Vnc,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
-pub enum RdpConnectionMode {
+pub enum DesktopConnectionMode {
     #[default]
     Direct,
     SshTunnel,
+}
+
+pub type RdpConnectionMode = DesktopConnectionMode;
+pub type VncConnectionMode = DesktopConnectionMode;
+pub const DEFAULT_VNC_PORT: u16 = 5900;
+
+/// Other mechanisms are deliberately rejected on deserialization.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum VncAuthMode {
+    #[default]
+    Password,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct VncProfile {
+    pub connection_mode: VncConnectionMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_profile_id: Option<String>,
+    pub auth_mode: VncAuthMode,
+    pub view_only: bool,
+    pub shared: bool,
+}
+
+impl Default for VncProfile {
+    fn default() -> Self {
+        Self {
+            connection_mode: VncConnectionMode::Direct,
+            ssh_profile_id: None,
+            auth_mode: VncAuthMode::Password,
+            view_only: false,
+            shared: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -129,6 +165,8 @@ pub struct SessionProfile {
     pub kind: ProfileKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp: Option<RdpProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vnc: Option<VncProfile>,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -212,6 +250,7 @@ impl SessionProfile {
             tags: Vec::new(),
             kind: ProfileKind::Ssh,
             rdp: None,
+            vnc: None,
             host: String::new(),
             port: 22,
             username: String::new(),
@@ -255,6 +294,16 @@ impl SessionProfile {
         }
     }
 
+    pub fn blank_vnc(id: impl Into<String>, ordinal: usize) -> Self {
+        Self {
+            name: format!("VNC {ordinal}"),
+            kind: ProfileKind::Vnc,
+            vnc: Some(VncProfile::default()),
+            port: DEFAULT_VNC_PORT,
+            ..Self::blank(id, ordinal)
+        }
+    }
+
     pub fn blank_local(id: impl Into<String>, ordinal: usize) -> Self {
         let mut profile = Self::blank(id, ordinal);
         profile.kind = ProfileKind::Local;
@@ -279,6 +328,39 @@ impl SessionProfile {
         self.kind == ProfileKind::Rdp
     }
 
+    pub fn is_vnc(&self) -> bool {
+        self.kind == ProfileKind::Vnc
+    }
+
+    pub fn is_remote_desktop(&self) -> bool {
+        self.is_rdp() || self.is_vnc()
+    }
+
+    pub fn desktop_ssh_id(&self) -> Option<&str> {
+        self.rdp
+            .as_ref()
+            .and_then(|r| r.ssh_profile_id.as_deref())
+            .or_else(|| self.vnc.as_ref().and_then(|v| v.ssh_profile_id.as_deref()))
+    }
+
+    /// Display and sharing preferences do not change credential ownership.
+    pub fn same_vnc_target(&self, other: &Self) -> bool {
+        self.is_vnc()
+            && other.is_vnc()
+            && self.id == other.id
+            && self.host == other.host
+            && self.port == other.port
+            && self
+                .vnc
+                .as_ref()
+                .zip(other.vnc.as_ref())
+                .is_some_and(|(a, b)| {
+                    a.connection_mode == b.connection_mode
+                        && a.ssh_profile_id == b.ssh_profile_id
+                        && a.auth_mode == b.auth_mode
+                })
+    }
+
     /// An explicitly qualified account takes precedence over the domain field.
     pub fn rdp_username(&self) -> String {
         let username = self.username.trim();
@@ -293,9 +375,9 @@ impl SessionProfile {
         }
     }
 
-    /// RDP has no command channel. Telnet requires an explicit opt-in.
+    /// Remote desktops have no command channel. Telnet requires an explicit opt-in.
     pub fn agent_suggests_only(&self) -> bool {
-        self.is_rdp() || (self.is_telnet() && !self.telnet_agent_exec)
+        self.is_remote_desktop() || (self.is_telnet() && !self.telnet_agent_exec)
     }
 
     pub fn summary(&self) -> String {
@@ -325,7 +407,7 @@ impl SessionProfile {
     }
 
     pub fn effective_auth_method(&self) -> AuthMethod {
-        if self.is_rdp() {
+        if self.is_remote_desktop() {
             return AuthMethod::Password;
         }
         self.auth_method.unwrap_or_else(|| {
