@@ -244,18 +244,6 @@ impl Desktop {
         {
             return;
         }
-        let step = window.line_height() * 3.;
-        let zero = Pixels::ZERO;
-        let delta = match event.keystroke.key.as_str() {
-            "up" => point(zero, step),
-            "down" => point(zero, -step),
-            "left" => point(step, zero),
-            "right" => point(-step, zero),
-            _ => return,
-        };
-        self.pan.set_offset(self.pan.offset() + delta);
-        window.prevent_default();
-        cx.stop_propagation();
-        cx.notify();
+        desktop::pan_key(&self.pan, event, window, cx);
     }
 }

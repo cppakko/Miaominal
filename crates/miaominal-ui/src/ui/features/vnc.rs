@@ -1,0 +1,403 @@
+//! The tab owns its control channel, display and connection generation.
+mod input;
+mod surface;
+#[cfg(test)]
+mod tests;
+mod toolbar;
+
+use super::desktop::{self, Viewport};
+use crate::ui::i18n::{string as tr, string_args};
+use gpui_kit::{
+    component::{
+        ActiveTheme,
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::{Input, InputEvent, InputState},
+        scroll::ScrollableElement,
+        v_flex,
+    },
+    prelude::*,
+    *,
+};
+use miaominal_services::embedded_vnc::{
+    Failure, Input as RemoteInput, Session, SessionOptions, Status, Update, Updates,
+};
+use std::{cell::Cell, collections::HashMap, net::IpAddr, rc::Rc};
+use surface::Screen;
+use tokio::runtime::Handle;
+use toolbar::Fullscreen;
+
+use zeroize::Zeroizing;
+
+pub struct Desktop {
+    runtime: Handle,
+    host: Entity<InputState>,
+    port: Entity<InputState>,
+    password: Entity<InputState>,
+    confirm: Option<(String, u16)>,
+    status: Status,
+    session: Option<Session>,
+    receive: Option<Task<()>>,
+    generation: u64,
+    active: bool,
+    view_only: bool,
+    actual: bool,
+    screen: Option<Screen>,
+    pan: ScrollHandle,
+    pan_focus: FocusHandle,
+    fullscreen: Option<Fullscreen>,
+    ime_marked: String,
+    last_pointer: Option<Point<Pixels>>,
+    wheel: Point<f32>,
+    viewport: Rc<Cell<Option<Viewport>>>,
+    focus: FocusHandle,
+    captured: bool,
+    modifiers: Modifiers,
+    keys: HashMap<String, u32>,
+    buttons: u8,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Desktop {
+    pub fn new(runtime: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let host = cx.new(|cx| InputState::new(window, cx).default_value("127.0.0.1"));
+        let port = cx.new(|cx| InputState::new(window, cx).default_value("5900"));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let focus = cx.focus_handle();
+        let mut subscriptions = desktop::observe_capture(
+            &focus,
+            window,
+            cx,
+            Self::release,
+            Self::release,
+            |this, visible, window, cx| this.visibility(visible, window, cx),
+        );
+        subscriptions.extend([
+            cx.observe_window_bounds(window, Self::sync_fullscreen),
+            cx.on_release(|this, cx| {
+                this.session.take();
+                if let Some(screen) = this.screen.take() {
+                    screen.image.drop_app(cx);
+                }
+            }),
+        ]);
+        for field in [&host, &port, &password] {
+            subscriptions.push(
+                cx.subscribe_in(field, window, |this, _, event, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.connect(window, cx);
+                    }
+                }),
+            );
+        }
+        window.focus(&host.focus_handle(cx), cx);
+        Self {
+            runtime,
+            host,
+            port,
+            password,
+            focus,
+            confirm: None,
+            status: Status::Closed,
+            session: None,
+            receive: None,
+            generation: 0,
+            active: true,
+            view_only: false,
+            actual: false,
+            screen: None,
+            pan: ScrollHandle::new(),
+            pan_focus: cx.focus_handle().tab_stop(true),
+            fullscreen: None,
+            ime_marked: String::new(),
+            last_pointer: None,
+            wheel: point(0., 0.),
+            viewport: Default::default(),
+            captured: false,
+            modifiers: Modifiers::default(),
+            keys: HashMap::new(),
+            buttons: 0,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.active || self.session.is_some() {
+            return;
+        }
+        let host = self.host.read(cx).value().trim().to_string();
+        let port = self
+            .port
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(0);
+        if host.is_empty() || port == 0 {
+            self.status = Status::Failed(Failure::InvalidTarget);
+            cx.notify();
+            return;
+        }
+        let target = (host, port);
+        if !target.0.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            && self.confirm.as_ref() != Some(&target)
+        {
+            self.confirm = Some(target);
+            self.status = Status::Closed;
+            cx.notify();
+            return;
+        }
+        self.confirm = None;
+        let password = Zeroizing::new(self.password.read(cx).text().to_string());
+        self.password
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        let options = SessionOptions {
+            view_only: self.view_only,
+            visible: window.visibility() != WindowVisibility::Hidden,
+            ..Default::default()
+        };
+        let (session, updates) =
+            match Session::direct_with_options(&self.runtime, &target.0, port, password, options) {
+                Ok(result) => result,
+                Err(err) => {
+                    self.status = Status::Failed(err);
+                    cx.notify();
+                    return;
+                }
+            };
+        self.attach(session, updates, window, cx);
+    }
+
+    fn attach(
+        &mut self,
+        session: Session,
+        mut updates: Updates,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.session = Some(session);
+        self.status = Status::Connecting;
+        cx.notify();
+        // Owning this task scopes the receiver to one connection attempt.
+        self.receive = Some(cx.spawn_in(window, async move |view, cx| {
+            loop {
+                let update = updates
+                    .next()
+                    .await
+                    .unwrap_or(Update::State(Status::Failed(Failure::Disconnected)));
+                let keep = view
+                    .update_in(cx, |this, window, cx| {
+                        if this.generation != generation {
+                            return false;
+                        }
+                        match update {
+                            Update::State(status @ (Status::Failed(_) | Status::Closed)) => {
+                                this.end(status, window, cx);
+                                return false;
+                            }
+                            Update::State(status) => this.status = status,
+                            Update::Image(frame) => {
+                                if !this.active || window.visibility() == WindowVisibility::Hidden {
+                                    return true;
+                                }
+                                if !this.update_screen(frame, window, cx) {
+                                    this.end(Status::Failed(Failure::Display), window, cx);
+                                    return false;
+                                }
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn end(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.session.take();
+        self.receive.take();
+        self.exit_fullscreen(window, cx);
+        self.release(window, cx);
+        self.viewport.set(None);
+        self.pan = ScrollHandle::new();
+        if let Some(old) = self.screen.take() {
+            old.image.drop_window(window);
+        }
+        self.status = status;
+        if self.active {
+            window.focus(&self.password.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    fn visibility(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session
+            && let Err(error) = session.set_visible(self.active && visible)
+        {
+            self.end(Status::Failed(error), window, cx);
+        }
+    }
+
+    fn login(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = |label: String, state: &Entity<InputState>| {
+            v_flex()
+                .gap_1()
+                .text_sm()
+                .child(label)
+                .child(Input::new(state))
+        };
+        let confirm = self.confirm.is_some();
+        let action = if confirm {
+            tr("vnc.allow")
+        } else {
+            tr("rdp.connect")
+        };
+        let actions = h_flex()
+            .justify_end()
+            .gap_2()
+            .when(confirm, |row| {
+                row.child(
+                    Button::new("back")
+                        .label(tr("vnc.cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                Button::new("connect")
+                    .primary()
+                    .label(action)
+                    .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
+            );
+        let warning = match (&self.confirm, self.status) {
+            (Some((host, port)), _) => Some(string_args(
+                "vnc.warning",
+                &[("host", host), ("port", &port.to_string())],
+            )),
+            (_, Status::Failed(e)) => Some(error_text(e)),
+            _ => None,
+        };
+        let notice = tr("vnc.direct_notice");
+        let form = v_flex()
+            .w_full()
+            .max_w(rems(30.))
+            .p_6()
+            .gap_4()
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("vnc.title")),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        field(tr("placeholders.host_editor.host"), &self.host)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(field(tr("vnc.port"), &self.port).w(rems(7.))),
+            )
+            .child(field(tr("vnc.password"), &self.password))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(notice),
+            )
+            .when_some(warning, |form, text| {
+                form.child(div().text_sm().text_color(cx.theme().danger).child(text))
+            })
+            .child(actions);
+        v_flex()
+            .size_full()
+            .items_center()
+            .overflow_y_scrollbar()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(form.my_auto())
+    }
+
+    fn send(&mut self, input: RemoteInput, window: &mut Window, cx: &mut Context<Self>) {
+        if (!self.active || self.view_only)
+            && !matches!(input, RemoteInput::Release | RemoteInput::Refresh)
+        {
+            return;
+        }
+        if let Some(session) = &mut self.session
+            && let Err(err) = session.send(input)
+        {
+            self.end(Status::Failed(err), window, cx);
+        }
+    }
+}
+
+impl Render for Desktop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.session.is_none() {
+            return self.login(cx).into_any_element();
+        }
+        let immersive = self.fullscreen.is_some();
+        let mut col = v_flex()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground);
+        if let Some(screen) = &self.screen {
+            col = col.child(self.surface(screen, window, cx));
+            if immersive {
+                col = col.child(self.fullscreen_controls(window, cx));
+            } else {
+                col = col.child(self.toolbar(cx));
+            }
+        } else {
+            let message = match self.status {
+                Status::Connecting => tr("rdp.desktop.transport"),
+                Status::Handshaking => tr("vnc.handshaking"),
+                _ => tr("rdp.desktop.waiting"),
+            };
+            col = col.child(
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(message)
+                    .child(Button::new("disconnect").label(tr("vnc.cancel")).on_click(
+                        cx.listener(|this, _, window, cx| this.end(Status::Closed, window, cx)),
+                    )),
+            );
+        }
+        col.track_focus(&self.pan_focus)
+            .on_key_down(cx.listener(Self::pan_key))
+            .into_any_element()
+    }
+}
+
+fn error_text(e: Failure) -> String {
+    tr(match e {
+        Failure::InvalidTarget => "vnc.invalid_target",
+        Failure::InvalidPassword => "vnc.invalid_password",
+        Failure::Connect => "rdp.desktop.network_error",
+        Failure::ConnectTimeout => "vnc.connect_timeout",
+        Failure::HandshakeTimeout => "vnc.handshake_timeout",
+        Failure::Handshake => "vnc.handshake",
+        Failure::UnsupportedSecurity => "vnc.unsupported",
+        Failure::Authentication => "vnc.authentication",
+        Failure::Display => "vnc.display_error",
+        Failure::Disconnected => "rdp.desktop.stream_error",
+        Failure::InputStalled => "rdp.desktop.input_error",
+    })
+}

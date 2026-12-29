@@ -4,7 +4,7 @@ use miaominal_services::embedded_rdp::{PointerBitmap, PointerUpdate};
 
 #[derive(Clone)]
 pub(super) struct CustomPointer {
-    pub(super) image: Arc<RenderImage>,
+    pub(super) image: desktop::DesktopImage,
     pub(super) width: u16,
     pub(super) height: u16,
     pub(super) hotspot_x: u16,
@@ -81,16 +81,16 @@ impl RemotePointer {
     fn from_bitmap(bitmap: PointerBitmap) -> PointerAppearance {
         let (width, height) = bitmap.size();
         let (hotspot_x, hotspot_y) = bitmap.hotspot();
-        if let Some(native) = classify_native_cursor(width, height, hotspot_x, hotspot_y, bitmap.bgra())
+        if let Some(native) =
+            classify_native_cursor(width, height, hotspot_x, hotspot_y, bitmap.bgra())
         {
             return PointerAppearance::Native(native);
         }
-        let Some(rgba) = image::RgbaImage::from_raw(width.into(), height.into(), bitmap.into_bgra())
-        else {
+        let Some(image) = desktop::DesktopImage::new(width, height, bitmap.into_bgra()) else {
             return PointerAppearance::Default;
         };
         PointerAppearance::Custom(CustomPointer {
-            image: Arc::new(RenderImage::new([image::Frame::new(rgba)])),
+            image,
             width,
             height,
             hotspot_x,
@@ -108,7 +108,7 @@ impl RemotePointer {
         if let PointerAppearance::Custom(pointer) =
             std::mem::replace(&mut self.appearance, PointerAppearance::Default)
         {
-            let _ = window.drop_image(pointer.image);
+            pointer.image.drop_window(window);
         }
     }
 
@@ -116,7 +116,7 @@ impl RemotePointer {
         if let PointerAppearance::Custom(pointer) =
             std::mem::replace(&mut self.appearance, PointerAppearance::Default)
         {
-            cx.drop_image(pointer.image, None);
+            pointer.image.drop_app(cx);
         }
     }
 }

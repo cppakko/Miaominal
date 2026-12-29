@@ -1,12 +1,18 @@
 //! Only committed IME text crosses the session boundary. Preedit state is tracked
 //! locally so the OS IME stays active during composition without leaking raw keys.
-use super::*;
+use gpui_kit::*;
 use std::ops::Range;
 
-pub(super) struct Ime {
-    pub(super) owner: WeakEntity<Desktop>,
-    pub(super) generation: u64,
-    pub(super) bounds: Bounds<Pixels>,
+pub(in crate::ui::features) trait ImeTarget: Sized + 'static {
+    fn composing(&self, generation: u64, window: Option<&Window>) -> Option<&str>;
+    fn marked_mut(&mut self) -> &mut String;
+    fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>);
+}
+
+pub(in crate::ui::features) struct Ime<T: 'static> {
+    pub(in crate::ui::features) owner: WeakEntity<T>,
+    pub(in crate::ui::features) generation: u64,
+    pub(in crate::ui::features) bounds: Bounds<Pixels>,
 }
 
 fn utf16_len(text: &str) -> usize {
@@ -38,7 +44,7 @@ fn replace_utf16_range(text: &mut String, range: Option<Range<usize>>, replaceme
     }
 }
 
-impl InputHandler for Ime {
+impl<T: ImeTarget> InputHandler for Ime<T> {
     fn selected_text_range(
         &mut self,
         _: bool,
@@ -48,11 +54,7 @@ impl InputHandler for Ime {
         let len = self
             .owner
             .read_with(cx, |this, _| {
-                if self.generation == this.generation && this.captured {
-                    utf16_len(&this.ime_marked)
-                } else {
-                    0
-                }
+                this.composing(self.generation, None).map_or(0, utf16_len)
             })
             .unwrap_or(0);
         Some(UTF16Selection {
@@ -63,14 +65,8 @@ impl InputHandler for Ime {
     fn marked_text_range(&mut self, _: &mut Window, cx: &mut App) -> Option<Range<usize>> {
         self.owner
             .read_with(cx, |this, _| {
-                if self.generation == this.generation
-                    && this.captured
-                    && !this.ime_marked.is_empty()
-                {
-                    Some(0..utf16_len(&this.ime_marked))
-                } else {
-                    None
-                }
+                let marked = this.composing(self.generation, None)?;
+                (!marked.is_empty()).then(|| 0..utf16_len(marked))
             })
             .ok()
             .flatten()
@@ -84,19 +80,17 @@ impl InputHandler for Ime {
     ) -> Option<String> {
         self.owner
             .read_with(cx, |this, _| {
-                if self.generation != this.generation
-                    || !this.captured
-                    || this.ime_marked.is_empty()
-                {
+                let marked = this.composing(self.generation, None)?;
+                if marked.is_empty() {
                     return None;
                 }
-                let total = utf16_len(&this.ime_marked);
+                let total = utf16_len(marked);
                 let start = range_utf16.start.min(total);
                 let end = range_utf16.end.clamp(start, total);
                 *adjusted_range = Some(start..end);
-                let start_byte = utf16_to_byte_offset(&this.ime_marked, start);
-                let end_byte = utf16_to_byte_offset(&this.ime_marked, end);
-                Some(this.ime_marked[start_byte..end_byte].to_owned())
+                let start_byte = utf16_to_byte_offset(marked, start);
+                let end_byte = utf16_to_byte_offset(marked, end);
+                Some(marked[start_byte..end_byte].to_owned())
             })
             .ok()
             .flatten()
@@ -109,23 +103,15 @@ impl InputHandler for Ime {
         cx: &mut App,
     ) {
         let _ = self.owner.update(cx, |this, cx| {
-            this.ime_marked.clear();
-            if self.generation == this.generation
-                && this.active
-                && this.captured
-                && this.focus.is_focused(window)
-                && window.is_window_active()
-            {
-                for ch in text.chars().filter(|c| !c.is_control()) {
-                    this.send(
-                        miaominal_services::embedded_rdp::Input::Unicode(ch),
-                        window,
-                        cx,
-                    );
-                    if !this.captured {
-                        break;
-                    }
+            if this.composing(self.generation, Some(window)).is_none() {
+                return;
+            }
+            this.marked_mut().clear();
+            for ch in text.chars().filter(|c| !c.is_control()) {
+                if this.composing(self.generation, Some(window)).is_none() {
+                    break;
                 }
+                this.type_char(ch, window, cx);
             }
         });
     }
@@ -138,31 +124,22 @@ impl InputHandler for Ime {
         cx: &mut App,
     ) {
         let _ = self.owner.update(cx, |this, _| {
-            if self.generation == this.generation
-                && this.active
-                && this.captured
-                && this.focus.is_focused(window)
-                && window.is_window_active()
-            {
-                replace_utf16_range(&mut this.ime_marked, range_utf16, new_text);
-            } else {
-                this.ime_marked.clear();
+            if this.composing(self.generation, Some(window)).is_some() {
+                replace_utf16_range(this.marked_mut(), range_utf16, new_text);
             }
         });
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut App) {
         let _ = self.owner.update(cx, |this, _| {
-            this.ime_marked.clear();
+            if this.composing(self.generation, None).is_some() {
+                this.marked_mut().clear();
+            }
         });
     }
     fn prefers_ime_for_printable_keys(&mut self, window: &mut Window, cx: &mut App) -> bool {
         self.owner
             .read_with(cx, |this, _| {
-                self.generation == this.generation
-                    && this.active
-                    && this.captured
-                    && this.focus.is_focused(window)
-                    && window.is_window_active()
+                this.composing(self.generation, Some(window)).is_some()
             })
             .unwrap_or(false)
     }

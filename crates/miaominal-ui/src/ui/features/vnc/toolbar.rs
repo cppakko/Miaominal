@@ -1,0 +1,300 @@
+use super::*;
+use crate::ui::{
+    assets::AppIcon,
+    components::{
+        footer_tool_button,
+        shell_tokens::{ShellColors, ShellMetrics, space},
+    },
+};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+
+pub(super) struct Fullscreen {
+    was_fullscreen: bool,
+    entered: bool,
+    hover: bool,
+    menu: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Fit,
+    Actual,
+    CtrlAltDel,
+    Refresh,
+    Disconnect,
+    Reconnect,
+}
+
+impl Desktop {
+    fn run(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Fit | Action::Actual => {
+                self.release(window, cx);
+                self.actual = matches!(action, Action::Actual);
+                self.pan.set_offset(Point::default());
+                self.viewport.set(None);
+                window.focus(&self.pan_focus, cx);
+                cx.notify();
+            }
+            Action::CtrlAltDel => self.ctrl_alt_del(window, cx),
+            Action::Refresh => self.send(RemoteInput::Refresh, window, cx),
+            Action::Reconnect | Action::Disconnect => self.end(Status::Closed, window, cx),
+        }
+    }
+
+    pub(super) fn sync_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.fullscreen {
+            if window.is_fullscreen() {
+                state.entered = true;
+            } else if state.entered {
+                self.exit_fullscreen(window, cx);
+            }
+        }
+    }
+
+    fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen.is_some() {
+            self.exit_fullscreen(window, cx);
+            return;
+        }
+        if self.screen.is_none() || !self.active {
+            return;
+        }
+        self.release(window, cx);
+        let was_fullscreen = window.is_fullscreen();
+        if !was_fullscreen {
+            window.toggle_fullscreen();
+        }
+        self.fullscreen = Some(Fullscreen {
+            was_fullscreen,
+            entered: window.is_fullscreen(),
+            hover: false,
+            menu: false,
+        });
+        self.viewport.set(None);
+        window.focus(&self.pan_focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn exit_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.fullscreen.take() else {
+            return;
+        };
+        self.release(window, cx);
+        if !state.was_fullscreen && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        self.viewport.set(None);
+        cx.notify();
+    }
+
+    pub(super) fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let colors = ShellColors::current();
+        let size = self
+            .screen
+            .as_ref()
+            .map(|s| format!("{} × {}", s.width, s.height))
+            .unwrap_or_default();
+        let text = tr(if self.view_only {
+            "vnc.view_only"
+        } else if self.captured {
+            "vnc.release"
+        } else {
+            "vnc.control"
+        });
+        h_flex()
+            .id("vnc-toolbar")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .px(space(10.))
+            .h(space(ShellMetrics::FOOTER_HEIGHT))
+            .gap(space(10.))
+            .text_size(space(12.))
+            .bg(colors.footer)
+            .text_color(colors.foreground)
+            .child(
+                div()
+                    .text_color(colors.muted)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(text),
+            )
+            .child(size)
+            .child(self.footer_tools(&cx.entity(), cx))
+    }
+
+    pub(super) fn fullscreen_controls(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let shown = self.fullscreen.as_ref().is_some_and(|f| f.hover || f.menu);
+        let inset = window
+            .insets()
+            .safe_area
+            .top
+            .max(px(if cfg!(target_os = "macos") { 72. } else { 6. }));
+        let height = space(ShellMetrics::FOOTER_HEIGHT).to_pixels(window.rem_size());
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .w(space(480.))
+                    .max_w_full()
+                    .h(inset + if shown { height } else { px(6.) })
+                    .when(shown, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(inset)
+                                .w_full()
+                                .h(height)
+                                .rounded(space(8.))
+                                .overflow_hidden()
+                                .shadow_md()
+                                .occlude()
+                                .cursor_default()
+                                .child(self.toolbar(cx)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("vnc-fullscreen-edge")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if let Some(state) = &mut this.fullscreen {
+                                    state.hover = *hovered;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            )
+    }
+
+    fn menu_item(entity: &Entity<Self>, key: &str, action: Action, cx: &App) -> PopupMenuItem {
+        let generation = entity.read(cx).generation;
+        let owner = entity.downgrade();
+        PopupMenuItem::new(tr(key)).on_click(move |_, window, cx| {
+            let _ = owner.update(cx, |this, cx| {
+                if this.generation == generation && this.active && window.is_window_active() {
+                    this.run(action, window, cx);
+                }
+            });
+        })
+    }
+
+    pub(in crate::ui) fn display_menu(
+        entity: &Entity<Self>,
+        menu: PopupMenu,
+        cx: &App,
+    ) -> PopupMenu {
+        let actual = entity.read(cx).actual;
+        menu.item(Self::menu_item(entity, "rdp.desktop.fit", Action::Fit, cx).checked(!actual))
+            .item(Self::menu_item(entity, "rdp.desktop.actual", Action::Actual, cx).checked(actual))
+    }
+
+    pub(in crate::ui) fn footer_tools(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
+        let owner = entity.downgrade();
+        let menu_owner = owner.clone();
+        let popup_owner = owner.clone();
+        let full_owner = owner.clone();
+        let generation = self.generation;
+        let immersive = self.fullscreen.is_some();
+        let anchor = if immersive {
+            Anchor::TopRight
+        } else {
+            Anchor::BottomRight
+        };
+        let label = tr(if immersive {
+            "rdp.desktop.exit_fullscreen"
+        } else {
+            "rdp.desktop.fullscreen"
+        });
+        let icon = if immersive {
+            AppIcon::Restore
+        } else {
+            AppIcon::Maximize
+        };
+        let id = entity.entity_id();
+        h_flex()
+            .gap(space(4.))
+            .child(
+                footer_tool_button(("vnc-view-only", id), self.view_only, cx)
+                    .icon(if self.view_only {
+                        AppIcon::Eye
+                    } else {
+                        AppIcon::EyeOff
+                    })
+                    .accessibility_label(tr("vnc.view_only"))
+                    .tooltip(tr("vnc.view_only"))
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            if this.generation == generation && this.active {
+                                this.toggle_read_only(window, cx);
+                            }
+                        });
+                    }),
+            )
+            .child(
+                footer_tool_button(("vnc-actions", id), false, cx)
+                    .icon(AppIcon::MoreHorizontal)
+                    .accessibility_label(tr("rdp.desktop.commands"))
+                    .tooltip(tr("rdp.desktop.commands"))
+                    .dropdown_menu_with_anchor(anchor, move |menu, _, cx| {
+                        let Some(entity) = menu_owner.upgrade() else {
+                            return menu;
+                        };
+                        let item = |key, action| Self::menu_item(&entity, key, action, cx);
+                        let view_only = entity.read(cx).view_only;
+                        Self::display_menu(&entity, menu, cx)
+                            .separator()
+                            .item(item("vnc.refresh", Action::Refresh))
+                            .when(!view_only, |m| {
+                                m.item(item("rdp.desktop.send_ctrl_alt_del", Action::CtrlAltDel))
+                            })
+                            .separator()
+                            .item(item("rdp.reconnect", Action::Reconnect))
+                            .item(item("rdp.disconnect", Action::Disconnect))
+                    })
+                    .on_open_change(move |open, window, cx| {
+                        let _ = popup_owner.update(cx, |this, cx| {
+                            if this.generation != generation {
+                                return;
+                            }
+                            if *open {
+                                this.release(window, cx);
+                            }
+                            if let Some(full) = &mut this.fullscreen {
+                                full.menu = *open;
+                                cx.notify();
+                            }
+                        });
+                    }),
+            )
+            .child(
+                footer_tool_button(("vnc-fullscreen", id), false, cx)
+                    .icon(icon)
+                    .accessibility_label(label.clone())
+                    .tooltip(format!("{label}  Ctrl+Alt+Esc"))
+                    .on_click(move |_, window, cx| {
+                        let _ = full_owner.update(cx, |this, cx| {
+                            if this.generation == generation && this.active {
+                                this.toggle_fullscreen(window, cx);
+                            }
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+}

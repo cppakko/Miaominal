@@ -2,7 +2,6 @@
 mod authentication;
 mod clipboard;
 mod fullscreen;
-mod ime;
 mod input;
 mod opening;
 mod pointer;
@@ -12,6 +11,7 @@ mod surface;
 mod toolbar;
 mod tunnel;
 
+use super::desktop::{self, Viewport};
 use crate::ui::i18n::{string as tr, string_args};
 use authentication::Prompt;
 use gpui_kit::{
@@ -30,8 +30,8 @@ use miaominal_services::{
     RdpService,
     embedded_rdp::{Failure, Session, Stage, Status, Update, Updates},
 };
-use std::{cell::Cell, rc::Rc, sync::Arc};
-use surface::{Screen, Viewport};
+use std::{cell::Cell, rc::Rc};
+use surface::Screen;
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
@@ -90,24 +90,23 @@ impl Desktop {
         let user = cx.new(|cx| InputState::new(window, cx).placeholder(r"DOMAIN\user"));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let focus = cx.focus_handle();
-        let mut subscriptions = vec![
-            cx.on_blur(&focus, window, Self::release),
-            cx.observe_window_bounds(window, Self::sync_fullscreen),
-            cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() {
-                    this.hide_password(window, cx);
-                    this.release(window, cx);
-                }
-            }),
-            cx.observe_window_visibility(window, |this, visibility, window, cx| {
-                let visible = visibility != WindowVisibility::Hidden;
+        let mut subscriptions = desktop::observe_capture(
+            &focus,
+            window,
+            cx,
+            Self::release,
+            |this, window, cx| {
+                this.hide_password(window, cx);
+                this.release(window, cx);
+            },
+            |this, visible, _, _| {
                 if let Some(session) = &this.session {
                     session.set_visible(visible && this.active);
                 }
-                if !visible {
-                    this.release(window, cx);
-                }
-            }),
+            },
+        );
+        subscriptions.extend([
+            cx.observe_window_bounds(window, Self::sync_fullscreen),
             cx.on_release(|this, cx| {
                 this.preparation.take();
                 this.session.take();
@@ -117,7 +116,7 @@ impl Desktop {
                     screen.drop_all_app(cx);
                 }
             }),
-        ];
+        ]);
         for field in [&host, &port, &user, &password] {
             subscriptions.push(
                 cx.subscribe_in(field, window, |this, _, event, window, cx| {

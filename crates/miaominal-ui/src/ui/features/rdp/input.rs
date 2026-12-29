@@ -1,3 +1,4 @@
+use super::desktop::release_key;
 use super::*;
 use miaominal_core::rdp::RdpShortcuts;
 use miaominal_services::embedded_rdp::{Button as RemoteButton, Input as RemoteInput};
@@ -279,10 +280,6 @@ impl Desktop {
         }
     }
 }
-fn release_key(key: &Keystroke) -> bool {
-    key.modifiers.control && key.modifiers.alt && key.key == "escape"
-}
-
 fn button(button: MouseButton) -> Option<(RemoteButton, u8)> {
     Some(match button {
         MouseButton::Left => (RemoteButton::Left, 1),
@@ -425,5 +422,21 @@ mod tests {
         assert_eq!(scancode("f1"), Some(59));
         assert_eq!(scancode("f12"), Some(88));
         assert_eq!(scancode("f13"), None);
+    }
+}
+
+impl desktop::ImeTarget for Desktop {
+    fn composing(&self, generation: u64, window: Option<&Window>) -> Option<&str> {
+        (self.generation == generation
+            && self.captured
+            && self.active
+            && window.is_none_or(|w| self.focus.is_focused(w) && w.is_window_active()))
+        .then_some(&self.ime_marked)
+    }
+    fn marked_mut(&mut self) -> &mut String {
+        &mut self.ime_marked
+    }
+    fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(RemoteInput::Unicode(ch), window, cx)
     }
 }
