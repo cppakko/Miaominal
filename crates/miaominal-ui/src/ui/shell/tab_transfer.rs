@@ -1662,9 +1662,9 @@ impl WorkspaceTransferHost for AppView {
         cx: &mut Context<Self>,
     ) {
         match kind {
-            #[cfg(feature = "embedded-rdp")]
-            TabKindTag::Rdp => {
-                self.close_rdp_tab(id, _window, cx);
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            TabKindTag::Desktop => {
+                self.close_desktop_tab(id, _window, cx);
             }
             TabKindTag::Session | TabKindTag::LocalTerminal | TabKindTag::Telnet => {
                 self.controllers.session.read(cx).retire_tab_resources(id);

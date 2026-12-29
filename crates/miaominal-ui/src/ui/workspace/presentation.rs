@@ -11,8 +11,8 @@ pub(crate) enum PrimaryViewKind {
     Sidebar(SidebarSection),
     Terminal(TabId),
     Sftp(TabId),
-    #[cfg(feature = "embedded-rdp")]
-    Rdp(TabId),
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+    Desktop(TabId),
 }
 
 #[derive(Clone, Copy)]
@@ -31,8 +31,8 @@ pub(crate) enum TopbarTabVisualKind {
     Sftp,
     LocalTerminal,
     Telnet,
-    #[cfg(feature = "embedded-rdp")]
-    Rdp,
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+    Desktop,
 }
 
 #[derive(Clone, Debug)]

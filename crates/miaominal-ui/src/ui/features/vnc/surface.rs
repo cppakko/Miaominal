@@ -33,9 +33,15 @@ impl Desktop {
                 self.release(window, cx);
                 self.pan.set_offset(Point::default());
                 self.viewport.set(None);
+                cx.emit(DesktopEvent::ChromeChanged);
             }
         } else {
-            window.focus(&self.pan_focus, cx);
+            // In the workspace the overlay manager owns focus restoration.
+            if self.profile.is_none() && self.active {
+                window.focus(&self.pan_focus, cx);
+            }
+            self.update_status(cx);
+            cx.emit(DesktopEvent::ChromeChanged);
         }
         true
     }

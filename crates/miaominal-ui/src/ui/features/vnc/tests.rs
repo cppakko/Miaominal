@@ -22,6 +22,12 @@ fn direct_confirmation_tracks_target(cx: &mut TestAppContext) {
             window.render_frame(cx);
             window.click("connect", cx);
             assert_eq!(view.read(cx).confirm, Some((host.into(), 5900)));
+            // Repeating Enter must never approve transmission on its own.
+            let input = view.read(cx).host.clone();
+            input.update(cx, |state, cx| state.focus(window, cx));
+            window.key_down("enter", false, cx);
+            window.key_up("enter", cx);
+            assert_eq!(view.read(cx).confirm, Some((host.into(), 5900)));
             assert!(view.read(cx).session.is_none());
         }
         window.render_frame(cx);

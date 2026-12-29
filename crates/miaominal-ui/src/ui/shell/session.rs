@@ -74,7 +74,7 @@ impl AppView {
     pub(in crate::ui::shell) fn prompt_local_vault_unlock(&mut self, cx: &mut Context<Self>) {
         self.shell.status_message =
             i18n::string("settings.sync.vault.access_required_error.message");
-        self.shell.deferred_app_command = None;
+        self.replace_deferred_command(None, cx);
         self.open_local_vault_passphrase_popup_in_active_window(
             LocalVaultPassphrasePopupMode::PrimaryAction,
             cx,
@@ -88,7 +88,7 @@ impl AppView {
     ) {
         self.shell.status_message =
             i18n::string("settings.sync.vault.access_required_error.message");
-        self.shell.deferred_app_command = None;
+        self.replace_deferred_command(None, cx);
         self.open_local_vault_passphrase_popup(
             LocalVaultPassphrasePopupMode::PrimaryAction,
             window,
@@ -104,7 +104,7 @@ impl AppView {
     ) {
         self.shell.status_message =
             i18n::string("settings.sync.vault.access_required_error.message");
-        self.shell.deferred_app_command = Some(command);
+        self.replace_deferred_command(Some(command), cx);
         self.open_local_vault_passphrase_popup(
             LocalVaultPassphrasePopupMode::PrimaryAction,
             window,
@@ -343,8 +343,27 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         if profile.is_vnc() {
-            self.shell.status_message = i18n::string("vnc.unavailable");
-            cx.notify();
+            #[cfg(feature = "embedded-vnc")]
+            self.open_vnc_profile(
+                miaominal_services::embedded_vnc::DesktopSource::saved(profile.id),
+                None,
+                VncOpen::Connect,
+                window,
+                cx,
+            );
+            #[cfg(not(feature = "embedded-vnc"))]
+            {
+                self.shell.status_message = i18n::string("vnc.unavailable");
+                push_session_notification(
+                    SessionNotificationTone::Error,
+                    i18n::string("vnc.title"),
+                    self.shell.status_message.clone(),
+                    format!("vnc-unavailable-{}", profile.id),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
             return;
         }
         if profile.is_rdp() {
@@ -536,8 +555,8 @@ impl AppView {
 
         match kind {
             TabKindTag::Hosts => Some(ClosedTabBundle::Hosts),
-            #[cfg(feature = "embedded-rdp")]
-            TabKindTag::Rdp => Some(ClosedTabBundle::Rdp(
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            TabKindTag::Desktop => Some(ClosedTabBundle::Desktop(
                 self.shell.desktops.get(&tab_id)?.source.clone(),
             )),
             TabKindTag::Sftp => {
@@ -690,9 +709,9 @@ impl AppView {
 
         match bundle {
             ClosedTabBundle::Hosts => self.open_hosts_tab(cx),
-            #[cfg(feature = "embedded-rdp")]
-            ClosedTabBundle::Rdp(source) => {
-                self.open_embedded_profile(source, None, window, cx);
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            ClosedTabBundle::Desktop(source) => {
+                self.open_desktop_source(source, None, window, cx);
             }
             ClosedTabBundle::Sftp { profile } => {
                 if !profile.is_ssh() || self.terminal_profile_changed(&profile, cx) {
@@ -895,8 +914,8 @@ impl AppView {
         for step in close_plan.resource_first_steps() {
             match step {
                 ClosePlanStep::Retire(tab_id) => {
-                    #[cfg(feature = "embedded-rdp")]
-                    if self.close_rdp_tab(tab_id, window, cx) {
+                    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                    if self.close_desktop_tab(tab_id, window, cx) {
                         continue;
                     }
                     if let Some((purpose, profile_id)) = self
@@ -1254,8 +1273,8 @@ impl AppView {
         let sftp_controller = self.controllers.sftp.clone();
 
         for tab_id in remove_ids.iter().copied() {
-            #[cfg(feature = "embedded-rdp")]
-            if self.close_rdp_tab(tab_id, window, cx) {
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            if self.close_desktop_tab(tab_id, window, cx) {
                 continue;
             }
             if let Some((purpose, profile_id)) = self
@@ -1368,8 +1387,8 @@ impl AppView {
         else {
             return;
         };
-        #[cfg(feature = "embedded-rdp")]
-        self.release_rdp_input(window, cx);
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        self.release_desktop_input(window, cx);
         self.workspace.renaming_tab = Some(tab_id);
         set_input_value(&self.shell.workspace_forms.rename_input, title, window, cx);
         let rename_input = self.shell.workspace_forms.rename_input.clone();

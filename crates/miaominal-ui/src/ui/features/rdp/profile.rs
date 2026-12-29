@@ -13,7 +13,7 @@ impl Desktop {
         matches!(self.status, Status::Active(_))
     }
 
-    pub(super) fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end(Status::Disconnected, window, cx);
         if self.workspace.is_some() {
             cx.emit(DesktopEvent::Close);

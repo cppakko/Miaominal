@@ -21,7 +21,10 @@ impl Desktop {
             this.modifiers(e.modifiers, window, cx)
         }))
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-            this.key(&e.keystroke, true, window, cx)
+            // Captured workspace input has already passed the window interceptor.
+            if this.profile.is_none() {
+                this.key(&e.keystroke, true, window, cx)
+            }
         }))
         .on_key_up(
             cx.listener(|this, e: &KeyUpEvent, window, cx| {
@@ -30,12 +33,42 @@ impl Desktop {
         )
     }
 
-    pub(super) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn intercept(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.active || self.prompt.is_some() {
+            return false;
+        }
+        if self.is_immersive() && desktop::release_key(key) {
+            self.leave_control(window, cx);
+            return true;
+        }
+        if self.is_opening() && key.key == "escape" && key.modifiers == Modifiers::default() {
+            self.disconnect(window, cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if !self.captured
+            || !self.focus.is_focused(window)
+            || key.is_modifier_key()
+            || !self.ime_marked.is_empty()
+        {
+            return false;
+        }
+        self.key(key, true, window, cx);
+        true
+    }
+
+    pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ime_marked.clear();
         if !self.captured {
             return;
         }
         self.captured = false;
+        cx.emit(DesktopEvent::ChromeChanged);
         self.buttons = 0;
         self.modifiers = Modifiers::default();
         self.keys.clear();
@@ -51,6 +84,7 @@ impl Desktop {
     pub(super) fn toggle_read_only(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release(window, cx);
         self.view_only = !self.view_only;
+        cx.emit(DesktopEvent::ChromeChanged);
         if let Some(session) = &mut self.session
             && let Err(error) = session.set_view_only(self.view_only)
         {
@@ -169,6 +203,7 @@ impl Desktop {
         }
         window.focus(&self.focus, cx);
         self.captured = true;
+        cx.emit(DesktopEvent::ChromeChanged);
         self.buttons |= button(e.button);
         self.modifiers(e.modifiers, window, cx);
         self.pointer(e.position, false, window, cx);

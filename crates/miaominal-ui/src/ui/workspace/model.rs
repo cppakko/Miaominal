@@ -159,8 +159,8 @@ impl TabDescriptor {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum ClosedTabBundle {
     Hosts,
-    #[cfg(feature = "embedded-rdp")]
-    Rdp(miaominal_services::embedded_rdp::DesktopSource),
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+    Desktop(crate::ui::contracts::workspace::DesktopSource),
     Sftp {
         profile: SessionProfile,
     },

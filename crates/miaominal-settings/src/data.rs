@@ -864,6 +864,11 @@ pub struct AppSettings {
     /// If unset, use the built-in desktop when available. Preserve explicit opt-outs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embed_rdp: Option<bool>,
+    /// Desktop presentation and input defaults are local to this device.
+    #[serde(default)]
+    pub vnc_actual_size: bool,
+    #[serde(default)]
+    pub vnc_view_only: bool,
     #[serde(default = "default_language")]
     pub language: AppLanguage,
     #[serde(default = "default_interface_font_family")]
@@ -1133,6 +1138,8 @@ impl Default for AppSettings {
             ssh_connect_timeout_secs: default_ssh_connect_timeout_secs(),
             rdp_client: crate::RdpClientSettings::default(),
             embed_rdp: None,
+            vnc_actual_size: false,
+            vnc_view_only: false,
             managed_open_ssh_integration_enabled: false,
         }
     }

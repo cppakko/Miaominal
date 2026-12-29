@@ -29,6 +29,8 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::Size;
 use rfd::AsyncFileDialog;
 
+#[path = "editor/desktop.rs"]
+mod desktop;
 #[path = "editor/fields.rs"]
 mod fields;
 #[path = "editor/motion.rs"]
@@ -216,6 +218,13 @@ impl HostsController {
                 let controller = controller.clone();
                 move |mut menu, _, _| {
                     for (index, label) in labels.iter().enumerate() {
+                        if !cfg!(feature = "embedded-vnc")
+                            && index != selected
+                            && HostEditorKindLayout::kind_for_index(index)
+                                == Some(miaominal_core::profile::ProfileKind::Vnc)
+                        {
+                            continue;
+                        }
                         let controller = controller.clone();
                         menu = menu.item(
                             PopupMenuItem::new(label.clone())
@@ -254,7 +263,11 @@ impl HostsController {
                 )
                 .child(
                     drawer::field(
-                        i18n::string("forwarding.fields.port"),
+                        i18n::string(if kind_layout.is_vnc() {
+                            "vnc.port"
+                        } else {
+                            "forwarding.fields.port"
+                        }),
                         surface_text_input(&host_editor.port_input, TextInputSurface::Editor)
                             .large(),
                     )
@@ -462,12 +475,14 @@ impl HostsController {
         let credentials_section = || {
             v_flex()
                 .gap_3()
-                .child(surface_text_input_stack(
-                    i18n::string("hosts.editor.fields.username"),
-                    host_editor.username_input.clone(),
-                    TextInputSurface::Editor,
-                    false,
-                ))
+                .when(!kind_layout.is_vnc(), |column| {
+                    column.child(surface_text_input_stack(
+                        i18n::string("hosts.editor.fields.username"),
+                        host_editor.username_input.clone(),
+                        TextInputSurface::Editor,
+                        false,
+                    ))
+                })
                 .when(kind_layout.is_rdp(), |this| {
                     this.child(surface_text_input_stack(
                         i18n::string("hosts.editor.fields.rdp_domain"),
@@ -499,7 +514,11 @@ impl HostsController {
                 })
                 .when(credential_auth_method == AuthMethod::Password, |this| {
                     this.child(surface_secret_text_input_stack(
-                        i18n::string("hosts.editor.fields.password"),
+                        i18n::string(if kind_layout.is_vnc() {
+                            "vnc.password"
+                        } else {
+                            "hosts.editor.fields.password"
+                        }),
                         host_editor.password_input.clone(),
                         crate::ui::components::SecretTextInputStackOptions {
                             surface: TextInputSurface::Editor,
@@ -999,52 +1018,19 @@ impl HostsController {
             SectionFields::default()
                 .child(drawer::field(i18n::string("rdp.mode_label"), route))
                 .when(tunnel, |body| {
-                    let selected = host_editor.rdp_route.ssh_profile_id.clone();
-                    let target = self.editing_profile_id();
-                    let options: Vec<_> = profiles
-                        .iter()
-                        .filter(|p| p.is_ssh() && Some(&p.id) != target.as_ref())
-                        .map(|p| (p.id.clone(), format!("{} · {}", p.name, p.summary())))
-                        .collect();
-                    let label = options
-                        .iter()
-                        .find(|(id, _)| Some(id) == selected.as_ref())
-                        .map(|(_, label)| label.clone())
-                        .unwrap_or_else(|| i18n::string("rdp.desktop.choose_ssh"));
-                    let owner = controller.clone();
-                    let picker = Button::new("host-editor-rdp-ssh")
-                        .ghost()
-                        .w_full()
-                        .label(label)
-                        .disabled(options.is_empty())
-                        .dropdown_menu(move |mut menu, _, _| {
-                            for (id, label) in &options {
-                                let owner = owner.clone();
-                                let id = id.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(label.clone())
-                                        .checked(Some(&id) == selected.as_ref())
-                                        .on_click(move |_, _, cx| {
-                                            owner.update(cx, |owner, cx| {
-                                                owner.invalidate_deferred_editor_actions();
-                                                owner
-                                                    .host_editor_forms_mut()
-                                                    .rdp_route
-                                                    .ssh_profile_id = Some(id.clone());
-                                                cx.notify();
-                                            })
-                                        }),
-                                );
-                            }
-                            menu
-                        });
-                    body.child(drawer::field(i18n::string("rdp.desktop.ssh_entry"), picker))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(ShellColors::current().muted)
-                                .child(i18n::string("rdp.desktop.route_hint")),
-                        )
+                    body.child(desktop::ssh_picker(
+                        &controller,
+                        &profiles,
+                        self.editing_profile_id(),
+                        host_editor.profile_kind,
+                        host_editor.rdp_route.ssh_profile_id.clone(),
+                    ))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(ShellColors::current().muted)
+                            .child(i18n::string("rdp.desktop.route_hint")),
+                    )
                 })
                 .child(drawer::field(
                     i18n::string("rdp.desktop.open_mode"),
@@ -1250,7 +1236,7 @@ impl HostsController {
                     Box::new(route_options),
                 ))
             })
-            .when(!kind_layout.is_rdp(), |rows| {
+            .when(!kind_layout.is_desktop(), |rows| {
                 rows.child(section(
                     EditorSection::Startup,
                     Icon::new(AppIcon::Computer),
@@ -1282,9 +1268,11 @@ impl HostsController {
             .when(
                 !host_editor_is_new
                     && host_editor.original_kind != host_editor.profile_kind
-                    && (kind_layout.is_rdp()
+                    && (kind_layout.is_desktop()
                         || saved.is_some_and(|p| {
-                            p.is_rdp() || p.has_stored_password || p.has_stored_passphrase
+                            p.is_remote_desktop()
+                                || p.has_stored_password
+                                || p.has_stored_passphrase
                         })),
                 |body| {
                     body.child(
@@ -1292,7 +1280,9 @@ impl HostsController {
                             .text_sm()
                             .text_color(ShellColors::current().muted)
                             .child(i18n::string(
-                                if kind_layout.is_rdp() || saved.is_some_and(|p| p.is_rdp()) {
+                                if kind_layout.is_desktop()
+                                    || saved.is_some_and(|p| p.is_remote_desktop())
+                                {
                                     "hosts.editor.rdp_change_hint"
                                 } else {
                                     "hosts.editor.protocol_change_hint"
@@ -1301,8 +1291,25 @@ impl HostsController {
                     )
                 },
             )
+            .when(kind_layout.is_vnc(), |body| {
+                body.child(desktop::vnc_options(
+                    &controller,
+                    &host_editor,
+                    &profiles,
+                    self.editing_profile_id(),
+                    cx,
+                ))
+            })
             .when(kind_layout.shows_credentials(), |body| {
                 body.child(credentials_section())
+            })
+            .when(kind_layout.is_vnc(), |body| {
+                body.child(
+                    div()
+                        .text_sm()
+                        .text_color(ShellColors::current().muted)
+                        .child(i18n::string("vnc.save_hint")),
+                )
             })
             .when(kind_layout.is_rdp(), |body| {
                 body.child(

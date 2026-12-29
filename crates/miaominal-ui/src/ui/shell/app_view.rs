@@ -67,9 +67,9 @@ pub(in crate::ui::shell) struct HoveredExternalTabDrop {
 }
 
 pub(in crate::ui::shell) struct ShellUiState {
-    #[cfg(feature = "embedded-rdp")]
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     pub(super) desktops: HashMap<TabId, super::desktop_tabs::DesktopTab>,
-    #[cfg(feature = "embedded-rdp")]
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     pub(super) visible_desktop: Option<TabId>,
     pub(super) topbar_tab_focus: HashMap<TabId, FocusHandle>,
     pub(super) search: Entity<crate::ui::features::search::SearchView>,

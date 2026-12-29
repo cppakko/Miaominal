@@ -23,10 +23,11 @@ impl SearchKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum SearchTarget {
     Setting(&'static str),
-    /// The host's primary action, including saved RDP hosts.
+    /// The host's primary action, including saved desktop hosts.
     Host(String),
     /// The optional remote desktop shortcut on an SSH host.
     Rdp(String),
+    Vnc(String),
     Key(String),
     Forward {
         profile: String,
@@ -49,6 +50,7 @@ pub(in crate::ui) struct SearchEntry {
     target: SearchTarget,
     recent: Option<u64>,
     remote_desktop: Option<SearchTarget>,
+    vnc: Option<SearchTarget>,
 }
 impl SearchEntry {
     pub(in crate::ui) fn new(
@@ -77,6 +79,7 @@ impl SearchEntry {
             target,
             recent: None,
             remote_desktop: None,
+            vnc: None,
         }
     }
     pub(in crate::ui) const RDP_TERMS: &'static str = "rdp remote desktop 远程桌面";
@@ -87,6 +90,10 @@ impl SearchEntry {
             self.terms.push(' ');
             self.terms.push_str(Self::RDP_TERMS);
             self.remote_desktop = Some(SearchTarget::Rdp(id.clone()));
+            if cfg!(feature = "embedded-vnc") {
+                self.terms.push_str(" vnc rfb");
+                self.vnc = Some(SearchTarget::Vnc(id.clone()));
+            }
         }
         self
     }
@@ -95,7 +102,18 @@ impl SearchEntry {
         self.remote_desktop.as_ref()
     }
 
+    pub(in crate::ui) fn vnc(&self) -> Option<&SearchTarget> {
+        self.vnc.as_ref()
+    }
+
     pub(in crate::ui) fn default_target(&self, query: &str) -> &SearchTarget {
+        if let Some(vnc) = self.vnc()
+            && query
+                .split_whitespace()
+                .any(|word| word.eq_ignore_ascii_case("vnc") || word.eq_ignore_ascii_case("rfb"))
+        {
+            return vnc;
+        }
         if let Some(rdp) = self.remote_desktop()
             && query.split_whitespace().any(|word| {
                 word.eq_ignore_ascii_case("rdp")

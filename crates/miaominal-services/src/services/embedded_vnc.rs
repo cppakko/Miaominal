@@ -48,11 +48,27 @@ pub struct DesktopTarget {
 }
 
 impl DesktopTarget {
+    pub fn endpoint(&self) -> String {
+        if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
     pub fn loopback(&self) -> bool {
         self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     }
     pub fn needs_consent(&self) -> bool {
         !self.loopback() || !self.options.shared
+    }
+    /// A shortcut may change the VNC endpoint before its first attempt,
+    /// but must not switch the SSH route while the address form is open.
+    pub fn same_shortcut_route(&self, other: &Self) -> bool {
+        self.source.shortcut.is_some()
+            && other.source.shortcut.is_some()
+            && self.source.profile_id == other.source.profile_id
+            && self.options == other.options
+            && self.route == other.route
     }
     pub fn same_destination(&self, other: &Self) -> bool {
         self.source == other.source

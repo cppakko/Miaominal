@@ -217,6 +217,9 @@ impl SettingsController {
 
         self.local_vault_unlock_in_progress = false;
         self.clear_local_vault_passphrase_input(window, cx);
+        if self.local_vault_passphrase_popup == Some(LocalVaultPassphrasePopupMode::PrimaryAction) {
+            cx.emit(AppCommand::VaultUnlockCancelled);
+        }
         self.dismiss_local_vault_passphrase_popup(cx);
         true
     }

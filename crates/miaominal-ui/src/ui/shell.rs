@@ -32,15 +32,19 @@ mod bootstrap_subscriptions;
 
 mod containers;
 pub(in crate::ui) mod controllers;
-#[cfg(feature = "embedded-rdp")]
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
 mod desktop;
-#[cfg(feature = "embedded-rdp")]
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
 mod desktop_tabs;
+#[cfg(feature = "embedded-vnc")]
+mod vnc;
 use crate::ui::features::forwarding;
 use crate::ui::features::hosts;
 use crate::ui::features::snippets;
 use crate::ui::features::trusted_hosts;
 use hosts::{HostsController, HostsControllerArgs};
+#[cfg(feature = "embedded-vnc")]
+use vnc::VncOpen;
 mod forms;
 mod layout;
 use crate::ui::components::metrics;

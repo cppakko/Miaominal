@@ -31,6 +31,7 @@ pub(in crate::ui) enum AppCommand {
     RefreshKnownHosts,
     OverlayDismissed(OverlaySnapshot),
     VaultUnlockRequested(Option<DeferredAppCommand>),
+    VaultUnlockCancelled,
     CredentialsChanged,
     ManualSyncCompleted(Box<SyncTaskResult>),
     ProxiesChanged,
@@ -116,6 +117,10 @@ pub(in crate::ui) enum TabOpenRequest {
     },
     #[cfg(feature = "embedded-rdp")]
     EmbeddedDesktop(miaominal_services::embedded_rdp::DesktopSource),
+    #[cfg(feature = "embedded-vnc")]
+    VncShortcut {
+        profile_id: String,
+    },
     RdpConnect {
         profile_id: String,
         options: miaominal_services::RdpLaunchOptions,
@@ -154,6 +159,12 @@ pub(in crate::ui) enum SessionDeferredCommand {
     EmbeddedRdp {
         source: miaominal_services::embedded_rdp::DesktopSource,
         tab_id: Option<TabId>,
+    },
+    #[cfg(feature = "embedded-vnc")]
+    EmbeddedVnc {
+        tab_id: TabId,
+        generation: u64,
+        ask_password: bool,
     },
     OpenRdp {
         profile_id: String,

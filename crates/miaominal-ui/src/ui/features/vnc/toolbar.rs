@@ -31,6 +31,7 @@ impl Desktop {
             Action::Fit | Action::Actual => {
                 self.release(window, cx);
                 self.actual = matches!(action, Action::Actual);
+                cx.emit(DesktopEvent::ChromeChanged);
                 self.pan.set_offset(Point::default());
                 self.viewport.set(None);
                 window.focus(&self.pan_focus, cx);
@@ -38,7 +39,11 @@ impl Desktop {
             }
             Action::CtrlAltDel => self.ctrl_alt_del(window, cx),
             Action::Refresh => self.send(RemoteInput::Refresh, window, cx),
-            Action::Reconnect | Action::Disconnect => self.end(Status::Closed, window, cx),
+            Action::Reconnect if self.profile.is_some() => {
+                self.release(window, cx);
+                self.request_connection(None, false, cx);
+            }
+            Action::Reconnect | Action::Disconnect => self.disconnect(window, cx),
         }
     }
 
@@ -72,6 +77,7 @@ impl Desktop {
             menu: false,
         });
         self.viewport.set(None);
+        cx.emit(DesktopEvent::ChromeChanged);
         window.focus(&self.pan_focus, cx);
         cx.notify();
     }
@@ -85,6 +91,7 @@ impl Desktop {
             window.toggle_fullscreen();
         }
         self.viewport.set(None);
+        cx.emit(DesktopEvent::ChromeChanged);
         cx.notify();
     }
 
@@ -95,13 +102,7 @@ impl Desktop {
             .as_ref()
             .map(|s| format!("{} × {}", s.width, s.height))
             .unwrap_or_default();
-        let text = tr(if self.view_only {
-            "vnc.view_only"
-        } else if self.captured {
-            "vnc.release"
-        } else {
-            "vnc.control"
-        });
+        let text = self.input_hint();
         h_flex()
             .id("vnc-toolbar")
             .test_support()

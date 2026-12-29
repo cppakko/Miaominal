@@ -361,6 +361,8 @@ impl SearchView {
         let kind = entry.kind();
         let target = entry.target().clone();
         let rdp = entry.remote_desktop().cloned();
+        let vnc = entry.vnc().cloned();
+        let prefer_vnc = matches!(entry.default_target(&self.query), SearchTarget::Vnc(_));
         let prefer_rdp = matches!(entry.default_target(&self.query), SearchTarget::Rdp(_));
         let menu_target = target.clone();
         let menu_builder = self.context_menu_builder.clone();
@@ -417,7 +419,7 @@ impl SearchView {
                         })
                 };
                 let trailing = if let Some(rdp) = rdp.as_ref() {
-                    let label = if compact {
+                    let label = if compact || vnc.is_some() {
                         "RDP".to_owned()
                     } else {
                         i18n::string("rdp.title")
@@ -425,8 +427,16 @@ impl SearchView {
                     gpui_kit::component::h_flex()
                         .gap(space(6.0))
                         .flex_shrink_0()
-                        .child(action("ssh", "SSH".to_owned(), target.clone(), !prefer_rdp))
+                        .child(action(
+                            "ssh",
+                            "SSH".to_owned(),
+                            target.clone(),
+                            !prefer_rdp && !prefer_vnc,
+                        ))
                         .child(action("rdp", label, rdp.clone(), prefer_rdp))
+                        .when_some(vnc.clone(), |row, vnc| {
+                            row.child(action("vnc", "VNC".to_owned(), vnc, prefer_vnc))
+                        })
                         .into_any_element()
                 } else {
                     Icon::new(AppIcon::Next)
@@ -865,6 +875,26 @@ mod tests {
             &SearchTarget::Rdp("box".into())
         );
         assert!(host("other", "other", None).remote_desktop().is_none());
+    }
+
+    #[cfg(feature = "embedded-vnc")]
+    #[test]
+    fn vnc_shortcut_has_a_separate_action_but_shares_the_ssh_result() {
+        let entries = [host("entry", "Lab", Some(7)).with_remote_desktop()];
+        for query in ["VNC", "lab rfb", "vnc remote desktop"] {
+            let results = matching_entries(&entries, query, 4);
+            assert_eq!(results.len(), 1);
+            assert_eq!(
+                results[0].default_target(query),
+                &SearchTarget::Vnc("entry".into())
+            );
+        }
+        let saved = host("saved", "VNC Lab", Some(9));
+        assert_eq!(
+            saved.default_target("vnc"),
+            &SearchTarget::Host("saved".into())
+        );
+        assert!(saved.remote_desktop().is_none() && saved.vnc().is_none());
     }
 
     #[test]

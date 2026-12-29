@@ -45,8 +45,29 @@ pub(crate) enum TabKindTag {
     /// monitoring, agent, forwarding).
     Telnet,
     /// A window-bound desktop, never a terminal pane or an SSH sidecar.
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+    Desktop,
+}
+
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum DesktopSource {
     #[cfg(feature = "embedded-rdp")]
-    Rdp,
+    Rdp(miaominal_services::embedded_rdp::DesktopSource),
+    #[cfg(feature = "embedded-vnc")]
+    Vnc(miaominal_services::embedded_vnc::DesktopSource),
+}
+
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+impl DesktopSource {
+    pub(in crate::ui) fn profile_id(&self) -> &str {
+        match self {
+            #[cfg(feature = "embedded-rdp")]
+            Self::Rdp(source) => &source.profile_id,
+            #[cfg(feature = "embedded-vnc")]
+            Self::Vnc(source) => &source.profile_id,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

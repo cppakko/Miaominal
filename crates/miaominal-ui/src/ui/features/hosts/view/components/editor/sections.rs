@@ -55,11 +55,20 @@ impl HostEditorKindLayout {
         self.kind == ProfileKind::Rdp
     }
 
-    pub(super) const KINDS: [(ProfileKind, &'static str); 4] = [
+    pub(super) fn is_vnc(self) -> bool {
+        self.kind == ProfileKind::Vnc
+    }
+
+    pub(super) fn is_desktop(self) -> bool {
+        self.is_rdp() || self.is_vnc()
+    }
+
+    pub(super) const KINDS: [(ProfileKind, &'static str); 5] = [
         (ProfileKind::Ssh, "hosts.editor.profile_kinds.ssh"),
         (ProfileKind::Telnet, "hosts.editor.profile_kinds.telnet"),
         (ProfileKind::Rdp, "hosts.editor.profile_kinds.rdp"),
         (ProfileKind::Local, "hosts.editor.profile_kinds.local"),
+        (ProfileKind::Vnc, "vnc.protocol"),
     ];
 
     pub(super) fn kind_index(self) -> usize {
@@ -127,6 +136,8 @@ impl HostEditorKindLayout {
             (ProfileKind::Telnet, false) => "hosts.editor.titles.edit_telnet",
             (ProfileKind::Rdp, true) => "hosts.editor.titles.add_rdp",
             (ProfileKind::Rdp, false) => "hosts.editor.titles.edit_rdp",
+            (ProfileKind::Vnc, true) => "vnc.add",
+            (ProfileKind::Vnc, false) => "vnc.edit",
             (_, true) => "hosts.editor.titles.add",
             (_, false) => "hosts.editor.titles.edit",
         }
@@ -216,11 +227,12 @@ mod tests {
             ProfileKind::Telnet,
             ProfileKind::Rdp,
             ProfileKind::Local,
+            ProfileKind::Vnc,
         ] {
             let index = HostEditorKindLayout::for_kind(kind).kind_index();
             assert_eq!(HostEditorKindLayout::kind_for_index(index), Some(kind));
         }
-        assert_eq!(HostEditorKindLayout::kind_for_index(4), None);
+        assert_eq!(HostEditorKindLayout::kind_for_index(5), None);
     }
 
     #[test]

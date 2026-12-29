@@ -34,8 +34,8 @@ fn build_keystroke_interceptor(owner: &Window, cx: &mut Context<AppView>) -> Sub
         }
         let Some(view) = weak.upgrade() else { return };
         let skip_shortcuts = view.update(cx, |this, cx| {
-            #[cfg(feature = "embedded-rdp")]
-            if this.intercept_rdp_key(&event.keystroke, window, cx) {
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            if this.intercept_desktop_key(&event.keystroke, window, cx) {
                 return true;
             }
             if window.has_active_prompt() {
@@ -477,8 +477,8 @@ impl AppView {
                         show_pending_app_notifications(window, cx);
                     }
                 } else {
-                    #[cfg(feature = "embedded-rdp")]
-                    view.release_rdp_input(window, cx);
+                    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                    view.release_desktop_input(window, cx);
                     if view.clear_tab_drag_detach(cx) {
                         cx.stop_active_drag(window);
                     }
@@ -512,9 +512,9 @@ impl AppView {
             controllers,
             workspace,
             shell: ShellUiState {
-                #[cfg(feature = "embedded-rdp")]
+                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                 desktops: HashMap::new(),
-                #[cfg(feature = "embedded-rdp")]
+                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                 visible_desktop: None,
                 topbar_tab_focus: HashMap::new(),
                 search,

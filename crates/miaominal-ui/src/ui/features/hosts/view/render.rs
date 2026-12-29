@@ -62,13 +62,13 @@ enum HostShortcut {
     Sftp,
     Edit,
     EditOnly,
-    Rdp,
+    Desktop,
 }
 
 impl HostShortcut {
     fn for_profile(profile: &SessionProfile) -> Self {
-        if profile.is_rdp() {
-            Self::Rdp
+        if profile.is_remote_desktop() {
+            Self::Desktop
         } else if !profile.is_ssh() {
             Self::EditOnly
         } else if profile.edit_shortcut {
@@ -91,6 +91,10 @@ fn build_host_context_menu(
     let duplicate_controller = controller.clone();
     let rdp_controller = controller.clone();
     let rdp_id = profile_id.clone();
+    #[cfg(feature = "embedded-vnc")]
+    let vnc_controller = controller.clone();
+    #[cfg(feature = "embedded-vnc")]
+    let vnc_id = profile_id.clone();
     let shortcut_controller = controller.clone();
     let shortcut_id = profile_id.clone();
     let delete_controller = controller;
@@ -111,7 +115,7 @@ fn build_host_context_menu(
     let edit_id = profile_id.clone();
     let menu = menu
         .item(
-            PopupMenuItem::new(i18n::string(if shortcut == HostShortcut::Rdp {
+            PopupMenuItem::new(i18n::string(if shortcut == HostShortcut::Desktop {
                 "rdp.launch_title"
             } else {
                 "hosts.home.connect"
@@ -129,37 +133,55 @@ fn build_host_context_menu(
             }
         });
     }));
-    // The extra Remote desktop… action launches from SSH only. A saved RDP
-    // host uses the normal connect request above, like every other host.
+    // Temporary desktop actions are only available on SSH hosts.
     let menu = if matches!(shortcut, HostShortcut::Sftp | HostShortcut::Edit) {
         let pin_edit = shortcut == HostShortcut::Sftp;
         let sftp_actions = actions.clone();
-        menu.item(
-            PopupMenuItem::new(i18n::string("hosts.menu.open_sftp")).on_click(
-                move |_, window, cx| {
-                    sftp_actions.open_sftp(sftp_id.clone(), window, cx);
-                },
-            ),
-        )
-        .item(
-            PopupMenuItem::new(i18n::string("rdp.open_menu")).on_click(move |_, _, cx| {
-                rdp_controller.update(cx, |owner, cx| {
-                    if !owner
+        let menu = menu
+            .item(
+                PopupMenuItem::new(i18n::string("hosts.menu.open_sftp")).on_click(
+                    move |_, window, cx| {
+                        sftp_actions.open_sftp(sftp_id.clone(), window, cx);
+                    },
+                ),
+            )
+            .item(
+                PopupMenuItem::new(i18n::string("rdp.open_menu")).on_click(move |_, _, cx| {
+                    rdp_controller.update(cx, |owner, cx| {
+                        if !owner
+                            .profiles()
+                            .iter()
+                            .any(|p| p.id == rdp_id && p.is_ssh())
+                        {
+                            return;
+                        }
+                        cx.emit(crate::ui::contracts::AppCommand::OpenTab(
+                            crate::ui::contracts::TabOpenRequest::Rdp {
+                                profile_id: rdp_id.clone(),
+                            },
+                        ));
+                    });
+                }),
+            );
+        #[cfg(feature = "embedded-vnc")]
+        let menu = menu.item(PopupMenuItem::new(i18n::string("vnc.shortcut")).on_click(
+            move |_, _, cx| {
+                vnc_controller.update(cx, |owner, cx| {
+                    if owner
                         .profiles()
                         .iter()
-                        .any(|p| p.id == rdp_id && p.is_ssh())
+                        .any(|p| p.id == vnc_id && p.is_ssh())
                     {
-                        return;
+                        cx.emit(crate::ui::contracts::AppCommand::OpenTab(
+                            crate::ui::contracts::TabOpenRequest::VncShortcut {
+                                profile_id: vnc_id.clone(),
+                            },
+                        ));
                     }
-                    cx.emit(crate::ui::contracts::AppCommand::OpenTab(
-                        crate::ui::contracts::TabOpenRequest::Rdp {
-                            profile_id: rdp_id.clone(),
-                        },
-                    ));
                 });
-            }),
-        )
-        .item(
+            },
+        ));
+        menu.item(
             PopupMenuItem::new(i18n::string("hosts.menu.add_port_forwarding")).on_click(
                 move |_, window, cx| {
                     actions.add_port_forwarding(forward_id.clone(), window, cx);
@@ -399,7 +421,7 @@ fn profile_item(
                     host_icon!("folder"),
                     actions.open_sftp.clone(),
                 ),
-                HostShortcut::Edit | HostShortcut::EditOnly | HostShortcut::Rdp => (
+                HostShortcut::Edit | HostShortcut::EditOnly | HostShortcut::Desktop => (
                     "edit",
                     "hosts.home.edit",
                     Icon::new(AppIcon::Edit),

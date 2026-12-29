@@ -100,6 +100,13 @@ const GROUPS: &[SearchGroup] = &[
             "settings.connections.import_action.label",
         ],
     },
+    #[cfg(feature = "embedded-vnc")]
+    SearchGroup {
+        page: SettingsPageId::Connections,
+        group: SettingsGroupId::Vnc,
+        title: "vnc.title",
+        items: &["vnc.actual_default", "vnc.read_only_default"],
+    },
     SearchGroup {
         page: SettingsPageId::OpenSshIntegration,
         group: SettingsGroupId::SshBridgeIntegration,

@@ -249,12 +249,12 @@ impl AppView {
             &visible,
             cx,
         );
-        #[cfg(feature = "embedded-rdp")]
-        if let Some(id) = self.active_rdp_tab_id()
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        if let Some(id) = self.active_desktop_tab_id()
             && !self.controllers.settings.read(cx).show_onboarding()
         {
             let desktop = &self.shell.desktops[&id].desktop;
-            if let Some(prompt) = desktop.read(cx).prompt_overlay(desktop.clone(), cx) {
+            if let Some(prompt) = desktop.prompt_overlay(cx) {
                 snapshots.insert(0, prompt);
             }
         }
@@ -337,9 +337,9 @@ impl AppView {
             });
         let snapshots = self.overlay_snapshots(cx);
         let fallback = &self.workspace.workspace.active_pane.terminal_focus;
-        #[cfg(feature = "embedded-rdp")]
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
         let fallback = self
-            .active_rdp_tab_id()
+            .active_desktop_tab_id()
             .and_then(|id| self.shell.topbar_tab_focus.get(&id))
             .unwrap_or(fallback);
         self.shell.overlay_state.sync(
@@ -353,8 +353,8 @@ impl AppView {
             window,
             cx,
         );
-        #[cfg(feature = "embedded-rdp")]
-        self.sync_rdp_desktop(window, cx);
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        self.sync_desktop(window, cx);
     }
 
     pub(super) fn workspace_panel_targets(&self, cx: &App) -> (bool, bool) {

@@ -1435,6 +1435,11 @@ fn persist_connection_time(
     Ok(changed)
 }
 
+#[cfg(feature = "embedded-vnc")]
+pub(crate) fn vnc_service(cx: &App) -> miaominal_services::VncService {
+    application_state(cx).read(cx).services.vnc_service.clone()
+}
+
 #[cfg(feature = "embedded-rdp")]
 pub(crate) fn rdp_service(cx: &App) -> miaominal_services::RdpService {
     application_state(cx).read(cx).services.rdp_service.clone()

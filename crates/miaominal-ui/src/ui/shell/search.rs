@@ -35,7 +35,9 @@ impl AppView {
             };
             let controllers = &app.read(cx).controllers;
             match target {
-                SearchTarget::Host(profile_id) | SearchTarget::Rdp(profile_id) => {
+                SearchTarget::Host(profile_id)
+                | SearchTarget::Rdp(profile_id)
+                | SearchTarget::Vnc(profile_id) => {
                     let hosts = controllers.hosts.clone();
                     let (connect, edit, sftp, port_forwarding) =
                         (view.clone(), view.clone(), view.clone(), view.clone());
@@ -140,6 +142,16 @@ impl AppView {
                         {
                             self.navigate_to_settings_destination(destination, cx);
                         }
+                    }
+                    SearchTarget::Vnc(_id) => {
+                        #[cfg(feature = "embedded-vnc")]
+                        self.open_vnc_profile(
+                            miaominal_services::embedded_vnc::DesktopSource::ssh(_id),
+                            None,
+                            VncOpen::Shortcut,
+                            window,
+                            cx,
+                        );
                     }
                     SearchTarget::Rdp(id) => {
                         self.controllers

@@ -907,6 +907,25 @@ impl SessionController {
                 })
     }
 
+    #[cfg(feature = "embedded-vnc")]
+    pub(in crate::ui) fn vnc_requires_unlock(
+        &self,
+        target: &miaominal_services::embedded_vnc::DesktopTarget,
+        ask_password: bool,
+    ) -> bool {
+        if self.services.local_vault_status != LocalVaultStatus::Locked {
+            return false;
+        }
+        let profiles = self.profiles.borrow();
+        (target.has_stored_password && !ask_password)
+            || target
+                .options
+                .ssh_profile_id
+                .as_ref()
+                .and_then(|id| profiles.iter().find(|p| p.is_ssh() && p.id == *id))
+                .is_some_and(|entry| self.ssh_route_requires_unlock(entry, &profiles))
+    }
+
     fn desktop_requires_unlock(
         &self,
         profile: &SessionProfile,

@@ -80,8 +80,8 @@ fn topbar_tab_icon(kind: TopbarTabVisualKind) -> Option<AppIcon> {
         TopbarTabVisualKind::Session | TopbarTabVisualKind::Telnet => Some(AppIcon::LaptopMinimal),
         TopbarTabVisualKind::Sftp => Some(AppIcon::FolderSymlink),
         TopbarTabVisualKind::LocalTerminal => Some(AppIcon::Computer),
-        #[cfg(feature = "embedded-rdp")]
-        TopbarTabVisualKind::Rdp => Some(AppIcon::Rdp),
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        TopbarTabVisualKind::Desktop => Some(AppIcon::Rdp),
     }
 }
 
@@ -101,8 +101,8 @@ fn tab_is_error_status(tab: &TabDescriptor, session: Option<&SessionTabSnapshot>
             session.is_some_and(connection_state_is_error)
         }
         TabKindTag::Hosts => false,
-        #[cfg(feature = "embedded-rdp")]
-        TabKindTag::Rdp => {
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        TabKindTag::Desktop => {
             tab.status == i18n::string("session.status.error")
                 || tab.status == i18n::string("rdp.stopped")
         }
@@ -222,6 +222,8 @@ enum TopbarAction {
     Duplicate(TabId),
     OpenSftp(TabId),
     OpenRdp(TabId),
+    #[cfg(feature = "embedded-vnc")]
+    OpenVnc(TabId),
     OpenInNewWindow(TabId),
     CloseOthers(TabId),
     Close(TabId),
@@ -265,6 +267,25 @@ impl TopbarHost for AppView {
             TopbarAction::Duplicate(tab_id) => {
                 if let Some(index) = topbar_action_index(&self.workspace.tabs, tab_id) {
                     self.duplicate_profile_tab(index, window, cx);
+                }
+            }
+            #[cfg(feature = "embedded-vnc")]
+            TopbarAction::OpenVnc(tab_id) => {
+                if let Some(profile) = self
+                    .controllers
+                    .session
+                    .read(cx)
+                    .resolved_profile_for_tab(tab_id)
+                    .filter(|profile| profile.is_ssh())
+                {
+                    let source = miaominal_services::embedded_vnc::DesktopSource::ssh(profile.id);
+                    self.open_vnc_profile(
+                        source,
+                        None,
+                        crate::ui::shell::VncOpen::Shortcut,
+                        window,
+                        cx,
+                    );
                 }
             }
             TopbarAction::OpenRdp(tab_id) => {
@@ -351,6 +372,8 @@ fn build_tab_context_menu<V: TopbarHost>(
     let duplicate_entity = entity.clone();
     let sftp_entity = entity.clone();
     let rdp_entity = entity.clone();
+    #[cfg(feature = "embedded-vnc")]
+    let vnc_entity = entity.clone();
     let open_in_new_window_entity = entity.clone();
     let close_entity = entity;
 
@@ -366,24 +389,33 @@ fn build_tab_context_menu<V: TopbarHost>(
     );
 
     let menu = if supports_sftp_tab {
-        menu.item(
-            PopupMenuItem::new(i18n::string("chrome.menu.duplicate_profile")).on_click(
+        let menu = menu
+            .item(
+                PopupMenuItem::new(i18n::string("chrome.menu.duplicate_profile")).on_click(
+                    move |_, window, cx| {
+                        let entity = duplicate_entity.clone();
+                        entity.update(cx, |this, cx| {
+                            this.handle_topbar_action(TopbarAction::Duplicate(tab_id), window, cx)
+                        });
+                    },
+                ),
+            )
+            .item(PopupMenuItem::new(i18n::string("rdp.open_menu")).on_click(
                 move |_, window, cx| {
-                    let entity = duplicate_entity.clone();
-                    entity.update(cx, |this, cx| {
-                        this.handle_topbar_action(TopbarAction::Duplicate(tab_id), window, cx)
+                    rdp_entity.update(cx, |this, cx| {
+                        this.handle_topbar_action(TopbarAction::OpenRdp(tab_id), window, cx)
                     });
                 },
-            ),
-        )
-        .item(
-            PopupMenuItem::new(i18n::string("rdp.open_menu")).on_click(move |_, window, cx| {
-                rdp_entity.update(cx, |this, cx| {
-                    this.handle_topbar_action(TopbarAction::OpenRdp(tab_id), window, cx)
+            ));
+        #[cfg(feature = "embedded-vnc")]
+        let menu = menu.item(PopupMenuItem::new(i18n::string("vnc.shortcut")).on_click(
+            move |_, window, cx| {
+                vnc_entity.update(cx, |this, cx| {
+                    this.handle_topbar_action(TopbarAction::OpenVnc(tab_id), window, cx)
                 });
-            }),
-        )
-        .item(
+            },
+        ));
+        menu.item(
             PopupMenuItem::new(i18n::string("chrome.menu.open_sftp_tab")).on_click(
                 move |_, window, cx| {
                     let entity = sftp_entity.clone();
@@ -655,8 +687,8 @@ impl ChromeAppViewExt for AppView {
                     TabKindTag::Sftp => TopbarTabVisualKind::Sftp,
                     TabKindTag::LocalTerminal => TopbarTabVisualKind::LocalTerminal,
                     TabKindTag::Telnet => TopbarTabVisualKind::Telnet,
-                    #[cfg(feature = "embedded-rdp")]
-                    TabKindTag::Rdp => TopbarTabVisualKind::Rdp,
+                    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                    TabKindTag::Desktop => TopbarTabVisualKind::Desktop,
                 };
 
                 TopbarTabSnapshot {
@@ -864,7 +896,7 @@ impl ChromeAppViewExt for AppView {
                 let close = entity.clone();
                 let middle_close = entity.clone();
                 let menu = entity.clone();
-                #[cfg(feature = "embedded-rdp")]
+                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                 let menu_owner = entity.clone();
                 let drop_target = entity.clone();
                 let keyboard = entity.clone();
@@ -998,9 +1030,10 @@ impl ChromeAppViewExt for AppView {
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_any_mouse_down(move |event, window, _cx| {
-                        #[cfg(feature = "embedded-rdp")]
+                        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                         if event.button == MouseButton::Right {
-                            menu_owner.update(_cx, |this, cx| this.release_rdp_input(window, cx));
+                            menu_owner
+                                .update(_cx, |this, cx| this.release_desktop_input(window, cx));
                         }
                         if matches!(event.button, MouseButton::Right | MouseButton::Middle) {
                             // Keep the menu's restore target on the current view,
@@ -1041,11 +1074,10 @@ impl ChromeAppViewExt for AppView {
                         })
                     })
                     .context_menu(move |popup, _window, _cx| {
-                        #[cfg(feature = "embedded-rdp")]
+                        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                         let popup = if let Some(tab) = menu.read(_cx).shell.desktops.get(&tab_id) {
                             let desktop = tab.desktop.clone();
-                            crate::ui::RdpDesktop::display_menu(&desktop, popup, _window, _cx)
-                                .separator()
+                            desktop.display_menu(popup, _window, _cx).separator()
                         } else {
                             popup
                         };
@@ -1248,12 +1280,12 @@ impl ChromeAppViewExt for AppView {
             .is_some_and(|tab| matches!(tab.kind, TabKindTag::Session | TabKindTag::Sftp));
         let connected = session.as_ref().is_some_and(|session| session.connected())
             || sftp.as_ref().is_some_and(|(_, state)| state.connected());
-        #[cfg(feature = "embedded-rdp")]
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
         let desktop = active_tab
             .and_then(|tab| self.shell.desktops.get(&tab.id))
             .map(|tab| &tab.desktop)
-            .and_then(|view| view.read(cx).resolution().map(|size| (view, size)));
-        #[cfg(feature = "embedded-rdp")]
+            .and_then(|view| view.resolution(cx).map(|size| (view, size)));
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
         let connected = connected || desktop.is_some();
         let profile = active_tab.and_then(|tab| {
             self.controllers
@@ -1291,13 +1323,13 @@ impl ChromeAppViewExt for AppView {
                 .map(|(_, state)| (state.uploaded(), state.downloaded())),
             local,
         );
-        #[cfg(feature = "embedded-rdp")]
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
         let dimensions = desktop
             .map(|(_, (width, height))| format!("{width} × {height}"))
             .or(dimensions);
-        #[cfg(feature = "embedded-rdp")]
-        let desktop_tools = desktop.map(|(view, _)| view.read(cx).footer_tools(view, cx));
-        #[cfg(not(feature = "embedded-rdp"))]
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        let desktop_tools = desktop.map(|(view, _)| view.footer_tools(cx));
+        #[cfg(not(any(feature = "embedded-rdp", feature = "embedded-vnc")))]
         let desktop_tools: Option<AnyElement> = None;
         let profiles = self.controllers.hosts.read(cx).profiles();
         let context = if workspace {
@@ -1332,6 +1364,13 @@ impl ChromeAppViewExt for AppView {
             self.shell.shell_state.sidebar_section.title()
         };
         drop(profiles);
+        #[cfg(feature = "embedded-vnc")]
+        let context = match desktop {
+            Some((crate::ui::shell::desktop_tabs::DesktopView::Vnc(view), _)) => {
+                view.read(cx).input_hint()
+            }
+            _ => context,
+        };
         let wide =
             f32::from(window.bounds().size.width) / (f32::from(window.rem_size()) / 14.0) > 1100.0;
         let monitor = entity.clone();
@@ -1395,16 +1434,25 @@ impl ChromeAppViewExt for AppView {
             };
             let open_change = self.controllers.session.clone();
             let content = self.controllers.session.clone();
-            #[cfg(feature = "embedded-rdp")]
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             let desktops = entity.downgrade();
-            #[cfg(feature = "embedded-rdp")]
-            let indicator = indicator.or_else(|| {
-                self.shell
-                    .desktops
-                    .values()
-                    .any(|tab| tab.desktop.read(cx).is_running())
-                    .then_some(roles.primary)
-            });
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            let indicator = if self
+                .shell
+                .desktops
+                .values()
+                .any(|tab| tab.desktop.failure_message(cx).is_some())
+            {
+                Some(roles.error)
+            } else {
+                indicator.or_else(|| {
+                    self.shell
+                        .desktops
+                        .values()
+                        .any(|tab| tab.desktop.is_running(cx))
+                        .then_some(roles.primary)
+                })
+            };
             crate::ui::components::notifications::StatusCenterActivity {
                 indicator,
                 open: session.rdp_panel_open(),
@@ -1414,7 +1462,7 @@ impl ChromeAppViewExt for AppView {
                 content: std::rc::Rc::new(move |_, cx| {
                     let owner = content.clone();
                     let clients = content.read(cx).render_rdp_status_section(owner);
-                    #[cfg(feature = "embedded-rdp")]
+                    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                     if let Some(tabs) = desktops
                         .upgrade()
                         .and_then(|app| app.read(cx).desktop_activity(&app, cx))
@@ -1485,9 +1533,9 @@ impl ChromeAppViewExt for AppView {
                     .when(workspace && (wide || desktop_tools.is_some()), |row| {
                         row.when_some(dimensions, |row, value| {
                             let size = div().flex_shrink_0().text_color(colors.muted).child(value);
-                            #[cfg(feature = "embedded-rdp")]
+                            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                             if let Some((view, _)) = desktop {
-                                let hint = view.read(cx).display_hint();
+                                let hint = view.display_hint(cx);
                                 return row.child(size.id("rdp-resolution").tooltip(
                                     move |window, cx| {
                                         gpui_kit::component::tooltip::Tooltip::new(hint.clone())
@@ -1681,15 +1729,15 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    #[cfg(feature = "embedded-rdp")]
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     #[test]
-    fn rdp_tab_has_a_distinct_icon() {
+    fn desktop_tab_has_a_distinct_icon() {
         assert_eq!(
-            topbar_tab_icon(TopbarTabVisualKind::Rdp),
+            topbar_tab_icon(TopbarTabVisualKind::Desktop),
             Some(AppIcon::Rdp)
         );
         assert_ne!(
-            topbar_tab_icon(TopbarTabVisualKind::Rdp),
+            topbar_tab_icon(TopbarTabVisualKind::Desktop),
             topbar_tab_icon(TopbarTabVisualKind::LocalTerminal)
         );
     }

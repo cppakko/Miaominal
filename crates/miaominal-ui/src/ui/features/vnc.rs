@@ -1,12 +1,15 @@
 //! The tab owns its control channel, display and connection generation.
+mod authentication;
 mod input;
 mod surface;
 #[cfg(test)]
 mod tests;
 mod toolbar;
+mod workspace;
 
-use super::desktop::{self, Viewport};
+use super::desktop::{self, DesktopEvent, Viewport};
 use crate::ui::i18n::{string as tr, string_args};
+use authentication::Challenge;
 use gpui_kit::{
     component::{
         ActiveTheme,
@@ -20,23 +23,33 @@ use gpui_kit::{
     *,
 };
 use miaominal_services::embedded_vnc::{
-    Failure, Input as RemoteInput, Session, SessionOptions, Status, Update, Updates,
+    ConnectionFailure, DesktopSource, DesktopTarget, Event, Failure, Input as RemoteInput, Prompt,
+    Session, SessionOptions, Stage, Status, Update, Updates, VncConnectionMode,
 };
 use std::{cell::Cell, collections::HashMap, net::IpAddr, rc::Rc};
 use surface::Screen;
 use tokio::runtime::Handle;
 use toolbar::Fullscreen;
-
+pub(in crate::ui) use workspace::connection_error;
+use workspace::{Control, Incoming};
 use zeroize::Zeroizing;
 
+impl EventEmitter<DesktopEvent> for Desktop {}
+
 pub struct Desktop {
+    profile: Option<DesktopTarget>,
+    editing_shortcut: bool,
+    stage: Stage,
+    failure: Option<ConnectionFailure>,
+    prompt: Option<Challenge>,
+    prompt_revision: u64,
     runtime: Handle,
     host: Entity<InputState>,
     port: Entity<InputState>,
     password: Entity<InputState>,
     confirm: Option<(String, u16)>,
     status: Status,
-    session: Option<Session>,
+    session: Option<Control>,
     receive: Option<Task<()>>,
     generation: u64,
     active: bool,
@@ -69,7 +82,10 @@ impl Desktop {
             window,
             cx,
             Self::release,
-            Self::release,
+            |this, window, cx| {
+                this.release(window, cx);
+                this.hide_password(window, cx);
+            },
             |this, visible, window, cx| this.visibility(visible, window, cx),
         );
         subscriptions.extend([
@@ -83,15 +99,23 @@ impl Desktop {
         ]);
         for field in [&host, &port, &password] {
             subscriptions.push(
-                cx.subscribe_in(field, window, |this, _, event, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
+                cx.subscribe_in(field, window, |this, _, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } if this.confirm.is_none() => {
                         this.connect(window, cx);
                     }
+                    InputEvent::Change if this.confirm.take().is_some() => cx.notify(),
+                    _ => {}
                 }),
             );
         }
         window.focus(&host.focus_handle(cx), cx);
         Self {
+            profile: None,
+            editing_shortcut: false,
+            stage: Stage::Preparing,
+            failure: None,
+            prompt: None,
+            prompt_revision: 0,
             runtime,
             host,
             port,
@@ -122,7 +146,10 @@ impl Desktop {
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.active || self.session.is_some() {
+        if !self.active
+            || self.session.is_some()
+            || (self.profile.is_some() && !self.editing_shortcut)
+        {
             return;
         }
         let host = self.host.read(cx).value().trim().to_string();
@@ -133,12 +160,17 @@ impl Desktop {
             .trim()
             .parse::<u16>()
             .unwrap_or(0);
-        if host.is_empty() || port == 0 {
+        if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) || port == 0
+        {
             self.status = Status::Failed(Failure::InvalidTarget);
             cx.notify();
             return;
         }
         let target = (host, port);
+        if self.editing_shortcut {
+            self.request_connection(Some(target), false, cx);
+            return;
+        }
         if !target.0.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
             && self.confirm.as_ref() != Some(&target)
         {
@@ -171,58 +203,37 @@ impl Desktop {
     fn attach(
         &mut self,
         session: Session,
-        mut updates: Updates,
+        updates: Updates,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.receive(
+            Control::Direct(session),
+            Incoming::Direct(updates),
+            window,
+            cx,
+        );
+    }
+
+    fn end(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
+        let error = match status {
+            Status::Failed(e) => Some(e.into()),
+            _ => None,
+        };
+        self.finish(status, error, window, cx);
+    }
+
+    fn finish(
+        &mut self,
+        status: Status,
+        error: Option<ConnectionFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.generation += 1;
-        let generation = self.generation;
-        self.session = Some(session);
-        self.status = Status::Connecting;
-        cx.notify();
-        // Owning this task scopes the receiver to one connection attempt.
-        self.receive = Some(cx.spawn_in(window, async move |view, cx| {
-            loop {
-                let update = updates
-                    .next()
-                    .await
-                    .unwrap_or(Update::State(Status::Failed(Failure::Disconnected)));
-                let keep = view
-                    .update_in(cx, |this, window, cx| {
-                        if this.generation != generation {
-                            return false;
-                        }
-                        match update {
-                            Update::State(status @ (Status::Failed(_) | Status::Closed)) => {
-                                this.end(status, window, cx);
-                                return false;
-                            }
-                            Update::State(status) => this.status = status,
-                            Update::Image(frame) => {
-                                if !this.active || window.visibility() == WindowVisibility::Hidden {
-                                    return true;
-                                }
-                                if !this.update_screen(frame, window, cx) {
-                                    this.end(Status::Failed(Failure::Display), window, cx);
-                                    return false;
-                                }
-                            }
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep {
-                    break;
-                }
-            }
-        }));
-    }
-
-    fn end(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
-        self.generation += 1;
         self.session.take();
         self.receive.take();
+        self.remove_prompt(window, cx);
         self.exit_fullscreen(window, cx);
         self.release(window, cx);
         self.viewport.set(None);
@@ -230,8 +241,18 @@ impl Desktop {
         if let Some(old) = self.screen.take() {
             old.image.drop_window(window);
         }
-        self.status = status;
-        if self.active {
+        self.status = if let Some(ConnectionFailure::Protocol(e)) = error {
+            Status::Failed(e)
+        } else {
+            status
+        };
+        self.failure = error;
+        if self.profile.is_some() {
+            self.update_status(cx);
+            if let Some(message) = self.failure_message() {
+                cx.emit(DesktopEvent::Interrupted(message));
+            }
+        } else if self.active {
             window.focus(&self.password.focus_handle(cx), cx);
         }
         cx.notify();
@@ -262,6 +283,13 @@ impl Desktop {
         let actions = h_flex()
             .justify_end()
             .gap_2()
+            .when(self.editing_shortcut, |row| {
+                row.child(
+                    Button::new("vnc-cancel-shortcut")
+                        .label(tr("vnc.cancel"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DesktopEvent::Close))),
+                )
+            })
             .when(confirm, |row| {
                 row.child(
                     Button::new("back")
@@ -286,7 +314,11 @@ impl Desktop {
             (_, Status::Failed(e)) => Some(error_text(e)),
             _ => None,
         };
-        let notice = tr("vnc.direct_notice");
+        let notice = if let Some(target) = &self.profile {
+            string_args("vnc.shortcut_hint", &[("name", &target.name)])
+        } else {
+            tr("vnc.direct_notice")
+        };
         let form = v_flex()
             .w_full()
             .max_w(rems(30.))
@@ -308,7 +340,9 @@ impl Desktop {
                     )
                     .child(field(tr("vnc.port"), &self.port).w(rems(7.))),
             )
-            .child(field(tr("vnc.password"), &self.password))
+            .when(!self.editing_shortcut, |form| {
+                form.child(field(tr("vnc.password"), &self.password))
+            })
             .child(
                 div()
                     .text_sm()
@@ -344,8 +378,13 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.session.is_none() {
+        if self.editing_shortcut || (self.session.is_none() && self.profile.is_none()) {
             return self.login(cx).into_any_element();
+        }
+        if self.screen.is_none()
+            && let Some(target) = &self.profile
+        {
+            return self.connection_state(target, cx);
         }
         let immersive = self.fullscreen.is_some();
         let mut col = v_flex()
@@ -359,7 +398,7 @@ impl Render for Desktop {
             col = col.child(self.surface(screen, window, cx));
             if immersive {
                 col = col.child(self.fullscreen_controls(window, cx));
-            } else {
+            } else if self.profile.is_none() {
                 col = col.child(self.toolbar(cx));
             }
         } else {

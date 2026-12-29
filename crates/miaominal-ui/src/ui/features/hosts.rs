@@ -31,6 +31,7 @@ use miaominal_core::{
     profile::{
         AuthMethod, DEFAULT_SESSION_CHARSET, ImportIssue, ImportSourceKind, ImportedBatch,
         ProfileKind, RdpProfile, SessionEnvironmentVariable, SessionProfile, ShellType,
+        VncConnectionMode, VncProfile,
     },
     proxy::ProxyProfile,
 };
@@ -83,6 +84,9 @@ pub(in crate::ui) struct HostEditorForms {
     rdp_domain_input: Entity<InputState>,
     rdp_route: RdpProfile,
     original_rdp_route: RdpProfile,
+    vnc_route: VncProfile,
+    original_vnc: Option<VncBaseline>,
+    vnc_target_changed: bool,
     pub(in crate::ui) password_input: Entity<InputState>,
     pub(in crate::ui) private_key_input: Entity<InputState>,
     pub(in crate::ui) agent_identity_input: Entity<InputState>,
@@ -233,6 +237,37 @@ pub(in crate::ui) struct HostsController {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Remember only the non-secret endpoint that was shown in the editor.
+/// Concurrent edits and a delayed vault unlock must not retarget a password.
+#[derive(Clone, PartialEq, Eq)]
+struct VncBaseline {
+    host: String,
+    port: u16,
+    options: VncProfile,
+    stored: bool,
+}
+
+impl VncBaseline {
+    fn from_profile(profile: &SessionProfile) -> Option<Self> {
+        profile.is_vnc().then(|| Self {
+            host: profile.host.clone(),
+            port: profile.port,
+            options: profile.vnc.clone().unwrap_or_default(),
+            stored: profile.has_stored_password,
+        })
+    }
+
+    fn matches_input(&self, forms: &HostEditorForms, cx: &App) -> bool {
+        let options = &forms.vnc_route;
+        forms.host_input.read(cx).value().trim() == self.host
+            && forms.port_input.read(cx).value().trim().parse::<u16>().ok() == Some(self.port)
+            && options.connection_mode == self.options.connection_mode
+            && options.auth_mode == self.options.auth_mode
+            && (options.connection_mode == VncConnectionMode::Direct
+                || options.ssh_profile_id == self.options.ssh_profile_id)
+    }
+}
+
 #[derive(Clone)]
 struct HostSaveSubmission {
     editor_revision: u64,
@@ -241,6 +276,7 @@ struct HostSaveSubmission {
     // None when creating a host. Reject edits if another window changed its protocol.
     original_kind: Option<ProfileKind>,
     original_rdp_route: Option<RdpProfile>,
+    original_vnc: Option<VncBaseline>,
 }
 
 fn rebase_host_submission(
@@ -267,6 +303,9 @@ fn rebase_host_submission(
     if current.kind != original_kind {
         anyhow::bail!(i18n::string("errors.profile.validation.protocol_changed"));
     }
+    if submission.original_vnc != VncBaseline::from_profile(current) {
+        anyhow::bail!(i18n::string("vnc.changed"));
+    }
     if profile.is_ssh() && current.is_ssh() {
         profile.port_forwarding_rules = current.port_forwarding_rules.clone();
         profile.remote_path_favorites = current.remote_path_favorites.clone();
@@ -282,7 +321,9 @@ fn rebase_host_submission(
     profile.edit_shortcut = profile.is_ssh() && current.is_ssh() && current.edit_shortcut;
     profile.last_connected_at = current.last_connected_at;
     if profile.password.is_empty() {
-        profile.has_stored_password = profile.kind == current.kind && current.has_stored_password;
+        profile.has_stored_password = profile.kind == current.kind
+            && current.has_stored_password
+            && (!profile.is_vnc() || profile.same_vnc_target(current));
     }
     if profile.passphrase.is_empty() {
         profile.has_stored_passphrase =
@@ -348,6 +389,12 @@ impl HostsController {
                 f.rdp_route.desktop,
                 std::mem::discriminant(&f.shell_type),
                 std::mem::discriminant(&f.editing_auth_method),
+            ),
+            (
+                std::mem::discriminant(&f.vnc_route.connection_mode),
+                &f.vnc_route.ssh_profile_id,
+                f.vnc_route.view_only,
+                f.vnc_route.shared,
             ),
             (
                 f.agent_forwarding_enabled,
@@ -674,6 +721,14 @@ impl HostsController {
                 .as_ref()
                 .and_then(|p| p.rdp.clone())
                 .unwrap_or_default(),
+            vnc_route: selected_profile_data
+                .as_ref()
+                .and_then(|p| p.vnc.clone())
+                .unwrap_or_default(),
+            vnc_target_changed: false,
+            original_vnc: selected_profile_data
+                .as_ref()
+                .and_then(VncBaseline::from_profile),
             original_rdp_route: selected_profile_data
                 .as_ref()
                 .and_then(|p| p.rdp.clone())
@@ -817,13 +872,24 @@ impl HostsController {
         let entry_proxy_select = host_editor.entry_proxy_select.clone();
         let hosts_filter_input = panel_forms.hosts.filter_input.clone();
         let mut subscriptions = vec![
+            cx.subscribe_in(
+                &host_editor.host_input,
+                window,
+                |owner, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        owner.vnc_target_edited(window, cx);
+                    }
+                },
+            ),
             // InputState::set_value is silent. Only a user edit opts out of
             // following defaults, even when it matches another protocol's port.
-            cx.subscribe(
+            cx.subscribe_in(
                 &host_editor.port_input,
-                |owner, _, event: &InputEvent, _| {
+                window,
+                |owner, _, event: &InputEvent, window, cx| {
                     if matches!(event, InputEvent::Change) {
                         owner.host_editor_forms_mut().automatic_port = None;
+                        owner.vnc_target_edited(window, cx);
                     }
                 },
             ),
@@ -1107,8 +1173,29 @@ impl HostsController {
         cx.notify();
     }
 
+    fn vnc_target_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let forms = self.host_editor_forms();
+        if forms.profile_kind != ProfileKind::Vnc {
+            return;
+        }
+        self.invalidate_deferred_editor_actions();
+        let changed = forms
+            .original_vnc
+            .as_ref()
+            .is_some_and(|v| v.stored && !v.matches_input(&forms, cx));
+        self.host_editor_forms_mut().vnc_target_changed = changed;
+        // Invalidate a revealed credential once, when leaving its target. A
+        // replacement typed for the new target survives further address edits.
+        if changed && !forms.vnc_target_changed {
+            set_input_value(&forms.password_input, "", window, cx);
+            self.set_host_password_visibility(false, false, window, cx);
+        }
+        self.refresh_protocol_placeholders(window, cx);
+        cx.notify();
+    }
+
     /// Only an existing draft for the same protocol may use the host's secret slots.
-    fn credential_profile(&self) -> Option<SessionProfile> {
+    fn credential_profile(&self, cx: &App) -> Option<SessionProfile> {
         let id = self.editing_profile_id()?;
         let forms = self.host_editor_forms_state().borrow();
         if forms.profile_kind != forms.original_kind || forms.profile_kind == ProfileKind::Local {
@@ -1117,10 +1204,18 @@ impl HostsController {
         self.catalog_query
             .profile(&id)
             .filter(|p| p.kind == forms.profile_kind)
+            .filter(|p| {
+                !p.is_vnc()
+                    || (forms.original_vnc == VncBaseline::from_profile(p)
+                        && forms
+                            .original_vnc
+                            .as_ref()
+                            .is_some_and(|v| v.matches_input(&forms, cx)))
+            })
     }
 
     fn refresh_protocol_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let saved = self.credential_profile();
+        let saved = self.credential_profile(cx);
         let forms = self.host_editor_forms_state().borrow();
         if let Some(port) = Self::default_port_for_kind(forms.profile_kind) {
             set_input_placeholder(&forms.port_input, port.to_string(), window, cx);
@@ -1472,6 +1567,7 @@ impl HostsController {
                     editor_revision: self.editor_revision.get(),
                     profile,
                     original_kind,
+                    original_vnc: forms.original_vnc,
                     original_rdp_route: (original_kind == Some(ProfileKind::Rdp))
                         .then_some(forms.original_rdp_route),
                 };
@@ -1897,6 +1993,9 @@ impl HostsController {
         forms.original_kind = profile.kind;
         forms.rdp_route = profile.rdp.clone().unwrap_or_default();
         forms.original_rdp_route = forms.rdp_route.clone();
+        forms.vnc_route = profile.vnc.clone().unwrap_or_default();
+        forms.original_vnc = VncBaseline::from_profile(profile);
+        forms.vnc_target_changed = false;
         forms.automatic_port = (profile.port == default_port).then_some(default_port);
     }
 
@@ -1970,6 +2069,9 @@ impl HostsController {
         forms.original_kind = ProfileKind::Ssh;
         forms.rdp_route = Default::default();
         forms.original_rdp_route = Default::default();
+        forms.vnc_route = Default::default();
+        forms.original_vnc = None;
+        forms.vnc_target_changed = false;
         forms.automatic_port = Some(22);
     }
 
@@ -2006,10 +2108,6 @@ impl HostsController {
             return;
         };
 
-        if profile.is_vnc() {
-            cx.emit(AppCommand::Feedback(i18n::string("vnc.unavailable")));
-            return;
-        }
         self.set_selected_profile(Some(index));
         self.populate_profile_inputs(&profile, managed_key_options, window, cx);
         self.set_host_editor_state(true, false);
@@ -2087,7 +2185,10 @@ impl HostsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        let Some(profile) = self.credential_profile().filter(|p| p.has_stored_password) else {
+        let Some(profile) = self
+            .credential_profile(cx)
+            .filter(|p| p.has_stored_password)
+        else {
             return Ok(());
         };
         let password_input = self.host_editor_forms().password_input;
@@ -2114,7 +2215,10 @@ impl HostsController {
             set_input_value(&password_input, "", window, cx);
             return;
         }
-        let Some(profile) = self.credential_profile().filter(|p| p.has_stored_password) else {
+        let Some(profile) = self
+            .credential_profile(cx)
+            .filter(|p| p.has_stored_password)
+        else {
             return;
         };
         let current_password = password_input.read(cx).value().to_string();
@@ -2173,7 +2277,7 @@ impl HostsController {
         let forms = self.host_editor_forms();
         let has_text = !forms.password_input.read(cx).value().is_empty();
         let has_stored_password = self
-            .credential_profile()
+            .credential_profile(cx)
             .is_some_and(|p| p.has_stored_password);
 
         if has_text || !has_stored_password {
@@ -2356,15 +2460,66 @@ impl HostsController {
                 ))
                 .into());
             }
-            if username.is_empty() && forms.profile_kind != ProfileKind::Telnet {
+            if username.is_empty()
+                && !matches!(forms.profile_kind, ProfileKind::Telnet | ProfileKind::Vnc)
+            {
                 return Err(ValidationFailure::required(i18n::string(
                     "errors.profile.validation.username_required",
                 ))
                 .into());
             }
         }
-        let saved = self.credential_profile();
+        let saved = self.credential_profile(cx);
         let prior_password = saved.as_ref().is_some_and(|p| p.has_stored_password);
+        if forms.profile_kind == ProfileKind::Vnc {
+            let port = port_text
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| ValidationFailure::invalid(i18n::string("vnc.invalid_target")))?;
+            if host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(ValidationFailure::invalid(i18n::string("vnc.invalid_target")).into());
+            }
+            if password.len() > 8 {
+                return Err(
+                    ValidationFailure::invalid(i18n::string("vnc.invalid_password")).into(),
+                );
+            }
+            let profiles = self.profiles();
+            let mut options = forms.vnc_route.clone();
+            if options.connection_mode == VncConnectionMode::Direct {
+                options.ssh_profile_id = None;
+            } else if !options.ssh_profile_id.as_ref().is_some_and(|id| {
+                !id.eq_ignore_ascii_case(&profile_id)
+                    && profiles.iter().any(|p| p.is_ssh() && p.id == *id)
+            }) {
+                return Err(
+                    ValidationFailure::required(i18n::string("rdp.desktop.choose_ssh")).into(),
+                );
+            }
+            let existing = profiles.iter().find(|p| p.id == profile_id);
+            if forms.original_vnc != existing.and_then(VncBaseline::from_profile) {
+                return Err(ValidationFailure::invalid(i18n::string("vnc.changed")).into());
+            }
+            return Ok(SessionProfile {
+                name,
+                group,
+                tags,
+                host,
+                port,
+                vnc: Some(options),
+                has_stored_password: !password.is_empty() || prior_password,
+                password,
+                icon: forms.icon.custom,
+                is_favorite: forms
+                    .icon
+                    .favorite
+                    .unwrap_or_else(|| existing.is_some_and(|p| p.is_favorite)),
+                last_connected_at: existing.and_then(|p| p.last_connected_at),
+                ..SessionProfile::blank_vnc(profile_id, 1)
+            });
+        }
         if forms.profile_kind == ProfileKind::Rdp {
             // Hidden SSH routes, key material and terminal fields must neither
             // affect validation nor be copied into a desktop profile.
@@ -3135,7 +3290,7 @@ impl HostsController {
         self.host_password_visible
     }
 
-    fn invalidate_deferred_editor_actions(&self) {
+    pub(in crate::ui) fn invalidate_deferred_editor_actions(&self) {
         self.pending_save.take();
         self.editor_revision
             .set(self.editor_revision.get().wrapping_add(1).max(1));
@@ -4179,6 +4334,175 @@ mod tests {
         std::fs::remove_file(store_path).unwrap();
     }
 
+    #[cfg(feature = "embedded-vnc")]
+    #[gpui_kit::test]
+    fn vnc_editor_saves_only_desktop_fields_and_validates_utf8_and_ssh(cx: &mut TestAppContext) {
+        use gpui_kit::ElementId;
+        cx.update(gpui_kit::init);
+        let catalog = Rc::new(CatalogFixture::default());
+        let mut ssh = SessionProfile::blank("entry", 1);
+        ssh.host = "entry.invalid".into();
+        ssh.username = "ssh-user".into();
+        catalog.profiles.replace(vec![ssh]);
+        let directory = tempfile::tempdir().unwrap();
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1350.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.set_reduce_motion(true);
+                cx.new(|cx| {
+                    let mut args = test_args(&catalog, catalog.profiles());
+                    args.session_store = Some(SessionStore::with_path(
+                        directory.path().join("sessions.toml"),
+                    ));
+                    let controller = cx.new(|cx| HostsController::new(args, window, cx));
+                    controller.update(cx, |owner, cx| owner.add_profile(vec![], window, cx));
+                    Harness { controller }
+                })
+            },
+        );
+        let owner = cx.update(|cx| harness.read(cx).controller.clone());
+        let forms = cx.update(|cx| owner.read(cx).host_editor_forms());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("host-editor-profile-kind-section", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let protocol = window.find_by_label("VNC").bounds().center();
+            window.pointer_move(protocol, None, cx);
+            window.pointer_down(protocol, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(protocol, gpui_kit::MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                owner.read(cx).host_editor_forms().profile_kind,
+                ProfileKind::Vnc
+            );
+            assert_eq!(forms.port_input.read(cx).value(), "5900");
+            assert!(
+                window
+                    .try_find(("input", forms.username_input.entity_id()))
+                    .is_none()
+            );
+            assert!(window.try_find("host-editor-test-connection").is_none());
+            assert!(window.try_find("host-editor-terminal").is_none());
+            set_input_value(&forms.name_input, "VNC Lab", window, cx);
+            set_input_value(&forms.host_input, "::1", window, cx);
+            set_input_value(&forms.username_input, "hidden", window, cx);
+            set_input_value(&forms.private_key_input, "unused", window, cx);
+            for port in ["0", "65536", ":1"] {
+                set_input_value(&forms.port_input, port, window, cx);
+                assert!(owner.read(cx).read_profile_save_draft(cx).is_err());
+            }
+            set_input_value(&forms.port_input, "5901", window, cx);
+            set_input_value(&forms.password_input, "密码123", window, cx);
+            assert!(owner.read(cx).read_profile_save_draft(cx).is_err());
+            set_input_value(&forms.password_input, "密码12", window, cx);
+            assert_eq!(
+                owner
+                    .read(cx)
+                    .read_profile_save_draft(cx)
+                    .unwrap()
+                    .password
+                    .len(),
+                8
+            );
+            set_input_value(&forms.password_input, "", window, cx);
+            window.click(
+                ElementId::from((
+                    ElementId::from("host-editor-vnc-route"),
+                    "item-1".to_string(),
+                )),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(owner.read(cx).read_profile_save_draft(cx).is_err());
+            owner
+                .read(cx)
+                .host_editor_forms_mut()
+                .vnc_route
+                .ssh_profile_id = Some("entry".into());
+            window.click("vnc.view_only", cx);
+            window.click("vnc.shared", cx);
+            window.click("host-editor-save", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(catalog.commits.get(), 1);
+        let saved = catalog.profiles().pop().unwrap();
+        assert!(saved.is_vnc() && saved.id.starts_with("vnc-"));
+        assert_eq!((saved.host.as_str(), saved.port), ("::1", 5901));
+        assert!(saved.username.is_empty() && saved.private_key_path.is_empty());
+        assert!(!saved.has_stored_password && saved.rdp.is_none());
+        let options = saved.vnc.unwrap();
+        assert_eq!(options.connection_mode, VncConnectionMode::SshTunnel);
+        assert_eq!(options.ssh_profile_id.as_deref(), Some("entry"));
+        assert!(options.view_only && !options.shared);
+    }
+
+    #[gpui_kit::test]
+    fn vnc_edit_clears_a_revealed_secret_and_rejects_a_concurrent_target_change(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let catalog = Rc::new(CatalogFixture::default());
+        let mut host = SessionProfile::blank_vnc("vnc-a", 1);
+        host.host = "127.0.0.1".into();
+        host.has_stored_password = true;
+        catalog.profiles.replace(vec![host.clone()]);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let args = test_args(&catalog, catalog.profiles());
+            let controller = cx.new(|cx| HostsController::new(args, window, cx));
+            Harness { controller }
+        });
+        let controller = view.read_with(cx, |view, _| view.controller.clone());
+        cx.update(|window, cx| {
+            controller.update(cx, |owner, cx| {
+                owner.open_profile_editor(0, vec![], window, cx);
+                let forms = owner.host_editor_forms();
+                assert!(owner.credential_profile(cx).is_some());
+                set_input_value(&forms.password_input, "previous", window, cx);
+                set_input_value(&forms.host_input, "other.invalid", window, cx);
+                owner.vnc_target_edited(window, cx);
+                assert!(forms.password_input.read(cx).value().is_empty());
+                assert!(owner.credential_profile(cx).is_none());
+                let draft = owner.read_profile_save_draft(cx).unwrap();
+                assert!(!draft.has_stored_password);
+                set_input_value(&forms.password_input, "new", window, cx);
+                set_input_value(&forms.port_input, "5901", window, cx);
+                owner.vnc_target_edited(window, cx);
+                assert_eq!(forms.password_input.read(cx).value().as_str(), "new");
+                let submission = HostSaveSubmission {
+                    original_vnc: forms.original_vnc.clone(),
+                    original_rdp_route: None,
+                    original_kind: Some(ProfileKind::Vnc),
+                    profile: draft,
+                    editor_revision: owner.editor_revision.get(),
+                    favorite_override: None,
+                };
+                host.port += 1;
+                assert!(
+                    rebase_host_submission(&owner.profile_service(), &[host.clone()], submission)
+                        .is_err()
+                );
+                owner.replace_profiles_from_application(vec![host]);
+                assert!(owner.read_profile_save_draft(cx).is_err());
+            });
+        });
+    }
+
     #[gpui_kit::test]
     fn rdp_editor_saves_device_and_display_choices_per_host(cx: &mut TestAppContext) {
         use gpui_kit::ElementId;
@@ -4354,6 +4678,7 @@ mod tests {
         let mut submission = HostSaveSubmission {
             editor_revision: 0,
             original_rdp_route: Some(RdpProfile::default()),
+            original_vnc: None,
             favorite_override: None,
             profile: draft,
             original_kind: Some(ProfileKind::Rdp),
@@ -4417,6 +4742,7 @@ mod tests {
             HostSaveSubmission {
                 editor_revision: 0,
                 original_rdp_route: None,
+                original_vnc: None,
                 favorite_override: None,
                 profile: submitted.clone(),
                 original_kind: Some(ProfileKind::Ssh),
@@ -4439,6 +4765,7 @@ mod tests {
                 HostSaveSubmission {
                     editor_revision: 0,
                     original_rdp_route: None,
+                    original_vnc: None,
                     favorite_override: None,
                     profile: submitted,
                     original_kind: Some(ProfileKind::Ssh)
@@ -4599,6 +4926,7 @@ mod tests {
             HostSaveSubmission {
                 editor_revision: 0,
                 original_rdp_route: None,
+                original_vnc: None,
                 favorite_override: None,
                 profile: draft,
                 original_kind: None,

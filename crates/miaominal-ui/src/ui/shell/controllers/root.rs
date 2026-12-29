@@ -590,8 +590,8 @@ impl AppView {
                                 this.controllers.keychain.read(cx).managed_keys(),
                             );
                             this.set_sidebar_section(super::SidebarSection::Hosts, cx);
-                            #[cfg(feature = "embedded-rdp")]
-                            this.sync_rdp_desktop(window, cx);
+                            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                            this.sync_desktop(window, cx);
                             editor_drawer::guard(
                                 &this.controllers.hosts,
                                 window,
@@ -641,8 +641,8 @@ impl AppView {
                             } else {
                                 this.set_sidebar_section(super::SidebarSection::Hosts, cx);
                             }
-                            #[cfg(feature = "embedded-rdp")]
-                            this.sync_rdp_desktop(window, cx);
+                            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                            this.sync_desktop(window, cx);
                             if this
                                 .controllers
                                 .hosts
@@ -786,6 +786,25 @@ impl AppView {
                     }
                 });
             }
+            #[cfg(feature = "embedded-vnc")]
+            TabOpenRequest::VncShortcut { profile_id } => {
+                let source = miaominal_services::embedded_vnc::DesktopSource::ssh(profile_id);
+                let entity = cx.entity();
+                let window_handle = self.controllers.hosts.read(cx).owner_window();
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, move |_, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.open_vnc_profile(
+                                source,
+                                None,
+                                crate::ui::shell::VncOpen::Shortcut,
+                                window,
+                                cx,
+                            );
+                        })
+                    });
+                });
+            }
             TabOpenRequest::RdpConnect {
                 profile_id,
                 options,
@@ -848,8 +867,8 @@ impl AppView {
                                     return;
                                 }
                                 this.set_sidebar_section(super::SidebarSection::PortForwarding, cx);
-                                #[cfg(feature = "embedded-rdp")]
-                                this.sync_rdp_desktop(window, cx);
+                                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                                this.sync_desktop(window, cx);
                                 this.controllers.forwarding.update(cx, |controller, cx| {
                                     controller.open_port_forward_panel_for_profile(
                                         &profile_id,
@@ -1240,6 +1259,7 @@ impl AppView {
                 Some(command) => self.defer_app_command(command.clone(), cx),
                 None => self.prompt_local_vault_unlock(cx),
             },
+            AppCommand::VaultUnlockCancelled => self.replace_deferred_command(None, cx),
             AppCommand::CredentialsChanged => {
                 let controller = self.controllers.settings.clone();
                 if let Some(result) = controller.update(cx, |controller, _| {
@@ -1311,14 +1331,47 @@ impl AppView {
         });
     }
 
-    fn set_deferred_app_command(&mut self, command: DeferredAppCommand) {
-        self.shell.status_message =
-            i18n::string("settings.sync.vault.access_required_error.message");
-        self.shell.deferred_app_command = Some(command);
+    // There is one unlock dialog per window. Superseding the action must
+    // retire the previous request just like cancelling the dialog does.
+    pub(in crate::ui::shell) fn replace_deferred_command(
+        &mut self,
+        command: Option<DeferredAppCommand>,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = std::mem::replace(&mut self.shell.deferred_app_command, command);
+        match previous {
+            Some(
+                DeferredAppCommand::SaveHostProfile | DeferredAppCommand::RevealHostPassword(_),
+            ) if !matches!(
+                self.shell.deferred_app_command,
+                Some(
+                    DeferredAppCommand::SaveHostProfile | DeferredAppCommand::RevealHostPassword(_)
+                )
+            ) =>
+            {
+                self.controllers
+                    .hosts
+                    .read(cx)
+                    .invalidate_deferred_editor_actions();
+            }
+            #[cfg(feature = "embedded-vnc")]
+            Some(DeferredAppCommand::Session(SessionDeferredCommand::EmbeddedVnc {
+                tab_id,
+                generation,
+                ..
+            })) => {
+                if let Some((view, _)) = self.vnc_tab(tab_id) {
+                    view.update(cx, |view, cx| view.cancel_unlock(generation, cx));
+                }
+            }
+            _ => {}
+        }
     }
 
     fn defer_app_command(&mut self, command: DeferredAppCommand, cx: &mut Context<Self>) {
-        self.set_deferred_app_command(command);
+        self.shell.status_message =
+            i18n::string("settings.sync.vault.access_required_error.message");
+        self.replace_deferred_command(Some(command), cx);
         self.open_local_vault_passphrase_popup_in_active_window(
             LocalVaultPassphrasePopupMode::PrimaryAction,
             cx,
@@ -1331,12 +1384,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_deferred_app_command(command);
-        self.open_local_vault_passphrase_popup(
-            LocalVaultPassphrasePopupMode::PrimaryAction,
-            window,
-            cx,
-        );
+        self.prompt_local_vault_unlock_for_action(command, window, cx);
     }
 }
 

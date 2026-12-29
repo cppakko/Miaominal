@@ -1,6 +1,15 @@
+#[cfg(feature = "embedded-rdp")]
+use super::desktop_tabs::DesktopView;
 use super::*;
-use crate::ui::{RdpDesktop, application::application_state, i18n};
-use miaominal_services::{RdpConnectionMode, RdpLaunchOptions, embedded_rdp::DesktopSource};
+#[cfg(feature = "embedded-rdp")]
+use crate::ui::contracts::workspace::DesktopSource;
+use crate::ui::i18n;
+#[cfg(feature = "embedded-rdp")]
+use crate::ui::{RdpDesktop, application::application_state};
+#[cfg(feature = "embedded-rdp")]
+use miaominal_services::{
+    RdpConnectionMode, RdpLaunchOptions, embedded_rdp::DesktopSource as RdpSource,
+};
 
 impl AppView {
     /// The status center operates on the same view as the tab. Look up the stable ID
@@ -18,8 +27,12 @@ impl AppView {
             };
             let activate = owner.downgrade();
             let retry = owner.downgrade();
-            let view = record.desktop.read(cx);
+            let view = &record.desktop;
+            let disconnect = owner.downgrade();
             let name = tab.title.clone();
+            let detail = view
+                .failure_message(cx)
+                .unwrap_or_else(|| tab.status.clone());
             rows = rows.child(
                 h_flex()
                     .gap_2()
@@ -29,7 +42,7 @@ impl AppView {
                             .min_w_0()
                             .flex_1()
                             .child(div().truncate().child(name))
-                            .child(div().text_sm().truncate().child(tab.status.clone())),
+                            .child(div().text_sm().truncate().child(detail)),
                     )
                     .child(
                         Button::new(("rdp-show", id.raw()))
@@ -47,7 +60,24 @@ impl AppView {
                                 });
                             }),
                     )
-                    .when(!view.is_running() && !view.needs_attention(), |row| {
+                    .when(view.is_running(cx), |row| {
+                        row.child(
+                            Button::new(("desktop-disconnect", id.raw()))
+                                .ghost()
+                                .compact()
+                                .label(i18n::string("rdp.disconnect"))
+                                .on_click(move |_, window, cx| {
+                                    let _ = disconnect.update(cx, |this, cx| {
+                                        if let Some(tab) = this.shell.desktops.get(&id)
+                                            && tab.desktop.is_running(cx)
+                                        {
+                                            tab.desktop.disconnect(window, cx);
+                                        }
+                                    });
+                                }),
+                        )
+                    })
+                    .when(view.can_reconnect(cx), |row| {
                         row.child(
                             Button::new(("rdp-reconnect", id.raw()))
                                 .ghost()
@@ -58,9 +88,9 @@ impl AppView {
                                         let Some(tab) = this.shell.desktops.get(&id) else {
                                             return;
                                         };
-                                        let view = tab.desktop.read(cx);
-                                        if !view.is_running() && !view.needs_attention() {
-                                            this.open_embedded_profile(
+                                        let view = &tab.desktop;
+                                        if view.can_reconnect(cx) {
+                                            this.open_desktop_source(
                                                 tab.source.clone(),
                                                 Some(id),
                                                 window,
@@ -85,9 +115,10 @@ impl AppView {
     }
 
     /// Resolve by ID again after unlock and reopen. Never reuse a closed view's credentials.
+    #[cfg(feature = "embedded-rdp")]
     pub(super) fn open_embedded_profile(
         &mut self,
-        source: DesktopSource,
+        source: RdpSource,
         tab_id: Option<TabId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -148,18 +179,22 @@ impl AppView {
                 .shell
                 .desktops
                 .get(&tab_id)
-                .filter(|tab| tab.source == source)
+                .filter(|tab| tab.source == DesktopSource::Rdp(source.clone()))
             else {
                 return;
             };
-            (tab_id, tab.desktop.clone())
+            match &tab.desktop {
+                DesktopView::Rdp(view) => (tab_id, view.clone()),
+                #[cfg(feature = "embedded-vnc")]
+                DesktopView::Vnc(_) => return,
+            }
         } else {
             let runtime = self.controllers.settings.read(cx).runtime();
             let desktop = cx.new(|cx| RdpDesktop::new(runtime, window, cx));
-            let id = self.insert_rdp_tab(
-                source.clone(),
+            let id = self.insert_desktop_tab(
+                DesktopSource::Rdp(source.clone()),
                 target.name.clone(),
-                desktop.clone(),
+                DesktopView::Rdp(desktop.clone()),
                 window,
                 cx,
             );
@@ -189,9 +224,10 @@ impl AppView {
         });
     }
 
+    #[cfg(feature = "embedded-rdp")]
     pub(super) fn external_rdp_profile(
         &mut self,
-        source: DesktopSource,
+        source: RdpSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

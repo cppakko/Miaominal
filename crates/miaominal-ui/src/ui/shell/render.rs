@@ -23,9 +23,9 @@ impl PrimaryViewTransitionRenderState {
     // A desktop must never stay mounted as the outgoing view. It would
     // continue painting and participate in input handling after a tab switch.
     fn incoming_only(self) -> bool {
-        #[cfg(feature = "embedded-rdp")]
-        if matches!(self.from, PrimaryViewKind::Rdp(_))
-            || matches!(self.to, PrimaryViewKind::Rdp(_))
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        if matches!(self.from, PrimaryViewKind::Desktop(_))
+            || matches!(self.to, PrimaryViewKind::Desktop(_))
         {
             return self.animating;
         }
@@ -139,10 +139,10 @@ impl Render for AppView {
             self.workspace.primary_view_transition = None;
             window.request_animation_frame();
         }
-        #[cfg(feature = "embedded-rdp")]
-        let immersive = matches!(desired_primary_view, PrimaryViewKind::Rdp(id)
-            if self.shell.desktops[&id].desktop.read(cx).is_immersive());
-        #[cfg(not(feature = "embedded-rdp"))]
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        let immersive = matches!(desired_primary_view, PrimaryViewKind::Desktop(id)
+            if self.shell.desktops[&id].desktop.is_immersive(cx));
+        #[cfg(not(any(feature = "embedded-rdp", feature = "embedded-vnc")))]
         let immersive = false;
         let has_active_session = matches!(desired_primary_view, PrimaryViewKind::Terminal(_));
         let edge_to_edge = !matches!(
@@ -494,9 +494,9 @@ impl AppView {
     }
 
     fn desired_primary_view_kind(&self, cx: &App) -> PrimaryViewKind {
-        #[cfg(feature = "embedded-rdp")]
-        if let Some(tab_id) = self.active_rdp_tab_id() {
-            return PrimaryViewKind::Rdp(tab_id);
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        if let Some(tab_id) = self.active_desktop_tab_id() {
+            return PrimaryViewKind::Desktop(tab_id);
         }
         if self.has_active_session()
             && let Some(tab_id) = self.active_terminal_tab_id(cx)
@@ -514,8 +514,8 @@ impl AppView {
     fn primary_view_exists(&self, view: PrimaryViewKind, cx: &App) -> bool {
         match view {
             PrimaryViewKind::Sidebar(_) => true,
-            #[cfg(feature = "embedded-rdp")]
-            PrimaryViewKind::Rdp(tab_id) => self.shell.desktops.contains_key(&tab_id),
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            PrimaryViewKind::Desktop(tab_id) => self.shell.desktops.contains_key(&tab_id),
             PrimaryViewKind::Terminal(tab_id) => self
                 .session_tab(tab_id, cx)
                 .is_some_and(|session| session.purpose() == SessionPurpose::Terminal),
@@ -532,8 +532,8 @@ impl AppView {
             PrimaryViewKind::Terminal(tab_id) | PrimaryViewKind::Sftp(tab_id) => {
                 self.workspace.tabs.index_of(tab_id)
             }
-            #[cfg(feature = "embedded-rdp")]
-            PrimaryViewKind::Rdp(tab_id) => self.workspace.tabs.index_of(tab_id),
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            PrimaryViewKind::Desktop(tab_id) => self.workspace.tabs.index_of(tab_id),
             PrimaryViewKind::Sidebar(_) => None,
         }
     }
@@ -619,11 +619,11 @@ impl AppView {
                     PrimaryViewKind::Sidebar(SidebarSection::Hosts) | PrimaryViewKind::Terminal(_),
                     PrimaryViewKind::Sftp(id),
                 ) => self.controllers.sftp.read(cx).is_opening(id),
-                #[cfg(feature = "embedded-rdp")]
+                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                 (
                     PrimaryViewKind::Sidebar(SidebarSection::Hosts) | PrimaryViewKind::Terminal(_),
-                    PrimaryViewKind::Rdp(id),
-                ) => self.shell.desktops[&id].desktop.read(cx).is_opening(),
+                    PrimaryViewKind::Desktop(id),
+                ) => self.shell.desktops[&id].desktop.is_opening(cx),
                 _ => false,
             };
             if connection_open || self.should_animate_primary_view_transition(from, desired) {
@@ -668,12 +668,12 @@ impl AppView {
                             && !self.controllers.session.read(cx).shows_ssh_failure(id))
                 }),
                 PrimaryViewKind::Sftp(id) => self.controllers.sftp.read(cx).opening_interrupted(id),
-                #[cfg(feature = "embedded-rdp")]
-                PrimaryViewKind::Rdp(id) => self
+                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                PrimaryViewKind::Desktop(id) => self
                     .shell
                     .desktops
                     .get(&id)
-                    .is_none_or(|tab| tab.desktop.read(cx).needs_attention()),
+                    .is_none_or(|tab| tab.desktop.needs_attention(cx)),
                 PrimaryViewKind::Sidebar(_) => false,
             };
         if eased >= 1.0
@@ -875,12 +875,9 @@ impl AppView {
                     edge_to_edge: false,
                 },
             ),
-            #[cfg(feature = "embedded-rdp")]
-            PrimaryViewKind::Rdp(tab_id) => (
-                self.shell.desktops[&tab_id]
-                    .desktop
-                    .clone()
-                    .into_any_element(),
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+            PrimaryViewKind::Desktop(tab_id) => (
+                self.shell.desktops[&tab_id].desktop.element(),
                 PrimarySurfaceRenderState {
                     has_active_session: false,
                     edge_to_edge: true,
@@ -1732,11 +1729,11 @@ impl AppView {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "embedded-rdp")]
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     #[test]
-    fn rdp_tab_switch_only_mounts_the_selected_view() {
-        use PrimaryViewKind::{Rdp, Sftp, Terminal};
-        let desktop = Rdp(TabId::new(1));
+    fn desktop_tab_switch_only_mounts_the_selected_view() {
+        use PrimaryViewKind::{Desktop, Sftp, Terminal};
+        let desktop = Desktop(TabId::new(1));
         let second = TabId::new(2);
         let transition = |from, to| PrimaryViewTransitionRenderState {
             from,
@@ -1744,7 +1741,7 @@ mod tests {
             visibility: 0.5,
             animating: true,
         };
-        for other in [Terminal(second), Sftp(second), Rdp(second)] {
+        for other in [Terminal(second), Sftp(second), Desktop(second)] {
             assert!(transition(desktop, other).incoming_only());
             assert!(transition(other, desktop).incoming_only());
         }

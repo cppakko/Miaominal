@@ -73,8 +73,8 @@ fn tab_kind_can_open_in_new_window(
             session_purpose == Some(SessionPurpose::Terminal)
         }
         TabKindTag::Hosts => top_level_tab_count > 1,
-        #[cfg(feature = "embedded-rdp")]
-        TabKindTag::Rdp => false,
+        #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+        TabKindTag::Desktop => false,
     }
 }
 

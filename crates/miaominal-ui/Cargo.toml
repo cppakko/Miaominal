@@ -107,6 +107,8 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
+rand.workspace = true
+russh.workspace = true
 keyring.workspace = true
 keyring-core = "1"
 gpui-kit = { workspace = true, features = ["test-support"] }

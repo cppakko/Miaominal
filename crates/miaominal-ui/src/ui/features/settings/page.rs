@@ -45,6 +45,8 @@ pub(super) enum SettingsGroupId {
     Tabs,
     Proxies,
     Rdp,
+    #[cfg(feature = "embedded-vnc")]
+    Vnc,
     Import,
     SshBridgeIntegration,
     SshBridgeSecurityPolicy,
@@ -605,6 +607,37 @@ fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
                 )),
             ]),
     ];
+    #[cfg(feature = "embedded-vnc")]
+    let (group_ids, groups) = {
+        let (mut ids, mut groups) = (group_ids, groups);
+        ids.push(SettingsGroupId::Vnc);
+        groups.push(
+            SettingGroup::new()
+                .title(i18n::string("vnc.title"))
+                .description(i18n::string("vnc.preferences"))
+                .items(vec![
+                    switch_setting(
+                        &settings,
+                        "vnc.actual_default",
+                        |owner| owner.settings().vnc_actual_size,
+                        |owner, value, cx| {
+                            owner.settings_store.update(|s| s.vnc_actual_size = value);
+                            cx.notify();
+                        },
+                    ),
+                    switch_setting(
+                        &settings,
+                        "vnc.read_only_default",
+                        |owner| owner.settings().vnc_view_only,
+                        |owner, value, cx| {
+                            owner.settings_store.update(|s| s.vnc_view_only = value);
+                            cx.notify();
+                        },
+                    ),
+                ]),
+        );
+        (ids, groups)
+    };
     let page = SettingPage::new(i18n::string("settings.pages.connections.title"))
         .description(i18n::string("settings.pages.connections.description"))
         .resettable(false)

@@ -11,7 +11,7 @@ mod surface;
 mod toolbar;
 mod tunnel;
 
-use super::desktop::{self, Viewport};
+use super::desktop::{self, DesktopEvent, Viewport};
 use crate::ui::i18n::{string as tr, string_args};
 use authentication::Prompt;
 use gpui_kit::{
@@ -35,17 +35,6 @@ use surface::Screen;
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
-pub(in crate::ui) enum DesktopEvent {
-    Status(String),
-    Connected,
-    Interrupted(String),
-    ChromeChanged,
-    Close,
-    Feedback(String),
-    OverlayDismissed(crate::ui::contracts::overlay::OverlaySnapshot),
-    Reconnect,
-    External,
-}
 impl EventEmitter<DesktopEvent> for Desktop {}
 
 pub struct Desktop {

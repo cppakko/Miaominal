@@ -214,6 +214,14 @@ impl LocalVaultRootExt for AppView {
                 SessionDeferredCommand::EmbeddedRdp { source, tab_id } => {
                     self.open_embedded_profile(source, tab_id, window, cx);
                 }
+                #[cfg(feature = "embedded-vnc")]
+                SessionDeferredCommand::EmbeddedVnc {
+                    tab_id,
+                    generation,
+                    ask_password,
+                } => {
+                    self.resume_vnc(tab_id, generation, ask_password, window, cx);
+                }
                 SessionDeferredCommand::RestartRdp(id) => {
                     self.controllers.session.update(cx, |controller, cx| {
                         controller.rdp_action(
@@ -607,7 +615,7 @@ impl LocalVaultRootExt for AppView {
                 } = unlock_result;
 
                 self.apply_local_vault_transition(transition, cx);
-                self.shell.deferred_app_command = None;
+                self.replace_deferred_command(None, cx);
                 let settings = self.controllers.settings.clone();
                 self.shell.status_message = settings.update(cx, |controller, cx| {
                     controller.finish_local_vault_unlock_without_window(&sync_secret_inputs, cx)

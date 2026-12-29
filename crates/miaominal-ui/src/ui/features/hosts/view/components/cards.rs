@@ -133,7 +133,9 @@ pub(in crate::ui::features::hosts) fn host_card(
         tooltip.push_str(&format!(" · {}", tags.join(", ")));
     }
     let connect_label = i18n::string_args(
-        if profile.is_rdp() {
+        if profile.is_vnc() {
+            "vnc.open"
+        } else if profile.is_rdp() {
             "hosts.home.open_rdp"
         } else {
             "hosts.home.connect_name"
@@ -158,13 +160,17 @@ pub(in crate::ui::features::hosts) fn host_card(
                 .font_weight(FontWeight::MEDIUM)
                 .child(name),
         )
-        .when(profile.is_rdp(), |row| {
+        .when(profile.is_remote_desktop(), |row| {
             row.child(
                 div()
                     .flex_shrink_0()
                     .text_size(space(12.0))
                     .text_color(colors.muted)
-                    .child(i18n::string("hosts.editor.profile_kinds.rdp")),
+                    .child(i18n::string(if profile.is_vnc() {
+                        "vnc.protocol"
+                    } else {
+                        "hosts.editor.profile_kinds.rdp"
+                    })),
             )
         })
         .when(list && show_group && layout.width >= 466.0, |row| {
