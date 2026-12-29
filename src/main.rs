@@ -96,6 +96,8 @@ fn init_logging() {
     };
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_filter))
+        // vnc-rs traces server-provided names, messages and decoder errors.
+        .filter_module("vnc", log::LevelFilter::Off)
         .init();
 }
 

@@ -1,0 +1,40 @@
+name: VNC prototype
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/vnc.yml"
+      - "crates/miaominal-vnc/**"
+      - "crates/miaominal-ui/examples/vnc.rs"
+      - "crates/miaominal-services/tests/forward_desktop.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, ubuntu-22.04, ubuntu-22.04-arm, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libasound2-dev libdbus-1-dev \
+            libfontconfig-dev libgit2-dev libgtk-3-dev libayatana-appindicator3-dev \
+            libsecret-1-dev libsqlite3-dev libssl-dev libva-dev libvulkan1 \
+            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev pkg-config
+      - run: cargo test --locked -p miaominal-vnc
+      - run: cargo test --locked -p miaominal-services --features embedded-vnc --test forward_desktop vnc_over_direct_tcpip
+      - run: cargo build --locked -p miaominal-ui --example vnc --features embedded-vnc
+      - run: cargo test --locked -p miaominal-ui --example vnc --features embedded-vnc

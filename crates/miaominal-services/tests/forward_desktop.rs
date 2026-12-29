@@ -1290,3 +1290,92 @@ fn rdp_reconnect_falls_back_when_the_pinned_port_was_taken() {
     connection.thread.take().unwrap().join().unwrap();
     wait_for_port_release(&runtime, port);
 }
+
+#[cfg(feature = "embedded-vnc")]
+#[test]
+fn vnc_over_direct_tcpip_receives_pixels_and_closes_idle_channel() {
+    use miaominal_services::embedded_vnc::{Input, Session, Status, Update};
+    use miaominal_ssh::ProfileConnector;
+    use zeroize::Zeroizing;
+
+    let runtime = Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let ssh = TestForwardServer::start(&runtime).await;
+            let known = KnownHostsStore::with_path(directory.path().join("known_hosts"));
+            known.learn("127.0.0.1", ssh.port, &ssh.public_key).unwrap();
+            let profile = password_profile("vnc-route", "route", ssh.port);
+            let route =
+                ProfileConnector::new(vec![profile.clone()], vec![], memory_secrets(), known)
+                    .connect_bridge(profile)
+                    .await
+                    .unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let channel = route
+                .open_direct_tcpip("127.0.0.1".into(), port.into(), "127.0.0.1".into(), 0)
+                .await
+                .unwrap();
+            let (mut session, mut updates) = Session::over_stream(
+                runtime.handle(),
+                channel.into_stream(),
+                Zeroizing::new("rfb-test".into()),
+            )
+            .unwrap();
+            let (mut peer, _) = listener.accept().await.unwrap();
+            peer.write_all(b"RFB 003.008\n").await.unwrap();
+            let mut banner = [0; 12];
+            peer.read_exact(&mut banner).await.unwrap();
+            assert_eq!(&banner, b"RFB 003.008\n");
+            peer.write_all(&[2, 1, 2]).await.unwrap();
+            assert_eq!(peer.read_u8().await.unwrap(), 2);
+            peer.write_all(&[42; 16]).await.unwrap();
+            peer.read_exact(&mut [0; 16]).await.unwrap();
+            peer.write_u32(0).await.unwrap();
+            assert_eq!(peer.read_u8().await.unwrap(), 1);
+            // ServerInit, one BGRA pixel, no desktop name.
+            peer.write_all(&[
+                0, 1, 0, 1, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+            ])
+            .await
+            .unwrap();
+            peer.read_exact(&mut [0; 20]).await.unwrap();
+            assert_eq!(peer.read_u16().await.unwrap(), 0x0200);
+            let encodings = peer.read_u16().await.unwrap();
+            peer.read_exact(&mut vec![0; usize::from(encodings) * 4])
+                .await
+                .unwrap();
+            peer.read_exact(&mut [0; 10]).await.unwrap();
+            peer.write_all(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 2, 3, 0])
+                .await
+                .unwrap();
+            loop {
+                match updates.next().await.unwrap() {
+                    Update::Image(frame) => {
+                        assert_eq!(frame.bgra, [1, 2, 3, 255]);
+                        break;
+                    }
+                    Update::State(Status::Failed(err)) => panic!("{err}"),
+                    _ => {}
+                }
+            }
+            peer.read_exact(&mut [0; 10]).await.unwrap();
+            session
+                .send(Input::Key {
+                    keysym: 97,
+                    down: true,
+                })
+                .unwrap();
+            session.send(Input::Release).unwrap();
+            let mut keys = [0; 16];
+            peer.read_exact(&mut keys).await.unwrap();
+            assert_eq!(keys, [4, 1, 0, 0, 0, 0, 0, 97, 4, 0, 0, 0, 0, 0, 0, 97]);
+            drop(session);
+            assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+            route.disconnect().await;
+        })
+        .await
+        .expect("RFB over SSH stalled");
+    });
+}

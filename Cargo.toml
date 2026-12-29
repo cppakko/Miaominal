@@ -27,6 +27,7 @@ members = [
     "crates/miaominal-terminal",
     "crates/miaominal-ui",
     "crates/miaominal-uniffi-bindgen",
+    "crates/miaominal-vnc",
 ]
 resolver = "3"
 
@@ -100,12 +101,15 @@ tray-icon = { version = "0.24.2", default-features = false }
 unicode-segmentation = "1.13.3"
 uniffi = "0.32.1"
 uuid = { version = "1.23.4", features = ["v4"] }
+vnc = { package = "vnc-rs", version = "=0.6.1" }
+xkeysym = "0.2.1"
 zeroize = "1.9.1"
 winresource = "0.1"
 
 [features]
 default = ["embedded-rdp"]
 embedded-rdp = ["miaominal-ui/embedded-rdp"]
+embedded-vnc = ["miaominal-ui/embedded-vnc"]
 
 [dependencies]
 miaominal-core = { path = "crates/miaominal-core" }
