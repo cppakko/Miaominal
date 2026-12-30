@@ -1,5 +1,5 @@
 use crate::{
-    Cursor, Failure, Frame, Input, connect,
+    Auth, Cursor, Failure, Frame, Input, TlsConfig, connect,
     framebuffer::Framebuffer,
     input,
 };
@@ -289,6 +289,17 @@ impl Session {
         password: Zeroizing<String>,
         options: SessionOptions,
     ) -> Result<(Self, Updates), Failure> {
+        Self::direct_with_auth(runtime, host, port, Auth::VncPassword(password), options, None)
+    }
+
+    pub fn direct_with_auth(
+        runtime: &Handle,
+        host: &str,
+        port: u16,
+        auth: Auth,
+        options: SessionOptions,
+        tls: Option<TlsConfig>,
+    ) -> Result<(Self, Updates), Failure> {
         let host = host.trim().to_owned();
         if host.is_empty() || port == 0 {
             return Err(Failure::InvalidTarget);
@@ -312,8 +323,9 @@ impl Session {
                 })?;
                 Ok(stream)
             },
-            password,
+            auth,
             options,
+            tls,
         )
     }
 
@@ -337,21 +349,33 @@ impl Session {
     where
         S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
     {
-        Self::start(runtime, async move { Ok(stream) }, password, options)
+        Self::over_stream_with_auth(runtime, stream, Auth::VncPassword(password), options, None)
+    }
+
+    pub fn over_stream_with_auth<S>(
+        runtime: &Handle,
+        stream: S,
+        auth: Auth,
+        options: SessionOptions,
+        tls: Option<TlsConfig>,
+    ) -> Result<(Self, Updates), Failure>
+    where
+        S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
+    {
+        Self::start(runtime, async move { Ok(stream) }, auth, options, tls)
     }
 
     fn start<S>(
         runtime: &Handle,
         transport: impl Future<Output = Result<S, Failure>> + Send + 'static,
-        password: Zeroizing<String>,
+        auth: Auth,
         options: SessionOptions,
+        tls: Option<TlsConfig>,
     ) -> Result<(Self, Updates), Failure>
     where
         S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
     {
-        if !(1..=8).contains(&password.len()) {
-            return Err(Failure::InvalidPassword);
-        }
+        auth.validate()?;
         let input = InputQueue::new();
         let events = input.clone();
         let (stop, mut cancel) = oneshot::channel();
@@ -372,12 +396,7 @@ impl Session {
                 let _ = states.send(Status::Connecting);
                 let stream = transport.await?;
                 let _ = states.send(Status::Handshaking);
-                timeout(
-                    Duration::from_secs(20),
-                    connect::handshake(stream, password, options.shared),
-                )
-                .await
-                .map_err(|_| Failure::HandshakeTimeout)?
+                connect::handshake(stream, auth, options.shared, tls).await
             };
             let mut client = tokio::select! {
                 biased;

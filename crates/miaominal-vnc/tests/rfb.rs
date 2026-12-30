@@ -749,5 +749,227 @@ async fn dynamic_resize_sends_set_desktop_size_after_extended_layout_announcemen
     .unwrap();
 }
 
+#[tokio::test]
+async fn apple_ard_authenticates_and_transfers_pixels_and_input() {
+    use aes::{
+        Aes128,
+        cipher::{BlockDecrypt, KeyInit, generic_array::GenericArray},
+    };
+    use md5::{Digest, Md5};
+    use miaominal_vnc::Auth;
+    use num_bigint::BigUint;
+
+    timeout(Duration::from_secs(5), async {
+        let (local, mut peer) = duplex(8192);
+        let (mut session, mut updates) = Session::over_stream_with_auth(
+            &Handle::current(),
+            local,
+            Auth::AppleArd {
+                username: Zeroizing::new("macuser".into()),
+                password: Zeroizing::new("long-ard-password-over-8-bytes".into()),
+            },
+            SessionOptions::default(),
+            None,
+        )
+        .unwrap();
+        handshake_started(&mut updates).await;
+        // Apple Screen Sharing advertises RFB 003.889 and offers type 30 (ARD).
+        peer.write_all(b"RFB 003.889\n").await.unwrap();
+        expect(&mut peer, V38).await;
+        peer.write_all(&[2, 1, 30]).await.unwrap();
+        expect(&mut peer, &[30]).await;
+
+        // 16-byte prime (2^127 - 1), generator = 2, server private = 7.
+        let p = (BigUint::from(1u8) << 127u32) - BigUint::from(1u8);
+        let g = BigUint::from(2u8);
+        let server_priv = BigUint::from(7u8);
+        let server_pub = g.modpow(&server_priv, &p);
+        let fixed16 = |v: &BigUint| {
+            let b = v.to_bytes_be();
+            let mut out = [0u8; 16];
+            out[16 - b.len()..].copy_from_slice(&b);
+            out
+        };
+        peer.write_u16(2).await.unwrap(); // generator
+        peer.write_u16(16).await.unwrap(); // key_len
+        peer.write_all(&fixed16(&p)).await.unwrap();
+        peer.write_all(&fixed16(&server_pub)).await.unwrap();
+
+        let mut enc_block = [0u8; 128];
+        peer.read_exact(&mut enc_block).await.unwrap();
+        let mut client_pub_bytes = [0u8; 16];
+        peer.read_exact(&mut client_pub_bytes).await.unwrap();
+        let client_pub = BigUint::from_bytes_be(&client_pub_bytes);
+        let shared = fixed16(&client_pub.modpow(&server_priv, &p));
+        let key: [u8; 16] = Md5::digest(shared).into();
+        let cipher = Aes128::new(GenericArray::from_slice(&key));
+        for chunk in enc_block.as_chunks_mut::<16>().0 {
+            cipher.decrypt_block(GenericArray::from_mut_slice(chunk));
+        }
+        let cstr = |slice: &[u8]| {
+            let nul = slice.iter().position(|&b| b == 0).unwrap();
+            std::str::from_utf8(&slice[..nul]).unwrap().to_owned()
+        };
+        assert_eq!(cstr(&enc_block[..64]), "macuser");
+        assert_eq!(cstr(&enc_block[64..]), "long-ard-password-over-8-bytes");
+
+        peer.write_u32(0).await.unwrap(); // SecurityResult OK
+        expect(&mut peer, &[1]).await; // ClientInit shared=true
+        peer.write_all(&[
+            0, 2, 0, 1, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+        ])
+        .await
+        .unwrap();
+        peer.read_exact(&mut [0; 20]).await.unwrap();
+        let _ = encodings(&mut peer).await;
+        expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 2, 0, 1]).await;
+        assert_eq!(state(&mut updates).await, Status::Connected);
+
+        session
+            .send(Input::Key {
+                keysym: 97,
+                down: true,
+            })
+            .unwrap();
+        expect(&mut peer, &[4, 1, 0, 0, 0, 0, 0, 97]).await;
+        drop(session);
+        // Verify ARD byte accounting flushes synthetic key release cleanly on drop.
+        expect(&mut peer, &[4, 0, 0, 0, 0, 0, 0, 97]).await;
+        assert_eq!(state(&mut updates).await, Status::Closed);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn vencrypt_x509vnc_prompts_certificate_and_encrypts_vnc_auth() {
+    use miaominal_vnc::{Auth, CertificateIssue, TlsConfig};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+    use tokio_rustls::TlsAcceptor;
+
+    // Test-only self-signed localhost P-256 certificate and PKCS#8 key.
+    const TEST_CERT_DER: &[u8] = &[
+        48, 130, 1, 53, 48, 129, 221, 160, 3, 2, 1, 2, 2, 9, 0, 163, 43, 250, 200, 94, 196, 96,
+        110, 48, 10, 6, 8, 42, 134, 72, 206, 61, 4, 3, 2, 48, 20, 49, 18, 48, 16, 6, 3, 85, 4, 3,
+        12, 9, 108, 111, 99, 97, 108, 104, 111, 115, 116, 48, 30, 23, 13, 50, 54, 49, 50, 51, 48,
+        48, 50, 49, 52, 53, 50, 90, 23, 13, 52, 48, 48, 57, 48, 55, 48, 50, 49, 52, 53, 50, 90, 48,
+        20, 49, 18, 48, 16, 6, 3, 85, 4, 3, 12, 9, 108, 111, 99, 97, 108, 104, 111, 115, 116, 48,
+        89, 48, 19, 6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 8, 42, 134, 72, 206, 61, 3, 1, 7, 3, 66,
+        0, 4, 72, 54, 203, 194, 199, 114, 240, 190, 122, 255, 158, 204, 241, 205, 51, 150, 103, 37,
+        172, 124, 159, 153, 87, 28, 51, 68, 98, 52, 5, 216, 43, 252, 214, 77, 135, 226, 131, 244,
+        222, 251, 10, 105, 179, 8, 142, 29, 32, 79, 42, 143, 0, 162, 53, 218, 216, 4, 204, 188,
+        225, 161, 214, 144, 184, 184, 163, 24, 48, 22, 48, 20, 6, 3, 85, 29, 17, 4, 13, 48, 11,
+        130, 9, 108, 111, 99, 97, 108, 104, 111, 115, 116, 48, 10, 6, 8, 42, 134, 72, 206, 61, 4,
+        3, 2, 3, 71, 0, 48, 68, 2, 32, 71, 87, 75, 251, 65, 178, 26, 170, 139, 72, 248, 156, 64,
+        105, 197, 70, 194, 19, 17, 72, 158, 26, 72, 203, 160, 18, 9, 32, 221, 170, 116, 63, 2, 32,
+        5, 193, 11, 175, 198, 248, 92, 94, 38, 28, 176, 148, 58, 219, 149, 55, 173, 129, 44, 144,
+        34, 82, 187, 31, 72, 128, 61, 229, 83, 242, 54, 86,
+    ];
+    const TEST_KEY_DER: &[u8] = &[
+        48, 129, 135, 2, 1, 0, 48, 19, 6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 8, 42, 134, 72, 206,
+        61, 3, 1, 7, 4, 109, 48, 107, 2, 1, 1, 4, 32, 171, 29, 254, 182, 21, 163, 222, 52, 82, 211,
+        49, 27, 201, 238, 232, 13, 148, 19, 113, 244, 237, 152, 114, 158, 197, 100, 94, 239, 142,
+        206, 100, 64, 161, 68, 3, 66, 0, 4, 72, 54, 203, 194, 199, 114, 240, 190, 122, 255, 158,
+        204, 241, 205, 51, 150, 103, 37, 172, 124, 159, 153, 87, 28, 51, 68, 98, 52, 5, 216, 43,
+        252, 214, 77, 135, 226, 131, 244, 222, 251, 10, 105, 179, 8, 142, 29, 32, 79, 42, 143, 0,
+        162, 53, 218, 216, 4, 204, 188, 225, 161, 214, 144, 184, 184,
+    ];
+
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let server_config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(TEST_CERT_DER.to_vec())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(TEST_KEY_DER.to_vec())),
+        )
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(server_config));
+
+    for approve in [false, true] {
+        let acceptor = acceptor.clone();
+        timeout(Duration::from_secs(5), async move {
+            let (local, mut peer) = duplex(16384);
+            let (cert_tx, mut cert_rx) = mpsc::channel(1);
+            let (_session, mut updates) = Session::over_stream_with_auth(
+                &Handle::current(),
+                local,
+                Auth::VncPassword(Zeroizing::new("testonly".into())),
+                SessionOptions::default(),
+                Some(TlsConfig {
+                    server_name: "localhost".into(),
+                    endpoint: "localhost:5900".into(),
+                    prompts: cert_tx,
+                }),
+            )
+            .unwrap();
+            handshake_started(&mut updates).await;
+            peer.write_all(V38).await.unwrap();
+            expect(&mut peer, V38).await;
+            peer.write_all(&[2, 19, 2]).await.unwrap();
+            expect(&mut peer, &[19]).await; // Client selects VeNCrypt.
+            peer.write_all(&[0, 2]).await.unwrap(); // Server VeNCrypt 0.2.
+            expect(&mut peer, &[0, 2]).await;
+            peer.write_u8(0).await.unwrap(); // Version accepted.
+            // Subtypes: TLSVnc (258) and X509Vnc (261).
+            peer.write_u8(2).await.unwrap();
+            peer.write_u32(258).await.unwrap();
+            peer.write_u32(261).await.unwrap();
+            expect(&mut peer, &261_u32.to_be_bytes()).await;
+            peer.write_u8(1).await.unwrap(); // Ack: start TLS.
+
+            let mut tls_peer = acceptor.accept(peer).await.unwrap();
+            let prompt = cert_rx.recv().await.unwrap();
+            assert_eq!(prompt.endpoint, "localhost:5900");
+            assert_eq!(prompt.issue, CertificateIssue::UnknownIssuer);
+            assert!(!prompt.fingerprint.is_empty());
+
+            if !approve {
+                prompt.reject();
+                assert_eq!(
+                    state(&mut updates).await,
+                    Status::Failed(Failure::Certificate)
+                );
+                // Zero VNC auth bytes should be sent after rejection.
+                assert_eq!(tls_peer.read(&mut [0]).await.unwrap(), 0);
+                return;
+            }
+
+            prompt.accept_once();
+            // After TLS upgrade, X509Vnc immediately sends the 16-byte VncAuth challenge.
+            tls_peer.write_all(&[77; 16]).await.unwrap();
+            tls_peer.read_exact(&mut [0; 16]).await.unwrap();
+            tls_peer.write_u32(0).await.unwrap();
+            let mut shared = [0u8; 1];
+            tls_peer.read_exact(&mut shared).await.unwrap();
+            assert_eq!(shared, [1]);
+            tls_peer
+                .write_all(&[
+                    0, 1, 0, 1, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+                ])
+                .await
+                .unwrap();
+            tls_peer.read_exact(&mut [0; 22]).await.unwrap();
+            let count = tls_peer.read_u16().await.unwrap();
+            tls_peer
+                .read_exact(&mut vec![0; usize::from(count) * 4 + 10])
+                .await
+                .unwrap();
+            assert_eq!(state(&mut updates).await, Status::Connected);
+            tls_peer
+                .write_all(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 4, 5, 6, 0])
+                .await
+                .unwrap();
+            let frame = next_frame(&mut updates).await;
+            assert_eq!(frame.to_bgra(), [4, 5, 6, 255]);
+        })
+        .await
+        .unwrap();
+    }
+}
+
 #[path = "rfb/endurance.rs"]
 mod endurance;

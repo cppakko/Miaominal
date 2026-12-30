@@ -8,10 +8,11 @@ use std::{
 use tokio::sync::{mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
-pub use miaominal_core::profile::VncConnectionMode;
+pub use miaominal_core::profile::{VncAuthMode, VncConnectionMode};
 pub use miaominal_vnc::{
-    Cursor, Failure, Frame, Frames, Input, MAX_CLIPBOARD_BYTES, Media, Session, SessionOptions,
-    Status, TILE_SIZE, TilePatch, Update, Updates,
+    Auth, CertificateIssue, CertificatePrompt, Cursor, Failure, Frame, Frames, Input,
+    MAX_CLIPBOARD_BYTES, Media, Session, SessionOptions, Status, TILE_SIZE, TilePatch, TlsConfig,
+    Update, Updates,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub struct DesktopTarget {
     pub name: String,
     pub host: String,
     pub port: u16,
+    pub username: String,
     pub options: VncProfile,
     pub has_stored_password: bool,
     pub(crate) route: Vec<crate::vnc_service::Hop>,
@@ -75,6 +77,7 @@ impl DesktopTarget {
         self.source == other.source
             && self.host == other.host
             && self.port == other.port
+            && self.username == other.username
             && self.options == other.options
             && self.has_stored_password == other.has_stored_password
             && self.route == other.route
@@ -117,6 +120,11 @@ pub enum Stage {
 pub enum Prompt {
     Confirm(oneshot::Sender<bool>),
     Password(oneshot::Sender<Zeroizing<String>>),
+    ArdCredentials {
+        default_username: String,
+        reply: oneshot::Sender<(Zeroizing<String>, Zeroizing<String>)>,
+    },
+    Certificate(CertificatePrompt),
     HostKey(HostKeyRequest, oneshot::Sender<HostKeyDecision>),
     KeyboardInteractive(AuthenticationRequest, oneshot::Sender<Vec<String>>),
 }

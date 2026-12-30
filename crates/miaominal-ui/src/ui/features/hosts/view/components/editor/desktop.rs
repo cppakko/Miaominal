@@ -2,7 +2,9 @@
 //! terminal options, RDP settings or credentials from the entry host.
 use super::*;
 use crate::ui::{components::md3_switch, features::hosts::HostEditorForms};
-use miaominal_core::profile::{ProfileKind, SessionProfile, VncConnectionMode, VncProfile};
+use miaominal_core::profile::{
+    ProfileKind, SessionProfile, VncAuthMode, VncConnectionMode, VncProfile,
+};
 
 pub(super) fn ssh_picker(
     owner: &Entity<HostsController>,
@@ -97,7 +99,26 @@ pub(super) fn vnc_options(
 ) -> impl IntoElement {
     let route = &forms.vnc_route;
     let tunnel = route.connection_mode == VncConnectionMode::SshTunnel;
+    let ard = route.auth_mode == VncAuthMode::AppleArd;
     let route_owner = owner.clone();
+    let auth_owner = owner.clone();
+    let auth_control = SegmentedSwitch::new("host-editor-vnc-auth")
+        .selected_index(usize::from(ard))
+        .width(drawer::CONTENT_WIDTH)
+        .height(38.)
+        .padding(2.)
+        .item(i18n::string("vnc.auth_password"))
+        .item(i18n::string("vnc.auth_ard"))
+        .on_click(move |index, window, cx| {
+            auth_owner.update(cx, |owner, cx| {
+                owner.host_editor_forms_mut().vnc_route.auth_mode = if index == 1 {
+                    VncAuthMode::AppleArd
+                } else {
+                    VncAuthMode::Password
+                };
+                owner.vnc_target_edited(window, cx);
+            });
+        });
     let control = SegmentedSwitch::new("host-editor-vnc-route")
         .selected_index(usize::from(tunnel))
         .width(drawer::CONTENT_WIDTH)
@@ -128,6 +149,11 @@ pub(super) fn vnc_options(
             row.child(hint("vnc.unavailable"))
         })
         .child(hint("vnc.port_hint"))
+        .child(drawer::field(
+            i18n::string("settings.proxies.fields.auth_mode"),
+            auth_control,
+        ))
+        .when(ard, |body| body.child(hint("vnc.ard_hint")))
         .child(drawer::field(i18n::string("rdp.mode_label"), control))
         .when(tunnel, |body| {
             body.child(ssh_picker(

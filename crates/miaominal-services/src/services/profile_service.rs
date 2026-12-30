@@ -478,11 +478,20 @@ fn prepare_vnc_profile(
     profile: SessionProfile,
     sessions: &[SessionProfile],
 ) -> Result<SessionProfile> {
+    use miaominal_core::profile::VncAuthMode;
     let mut vnc = profile.vnc.ok_or_else(|| anyhow!("missing VNC settings"))?;
     let host = miaominal_core::profile::normalize_vnc_host(&profile.host)
         .ok_or_else(|| anyhow!("invalid VNC host"))?;
-    if profile.port == 0 || profile.password.len() > 8 {
-        return Err(anyhow!("invalid VNC address, port or password length"));
+    let max_password = match vnc.auth_mode {
+        VncAuthMode::Password => 8,
+        VncAuthMode::AppleArd => 63,
+    };
+    let username = match vnc.auth_mode {
+        VncAuthMode::Password => String::new(),
+        VncAuthMode::AppleArd => profile.username.trim().to_owned(),
+    };
+    if profile.port == 0 || profile.password.len() > max_password || username.len() > 63 {
+        return Err(anyhow!("invalid VNC address, port or credential length"));
     }
     if sessions.iter().any(|host| {
         host.id != profile.id
@@ -515,6 +524,7 @@ fn prepare_vnc_profile(
         tags: profile.tags,
         host: host.to_owned(),
         port: profile.port,
+        username,
         password: profile.password,
         vnc: Some(vnc),
         icon: profile.icon,

@@ -1,7 +1,8 @@
 //! Per-tab VNC lifetimes. Only this service resolves routes and credential slots.
 use crate::embedded_vnc::{
-    Connection, ConnectionFailure as Error, Control, DesktopSource, DesktopTarget, Event, Events,
-    Failure, Prompt, Session, SessionOptions, Signal, Stage, Status, VncConnectionMode,
+    Auth, CertificatePrompt, Connection, ConnectionFailure as Error, Control, DesktopSource,
+    DesktopTarget, Event, Events, Failure, Prompt, Session, SessionOptions, Signal, Stage, Status,
+    TlsConfig, VncAuthMode, VncConnectionMode,
 };
 use miaominal_core::{
     profile::{AuthMethod, SessionProfile, VncProfile},
@@ -90,16 +91,18 @@ impl Catalog {
 
     fn resolve(&self, source: &DesktopSource) -> Result<DesktopTarget, Error> {
         let profile = self.profile(&source.profile_id).ok_or(Error::Changed)?;
-        let (host, port, options, stored) = match &source.shortcut {
+        let (host, port, username, options, stored) = match &source.shortcut {
             None if profile.is_vnc() && profile.rdp.is_none() => (
                 profile.host.as_str(),
                 profile.port,
+                profile.username.trim().to_owned(),
                 profile.vnc.clone().ok_or(Error::Changed)?,
                 profile.has_stored_password,
             ),
             Some((host, port)) if profile.is_ssh() => (
                 host.as_str(),
                 *port,
+                String::new(),
                 VncProfile {
                     connection_mode: VncConnectionMode::SshTunnel,
                     ssh_profile_id: Some(profile.id.clone()),
@@ -151,6 +154,7 @@ impl Catalog {
             name: profile.connection_label(),
             host,
             port,
+            username,
             options,
             has_stored_password: stored,
             route,
@@ -306,6 +310,7 @@ impl VncService {
 
 struct Prepared {
     status: mpsc::UnboundedReceiver<Status>,
+    certs: mpsc::Receiver<CertificatePrompt>,
 }
 
 struct Attempt {
@@ -342,53 +347,83 @@ impl Attempt {
         Ok(())
     }
 
-    async fn password(&self, ask: bool) -> Result<Zeroizing<String>, Error> {
-        self.check()?;
-        let password = if ask || !self.target.has_stored_password {
-            self.ask(Prompt::Password).await?
-        } else {
-            let service = self.service.clone();
-            let id = self.id;
-            timeout(
-                USER_TIMEOUT,
-                self.service.runtime.spawn_blocking(move || {
-                    let _guard = miaominal_secrets::lock_sync_data();
-                    let (secrets, key) = {
-                        let state = service.state.lock().unwrap();
-                        let entry = state.active.get(&id).ok_or(Error::Changed)?;
-                        if entry.stop.borrow().is_some()
-                            || entry.target.source.shortcut.is_some()
-                            || !entry.target.has_stored_password
-                        {
-                            return Err(Error::Changed);
+    async fn stored_password(&self) -> Result<Zeroizing<String>, Error> {
+        let service = self.service.clone();
+        let id = self.id;
+        timeout(
+            USER_TIMEOUT,
+            self.service.runtime.spawn_blocking(move || {
+                let _guard = miaominal_secrets::lock_sync_data();
+                let (secrets, key) = {
+                    let state = service.state.lock().unwrap();
+                    let entry = state.active.get(&id).ok_or(Error::Changed)?;
+                    if entry.stop.borrow().is_some()
+                        || entry.target.source.shortcut.is_some()
+                        || !entry.target.has_stored_password
+                    {
+                        return Err(Error::Changed);
+                    }
+                    (
+                        state.secrets.clone(),
+                        entry.target.source.profile_id.clone(),
+                    )
+                };
+                secrets
+                    .get(&key, SecretKind::Password)
+                    .map_err(|error| {
+                        if SecretStore::is_locked_error(&error) {
+                            Error::Locked
+                        } else {
+                            Error::Credentials
                         }
+                    })?
+                    .map(Zeroizing::new)
+                    .ok_or(Error::Credentials)
+            }),
+        )
+        .await
+        .map_err(|_| Error::PromptTimeout)?
+        .map_err(|_| Error::Credentials)?
+    }
+
+    async fn credentials(&self, ask: bool) -> Result<Auth, Error> {
+        self.check()?;
+        let auth = match self.target.options.auth_mode {
+            VncAuthMode::Password => {
+                let password = if ask || !self.target.has_stored_password {
+                    self.ask(Prompt::Password).await?
+                } else {
+                    self.stored_password().await?
+                };
+                self.check()?;
+                if !(1..=8).contains(&password.len()) {
+                    return Err(Failure::InvalidPassword.into());
+                }
+                Auth::VncPassword(password)
+            }
+            VncAuthMode::AppleArd => {
+                let (username, password) =
+                    if ask || !self.target.has_stored_password || self.target.username.is_empty() {
+                        let default_username = self.target.username.clone();
+                        self.ask(|reply| Prompt::ArdCredentials {
+                            default_username,
+                            reply,
+                        })
+                        .await?
+                    } else {
                         (
-                            state.secrets.clone(),
-                            entry.target.source.profile_id.clone(),
+                            Zeroizing::new(self.target.username.clone()),
+                            self.stored_password().await?,
                         )
                     };
-                    secrets
-                        .get(&key, SecretKind::Password)
-                        .map_err(|error| {
-                            if SecretStore::is_locked_error(&error) {
-                                Error::Locked
-                            } else {
-                                Error::Credentials
-                            }
-                        })?
-                        .map(Zeroizing::new)
-                        .ok_or(Error::Credentials)
-                }),
-            )
-            .await
-            .map_err(|_| Error::PromptTimeout)?
-            .map_err(|_| Error::Credentials)??
+                self.check()?;
+                if !(1..=63).contains(&username.len()) || !(1..=63).contains(&password.len()) {
+                    return Err(Failure::InvalidCredentials.into());
+                }
+                Auth::AppleArd { username, password }
+            }
         };
-        self.check()?;
-        if !(1..=8).contains(&password.len()) {
-            return Err(Failure::InvalidPassword.into());
-        }
-        Ok(password)
+        Ok(auth)
     }
 
     async fn prepare(
@@ -406,17 +441,24 @@ impl Attempt {
             *route_slot = Some(self.ssh().await?);
         }
         // A temporary SSH shortcut always asks separately, after SSH authentication.
-        let password = self.password(ask).await?;
+        let auth = self.credentials(ask).await?;
         let (stream, drain) = self.transport(route_slot.as_ref()).await?;
         *drain_slot = drain;
         self.check()?;
+        let (cert_tx, certs) = mpsc::channel(1);
+        let tls = (self.target.options.auth_mode == VncAuthMode::Password).then(|| TlsConfig {
+            server_name: self.target.host.clone(),
+            endpoint: self.target.endpoint(),
+            prompts: cert_tx,
+        });
         let updates = {
             let mut inner = self.control.lock().unwrap();
-            let (session, updates) = Session::over_stream_with_options(
+            let (session, updates) = Session::over_stream_with_auth(
                 &self.service.runtime,
                 stream,
-                password,
+                auth,
                 inner.options,
+                tls,
             )?;
             inner.session = Some(session);
             updates
@@ -426,25 +468,44 @@ impl Attempt {
             .send(Signal::Frames(frames))
             .await
             .map_err(|_| Error::Cancelled)?;
-        Ok(Prepared { status })
+        Ok(Prepared { status, certs })
     }
 
-    async fn drive(&self, status: &mut mpsc::UnboundedReceiver<Status>) -> Result<(), Error> {
-        while let Some(status) = status.recv().await {
-            self.check()?;
-            let stage = match status {
-                Status::Connecting => continue,
-                Status::Handshaking => Stage::Handshaking,
-                Status::Connected => {
-                    self.connected.store(true, Ordering::Release);
-                    Stage::Connected
+    async fn drive(
+        &self,
+        status: &mut mpsc::UnboundedReceiver<Status>,
+        certs: &mut mpsc::Receiver<CertificatePrompt>,
+    ) -> Result<(), Error> {
+        let mut certs_open = true;
+        loop {
+            tokio::select! {
+                biased;
+                prompt = certs.recv(), if certs_open => match prompt {
+                    Some(prompt) => {
+                        self.check()?;
+                        self.event(Event::Prompt(Prompt::Certificate(prompt))).await?;
+                    }
+                    None => certs_open = false,
+                },
+                status = status.recv() => {
+                    let Some(status) = status else {
+                        return Err(Failure::Disconnected.into());
+                    };
+                    self.check()?;
+                    let stage = match status {
+                        Status::Connecting => continue,
+                        Status::Handshaking => Stage::Handshaking,
+                        Status::Connected => {
+                            self.connected.store(true, Ordering::Release);
+                            Stage::Connected
+                        }
+                        Status::Closed => return Ok(()),
+                        Status::Failed(e) => return Err(e.into()),
+                    };
+                    self.event(Event::Stage(stage)).await?;
                 }
-                Status::Closed => return Ok(()),
-                Status::Failed(e) => return Err(e.into()),
-            };
-            self.event(Event::Stage(stage)).await?;
+            }
         }
-        Err(Failure::Disconnected.into())
     }
 
     async fn run(self, ask: bool) {
@@ -463,12 +524,15 @@ impl Attempt {
             result = self.prepare(ask, &mut route, &mut drain) => result,
         };
         let result = match prepared {
-            Ok(Prepared { mut status }) => {
+            Ok(Prepared {
+                mut status,
+                mut certs,
+            }) => {
                 let result = tokio::select! {
                     biased;
                     reason = &mut cancelled => Err(reason),
                     _ = self.sender.closed() => Err(Error::Cancelled),
-                    result = self.drive(&mut status) => result,
+                    result = self.drive(&mut status, &mut certs) => result,
                 };
                 self.control.lock().unwrap().session.take();
                 // Keep the tunnel alive while the protocol writer releases keys.

@@ -52,12 +52,13 @@ pub fn normalize_vnc_host(input: &str) -> Option<&str> {
     Some(host)
 }
 
-/// Other mechanisms are deliberately rejected on deserialization.
+/// Other mechanisms (such as unauthenticated `none`) are deliberately rejected on deserialization.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum VncAuthMode {
     #[default]
     Password,
+    AppleArd,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -378,6 +379,7 @@ impl SessionProfile {
             && self.id == other.id
             && self.host == other.host
             && self.port == other.port
+            && self.username == other.username
             && self
                 .vnc
                 .as_ref()

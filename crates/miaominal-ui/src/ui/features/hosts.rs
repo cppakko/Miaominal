@@ -243,6 +243,7 @@ pub(in crate::ui) struct HostsController {
 struct VncBaseline {
     host: String,
     port: u16,
+    username: String,
     options: VncProfile,
     stored: bool,
 }
@@ -252,6 +253,7 @@ impl VncBaseline {
         profile.is_vnc().then(|| Self {
             host: profile.host.clone(),
             port: profile.port,
+            username: profile.username.clone(),
             options: profile.vnc.clone().unwrap_or_default(),
             stored: profile.has_stored_password,
         })
@@ -259,8 +261,14 @@ impl VncBaseline {
 
     fn matches_input(&self, forms: &HostEditorForms, cx: &App) -> bool {
         let options = &forms.vnc_route;
+        let username = if options.auth_mode == miaominal_core::profile::VncAuthMode::AppleArd {
+            forms.username_input.read(cx).value().trim().to_owned()
+        } else {
+            String::new()
+        };
         forms.host_input.read(cx).value().trim() == self.host
             && forms.port_input.read(cx).value().trim().parse::<u16>().ok() == Some(self.port)
+            && username == self.username
             && options.connection_mode == self.options.connection_mode
             && options.auth_mode == self.options.auth_mode
             && (options.connection_mode == VncConnectionMode::Direct
@@ -2481,13 +2489,28 @@ impl HostsController {
             let host = miaominal_core::profile::normalize_vnc_host(&host)
                 .ok_or_else(|| ValidationFailure::invalid(i18n::string("vnc.invalid_target")))?
                 .to_owned();
-            if password.len() > 8 {
-                return Err(
-                    ValidationFailure::invalid(i18n::string("vnc.invalid_password")).into(),
-                );
-            }
             let profiles = self.profiles();
             let mut options = forms.vnc_route.clone();
+            let vnc_username = match options.auth_mode {
+                miaominal_core::profile::VncAuthMode::Password => {
+                    if password.len() > 8 {
+                        return Err(ValidationFailure::invalid(i18n::string(
+                            "vnc.invalid_password",
+                        ))
+                        .into());
+                    }
+                    String::new()
+                }
+                miaominal_core::profile::VncAuthMode::AppleArd => {
+                    if username.len() > 63 || password.len() > 63 {
+                        return Err(ValidationFailure::invalid(i18n::string(
+                            "vnc.invalid_credentials",
+                        ))
+                        .into());
+                    }
+                    username
+                }
+            };
             if options.connection_mode == VncConnectionMode::Direct {
                 options.ssh_profile_id = None;
             } else if !options.ssh_profile_id.as_ref().is_some_and(|id| {
@@ -2508,6 +2531,7 @@ impl HostsController {
                 tags,
                 host,
                 port,
+                username: vnc_username,
                 vnc: Some(options),
                 has_stored_password: !password.is_empty() || prior_password,
                 password,

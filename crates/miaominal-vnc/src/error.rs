@@ -4,6 +4,8 @@ pub enum Failure {
     InvalidTarget,
     #[error("VNC requires a password of 1–8 bytes (UTF-8)")]
     InvalidPassword,
+    #[error("Apple Remote Desktop requires a username and password of 1–63 bytes each")]
+    InvalidCredentials,
     #[error("Could not connect to the VNC host")]
     Connect,
     #[error("Connection timed out")]
@@ -14,8 +16,10 @@ pub enum Failure {
     Handshake,
     #[error("The VNC server rejected the connection")]
     Rejected,
-    #[error("The server does not offer VNC password authentication")]
+    #[error("The server does not offer a supported VNC security type")]
     UnsupportedSecurity,
+    #[error("Could not verify the VNC server TLS certificate")]
+    Certificate,
     #[error("VNC authentication failed")]
     Authentication,
     #[error("Invalid or unsupported desktop image")]

@@ -472,10 +472,12 @@ impl HostsController {
         } else {
             AuthMethod::Password
         };
+        let vnc_ard = kind_layout.is_vnc()
+            && host_editor.vnc_route.auth_mode == miaominal_core::profile::VncAuthMode::AppleArd;
         let credentials_section = || {
             v_flex()
                 .gap_3()
-                .when(!kind_layout.is_vnc(), |column| {
+                .when(!kind_layout.is_vnc() || vnc_ard, |column| {
                     column.child(surface_text_input_stack(
                         i18n::string("hosts.editor.fields.username"),
                         host_editor.username_input.clone(),
@@ -514,7 +516,7 @@ impl HostsController {
                 })
                 .when(credential_auth_method == AuthMethod::Password, |this| {
                     this.child(surface_secret_text_input_stack(
-                        i18n::string(if kind_layout.is_vnc() {
+                        i18n::string(if kind_layout.is_vnc() && !vnc_ard {
                             "vnc.password"
                         } else {
                             "hosts.editor.fields.password"

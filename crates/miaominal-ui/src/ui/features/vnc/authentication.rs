@@ -3,12 +3,16 @@
 use super::*;
 use crate::ui::{
     components::{
-        BasicDialogActionTone, animation::render_basic_dialog, authentication_field,
-        basic_dialog_action_button, host_key_prompt::render_host_key_prompt,
+        BasicDialogActionTone,
+        animation::{render_basic_dialog, render_bottom_popup},
+        authentication_field, basic_dialog_action_button, bottom_popup_panel,
+        host_key_prompt::{fingerprint_body, render_host_key_prompt},
         overlay_target::OverlayTarget,
     },
     contracts::overlay::OverlaySnapshot,
 };
+use gpui_kit::component::Sizable as _;
+use miaominal_services::embedded_vnc::CertificateIssue;
 use miaominal_ssh::HostKeyDecision;
 
 pub(super) struct Challenge {
@@ -29,7 +33,8 @@ impl Challenge {
     pub(super) fn label(&self) -> String {
         tr(match self.request {
             Prompt::Confirm(_) => "vnc.confirm",
-            Prompt::Password(_) => "vnc.enter_password",
+            Prompt::Password(_) | Prompt::ArdCredentials { .. } => "vnc.enter_password",
+            Prompt::Certificate(_) => "rdp.desktop.verify_certificate",
             Prompt::HostKey(..) => "session.status.verify_host_key",
             Prompt::KeyboardInteractive(..) => "vnc.authenticating_ssh",
         })
@@ -60,14 +65,28 @@ impl Desktop {
     pub(super) fn ask(&mut self, request: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         self.release(window, cx);
         self.remove_prompt(window, cx);
-        let mut new_input = |masked| cx.new(|cx| InputState::new(window, cx).masked(masked));
+        let mut new_input = |masked, default: Option<String>| {
+            cx.new(|cx| {
+                let mut state = InputState::new(window, cx).masked(masked);
+                if let Some(value) = default {
+                    state = state.default_value(value);
+                }
+                state
+            })
+        };
         let inputs = match &request {
-            Prompt::Password(_) => vec![new_input(true)],
+            Prompt::Password(_) => vec![new_input(true, None)],
+            Prompt::ArdCredentials {
+                default_username, ..
+            } => vec![
+                new_input(false, Some(default_username.clone())),
+                new_input(true, None),
+            ],
             Prompt::KeyboardInteractive(request, _) => request
                 .challenge
                 .prompts
                 .iter()
-                .map(|p| new_input(!p.echo))
+                .map(|p| new_input(!p.echo, None))
                 .collect(),
             _ => vec![],
         };
@@ -83,13 +102,21 @@ impl Desktop {
 
     pub(super) fn hide_password(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Challenge {
-            request: Prompt::Password(_),
-            inputs,
-            ..
+            request, inputs, ..
         }) = &self.prompt
         {
-            for input in inputs {
-                input.update(cx, |s, cx| s.set_masked(true, window, cx));
+            match request {
+                Prompt::Password(_) => {
+                    for input in inputs {
+                        input.update(cx, |s, cx| s.set_masked(true, window, cx));
+                    }
+                }
+                Prompt::ArdCredentials { .. } => {
+                    if let Some(pass) = inputs.get(1) {
+                        pass.update(cx, |s, cx| s.set_masked(true, window, cx));
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -104,6 +131,18 @@ impl Desktop {
             field.update(cx, |s, cx| s.set_value("", window, cx));
         }
         Some(challenge.request)
+    }
+
+    fn accept_certificate(&mut self, cx: &mut Context<Self>) {
+        if let Some(Challenge {
+            request: Prompt::Certificate(prompt),
+            ..
+        }) = self.prompt.take()
+        {
+            prompt.accept_once();
+            self.update_status(cx);
+            cx.notify();
+        }
     }
 
     fn decide_host_key(&mut self, decision: HostKeyDecision, cx: &mut Context<Self>) {
@@ -123,10 +162,11 @@ impl Desktop {
             return;
         };
         let mut password = None;
+        let mut ard = None;
         let mut answers = Vec::new();
         match &challenge.request {
             Prompt::Confirm(_) => {}
-            Prompt::HostKey(..) => return,
+            Prompt::HostKey(..) | Prompt::Certificate(_) => return,
             Prompt::Password(_) => {
                 let input = &challenge.inputs[0];
                 let value = Zeroizing::new(input.read(cx).text().to_string());
@@ -139,6 +179,25 @@ impl Desktop {
                     return;
                 }
                 password = Some(value);
+            }
+            Prompt::ArdCredentials { .. } => {
+                let user_input = &challenge.inputs[0];
+                let pass_input = &challenge.inputs[1];
+                let user = Zeroizing::new(user_input.read(cx).value().trim().to_string());
+                let pass = Zeroizing::new(pass_input.read(cx).text().to_string());
+                if !(1..=63).contains(&user.len()) || !(1..=63).contains(&pass.len()) {
+                    challenge.invalid = true;
+                    self.prompt_revision += 1;
+                    if user.is_empty() || user.len() > 63 {
+                        window.focus(&user_input.focus_handle(cx), cx);
+                    } else {
+                        window.focus(&pass_input.focus_handle(cx), cx);
+                    }
+                    self.update_status(cx);
+                    cx.notify();
+                    return;
+                }
+                ard = Some((user, pass));
             }
             Prompt::KeyboardInteractive(..) => {
                 answers = challenge
@@ -155,6 +214,11 @@ impl Desktop {
             Some(Prompt::Password(reply)) => {
                 if let Some(password) = password {
                     let _ = reply.send(password);
+                }
+            }
+            Some(Prompt::ArdCredentials { reply, .. }) => {
+                if let Some(pair) = ard {
+                    let _ = reply.send(pair);
                 }
             }
             Some(Prompt::KeyboardInteractive(_, reply)) => {
@@ -209,6 +273,76 @@ impl Desktop {
                     dismiss,
                 ));
             }
+            Prompt::Certificate(cert) => {
+                let endpoint = cert.endpoint.clone();
+                let fingerprint = cert.fingerprint.clone();
+                let issue = tr(match cert.issue {
+                    CertificateIssue::UnknownIssuer => "rdp.desktop.unknown_issuer",
+                    CertificateIssue::CaAsServer => "rdp.desktop.ca_as_server",
+                    CertificateIssue::NameMismatch => "rdp.desktop.name_mismatch",
+                    CertificateIssue::Expired => "rdp.desktop.expired",
+                    CertificateIssue::NotYetValid => "rdp.desktop.not_yet_valid",
+                });
+                // Enter must never approve an untrusted TLS certificate.
+                return Some(OverlaySnapshot::new(
+                    key.clone(),
+                    revision,
+                    move |exit, height, _| {
+                        let reject = target.clone();
+                        let accept = target.clone();
+                        let actions = h_flex()
+                            .w_full()
+                            .justify_end()
+                            .gap_3()
+                            .child(
+                                basic_dialog_action_button(
+                                    "vnc-certificate-reject",
+                                    tr("trusted.actions.reject"),
+                                    BasicDialogActionTone::Destructive,
+                                )
+                                .large()
+                                .on_click(move |_, window, cx| {
+                                    reject.update(cx, |view, cx| view.disconnect(window, cx));
+                                }),
+                            )
+                            .child(
+                                basic_dialog_action_button(
+                                    "vnc-certificate-once",
+                                    tr("trusted.actions.accept_once"),
+                                    BasicDialogActionTone::Default,
+                                )
+                                .large()
+                                .on_click(move |_, _, cx| {
+                                    accept.update(cx, |view, cx| view.accept_certificate(cx));
+                                }),
+                            );
+                        let body = fingerprint_body(
+                            endpoint.clone(),
+                            false,
+                            [
+                                (tr("rdp.desktop.certificate_issue"), issue.as_str()),
+                                (
+                                    tr("trusted.details.fingerprint_sha256"),
+                                    fingerprint.as_str(),
+                                ),
+                            ],
+                        );
+                        render_bottom_popup(
+                            bottom_popup_panel(
+                                tr("rdp.desktop.verify_certificate"),
+                                Some(tr("rdp.desktop.certificate_hint")),
+                                Some(body),
+                                actions.into_any_element(),
+                                height,
+                            ),
+                            key.clone(),
+                            exit,
+                            |_, _| {},
+                        )
+                    },
+                    dismiss,
+                ));
+            }
             Prompt::Confirm(_) => (tr("vnc.confirm"), consent(profile), vec![], tr("vnc.allow")),
             Prompt::Password(_) => (
                 string_args("rdp.desktop.sign_in", &[("target", &profile.endpoint())]),
@@ -218,6 +352,19 @@ impl Desktop {
                     tr("vnc.security")
                 },
                 vec![tr("vnc.password")],
+                tr("rdp.connect"),
+            ),
+            Prompt::ArdCredentials { .. } => (
+                string_args("rdp.desktop.sign_in", &[("target", &profile.endpoint())]),
+                if challenge.invalid {
+                    tr("vnc.invalid_credentials")
+                } else {
+                    tr("vnc.ard_hint")
+                },
+                vec![
+                    tr("placeholders.host_editor.username"),
+                    tr("placeholders.host_editor.password"),
+                ],
                 tr("rdp.connect"),
             ),
             Prompt::KeyboardInteractive(request, _) => {
@@ -236,9 +383,14 @@ impl Desktop {
             }
         };
         let confirm = matches!(challenge.request, Prompt::Confirm(_));
-        let password = matches!(challenge.request, Prompt::Password(_));
+        let is_password = matches!(challenge.request, Prompt::Password(_));
+        let is_ard = matches!(challenge.request, Prompt::ArdCredentials { .. });
         let inputs = challenge.inputs.clone();
-        let focus = inputs.first().map(|field| field.focus_handle(cx));
+        let focus = if is_ard && inputs.first().is_some_and(|u| !u.read(cx).value().trim().is_empty()) {
+            inputs.get(1).map(|field| field.focus_handle(cx))
+        } else {
+            inputs.first().map(|field| field.focus_handle(cx))
+        };
         let submit = target.clone();
         let mut snapshot = OverlaySnapshot::new(
             key.clone(),
@@ -250,9 +402,16 @@ impl Desktop {
                     v_flex()
                         .w_full()
                         .gap_4()
-                        .children(labels.iter().zip(&inputs).map(|(label, input)| {
-                            authentication_field(label.clone(), input, password)
-                        }))
+                        .children(
+                            labels
+                                .iter()
+                                .zip(&inputs)
+                                .enumerate()
+                                .map(|(idx, (label, input))| {
+                                    let revealable = is_password || (is_ard && idx == 1);
+                                    authentication_field(label.clone(), input, revealable)
+                                }),
+                        )
                         .into_any_element()
                 });
                 let actions = h_flex()

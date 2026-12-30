@@ -6785,13 +6785,21 @@ dependencies = [
 name = "miaominal-vnc"
 version = "0.3.1"
 dependencies = [
+ "aes 0.8.4",
  "flate2",
  "image",
  "log",
+ "md-5 0.10.6",
+ "num-bigint 0.4.6",
+ "rustls",
+ "rustls-webpki",
+ "sha2 0.11.0",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-rustls",
  "vnc-rs",
+ "webpki-roots",
  "zeroize",
 ]
 
