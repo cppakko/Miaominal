@@ -62,8 +62,13 @@ impl SettingsService {
         };
 
         if let Some(api_key) = api_key {
-            secrets.set(&provider.id, SecretKind::AiProviderApiKey, api_key)?;
-            provider.has_api_key = true;
+            if api_key.is_empty() {
+                secrets.delete(&provider.id, SecretKind::AiProviderApiKey)?;
+                provider.has_api_key = false;
+            } else {
+                secrets.set(&provider.id, SecretKind::AiProviderApiKey, api_key)?;
+                provider.has_api_key = true;
+            }
         }
 
         let mut settings = settings_store.settings().clone();
@@ -77,7 +82,7 @@ impl SettingsService {
             settings.ai_providers.push(provider.clone());
         }
 
-        match settings_store.replace(settings) {
+        match settings_store.update_unpublished(|next| next.ai_providers = settings.ai_providers) {
             Ok(changed) => Ok(changed),
             Err(error) => {
                 if api_key.is_none() {
@@ -120,7 +125,7 @@ impl SettingsService {
 
         let mut settings = settings_store.settings().clone();
         settings.web_search = config.clone();
-        match settings_store.replace(settings) {
+        match settings_store.update_unpublished(|next| next.web_search = settings.web_search) {
             Ok(changed) => Ok(changed),
             Err(error) => {
                 if api_key.is_none() {

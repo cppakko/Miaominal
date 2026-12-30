@@ -503,7 +503,6 @@ pub(in crate::ui) enum SyncProviderConfigSaveOperation {
 pub(in crate::ui) struct SyncUiState {
     pub(in crate::ui) sync_engine: SyncEngine,
     pub(in crate::ui) sync_status: SyncStatus,
-    pub(in crate::ui) active_sync_task: Option<gpui_kit::Task<()>>,
     pub(in crate::ui) sync_provider_config_save_operation: Option<SyncProviderConfigSaveOperation>,
     pub(in crate::ui) sync_passphrase_operation: Option<SyncPassphraseOperation>,
     pub(in crate::ui) sync_passphrase_configured: bool,
@@ -1326,7 +1325,6 @@ impl SettingsController {
             sync: SyncUiState {
                 sync_engine,
                 sync_status: SyncStatus::Idle,
-                active_sync_task: None,
                 sync_provider_config_save_operation: None,
                 sync_passphrase_operation: None,
                 sync_passphrase_configured,
@@ -2851,13 +2849,37 @@ impl SettingsController {
             self.pending_auto_sync_enable = None;
             self.auto_sync_control.cancel_check(cx);
         }
-        if let Err(error) =
-            SettingsService::set_auto_sync_enabled(&mut self.sync.sync_engine, enabled)
-        {
-            log::warn!("failed to persist auto-sync preference: {error:?}");
-            return;
-        }
-        cx.notify();
+        self.commit_sync_option(cx, move |engine| {
+            SettingsService::set_auto_sync_enabled(engine, enabled)
+        });
+    }
+
+    fn commit_sync_option(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut SyncEngine) -> anyhow::Result<()> + Send + 'static,
+    ) {
+        let mut engine = self.sync.sync_engine.clone();
+        self.persistence
+            .submit(cx, move || {
+                let _guard = miaominal_secrets::lock_sync_data();
+                engine.config_store.sync_from_disk();
+                edit(&mut engine)?;
+                let config = engine.config_store.config;
+                Ok((
+                    config.clone(),
+                    crate::ui::contracts::settings::SettingsPublication::Sync(config),
+                ))
+            })
+            .on_mut(self, cx, |owner, r, cx| {
+                match r {
+                    Ok(config) => owner.sync.sync_engine.config_store.adopt(config),
+                    Err(_) => {
+                        crate::ui::application::persistence::warning("persistence.failed", cx)
+                    }
+                }
+                cx.notify();
+            });
     }
 
     pub(in crate::ui) fn check_auto_sync_capability(
@@ -2971,13 +2993,6 @@ impl SettingsController {
             )));
             cx.notify();
         }
-    }
-
-    pub(in crate::ui) fn set_sync_provider(
-        &mut self,
-        provider: SyncProvider,
-    ) -> anyhow::Result<()> {
-        SettingsService::set_sync_provider(&mut self.sync.sync_engine, provider)
     }
 
     pub(in crate::ui) fn local_vault_disable_in_progress(&self) -> bool {

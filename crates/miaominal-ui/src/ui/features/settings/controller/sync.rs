@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::components::forms::set_input_masked;
+use crate::ui::contracts::settings::SettingsPublication;
 use gpui_kit::App;
 use miaominal_services::SyncTaskResult;
 
@@ -50,20 +51,6 @@ impl SyncProviderConfigSaveTaskRequest {
             Self::WebDav { .. } => SyncProviderConfigSaveOperation::WebDav,
         }
     }
-
-    fn worker_name(&self) -> &'static str {
-        match self {
-            Self::GithubGist { .. } => "sync-gist-config-save",
-            Self::WebDav { .. } => "sync-webdav-config-save",
-        }
-    }
-
-    fn cancelled_message(&self) -> &'static str {
-        match self {
-            Self::GithubGist { .. } => "sync GitHub Gist config save task cancelled",
-            Self::WebDav { .. } => "sync WebDAV config save task cancelled",
-        }
-    }
 }
 
 enum SyncPassphraseTaskRequest {
@@ -84,31 +71,16 @@ impl SyncPassphraseTaskRequest {
             Self::Clear => SyncPassphraseOperation::Clear,
         }
     }
-
-    fn worker_name(&self) -> &'static str {
-        match self {
-            Self::Save(_) => "sync-passphrase-save",
-            Self::Clear => "sync-passphrase-clear",
-        }
-    }
-
-    fn cancelled_message(&self) -> &'static str {
-        match self {
-            Self::Save(_) => "sync passphrase save task cancelled",
-            Self::Clear => "sync passphrase clear task cancelled",
-        }
-    }
 }
 
 fn adopt_committed_sync_config(
     current: &mut miaominal_sync::SyncConfigStore,
     completed: SyncConfig,
 ) -> bool {
-    current.sync_from_disk();
     if completed.config_revision < current.config.config_revision {
         return false;
     }
-    current.config = completed;
+    current.adopt(completed);
     true
 }
 
@@ -268,29 +240,27 @@ impl SettingsController {
         self.sync.sync_status = SyncStatus::Syncing;
         cx.notify();
 
-        let (tx, rx) = std::sync::mpsc::sync_channel::<anyhow::Result<SyncTaskResult>>(1);
-        runtime.spawn(async move {
-            let result = match action {
-                ManualSyncAction::Push => executor.push_manual(engine, settings_store).await,
-                ManualSyncAction::ForcePush => executor.push_force(engine, settings_store).await,
-                ManualSyncAction::ForcePull => executor.pull_force(engine, settings_store).await,
-            };
-            tx.send(result).ok();
-        });
-
-        self.sync.active_sync_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("sync task cancelled")))
-                })
-                .await;
-
+        use crate::ui::application::{persistence, preferences};
+        preferences::flush(cx);
+        let queue = persistence::PersistenceCoordinator::current(cx);
+        let barrier = queue.as_ref().map(|q| (q.epoch(), q.barrier(cx)));
+        cx.spawn(async move |this,cx|{
+            let result:anyhow::Result<SyncTaskResult>=async{
+                let epoch=if let Some((epoch,wait))=barrier{wait.result().await?;Some(epoch)}else{None};
+                let (engine,settings_store)=cx.update(|cx|persistence::sync_source(cx,epoch,engine,settings_store))?;
+                let result=runtime.spawn(async move{
+                    match action {
+                        ManualSyncAction::Push => executor.push_manual(engine, settings_store).await,
+                        ManualSyncAction::ForcePush => executor.push_force(engine, settings_store).await,
+                        ManualSyncAction::ForcePull => executor.pull_force(engine, settings_store).await,
+                    }
+                }).await??;
+                cx.update(|cx|persistence::finish_sync(cx,epoch,&result))?;
+                Ok(result)
+            }.await;
             if let Err(error) = this.update(cx, move |controller, cx| {
                 match result {
                     Ok(result) => {
-                        let application_result = result.clone();
                         let reload_failed = result
                             .reload
                             .as_ref()
@@ -298,7 +268,7 @@ impl SettingsController {
                         let status = result.status;
                         let pull_confirm_reason =
                             Self::manual_push_pull_confirm_reason(action, &status);
-                        controller.sync.sync_engine.config_store.config = result.updated_config;
+                        controller.sync.sync_engine.config_store.adopt(result.updated_config);
                         controller.sync.sync_status = status.clone();
                         cx.emit(AppCommand::Feedback(
                             crate::ui::features::settings::sync_status_summary(&status),
@@ -309,10 +279,6 @@ impl SettingsController {
                             controller.sync_pull_confirm =
                                 Some(PendingSyncPullConfirmState { reason });
                         }
-                        cx.emit(AppCommand::ManualSyncCompleted(Box::new(
-                            application_result,
-                        )));
-
                         if let Some(window_handle) = notification_window {
                             let gist_id_input = controller.forms.sync_github_gist_id_input.clone();
                             let gist_id = controller
@@ -360,12 +326,11 @@ impl SettingsController {
                         }
                     }
                 }
-                controller.sync.active_sync_task = None;
                 cx.notify();
             }) {
                 log::debug!("failed to publish manual sync result: {error:?}");
             }
-        }));
+        }).detach();
     }
 
     pub(in crate::ui) fn trigger_sync_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -477,11 +442,9 @@ impl SettingsController {
         provider: SyncProvider,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.set_sync_provider(provider) {
-            log::warn!("failed to persist sync config: {error:?}");
-            return;
-        }
-        cx.notify();
+        self.commit_sync_option(cx, move |engine| {
+            SettingsService::set_sync_provider(engine, provider)
+        });
     }
 
     pub(in crate::ui) fn sync_passphrase_action_label(&self) -> String {
@@ -988,68 +951,51 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) {
         let operation = request.operation();
-        let worker_name = request.worker_name().to_string();
-        let cancelled_message = request.cancelled_message().to_string();
         let notification_window = cx.active_window();
         self.sync.sync_provider_config_save_operation = Some(operation);
         cx.notify();
 
         let mut sync_engine = self.sync.sync_engine.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name(worker_name)
-            .spawn(move || {
-                let result = match request {
-                    SyncProviderConfigSaveTaskRequest::GithubGist { token, gist_id } => {
-                        SettingsService::persist_sync_gist_config(
-                            &mut sync_engine,
-                            token.as_str(),
-                            gist_id,
-                        )
-                        .map(|()| SyncProviderConfigSaveTaskResult {
-                            editor_revision,
-                            operation: SyncProviderConfigSaveOperation::GithubGist,
-                            updated_config: sync_engine.config_store.config.clone(),
-                        })
-                    }
-                    SyncProviderConfigSaveTaskRequest::WebDav {
-                        url,
-                        username,
-                        password,
-                    } => SettingsService::persist_sync_webdav_config(
+        let commit = self.persistence.submit(cx, move || {
+            let _guard = miaominal_secrets::lock_sync_data();
+            sync_engine.config_store.sync_from_disk();
+            let result = match request {
+                SyncProviderConfigSaveTaskRequest::GithubGist { token, gist_id } => {
+                    SettingsService::persist_sync_gist_config(
                         &mut sync_engine,
-                        url,
-                        username,
-                        password.as_str(),
+                        token.as_str(),
+                        gist_id,
                     )
                     .map(|()| SyncProviderConfigSaveTaskResult {
                         editor_revision,
-                        operation: SyncProviderConfigSaveOperation::WebDav,
+                        operation: SyncProviderConfigSaveOperation::GithubGist,
                         updated_config: sync_engine.config_store.config.clone(),
-                    }),
-                };
-                tx.send(result).ok();
-            });
+                    })
+                }
+                SyncProviderConfigSaveTaskRequest::WebDav {
+                    url,
+                    username,
+                    password,
+                } => SettingsService::persist_sync_webdav_config(
+                    &mut sync_engine,
+                    url,
+                    username,
+                    password.as_str(),
+                )
+                .map(|()| SyncProviderConfigSaveTaskResult {
+                    editor_revision,
+                    operation: SyncProviderConfigSaveOperation::WebDav,
+                    updated_config: sync_engine.config_store.config.clone(),
+                }),
+            };
 
-        if let Err(error) = spawn_result {
-            self.finish_sync_provider_config_save_operation_without_window(
-                Err(anyhow::anyhow!(error)
-                    .context("failed to spawn sync provider config save worker")),
-                cx,
-            );
-            return;
-        }
-
-        let persistence = self.persistence.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!(cancelled_message)))
-                })
-                .await;
-            cx.update(|cx| persistence.published(cx));
+            Ok((
+                result?,
+                SettingsPublication::Sync(sync_engine.config_store.config.clone()),
+            ))
+        });
+        cx.spawn(async move |this,cx|{
+            let result=commit.result().await;
             if let Some(window_handle) = notification_window {
                 let result = std::rc::Rc::new(std::cell::RefCell::new(Some(result)));
                 let result_for_window = result.clone();
@@ -1237,61 +1183,44 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) {
         let operation = request.operation();
-        let worker_name = request.worker_name().to_string();
-        let cancelled_message = request.cancelled_message().to_string();
         let notification_window = cx.active_window();
         self.sync.sync_passphrase_operation = Some(operation);
         cx.notify();
 
         let mut sync_engine = self.sync.sync_engine.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name(worker_name)
-            .spawn(move || {
-                let result = match request {
-                    SyncPassphraseTaskRequest::Save(passphrase) => {
-                        SettingsService::persist_sync_passphrase(
-                            &mut sync_engine,
-                            Some(passphrase.as_str()),
-                        )
-                        .map(|_| SyncPassphraseTaskResult {
+        let commit = self.persistence.submit(cx, move || {
+            let _guard = miaominal_secrets::lock_sync_data();
+            sync_engine.config_store.sync_from_disk();
+            let result = match request {
+                SyncPassphraseTaskRequest::Save(passphrase) => {
+                    SettingsService::persist_sync_passphrase(
+                        &mut sync_engine,
+                        Some(passphrase.as_str()),
+                    )
+                    .map(|_| SyncPassphraseTaskResult {
+                        editor_revision,
+                        operation: SyncPassphraseOperation::Save,
+                        updated_config: sync_engine.config_store.config.clone(),
+                    })
+                }
+                SyncPassphraseTaskRequest::Clear => {
+                    SettingsService::persist_sync_passphrase(&mut sync_engine, None).map(|_| {
+                        SyncPassphraseTaskResult {
                             editor_revision,
-                            operation: SyncPassphraseOperation::Save,
+                            operation: SyncPassphraseOperation::Clear,
                             updated_config: sync_engine.config_store.config.clone(),
-                        })
-                    }
-                    SyncPassphraseTaskRequest::Clear => {
-                        SettingsService::persist_sync_passphrase(&mut sync_engine, None).map(|_| {
-                            SyncPassphraseTaskResult {
-                                editor_revision,
-                                operation: SyncPassphraseOperation::Clear,
-                                updated_config: sync_engine.config_store.config.clone(),
-                            }
-                        })
-                    }
-                };
-                tx.send(result).ok();
-            });
+                        }
+                    })
+                }
+            };
 
-        if let Err(error) = spawn_result {
-            self.finish_sync_passphrase_operation_without_window(
-                Err(anyhow::anyhow!(error)
-                    .context("failed to spawn sync passphrase persistence worker")),
-                cx,
-            );
-            return;
-        }
-
-        let persistence = self.persistence.clone();
+            Ok((
+                result?,
+                SettingsPublication::Sync(sync_engine.config_store.config.clone()),
+            ))
+        });
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!(cancelled_message)))
-                })
-                .await;
-            cx.update(|cx| persistence.published(cx));
+            let result = commit.result().await;
             if let Some(window_handle) = notification_window {
                 let result = std::rc::Rc::new(std::cell::RefCell::new(Some(result)));
                 let result_for_window = result.clone();
@@ -1690,6 +1619,7 @@ mod tests {
             })
             .unwrap();
 
+        owner.adopt(concurrent.config.clone());
         assert!(!adopt_committed_sync_config(&mut owner, completion));
         assert_eq!(owner.config.provider, SyncProvider::WebDav);
         assert_eq!(owner.config.webdav_url, "https://new.example/sync");

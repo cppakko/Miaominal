@@ -193,6 +193,14 @@ impl SyncConfigStore {
         Ok(true)
     }
 
+    /// Accept an already persisted snapshot without treating it as a local edit.
+    pub fn adopt(&mut self, config: SyncConfig) {
+        if config.config_revision >= self.config.config_revision {
+            self.loaded_config = config.clone();
+            self.config = config;
+        }
+    }
+
     pub fn sync_from_disk(&mut self) {
         if let Ok(Some(persisted)) = self.read_config() {
             self.config = persisted.clone();

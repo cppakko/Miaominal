@@ -14,19 +14,31 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn load() -> Result<Self> {
-        let mut store = Self::load_with_path(paths::config_file("settings.toml")?)?;
+        let store = Self::load_unpublished()?;
+        install(store.settings.clone());
+        Ok(store)
+    }
+
+    pub fn load_unpublished() -> Result<Self> {
+        let mut store = Self::read_path(paths::config_file("settings.toml")?)?;
         if paths::credential_policy()? == paths::CredentialPolicy::LocalVaultRequired
             && !store.settings.local_vault_enabled
         {
             let mut settings = store.settings.clone();
             settings.local_vault_enabled = true;
-            store.replace(settings)?;
+            store.replace_unpublished(settings)?;
         }
         Ok(store)
     }
 
     #[doc(hidden)]
     pub fn load_with_path(settings_file: PathBuf) -> Result<Self> {
+        let store = Self::read_path(settings_file)?;
+        install(store.settings.clone());
+        Ok(store)
+    }
+
+    fn read_path(settings_file: PathBuf) -> Result<Self> {
         let settings_file_exists = settings_file.exists();
         let existing_app_data = has_existing_app_data(&settings_file)?;
 
@@ -61,7 +73,6 @@ impl SettingsStore {
         settings.sanitize();
         let repaired_invalid_bridge_policy =
             repair_invalid_bridge_policy(&mut settings, &settings_file);
-        install(settings.clone());
 
         let store = Self {
             settings_file,

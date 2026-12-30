@@ -1,9 +1,11 @@
 use super::*;
 use crate::ui::components::forms::set_input_masked;
+use crate::ui::contracts::settings::SettingsPublication;
 use gpui_kit::App;
 use miaominal_settings::{WebSearchConfig, WebSearchProviderKind};
 
 struct WebSearchSaveTaskResult {
+    store: SettingsStore,
     config: WebSearchConfig,
     editor_revision: u64,
 }
@@ -347,10 +349,8 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) {
         let config = task_result.config;
-        if let Err(error) = self.settings_store.reload_from_disk() {
-            self.notify_web_search_save_failed(window, &error, cx);
-            return;
-        }
+        self.settings_store =
+            crate::ui::application::persistence::effective_store(cx, task_result.store);
         if self.web_search_submission_is_current(task_result.editor_revision) {
             set_input_value(&self.forms.web_search_api_key_input, "", window, cx);
             set_input_placeholder(
@@ -407,11 +407,8 @@ impl SettingsController {
 
         let message = match result {
             Ok(task_result) => {
-                if let Err(error) = self.settings_store.reload_from_disk() {
-                    cx.emit(AppCommand::Feedback(error.to_string()));
-                    cx.notify();
-                    return;
-                }
+                self.settings_store =
+                    crate::ui::application::persistence::effective_store(cx, task_result.store);
                 if self.web_search_submission_is_current(task_result.editor_revision) {
                     self.secret_visibility
                         .set_visible(SecretRevealTarget::WebSearchApiKey, false);
@@ -442,46 +439,25 @@ impl SettingsController {
 
         let secrets = self.secrets.clone();
         let mut settings_store = self.settings_store.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("web-search-save".to_string())
-            .spawn(move || {
-                let (mut config, api_key, editor_revision) = draft.into_parts();
+        let commit = self.persistence.submit(cx, move || {
+            let (mut config, api_key, editor_revision) = draft.into_parts();
 
-                let result = SettingsService::persist_web_search(
-                    &mut settings_store,
-                    &secrets,
-                    &mut config,
-                    (!api_key.is_empty()).then_some(api_key.as_str()),
-                )
-                .map(|_| WebSearchSaveTaskResult {
-                    config,
-                    editor_revision,
-                });
-
-                tx.send(result).ok();
+            let result = SettingsService::persist_web_search(
+                &mut settings_store,
+                &secrets,
+                &mut config,
+                (!api_key.is_empty()).then_some(api_key.as_str()),
+            )
+            .map(|_| WebSearchSaveTaskResult {
+                store: settings_store.clone(),
+                config,
+                editor_revision,
             });
 
-        if let Err(error) = spawn_result {
-            self.finish_web_search_save_operation_without_window(
-                Err(anyhow::anyhow!(error).context("failed to spawn web search save worker")),
-                cx,
-            );
-            return;
-        }
-
-        let persistence = self.persistence.clone();
+            Ok((result?, SettingsPublication::Settings(settings_store)))
+        });
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("web search save task cancelled")))
-                })
-                .await;
-
-            cx.update(|cx| persistence.published(cx));
-
+            let result = commit.result().await;
             if let Some(window_handle) = notification_window {
                 let result = std::rc::Rc::new(std::cell::RefCell::new(Some(result)));
                 let result_for_window = result.clone();

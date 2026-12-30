@@ -556,27 +556,6 @@ impl ApplicationState {
         }
     }
 
-    pub(in crate::ui) fn refresh_persisted_settings(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        let _sync_guard = miaominal_secrets::lock_sync_data();
-        let mut settings_store = self.settings_store.clone();
-        settings_store.reload_from_disk()?;
-        let proxies = self
-            .services
-            .proxy_store
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("proxy store unavailable"))?
-            .load(&self.services.secrets)?;
-        let mut sync_engine = self.sync_engine.clone();
-        sync_engine.config_store = miaominal_sync::SyncConfigStore::load_with_credentials(
-            self.services.secrets.credentials(),
-        )?;
-        self.publish_settings(settings_store, proxies, sync_engine, cx);
-        Ok(())
-    }
-
     pub(in crate::ui) fn auto_sync_control_port(
         entity: &Entity<Self>,
     ) -> super::contracts::auto_sync::AutoSyncControlPort {
@@ -600,14 +579,38 @@ impl ApplicationState {
         entity: &Entity<Self>,
     ) -> super::contracts::settings::SettingsPersistencePort {
         let application = entity.downgrade();
-        super::contracts::settings::SettingsPersistencePort::new(move |cx| {
-            if let Some(application) = application.upgrade() {
-                application.update(cx, |application, cx| {
-                    if let Err(error) = application.refresh_persisted_settings(cx) {
-                        log::warn!("failed to publish persisted Settings changes: {error:?}");
-                    }
-                });
-            }
+        use super::contracts::settings::SettingsPublication;
+        super::contracts::settings::SettingsPersistencePort::new(move |snapshot, cx| {
+            let _ = application.update(cx, |app, cx| match snapshot {
+                SettingsPublication::Settings(store) => {
+                    app.publish_settings(
+                        store.clone(),
+                        app.catalog.proxies(),
+                        app.sync_engine.clone(),
+                        cx,
+                    );
+                    miaominal_settings::install(
+                        app.preferences
+                            .effective(&app.settings_store)
+                            .settings()
+                            .clone(),
+                    );
+                }
+                SettingsPublication::Sync(config)
+                    if config.config_revision
+                        >= app.sync_engine.config_store.config.config_revision =>
+                {
+                    let mut engine = app.sync_engine.clone();
+                    engine.config_store.adopt(config.clone());
+                    app.publish_settings(
+                        app.settings_store.clone(),
+                        app.catalog.proxies(),
+                        engine,
+                        cx,
+                    );
+                }
+                _ => {}
+            });
         })
     }
 
@@ -710,118 +713,112 @@ impl ApplicationState {
     }
 
     fn apply_sync_task_data(&mut self, result: &SyncTaskResult, cx: &mut Context<Self>) {
-        let _sync_guard = miaominal_secrets::lock_sync_data();
-        let sync_changed = result.updated_config.config_revision
-            >= self.sync_engine.config_store.config.config_revision
-            && self.sync_engine.config_store.config != result.updated_config;
-        if sync_changed {
-            self.sync_engine.config_store.config = result.updated_config.clone();
-        }
-
-        let mut catalogs_changed = false;
-        let mut routes_changed = false;
-        let mut settings_changed = false;
-        let mut auto_lock_duration_changed = false;
-        // The worker's snapshot may precede a newer window commit. Reload under
-        // the same gate as sync writes rather than replaying its stale payload.
-        if result.reload.is_some() {
-            let reload = self.latest_sync_catalogs();
-            if let Ok(store) = &reload.settings {
-                settings_changed =
-                    miaominal_settings::changed(self.settings_store.settings(), store.settings());
-                if settings_changed {
-                    auto_lock_duration_changed = self
-                        .settings_store
-                        .settings()
-                        .local_vault_auto_lock_duration
-                        != store.settings().local_vault_auto_lock_duration;
-                    self.settings_store = store.clone();
-                }
-            } else if let Err(error) = &reload.settings {
-                log::warn!("failed to reload settings after sync: {error}");
-            }
-            if let Ok(profiles) = &reload.sessions {
-                // First adopt the data actually loaded from durable storage. Runtime
-                // overrides are committed separately and may remain pending.
-                if self.catalog.set_profiles(profiles.clone()) {
-                    catalogs_changed = true;
-                    routes_changed = true;
-                }
-                self.reconcile_runtime_persistence(cx);
-            } else if let Err(error) = &reload.sessions {
-                log::warn!("failed to reload sessions after sync: {error}");
-            }
-            if let Ok(proxies) = &reload.proxies {
-                if self.catalog.set_proxies(proxies.clone()) {
-                    catalogs_changed = true;
-                    routes_changed = true;
-                }
-            } else if let Err(error) = &reload.proxies {
-                log::warn!("failed to reload proxies after sync: {error}");
-            }
-            if let Ok(snippets) = &reload.snippets {
-                if self.snippets != *snippets {
-                    self.snippets = snippets.clone();
-                    catalogs_changed = true;
-                }
-            } else if let Err(error) = &reload.snippets {
-                log::warn!("failed to reload snippets after sync: {error}");
-            }
-            if let Ok(keys) = &reload.managed_keys {
-                if self.managed_keys != *keys {
-                    self.managed_keys = keys.clone();
-                    catalogs_changed = true;
-                }
-            } else if let Err(error) = &reload.managed_keys {
-                log::warn!("failed to reload managed keys after sync: {error}");
-            }
-        }
-        if routes_changed {
-            self.refresh_connection_catalog_services(Refresh::all(), cx);
-        }
-        if catalogs_changed {
-            self.generations.catalogs = next_generation(self.generations.catalogs);
-        }
-        if sync_changed || settings_changed {
-            self.generations.settings = next_generation(self.generations.settings);
-        }
-        if auto_lock_duration_changed {
-            self.sync_vault_auto_lock_task(cx);
-        }
+        self.schedule_sync_publication(result, false, cx);
+    }
+    fn schedule_sync_publication(
+        &mut self,
+        result: &SyncTaskResult,
+        manual: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let services = self.services.clone();
+        let mut engine = self.sync_engine.clone();
+        let config = result.updated_config.clone();
+        let reload = result.reload.is_some();
+        let state = cx.entity().downgrade();
+        let status = result.status.clone();
+        self.persistence.submit(
+            cx,
+            true,
+            move || {
+                let _guard = miaominal_secrets::lock_sync_data();
+                engine.config_store.adopt(config);
+                engine.config_store.sync_from_disk();
+                Ok((
+                    engine.config_store.config,
+                    reload.then(|| Self::latest_sync_catalogs(&services)),
+                ))
+            },
+            move |outcome, cx| {
+                let (config, reload) = outcome?;
+                state.update(cx, |app, cx| {
+                    let mut engine = app.sync_engine.clone();
+                    engine.config_store.adopt(config);
+                    let settings = reload
+                        .as_ref()
+                        .and_then(|r| r.settings.as_ref().ok())
+                        .cloned()
+                        .unwrap_or_else(|| app.settings_store.clone());
+                    app.publish_settings(settings, app.catalog.proxies(), engine, cx);
+                    if let Some(reload) = reload {
+                        miaominal_settings::install(
+                            app.preferences
+                                .effective(&app.settings_store)
+                                .settings()
+                                .clone(),
+                        );
+                        if reload.any_failed() {
+                            persistence::warning(
+                                "settings.sync.status.notifications.reload_failed_title",
+                                cx,
+                            );
+                        }
+                        if let Ok(profiles) = reload.sessions {
+                            app.publish_profiles(profiles, cx);
+                        }
+                        app.reconcile_runtime_persistence(cx);
+                        if let Ok(proxies) = reload.proxies {
+                            app.publish_proxies(proxies, cx);
+                        }
+                        if let Ok(keys) = reload.managed_keys {
+                            app.publish_managed_keys(keys, cx);
+                        }
+                        if let Ok(snippets) = reload.snippets {
+                            app.publish_snippets(snippets, cx);
+                        }
+                    }
+                    if manual && let Some(auto_sync) = &app.auto_sync {
+                        auto_sync.reconcile_manual_sync(
+                            status,
+                            app.sync_engine.clone(),
+                            app.settings_store.clone(),
+                        );
+                    }
+                    cx.notify();
+                })?;
+                Ok(())
+            },
+        );
     }
 
-    fn latest_sync_catalogs(&self) -> miaominal_services::SyncReloadResult {
+    fn latest_sync_catalogs(services: &AppServices) -> miaominal_services::SyncReloadResult {
         let unavailable = || "catalog storage unavailable".to_owned();
         miaominal_services::SyncReloadResult {
-            settings: SettingsStore::load().map_err(|error| error.to_string()),
-            sessions: self
-                .services
+            settings: SettingsStore::load_unpublished().map_err(|error| error.to_string()),
+            sessions: services
                 .session_store
                 .as_ref()
                 .ok_or_else(unavailable)
                 .and_then(|store| {
                     store
-                        .load(&self.services.secrets)
+                        .load(&services.secrets)
                         .map_err(|error| error.to_string())
                 }),
-            proxies: self
-                .services
+            proxies: services
                 .proxy_store
                 .as_ref()
                 .ok_or_else(unavailable)
                 .and_then(|store| {
                     store
-                        .load(&self.services.secrets)
+                        .load(&services.secrets)
                         .map_err(|error| error.to_string())
                 }),
-            snippets: self
-                .services
+            snippets: services
                 .snippet_store
                 .as_ref()
                 .ok_or_else(unavailable)
                 .and_then(|store| store.load().map_err(|error| error.to_string())),
-            managed_keys: self
-                .services
+            managed_keys: services
                 .keychain_store
                 .as_ref()
                 .ok_or_else(unavailable)
@@ -834,15 +831,7 @@ impl ApplicationState {
         result: SyncTaskResult,
         cx: &mut Context<Self>,
     ) {
-        let status = result.status.clone();
-        self.apply_sync_task_data(&result, cx);
-        if let Some(auto_sync) = &self.auto_sync {
-            auto_sync.reconcile_manual_sync(
-                status,
-                self.sync_engine.clone(),
-                self.settings_store.clone(),
-            );
-        }
+        self.schedule_sync_publication(&result, true, cx);
         cx.notify();
     }
 

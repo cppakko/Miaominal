@@ -1131,11 +1131,6 @@ impl AppView {
                     cx.notify();
                 });
             }
-            AppCommand::ManualSyncCompleted(result) => {
-                application_state(cx).update(cx, |application, cx| {
-                    application.apply_manual_sync_result((**result).clone(), cx);
-                });
-            }
             AppCommand::TerminalScrolledToBottom(tab_id) => {
                 if let Some(pane_id) = self.pane_of_tab(*tab_id) {
                     self.touch_terminal_scrollbar_visibility(pane_id, cx);
@@ -1190,8 +1185,7 @@ impl AppView {
             | AppCommand::SaveSnippetRequested(_)
             | AppCommand::ImportProfilesRequested(_)
             | AppCommand::SessionEventApplied { .. }
-            | AppCommand::ProxiesChanged
-            | AppCommand::ManualSyncCompleted(_) => {}
+            | AppCommand::ProxiesChanged => {}
             AppCommand::ManagedKeysChanged(change) => self.handle_managed_keys_change(change, cx),
             AppCommand::SidebarSectionRequested(section) => self.set_sidebar_section(*section, cx),
             AppCommand::SidebarEditorStateChanged(sidebar) => {

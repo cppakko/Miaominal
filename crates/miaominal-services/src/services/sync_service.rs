@@ -341,7 +341,7 @@ impl SyncService {
 
     pub fn reload_all(&self) -> SyncReloadResult {
         SyncReloadResult {
-            settings: SettingsStore::load().map_err(|error| error.to_string()),
+            settings: SettingsStore::load_unpublished().map_err(|error| error.to_string()),
             sessions: self.reload_sessions().map_err(|error| error.to_string()),
             proxies: self.reload_proxies().map_err(|error| error.to_string()),
             snippets: self.reload_snippets().map_err(|error| error.to_string()),

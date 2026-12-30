@@ -1,10 +1,12 @@
 use super::*;
 use crate::ui::components::forms::set_input_masked;
+use crate::ui::contracts::settings::SettingsPublication;
 use gpui_kit::App;
 use miaominal_secrets::SecretKind;
 use miaominal_settings::{AiProviderConfig, AiProviderKind};
 
 struct AiProviderSaveTaskResult {
+    store: SettingsStore,
     provider: AiProviderConfig,
     editor_revision: u64,
     changed: bool,
@@ -642,12 +644,8 @@ impl SettingsController {
         let provider_id = task_result.provider.id.clone();
         let matches_editor = task_result.editor_revision == self.ai_provider_editor_revision
             && self.ai_provider_popup.is_some();
-        // The file lock serializes writes. Reload its current committed state
-        // so a later setting change is never replaced by this worker's clone.
-        if let Err(error) = self.settings_store.reload_from_disk() {
-            self.notify_ai_provider_save_failed(window, &error, cx);
-            return;
-        }
+        self.settings_store =
+            crate::ui::application::persistence::effective_store(cx, task_result.store);
         if task_result.changed {
             let selected_id = if matches_editor {
                 Some(provider_id.clone())
@@ -703,13 +701,8 @@ impl SettingsController {
         let message = match result {
             Ok(task_result) => {
                 let provider_id = task_result.provider.id.clone();
-                if let Err(error) = self.settings_store.reload_from_disk() {
-                    cx.emit(AppCommand::Feedback(Self::ai_provider_save_failed_message(
-                        &error,
-                    )));
-                    cx.notify();
-                    return;
-                }
+                self.settings_store =
+                    crate::ui::application::persistence::effective_store(cx, task_result.store);
                 if task_result.editor_revision == self.ai_provider_editor_revision
                     && self.ai_provider_popup.is_some()
                 {
@@ -737,70 +730,47 @@ impl SettingsController {
 
         let secrets = self.secrets.clone();
         let mut settings_store = self.settings_store.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("ai-provider-save".to_string())
-            .spawn(move || {
-                let (
-                    mut provider,
-                    api_key,
-                    editor_revision,
-                    requires_existing_target,
-                    clears_existing_api_key,
-                ) = draft.into_parts();
-                let _sync_guard = miaominal_secrets::lock_sync_data();
-                let changed = (|| {
-                    settings_store.reload_from_disk()?;
-                    if requires_existing_target
-                        && !settings_store
-                            .settings()
-                            .ai_providers
-                            .iter()
-                            .any(|current| current.id == provider.id)
-                    {
-                        anyhow::bail!(
-                            "AI provider was deleted while its editor was waiting for vault unlock"
-                        );
-                    }
-                    let changed = SettingsService::persist_ai_provider(
-                        &mut settings_store,
-                        &secrets,
-                        &mut provider,
-                        (!api_key.is_empty()).then_some(api_key.as_str()),
-                    )?;
-                    if clears_existing_api_key {
-                        secrets.delete(&provider.id, SecretKind::AiProviderApiKey)?;
-                    }
-                    Ok(changed)
-                })();
-                let result = changed.map(|changed| AiProviderSaveTaskResult {
-                    provider,
-                    editor_revision,
-                    changed,
-                });
-                tx.send(result).ok();
+        let commit = self.persistence.submit(cx, move || {
+            let (
+                mut provider,
+                api_key,
+                editor_revision,
+                requires_existing_target,
+                clears_existing_api_key,
+            ) = draft.into_parts();
+            let _sync_guard = miaominal_secrets::lock_sync_data();
+            let changed = (|| {
+                settings_store.reload_from_disk()?;
+                if requires_existing_target
+                    && !settings_store
+                        .settings()
+                        .ai_providers
+                        .iter()
+                        .any(|current| current.id == provider.id)
+                {
+                    anyhow::bail!(
+                        "AI provider was deleted while its editor was waiting for vault unlock"
+                    );
+                }
+                let changed = SettingsService::persist_ai_provider(
+                    &mut settings_store,
+                    &secrets,
+                    &mut provider,
+                    (clears_existing_api_key || !api_key.is_empty()).then_some(api_key.as_str()),
+                )?;
+                Ok(changed)
+            })();
+            let result = changed.map(|changed| AiProviderSaveTaskResult {
+                store: settings_store.clone(),
+                provider,
+                editor_revision,
+                changed,
             });
 
-        if let Err(error) = spawn_result {
-            self.finish_ai_provider_save_operation_without_window(
-                Err(anyhow::anyhow!(error).context("failed to spawn AI provider save worker")),
-                cx,
-            );
-            return;
-        }
-
-        let persistence = self.persistence.clone();
+            Ok((result?, SettingsPublication::Settings(settings_store)))
+        });
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("AI provider save task cancelled")))
-                })
-                .await;
-
-            cx.update(|cx| persistence.published(cx));
-
+            let result = commit.result().await;
             if let Some(window_handle) = notification_window {
                 let result = std::rc::Rc::new(std::cell::RefCell::new(Some(result)));
                 let result_for_window = result.clone();
@@ -996,36 +966,73 @@ impl SettingsController {
             return;
         }
 
-        let removed = self.settings_store.update(|settings| {
-            settings
-                .ai_providers
-                .retain(|provider| provider.id != provider_id);
-        });
-        self.secrets.delete_ai_provider_api_key(&provider_id);
-        self.secret_visibility.set_visible(
-            SecretRevealTarget::AiProviderApiKey(provider_id.clone()),
-            false,
-        );
-        if self.editing_ai_provider_id.as_deref() == Some(provider_id.as_str()) {
-            self.editing_ai_provider_id = None;
-            set_input_value(&self.forms.ai_provider_api_key_input, "", window, cx);
-            self.dismiss_ai_provider_popup(cx);
-        }
-        self.refresh_ai_provider_select(None, window, cx);
+        let mut store = self.settings_store.clone();
+        let secrets = self.secrets.clone();
+        let id = provider_id.clone();
+        let revision = self.ai_provider_editor_revision;
+        self.persistence
+            .submit(cx, move || {
+                let _guard = miaominal_secrets::lock_sync_data();
+                store.reload_from_disk()?;
+                let kind = SecretKind::AiProviderApiKey;
+                let previous = secrets.get(&id, kind)?.map(zeroize::Zeroizing::new);
+                if previous.is_some() {
+                    secrets.delete(&id, kind)?;
+                }
+                let result = store.update_unpublished(|settings| {
+                    settings.ai_providers.retain(|item| item.id != id)
+                });
+                if result.is_err()
+                    && let Some(key) = previous
+                {
+                    secrets.set(&id, kind, &key).map_err(|e| {
+                        anyhow::anyhow!("AI provider deletion and credential rollback failed: {e}")
+                    })?;
+                }
+                Ok((
+                    (store.clone(), result?),
+                    SettingsPublication::Settings(store),
+                ))
+            })
+            .in_window(self, window, cx, move |owner, result, window, cx| {
+                let (store, removed) = match result {
+                    Ok(v) => v,
+                    Err(error) => {
+                        owner.notify_ai_provider_save_failed(window, &error, cx);
+                        return;
+                    }
+                };
+                owner.settings_store =
+                    crate::ui::application::persistence::effective_store(cx, store);
+                if owner.ai_provider_editor_revision != revision {
+                    return;
+                }
+                owner.secret_visibility.set_visible(
+                    SecretRevealTarget::AiProviderApiKey(provider_id.clone()),
+                    false,
+                );
+                if owner.editing_ai_provider_id.as_deref() == Some(provider_id.as_str()) {
+                    owner.editing_ai_provider_id = None;
+                    set_input_value(&owner.forms.ai_provider_api_key_input, "", window, cx);
+                    owner.dismiss_ai_provider_popup(cx);
+                }
+                owner.refresh_ai_provider_select(None, window, cx);
 
-        if removed {
-            let message = i18n::string("settings.ai_providers.notifications.deleted_message");
-            crate::ui::components::notifications::push_app_notification(
-                window,
-                success_notification(
-                    i18n::string("settings.ai_providers.notifications.deleted_title"),
-                    message.clone(),
-                ),
-                cx,
-            );
-            cx.emit(AppCommand::Feedback(message));
-        }
-        cx.notify();
+                if removed {
+                    let message =
+                        i18n::string("settings.ai_providers.notifications.deleted_message");
+                    crate::ui::components::notifications::push_app_notification(
+                        window,
+                        success_notification(
+                            i18n::string("settings.ai_providers.notifications.deleted_title"),
+                            message.clone(),
+                        ),
+                        cx,
+                    );
+                    cx.emit(AppCommand::Feedback(message));
+                }
+                cx.notify();
+            });
     }
 
     fn dismiss_ai_provider_popup(&mut self, cx: &mut Context<Self>) {
@@ -1264,9 +1271,12 @@ mod tests {
         let persistence = SettingsPersistencePort::new({
             let published = published.downgrade();
             let publication_count = publication_count.clone();
-            move |cx| {
+            move |snapshot, cx| {
                 published.upgrade().unwrap().update(cx, |store, cx| {
-                    store.reload_from_disk().unwrap();
+                    let SettingsPublication::Settings(saved) = snapshot else {
+                        panic!()
+                    };
+                    *store = saved.clone();
                     publication_count.set(publication_count.get() + 1);
                     cx.notify();
                 });
@@ -1419,7 +1429,7 @@ mod tests {
             },
             proxy_commit: ProxyCommitPort::new(UnusedProxyCommitter),
             auto_sync_control: AutoSyncControlPort::new(|_, _, _| false, |_| {}),
-            persistence: SettingsPersistencePort::new(|_| {}),
+            persistence: SettingsPersistencePort::new(|_, _| {}),
         };
         let (view, cx) = cx.add_window_view(move |window, cx| {
             let owner = cx.new(|cx| {
@@ -1635,7 +1645,7 @@ mod tests {
             directory.path(),
             &runtime,
             settings_store,
-            SettingsPersistencePort::new(|_| {}),
+            SettingsPersistencePort::new(|_, _| {}),
         );
 
         let (view, cx) = cx.add_window_view(move |window, cx| {

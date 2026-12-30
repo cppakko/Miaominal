@@ -10,16 +10,29 @@ use miaominal_sync::SyncProvider;
 use std::rc::Rc;
 
 /// Publishes durable Settings changes independently of the window that submitted them.
+pub(in crate::ui) enum SettingsPublication {
+    Settings(miaominal_storage::SettingsStore),
+    Sync(miaominal_sync::SyncConfig),
+}
+
+type SettingsPublisher = dyn Fn(&SettingsPublication, &mut App);
 #[derive(Clone)]
-pub(in crate::ui) struct SettingsPersistencePort(Rc<dyn Fn(&mut App)>);
+pub(in crate::ui) struct SettingsPersistencePort(Rc<SettingsPublisher>);
 
 impl SettingsPersistencePort {
-    pub(in crate::ui) fn new(publish: impl Fn(&mut App) + 'static) -> Self {
+    pub(in crate::ui) fn new(publish: impl Fn(&SettingsPublication, &mut App) + 'static) -> Self {
         Self(Rc::new(publish))
     }
-
-    pub(in crate::ui) fn published(&self, cx: &mut App) {
-        (self.0)(cx);
+    pub(in crate::ui) fn submit<T: Send + 'static>(
+        &self,
+        cx: &mut App,
+        work: impl FnOnce() -> anyhow::Result<(T, SettingsPublication)> + Send + 'static,
+    ) -> crate::ui::application::persistence::Commit<T> {
+        let publish = self.0.clone();
+        crate::ui::application::persistence::write(cx, true, work, move |(_, snapshot), cx| {
+            publish(snapshot, cx)
+        })
+        .map(|(value, _)| Ok(value))
     }
 }
 

@@ -147,6 +147,9 @@ impl PersistenceCoordinator {
     pub fn errors(&self) -> u64 {
         self.0.errors.get()
     }
+    pub fn epoch(&self) -> u64 {
+        self.0.epoch.get()
+    }
     pub fn invalidate_credentials(&self) {
         self.0.epoch.set(self.0.epoch.get().wrapping_add(1))
     }
@@ -394,4 +397,46 @@ pub(crate) fn publish_store(store: &SettingsStore, cx: &mut App) {
             );
         })
     }
+}
+
+pub(crate) fn effective_store(cx: &App, fallback: SettingsStore) -> SettingsStore {
+    cx.try_global::<GlobalApplicationState>()
+        .map(|state| {
+            let app = state.0.read(cx);
+            app.preferences.effective(&app.settings_store)
+        })
+        .unwrap_or(fallback)
+}
+
+pub(crate) fn sync_source(
+    cx: &App,
+    epoch: Option<u64>,
+    engine: SyncEngine,
+    settings: SettingsStore,
+) -> Result<(SyncEngine, SettingsStore)> {
+    let Some(state) = cx.try_global::<GlobalApplicationState>() else {
+        return Ok((engine, settings));
+    };
+    let app = state.0.read(cx);
+    anyhow::ensure!(
+        Some(app.persistence.epoch()) == epoch && !app.persistence.closing(),
+        "sync cancelled"
+    );
+    Ok((app.sync_engine.clone(), app.settings_store.clone()))
+}
+
+pub(crate) fn finish_sync(cx: &mut App, epoch: Option<u64>, result: &SyncTaskResult) -> Result<()> {
+    if let Some(entity) = cx
+        .try_global::<GlobalApplicationState>()
+        .map(|a| a.0.clone())
+    {
+        anyhow::ensure!(
+            Some(entity.read(cx).persistence.epoch()) == epoch,
+            "sync cancelled"
+        );
+        entity.update(cx, |app, cx| {
+            app.apply_manual_sync_result(result.clone(), cx)
+        });
+    }
+    Ok(())
 }

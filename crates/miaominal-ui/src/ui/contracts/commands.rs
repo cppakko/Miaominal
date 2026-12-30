@@ -9,7 +9,6 @@ use crate::ui::contracts::settings::{
 };
 use crate::ui::contracts::workspace::{PaneId, SplitDirection, TabId};
 use miaominal_core::profile::SessionProfile;
-use miaominal_services::SyncTaskResult;
 use miaominal_sync::SyncProvider;
 #[derive(Clone, Debug)]
 pub(in crate::ui) enum AppCommand {
@@ -33,7 +32,6 @@ pub(in crate::ui) enum AppCommand {
     VaultUnlockRequested(Option<DeferredAppCommand>),
     VaultUnlockCancelled,
     CredentialsChanged,
-    ManualSyncCompleted(Box<SyncTaskResult>),
     ProxiesChanged,
     ManagedKeysChanged(ManagedKeysChange),
     SessionMonitoringPreferenceChanged(bool),

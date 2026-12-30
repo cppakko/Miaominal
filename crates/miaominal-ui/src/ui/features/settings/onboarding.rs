@@ -1527,7 +1527,7 @@ mod tests {
             directory.path(),
             &runtime,
             store,
-            SettingsPersistencePort::new(|_| {}),
+            SettingsPersistencePort::new(|_, _| {}),
         );
 
         let (handle, harness) = crate::ui::windowing::open_test_window(
