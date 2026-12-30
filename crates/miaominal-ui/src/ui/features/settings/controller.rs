@@ -1522,10 +1522,9 @@ impl SettingsController {
             }),
             move |_, cx| {
                 controller.update(cx, |controller, cx| {
+                    controller.request_ssh_bridge_security_page();
                     if vault_unlock {
                         controller.unlock_ssh_bridge_vault(cx);
-                    } else {
-                        controller.request_ssh_bridge_security_page();
                     }
                     cx.emit(AppCommand::SidebarSectionRequested(
                         SidebarSection::Settings,
@@ -1720,9 +1719,7 @@ impl SettingsController {
             return;
         }
         match action {
-            BridgeSecurityNotificationAction::OpenSecurity => {
-                self.request_ssh_bridge_security_page();
-            }
+            BridgeSecurityNotificationAction::OpenSecurity => {}
             BridgeSecurityNotificationAction::UnlockVault => {
                 self.unlock_ssh_bridge_vault(cx);
             }
@@ -1738,6 +1735,7 @@ impl SettingsController {
             }
         }
         if activates_main_window {
+            self.request_ssh_bridge_security_page();
             cx.emit(AppCommand::SidebarSectionRequested(
                 SidebarSection::Settings,
             ));
@@ -2360,7 +2358,8 @@ impl SettingsController {
     }
 
     pub(in crate::ui) fn unlock_ssh_bridge_vault(&mut self, cx: &mut Context<Self>) {
-        self.request_ssh_bridge_security_page();
+        // Only notifications navigate. Reopening settings from the inline button
+        // would discard the current search and scroll position.
         if !self.local_vault_unlock_in_progress && self.local_vault_passphrase_popup.is_none() {
             cx.emit(AppCommand::vault_unlock_prompt());
         }
