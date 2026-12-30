@@ -2929,6 +2929,7 @@ actual_default = "按实际大小打开 VNC 桌面"
 read_only_default = "以只读模式打开 VNC 桌面"
 
 [persistence]
+rollback_failed = "保存失败，且未能恢复原有凭据。请核对相关凭据后重试。"
 failed = "未能保存修改，请检查文件权限后重试。"
 saving = "正在保存修改…"
 waiting = "仍有修改正在保存。"

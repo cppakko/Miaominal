@@ -230,6 +230,17 @@ impl PersistenceCoordinator {
                     .and_then(|x| x);
                 cx.update(move |cx| {
                     let start = Instant::now();
+                    if result.as_ref().is_err_and(|error| {
+                        error.is::<miaominal_services::CredentialRollbackFailed>()
+                    }) {
+                        warning("persistence.rollback_failed", cx);
+                        if let Some(state) = cx
+                            .try_global::<GlobalApplicationState>()
+                            .map(|a| a.0.clone())
+                        {
+                            state.update(cx, |app, cx| app.schedule_catalog_read(None, false, cx));
+                        }
+                    }
                     let result = if generation != queue.0.generation.get()
                         || sensitive && queue.epoch() != epoch
                     {

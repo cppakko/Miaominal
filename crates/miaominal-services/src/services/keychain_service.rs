@@ -137,9 +137,9 @@ impl KeychainService {
                 .delete(&imported.record.id, SecretKind::ManagedPrivateKey)
             {
                 Ok(()) => Err(error),
-                Err(rollback_error) => Err(anyhow::anyhow!(
+                Err(rollback_error) => Err(crate::rollback_failure(anyhow::anyhow!(
                     "failed to persist managed key metadata: {error:#}; removing the imported private key also failed: {rollback_error:#}"
-                )),
+                ))),
             };
         }
 
@@ -176,9 +176,9 @@ impl KeychainService {
                         .set(key_id, SecretKind::ManagedPrivateKey, previous)
                     {
                         Ok(()) => Err(error),
-                        Err(rollback_error) => Err(anyhow::anyhow!(
+                        Err(rollback_error) => Err(crate::rollback_failure(anyhow::anyhow!(
                             "failed to persist managed key removal: {error:#}; restoring the private key also failed: {rollback_error:#}"
-                        )),
+                        ))),
                     }
                 }
                 None => Err(error),

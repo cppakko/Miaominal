@@ -92,3 +92,28 @@ pub use sync_executor::SyncExecutor;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub use sync_service::{SyncReloadResult, SyncService, SyncTaskResult};
 pub use terminal_service::TerminalService;
+
+/// A durable write failed and its credential compensation also failed.
+/// The UI must not rely on the previous in-memory snapshot in this case.
+#[derive(Debug)]
+pub struct CredentialRollbackFailed;
+
+impl std::fmt::Display for CredentialRollbackFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("failed to restore credentials after a storage error")
+    }
+}
+
+fn rollback_failure(error: anyhow::Error) -> anyhow::Error {
+    #[cfg(feature = "desktop")]
+    let error = error.context(CredentialRollbackFailed);
+    error
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn failed_compensation_remains_identifiable_through_service_context() {
+    let error = rollback_failure(anyhow::anyhow!("test backend failure")).context("saving host");
+    assert!(error.is::<CredentialRollbackFailed>());
+    assert!(!anyhow::anyhow!("ordinary failure").is::<CredentialRollbackFailed>());
+}

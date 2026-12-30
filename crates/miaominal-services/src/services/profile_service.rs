@@ -194,9 +194,9 @@ impl ProfileService {
                 };
                 match cleanup.and(restore) {
                     Ok(()) => Err(error),
-                    Err(rollback_error) => Err(anyhow!(
+                    Err(rollback_error) => Err(crate::rollback_failure(anyhow!(
                         "failed to save profile: {error:#}; credential rollback also failed: {rollback_error:#}"
-                    )),
+                    ))),
                 }
             }
         }
@@ -369,9 +369,9 @@ impl ProfileService {
             if stored && let Err(error) = self.secrets.delete(profile_id, kind) {
                 return match self.restore_profile_secrets(profile_id, previous) {
                     Ok(()) => Err(error),
-                    Err(rollback_error) => Err(anyhow!(
+                    Err(rollback_error) => Err(crate::rollback_failure(anyhow!(
                         "failed to delete profile credentials: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
-                    )),
+                    ))),
                 };
             }
         }
@@ -403,9 +403,9 @@ impl ProfileService {
             *selected_profile = previous_selection;
             return match self.restore_profile_secrets(&profile_id, &previous_secrets) {
                 Ok(()) => Err(error),
-                Err(rollback_error) => Err(anyhow!(
+                Err(rollback_error) => Err(crate::rollback_failure(anyhow!(
                     "failed to persist profile deletion: {error:#}; restoring the previous credentials also failed: {rollback_error:#}"
-                )),
+                ))),
             };
         }
 

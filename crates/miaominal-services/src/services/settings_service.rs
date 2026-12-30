@@ -95,9 +95,9 @@ impl SettingsService {
                     previous_api_key.as_deref(),
                 ) {
                     Ok(()) => Err(error),
-                    Err(rollback_error) => Err(anyhow::anyhow!(
+                    Err(rollback_error) => Err(crate::rollback_failure(anyhow::anyhow!(
                         "failed to persist AI provider settings: {error:#}; restoring the previous API key also failed: {rollback_error:#}"
-                    )),
+                    ))),
                 }
             }
         }
@@ -138,9 +138,9 @@ impl SettingsService {
                     previous_api_key.as_deref(),
                 ) {
                     Ok(()) => Err(error),
-                    Err(rollback_error) => Err(anyhow::anyhow!(
+                    Err(rollback_error) => Err(crate::rollback_failure(anyhow::anyhow!(
                         "failed to persist web search settings: {error:#}; restoring the previous API key also failed: {rollback_error:#}"
-                    )),
+                    ))),
                 }
             }
         }
@@ -227,9 +227,9 @@ impl SettingsService {
                 None => sync_engine.config_store.delete_github_token(),
             };
             if let Err(rollback) = rollback {
-                anyhow::bail!(
+                return Err(crate::rollback_failure(anyhow::anyhow!(
                     "sync configuration write failed: {error:#}; credential rollback failed: {rollback:#}"
-                );
+                )));
             }
             return Err(error);
         }
@@ -269,9 +269,9 @@ impl SettingsService {
                 None => sync_engine.config_store.delete_webdav_password(),
             };
             if let Err(rollback) = rollback {
-                anyhow::bail!(
+                return Err(crate::rollback_failure(anyhow::anyhow!(
                     "sync configuration write failed: {error:#}; credential rollback failed: {rollback:#}"
-                );
+                )));
             }
             return Err(error);
         }
@@ -310,9 +310,9 @@ impl SettingsService {
             };
             return match rollback {
                 Ok(()) => Err(error.context("failed to update sync passphrase configuration")),
-                Err(rollback_error) => Err(anyhow::anyhow!(
+                Err(rollback_error) => Err(crate::rollback_failure(anyhow::anyhow!(
                     "failed to update sync passphrase configuration: {error:#}; restoring the previous passphrase also failed: {rollback_error:#}"
-                )),
+                ))),
             };
         }
 

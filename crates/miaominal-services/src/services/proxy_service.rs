@@ -164,9 +164,9 @@ impl ProxyService {
             let rollback = self.restore_password(&proxy.id, previous_secret.as_deref());
             return match rollback {
                 Ok(()) => Err(error.context("failed to save proxy; password change rolled back")),
-                Err(rollback_error) => Err(anyhow!(
+                Err(rollback_error) => Err(crate::rollback_failure(anyhow!(
                     "failed to save proxy: {error:#}; password rollback also failed: {rollback_error:#}"
-                )),
+                ))),
             };
         }
 
@@ -212,9 +212,9 @@ impl ProxyService {
             let rollback = self.restore_password(proxy_id, previous_secret.as_deref());
             return match rollback {
                 Ok(()) => Err(error.context("failed to delete proxy; password restored")),
-                Err(rollback_error) => Err(anyhow!(
+                Err(rollback_error) => Err(crate::rollback_failure(anyhow!(
                     "failed to delete proxy: {error:#}; password rollback also failed: {rollback_error:#}"
-                )),
+                ))),
             };
         }
         *proxies = next;

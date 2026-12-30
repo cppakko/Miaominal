@@ -2928,6 +2928,7 @@ actual_default = "Open VNC desktops at actual size"
 read_only_default = "Open VNC desktops in view-only mode"
 
 [persistence]
+rollback_failed = "Saving failed and the previous credentials could not be restored. Check the affected credentials before retrying."
 failed = "Could not save changes. Check file access and try again."
 saving = "Saving changes…"
 waiting = "Some changes are still being saved."

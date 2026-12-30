@@ -799,26 +799,32 @@ impl ApplicationState {
     }
 
     fn apply_sync_task_data(&mut self, result: &SyncTaskResult, cx: &mut Context<Self>) {
-        self.schedule_sync_publication(result, false, cx);
+        self.schedule_catalog_read(Some(result), false, cx);
     }
-    fn schedule_sync_publication(
+    /// A failed credential rollback requires the same fresh disk snapshot as a pull.
+    fn schedule_catalog_read(
         &mut self,
-        result: &SyncTaskResult,
+        result: Option<&SyncTaskResult>,
         manual: bool,
         cx: &mut Context<Self>,
     ) {
         let services = self.services.clone();
         let mut engine = self.sync_engine.clone();
-        let config = result.updated_config.clone();
-        let reload = result.reload.is_some();
+        if result.is_some() && self.persistence.suspended() {
+            return;
+        }
+        let config = result.map(|r| r.updated_config.clone());
+        let reload = result.is_none_or(|r| r.reload.is_some());
         let state = cx.entity().downgrade();
-        let status = result.status.clone();
-        self.persistence.submit(
+        let status = result.filter(|_| manual).map(|r| r.status.clone());
+        self.persistence.follow_up(
             cx,
             true,
             move || {
                 let _guard = miaominal_secrets::lock_sync_data();
-                engine.config_store.adopt(config);
+                if let Some(config) = config {
+                    engine.config_store.adopt(config);
+                }
                 engine.config_store.sync_from_disk();
                 Ok((
                     engine.config_store.config,
@@ -863,7 +869,7 @@ impl ApplicationState {
                             app.publish_snippets(snippets, cx);
                         }
                     }
-                    if manual && let Some(auto_sync) = &app.auto_sync {
+                    if let (Some(status), Some(auto_sync)) = (status, &app.auto_sync) {
                         auto_sync.reconcile_manual_sync(
                             status,
                             app.sync_engine.clone(),
@@ -917,7 +923,7 @@ impl ApplicationState {
         result: SyncTaskResult,
         cx: &mut Context<Self>,
     ) {
-        self.schedule_sync_publication(&result, true, cx);
+        self.schedule_catalog_read(Some(&result), true, cx);
         cx.notify();
     }
 
