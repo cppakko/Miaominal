@@ -27,10 +27,21 @@ an existing local tunnel. Enter the password in the window.
    Verify SSH first, then enter a separate VNC password. The SSH profile
    and its saved password remain unchanged.
 
-Only standard VNC password authentication (VncAuth) is supported. Enter
-**1–8 UTF-8 bytes**. Multibyte characters count toward the limit. Longer
-passwords are rejected. VNC password authentication leaves the desktop
-and input traffic unencrypted. See [RFC 6143 §7.2.2](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.2.2).
+Standard VNC password authentication (VncAuth), VeNCrypt TLS (`X509Vnc`), and
+Apple Remote Desktop (ARD, security type 30) are supported:
+
+- **VNC password (VncAuth / VeNCrypt `X509Vnc`)**: Enter **1–8 UTF-8 bytes**.
+  Multibyte characters count toward the limit. Longer passwords are rejected.
+  When the server offers VeNCrypt `0.2` with `X509Vnc` (`261`), the viewer
+  upgrades the connection to TLS before authentication and prompts for explicit
+  one-shot approval on self-signed or untrusted certificates. Plain VncAuth
+  leaves the desktop and input traffic unencrypted. See
+  [RFC 6143 §7.2.2](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.2.2).
+- **Apple ARD (macOS Screen Sharing)**: Choose **Apple ARD** in the host editor
+  and sign in with a macOS username and password (**1–63 UTF-8 bytes** each).
+  ARD encrypts credentials for login while keeping the RFB stream unencrypted;
+  use an SSH tunnel on untrusted networks.
+
 Direct connections require confirmation except for literal loopback IPs.
 SSH encryption ends at the last SSH host. Protect any remaining network
 segment separately. Verify the host key before accepting a new SSH host.
@@ -38,13 +49,19 @@ segment separately. Verify the host key before accepting a new SSH host.
 ## In a tab
 
 - Click the image to capture input. Press `Ctrl+Alt+Esc` to release input
-  and leave full screen. Use the desktop menu to send `Ctrl+Alt+Del`.
-  Command on macOS maps to Super. IME composition stays local until text
-  is committed. The remote keyboard and fonts determine which characters
-  can be displayed.
-- Switch between fit and actual size, toggle full screen or view-only
-  mode, or request a full refresh. In actual size, release input to scroll
-  locally or hold Alt while scrolling. The server controls resolution.
+  and leave full screen. Use the desktop menu to send `Ctrl+Alt+Del` or perform
+  one-shot text clipboard transfers (send local text or copy remote text once).
+  Command on macOS maps to Super. Configure shortcut routing (**This device**,
+  **Remote PC**, or **Full screen only**) under **Settings → Connections**.
+  IME composition stays local until text is committed, and large commits are
+  paced to avoid stalling input. The remote keyboard and fonts determine which
+  characters can be displayed.
+- Switch between **Fit**, **Actual size**, and **Match window** (dynamic resize
+  via `ExtendedDesktopSize` when supported by the server), toggle full screen
+  or view-only mode, or request a full refresh. In actual size, release input
+  to scroll locally or hold Alt while scrolling. Remote cursor shapes
+  (`CursorPseudo`) map standard system pointers to native hardware cursors and
+  render custom cursors as a GPU overlay.
 - Shared connections are requested by default. Disabling sharing can
   disconnect other clients. The server decides whether to honor the request.
   Device defaults for actual size and view-only mode are under **Settings →
@@ -62,12 +79,13 @@ segment separately. Verify the host key before accepting a new SSH host.
 | Invalid address or handshake | Enter only the address in the host field. Check that the TCP port serves RFB. TCP setup times out after 15 seconds and RFB negotiation after 20 seconds. |
 | SSH channel refused | Check the jump chain, host keys, forwarding permissions and whether the final hop can reach the requested host and port. |
 | Authentication failed | Unlock the credential store if needed. Retry with the VNC password. A change to the target can clear a saved password. |
-| Unsupported security | Use a client compatible with the server's security policy. None-only, Apple ARD account authentication, VeNCrypt/TLS and proprietary security modes are unsupported. Keep server protections enabled. |
+| Unsupported security | Use a client compatible with the server's security policy. None-only, anonymous-DH `TLSVnc` (`258`), and proprietary security modes are unsupported. Keep server protections enabled. |
+| Server rejected connection | The server closed security negotiation with count/type `0` (for example client limits or IP restrictions). Check server connection limits. |
+| Certificate verification failed | Inspect the SHA-256 fingerprint before approving a self-signed VeNCrypt `X509Vnc` certificate. Revoked or malformed certificates are always rejected. |
 | Missing or stale pixels | Request a refresh. Check the size and encoding limits below. |
 | Host, route or credential source changed | Reopen the host from the current list to resolve it again. |
 
-Clipboard transfer, a remote cursor shape, active resolution changes,
-automatic reconnect, external VNC clients and file transfers are outside
+Automatic reconnect, external VNC clients, audio, and file transfers are outside
 this version.
 
 ## Local data and rollback
@@ -99,22 +117,28 @@ trip against the pre-VNC parser at `71231f8`.
   a russh `direct-tcpip` stream for SSH. The driver has no SSH or GPUI
   dependency. Application code cancels and checks connection generations.
 - The locked crates.io `vnc-rs` 0.6.1 connector prefers None when offered
-  alongside VncAuth. The stream adapter negotiates RFB 3.3, 3.7 or 3.8,
-  allows only VncAuth and replays only the accepted offer to the connector.
-  It consumes the duplicate client banner. An Apple `003.889` banner is
-  handled as a request for standard 3.8. There is no upstream fork.
-- Raw, CopyRect, ZRLE and Tight (including JPEG) update an opaque BGRA
-  framebuffer in wire order. The maximum is 8192 pixels per side and
-  8,294,400 pixels overall. The upstream compressed-data limit is 64 MiB.
+  alongside VncAuth. The stream adapter parses `RFB MMM.mmm\n` per RFC 6143
+  §7.1.1 (downgrading `3.4`–`3.6` to `3.3` and `3.8+` / `4.x` / `5.x` / Apple
+  `3.889` to `3.8`), negotiates VeNCrypt `0.2` (`X509Vnc` over `tokio-rustls`),
+  VncAuth, or Apple ARD (`30`), never allows `None`, and replays only the
+  accepted offer to the connector. There is no upstream fork.
+- CopyRect, Tight (including JPEG with a reusable decode buffer), ZRLE, Raw,
+  and CursorPseudo update a 256 × 256 tiled opaque BGRA framebuffer in wire
+  order. Only dirty tiles are copied and uploaded to GPUI, and unread dirty
+  tiles are merged rather than dropped. The maximum is 8192 pixels per side
+  and 8,294,400 pixels overall. The upstream compressed-data limit is 64 MiB.
   The viewer checks JPEG payloads against a 4 MiB limit and requires
-  dimensions matching the rectangle. The client accepts DesktopSize and
-  ExtendedDesktopSize. A same-size layout preserves pixels and requests
-  pending changes incrementally, including when TigerVNC sends the
-  layout alone in response to a full refresh.
-- The driver publishes the latest changed snapshot at up to 30 Hz. Hidden
-  sessions retain the framebuffer and stop publishing. Each input queue
-  holds 256 commands. A stalled queue ends the session. View-only mode
-  blocks remote input in both the UI and the driver.
+  dimensions matching the rectangle. The client accepts `DesktopSize` and
+  `ExtendedDesktopSize`, supports debounced client-initiated `SetDesktopSize`
+  in Match window mode, and preserves pixels on same-size layouts (including
+  when TigerVNC sends the layout alone in response to a full refresh).
+- The driver drains ready rectangle batches before publishing at up to 60 Hz
+  with a 1 ms micro-batch window for low interactive latency. Hidden sessions
+  retain the framebuffer and stop publishing. Each input queue holds 256
+  non-coalesced commands while coalescing consecutive pure pointer motion and
+  resize requests in place. A stalled queue ends the session. View-only mode
+  blocks remote input and outgoing clipboard transfers in both the UI and the
+  driver.
 - The app filters upstream VNC log messages that could contain remote
   data. The example installs no logger. The connector and input widget
   may hold temporary password allocations.

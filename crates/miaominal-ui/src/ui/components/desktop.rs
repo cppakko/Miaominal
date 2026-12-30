@@ -3,7 +3,9 @@ mod ime;
 mod pointer;
 use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
 pub(in crate::ui) use ime::{Ime, ImeTarget};
-pub(in crate::ui) use pointer::{CustomPointer, RemotePointer};
+#[cfg(feature = "embedded-rdp")]
+pub(in crate::ui) use pointer::CustomPointer;
+pub(in crate::ui) use pointer::RemotePointer;
 use std::sync::Arc;
 
 #[derive(Clone)]

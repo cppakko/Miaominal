@@ -51,6 +51,7 @@ impl RemotePointer {
         changed && matches!(self.appearance, PointerAppearance::Custom(_))
     }
 
+    #[cfg(feature = "embedded-rdp")]
     pub(in crate::ui) fn set_default(&mut self, window: &mut Window) -> bool {
         self.drop_window(window);
         let changed = !matches!(self.appearance, PointerAppearance::Default);
@@ -58,6 +59,7 @@ impl RemotePointer {
         changed
     }
 
+    #[cfg(feature = "embedded-rdp")]
     pub(in crate::ui) fn set_hidden(&mut self, window: &mut Window) -> bool {
         self.drop_window(window);
         let changed = !matches!(self.appearance, PointerAppearance::Hidden);
