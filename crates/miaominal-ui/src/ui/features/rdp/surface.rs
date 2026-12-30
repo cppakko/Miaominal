@@ -343,7 +343,7 @@ impl Desktop {
                 cx.theme().muted
             })
             .overflow_hidden()
-            .child(self.bind_input(surface, cx));
+            .child(self.bind_files(self.bind_input(surface, cx), window, cx));
         desktop::scroll_surface(area, actual, &self.pan)
     }
 }
@@ -354,6 +354,118 @@ mod tests {
     use gpui_kit::{
         AppContext as _, Keystroke, TestAppContext, WindowOptions, test::TestWindowExt as _,
     };
+
+    #[gpui_kit::test]
+    fn file_drop_and_alt_drag_use_the_active_surface(cx: &mut TestAppContext) {
+        use super::super::clipboard::Transfer;
+        use gpui_kit::{
+            ExternalPaths, FileDropEvent, Modifiers, ModifiersChangedEvent, MouseButton,
+            MouseDownEvent, MouseMoveEvent, PlatformInput, point, px,
+        };
+        cx.update(gpui_kit::init);
+        // Keep the runtime parked. No socket is opened for the input test.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (session, _updates) = miaominal_services::RdpService::connect_direct(
+            runtime.handle(),
+            "desktop.invalid",
+            3389,
+            "user",
+            zeroize::Zeroizing::new("test".into()),
+        )
+        .unwrap();
+        let (handle, desktop) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Desktop::new(runtime.handle().clone(), window, cx))
+            });
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            desktop.update(cx, |view, cx| {
+                view.session = Some(session);
+                view.status = Status::Active(Stage::Connected);
+                view.opening.started -= Duration::from_secs(3);
+                view.opening.finished = Some(view.opening.started + Duration::from_secs(1));
+                view.screen = Some(Screen {
+                    width: 1024,
+                    height: 768,
+                    tile_size: 256,
+                    cols: 4,
+                    rows: 3,
+                    tiles: vec![None; 12],
+                    first_paint: Default::default(),
+                });
+                cx.notify();
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.is_window_active());
+            let position = window
+                .find(("rdp-viewport", desktop.entity_id()))
+                .bounds()
+                .center();
+            let paths = ExternalPaths(["sample.txt".into()].into_iter().collect());
+            window.dispatch_event(
+                PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+                cx,
+            );
+            assert!(matches!(
+                desktop.read(cx).transfer,
+                Some(Transfer::Upload(..))
+            ));
+            desktop.update(cx, |view, cx| view.end_transfer(window, cx));
+            let modifiers = Modifiers {
+                alt: true,
+                ..Default::default()
+            };
+            window.dispatch_event(
+                PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    modifiers,
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(desktop.read(cx).foreground(window));
+            assert!(desktop.read(cx).focus.is_focused(window));
+            assert!(desktop.read(cx).clipboard.drag_origin.is_some());
+            window.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: position + point(px(20.), px(10.)),
+                    modifiers,
+                }),
+                cx,
+            );
+            assert!(cx.has_active_drag());
+            assert!(matches!(
+                desktop.read(cx).transfer,
+                Some(Transfer::Download(Some(_)))
+            ));
+            assert_eq!(desktop.read(cx).buttons, 0);
+            desktop.update(cx, |view, cx| view.release(window, cx));
+            assert!(desktop.read(cx).transfer.is_none());
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn rdp_workspace_insets_match_footer_and_disappear_in_fullscreen(cx: &mut TestAppContext) {

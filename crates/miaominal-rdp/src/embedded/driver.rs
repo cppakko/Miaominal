@@ -287,7 +287,7 @@ pub(super) async fn drive(
     pointers: &mpsc::Sender<PointerUpdate>,
     mut visibility: watch::Receiver<bool>,
     mut sizes: watch::Receiver<Option<(u16, u16)>>,
-    mut transfers: mpsc::Receiver<clipboard::Request>,
+    mut transfers: watch::Receiver<Option<clipboard::Request>>,
     mut media: mpsc::Receiver<super::media::Packet>,
     mut monitor: super::quality::Monitor,
 ) -> Result<(), Failure> {
@@ -334,7 +334,7 @@ pub(super) async fn drive(
                 if changed.is_err() { return Ok(()); }
                 visible = *visibility.borrow_and_update();
                 if !visible {
-                    clipboard::cancel(&mut stage, ClipboardError::Unavailable);
+                    clipboard::hide(&mut stage);
                 }
                 continue;
             }
@@ -353,14 +353,17 @@ pub(super) async fn drive(
                 Ok(vec![ActiveStageOutput::ResponseFrame(bytes)])
             }
             _ = time::sleep_until(clipboard_at.unwrap_or(next)), if clipboard_at.is_some() => {
-                clipboard::cancel(&mut stage, ClipboardError::Timeout);
+                clipboard::expire(&mut stage);
                 continue;
             }
-            transfer = transfers.recv() => {
-                let Some(request) = transfer else { return Ok(()); };
-                if !visible { continue; }
-                let Some(bytes) = clipboard::start(&mut stage, request) else { continue; };
-                Ok(vec![ActiveStageOutput::ResponseFrame(bytes)])
+            // Only a destination supplied by the local receiver can start
+            // file reads. Waiting for a drop must not block RDP input/video.
+            _ = clipboard::destination(&mut stage) => Ok(Vec::new()),
+            changed = transfers.changed() => {
+                if changed.is_err() { return Ok(()); }
+                let request = transfers.borrow_and_update().clone();
+                clipboard::start(&mut stage, request.filter(|_| *visibility.borrow()));
+                Ok(Vec::new())
             }
             _ = time::sleep_until(first_frame.unwrap_or(next)), if first_frame.is_some() => return Err(Failure::Timeout(Stage::Connected)),
             _ = time::sleep_until(next), if tiles.has_dirty && visible => {

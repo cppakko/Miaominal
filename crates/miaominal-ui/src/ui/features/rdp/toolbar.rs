@@ -15,8 +15,7 @@ enum Command {
     CtrlAltDel,
     Reconnect,
     External,
-    SendText,
-    ReceiveText,
+    Download,
 }
 
 fn display_label(mode: DisplayMode) -> String {
@@ -134,7 +133,8 @@ impl Desktop {
             ShellMetrics::TOOL_SIZE
         });
         if let Some(transfer) = &self.transfer {
-            let hint = transfer.label();
+            let hint = self.transfer_hint(transfer);
+            let cancel = tr("rdp.desktop.cancel_transfer");
             return h_flex()
                 .gap_1()
                 .child(hint)
@@ -142,12 +142,12 @@ impl Desktop {
                     footer_tool_button(("rdp-cancel-clipboard", entity.entity_id()), false, cx)
                         .size(size)
                         .icon(AppIcon::Close)
-                        .accessibility_label(tr("rdp.desktop.cancel_transfer"))
-                        .tooltip(tr("rdp.desktop.cancel_transfer"))
-                        .on_click(move |_, _, cx| {
+                        .accessibility_label(cancel.clone())
+                        .tooltip(cancel)
+                        .on_click(move |_, window, cx| {
                             let _ = owner.update(cx, |this, cx| {
                                 if this.generation == generation {
-                                    this.cancel_clipboard(cx);
+                                    this.end_transfer(window, cx);
                                     cx.notify();
                                 }
                             });
@@ -186,13 +186,9 @@ impl Desktop {
                                         window.focus(&this.password.focus_handle(cx), cx);
                                     }
                                 }
-                                Command::SendText | Command::ReceiveText => {
+                                Command::Download => {
                                     this.capture(window, cx);
-                                    this.transfer_text(
-                                        matches!(command, Command::SendText),
-                                        window,
-                                        cx,
-                                    );
+                                    this.download_selection(None, window, cx);
                                 }
                                 Command::CtrlAltDel => {
                                     this.capture(window, cx);
@@ -215,9 +211,8 @@ impl Desktop {
                     .item(item("rdp.desktop.send_ctrl_alt_del", Command::CtrlAltDel))
                     .when(clipboard, |menu| {
                         menu.separator()
-                            .label(tr("rdp.desktop.clipboard_once"))
-                            .item(item("rdp.desktop.send_text", Command::SendText))
-                            .item(item("rdp.desktop.receive_text", Command::ReceiveText))
+                            .label(tr("rdp.desktop.auto_clipboard"))
+                            .item(item("rdp.desktop.fetch_files", Command::Download))
                     })
             })
             .on_open_change(move |open, _, cx| {

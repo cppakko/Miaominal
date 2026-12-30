@@ -7,8 +7,8 @@ use zeroize::Zeroizing;
 
 pub use miaominal_rdp::embedded::{
     Button, CertificateIssue, CertificatePrompt, ClipboardAction, ClipboardError, ClipboardResult,
-    ConnectionQuality, Failure, Frame, Input, PointerBitmap, PointerUpdate, Session, Stage, Status,
-    TILE_SIZE, TilePatch, Update, Updates,
+    ConnectionQuality, DownloadTarget, Failure, Frame, Input, PointerBitmap, PointerUpdate,
+    Session, Stage, Status, TILE_SIZE, TilePatch, Update, Updates, Upload,
 };
 
 /// Safe to retain in a closed tab. SSH shortcuts never carry a password or consent to reuse one.

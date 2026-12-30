@@ -8,7 +8,9 @@ publish = false
 [features]
 default = []
 embedded = [
+    "dep:fs2",
     "dep:libc",
+    "dep:tempfile",
     "windows-sys/Win32_Networking_WinSock",
     "windows-sys/Win32_System_IO",
     "dep:ironrdp-rdpsnd-native",
@@ -27,6 +29,8 @@ embedded = [
 ]
 
 [dependencies]
+fs2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 miaominal-core = { path = "../miaominal-core" }
 ironrdp-rdpsnd-native = { version = "0.10", optional = true, default-features = false, features = ["capture"] }
 ironrdp-rdpeai = { version = "0.4", optional = true }

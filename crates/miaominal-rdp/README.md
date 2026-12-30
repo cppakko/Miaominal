@@ -108,10 +108,38 @@ Right-click the desktop tab and choose **Resolution** to select Fit, Actual size
 (device pixels), or Dynamic. The footer shows the current remote dimensions.
 Dynamic uses Display Control when available and otherwise scales locally.
 Use the scrollbars or Alt+wheel to pan an actual-size desktop. The footer menu
-sends Ctrl+Alt+Del and offers one-shot clipboard transfers when enabled. Each explicit send
-or receive grants one session up to 15 seconds to transfer Unicode text, capped
-at 256 KiB. Releasing control, hiding the tab, or losing focus revokes pending
-access. Bytes already sent cannot be withdrawn. File transfers are disabled.
+sends Ctrl+Alt+Del. With clipboard redirection enabled, capturing input shares the
+current local plain text and automatically syncs subsequent text copies in either
+direction (256 KiB limit). Release control, switch tabs or leave the window to
+stop sharing. Previously sent data stays on the peer.
+
+File transfer requires clipboard file streaming on the server. Files are shared
+only on a file gesture or an explicit menu command.
+
+- Drop local files on the remote desktop or inside an open Explorer folder.
+  The client clicks the drop position and sends Ctrl+V after the server accepts
+  the file offer. Keep the destination in focus while copying.
+- On macOS, hold Option and drag a remote file. The client selects the file
+  and sends Ctrl+C to get its name and metadata. Keep the mouse button down
+  until the file icon appears, then drop it into Finder. Downloading starts
+  only when Finder supplies the destination. Releasing early or cancelling
+  the drag transfers no file contents.
+- To download a selection, choose **Receive selected remote files** in the
+  desktop menu and pick a local folder. On other platforms, Alt-drag also
+  opens a folder picker. Cancelling the picker skips the download.
+
+The footer or fullscreen toolbar shows download progress and speed and lets
+you cancel. Keep the RDP tab active and the session open. A minute of
+inactivity ends an unfinished transfer. Before each file, the client checks
+free space when the destination reports it. Downloads stream in 256 KiB chunks
+to a temporary file in the destination folder. Completion publishes the file
+without overwriting an existing one. Cancellation removes the unfinished file
+and leaves any completed files in place.
+
+Each transfer supports up to 128 uniquely named regular files. Folders and
+local symlinks are excluded. Individual files of 2 GiB or more require the
+server to negotiate large file support.
+
 Click the desktop to capture input. Press `Ctrl+Alt+Esc` to release it.
 The fullscreen button hides the tab bar and footer and temporarily enables
 dynamic resolution for automatic sizes. Fixed resolutions stay fixed. Move the pointer to the top center for the host name,

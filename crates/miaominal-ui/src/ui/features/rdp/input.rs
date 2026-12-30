@@ -32,6 +32,26 @@ impl Desktop {
                 .on_mouse_up_out(button, cx.listener(Self::mouse_up));
         }
         area.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            // A fast Option drag can cross the threshold before GPUI has
+            // painted the modifier-specific drag handler.
+            #[cfg(target_os = "macos")]
+            if let Some(origin) = this.clipboard.drag_origin
+                && event.pressed_button == Some(MouseButton::Left)
+                && this
+                    .last_pointer
+                    .is_some_and(|p| (event.position - p).magnitude() > 4.0)
+            {
+                this.clipboard.drag_origin = None;
+                this.download_selection(Some(origin), window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if this.clipboard.drag_origin.is_some()
+                || (event.pressed_button == Some(MouseButton::Left)
+                    && matches!(this.transfer, Some(clipboard::Transfer::Download(Some(_)))))
+            {
+                return;
+            }
             if this.captured
                 && let Some((x, y)) = this
                     .viewport
@@ -84,6 +104,7 @@ impl Desktop {
             cx.stop_propagation();
         }))
         .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, window, cx| {
+            cx.notify();
             this.sync_modifiers(e.modifiers, window, cx)
         }))
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
@@ -105,6 +126,7 @@ impl Desktop {
         if self.active && self.screen.is_some() {
             self.captured = true;
             window.focus(&self.focus, cx);
+            self.sync_clipboard(window, cx);
             cx.notify();
         }
     }
@@ -146,7 +168,7 @@ impl Desktop {
     }
 
     pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_clipboard(cx);
+        self.pause_clipboard(cx);
         self.ime_marked.clear();
         if !self.captured {
             return;
@@ -186,6 +208,12 @@ impl Desktop {
         if self.pointer.set_local_position((x, y)) {
             cx.notify();
         }
+        if event.button == MouseButton::Left && event.modifiers.alt && self.preferences().clipboard
+        {
+            self.clipboard.press((x, y), window);
+            cx.notify();
+            return;
+        }
         self.buttons |= bit;
         self.sync_modifiers(event.modifiers, window, cx);
         self.send(RemoteInput::Button(button, true, x, y), window, cx);
@@ -195,6 +223,11 @@ impl Desktop {
         let Some((button, bit)) = button(event.button) else {
             return;
         };
+        if event.button == MouseButton::Left {
+            self.clipboard.mouse_up();
+            #[cfg(not(target_os = "macos"))]
+            self.release_file_drag(window, cx);
+        }
         if self.buttons & bit == 0 {
             return;
         }

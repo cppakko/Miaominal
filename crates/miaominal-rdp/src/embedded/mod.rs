@@ -10,7 +10,7 @@ pub use quality::ConnectionQuality;
 mod tests;
 
 pub use certificate::{CertificateIssue, CertificatePrompt};
-pub use clipboard::{ClipboardAction, ClipboardError, ClipboardResult};
+pub use clipboard::{ClipboardAction, ClipboardError, ClipboardResult, DownloadTarget, Upload};
 
 use std::time::Duration;
 use tokio::{
@@ -251,7 +251,7 @@ pub enum PointerUpdate {
 pub struct Session {
     quality: watch::Receiver<ConnectionQuality>,
     input: mpsc::Sender<Input>,
-    clipboard: mpsc::Sender<clipboard::Request>,
+    clipboard: watch::Sender<Option<clipboard::Request>>,
     grant: Option<std::sync::Arc<ClipboardAction>>,
     resolution: watch::Sender<Option<(u16, u16)>>,
     visible: watch::Sender<bool>,
@@ -295,7 +295,7 @@ impl Session {
     pub fn start(runtime: &Handle, connection: Connection) -> (Self, Updates) {
         let (samples, quality) = watch::channel(ConnectionQuality::default());
         let (input, inputs) = mpsc::channel(256);
-        let (clipboard, transfers) = mpsc::channel(1);
+        let (clipboard, transfers) = watch::channel(None);
         let (resolution, sizes) = watch::channel(None);
         let (visible, visibility) = watch::channel(true);
         let (state, states) = watch::channel(Status::Active(Stage::Transport));

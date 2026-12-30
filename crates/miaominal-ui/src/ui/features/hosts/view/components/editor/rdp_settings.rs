@@ -226,7 +226,7 @@ pub(super) fn devices(
                     |s, v| s.clipboard = v,
                 ))
                 .when(embedded && s.clipboard, |body| {
-                    body.child(hint("rdp.desktop.manual_text"))
+                    body.child(hint("rdp.desktop.clipboard_hint"))
                 }),
         ))
         .child(choice(

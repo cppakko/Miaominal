@@ -1,6 +1,8 @@
-//! CLIPRDR delayed rendering, without an OS clipboard backend. The UI owns the
-//! only strong reference to an authorized snapshot through its Session.
+//! CLIPRDR delayed rendering. Only the focused UI session holds a strong
+//! reference to the current offer. Protocol callbacks never read the OS clipboard.
+mod files;
 use super::{Failure, Session, connect::Stream, driver::write_frame};
+pub use files::{DownloadTarget, Upload};
 use ironrdp::{
     cliprdr::{CliprdrClient, backend::CliprdrBackend, pdu::*},
     core::impl_as_any,
@@ -11,24 +13,34 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{sync::mpsc, time::Instant};
 use zeroize::Zeroizing;
 
 const TEXT_LIMIT: usize = 256 * 1024;
-// Generous SVC reassembly ceiling so copying >256 KiB of remote text returns
-// ClipboardError::TooLarge in decode_text instead of killing the entire RDP stream.
 const MAX_SVC_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
-const LIFETIME: Duration = Duration::from_secs(15);
+const FILE_IDLE: Duration = Duration::from_secs(60);
 const TEXT: ClipboardFormatId = ClipboardFormatId::CF_UNICODETEXT;
 
 pub enum ClipboardAction {
-    Send(Zeroizing<String>),
-    Receive,
+    Sync(Option<Zeroizing<String>>),
+    Upload(Upload),
+    Download,
 }
 
 pub enum ClipboardResult {
-    Sent,
     Received(Zeroizing<String>),
+    CopySelection,
+    PasteFiles,
+    FileList {
+        names: Vec<String>,
+        targets: mpsc::Sender<DownloadTarget>,
+    },
+    Progress {
+        written: u64,
+        total: Option<u64>,
+        rate: u64,
+    },
+    Finished,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,185 +48,284 @@ pub enum ClipboardError {
     Unavailable,
     NoText,
     TooLarge,
-    Busy,
+    InvalidFiles,
+    FileTooLarge,
+    Exists,
+    NoSpace,
+    FileIo,
     Timeout,
 }
 
 type Outcome = Result<ClipboardResult, ClipboardError>;
 
+#[derive(Clone)]
 pub(super) struct Request {
     grant: Weak<ClipboardAction>,
-    expires: Instant,
-    reply: oneshot::Sender<Outcome>,
+    reply: mpsc::Sender<Outcome>,
 }
 
 impl Request {
     fn action(&self) -> Option<Arc<ClipboardAction>> {
-        if self.reply.is_closed() || Instant::now() >= self.expires {
-            return None;
-        }
-        self.grant.upgrade()
+        self.grant.upgrade().filter(|_| !self.reply.is_closed())
     }
-
-    fn finish(self, result: Outcome) {
-        let _ = self.reply.send(result);
+    fn send(&self, result: Outcome) {
+        let _ = self.reply.try_send(result);
     }
 }
 
 impl Session {
-    /// Grant one transfer. Revoke on blur and when the returned future finishes.
-    /// A send shares this snapshot only, never a subsequent local clipboard value.
-    pub fn clipboard(&mut self, action: ClipboardAction) -> impl Future<Output = Outcome> + use<> {
-        let (reply, result) = oneshot::channel();
-        let invalid = match &action {
-            ClipboardAction::Send(text) => validate_send(text).err(),
-            ClipboardAction::Receive => None,
-        };
+    pub fn clipboard(&mut self, action: ClipboardAction) -> mpsc::Receiver<Outcome> {
+        let (reply, result) = mpsc::channel(4);
         let action = Arc::new(action);
         let request = Request {
             grant: Arc::downgrade(&action),
-            expires: Instant::now() + LIFETIME,
             reply,
         };
-        if let Some(error) = invalid {
-            request.finish(Err(error));
-        } else if self.grant.is_some() {
-            request.finish(Err(ClipboardError::Busy));
-        } else if let Err(error) = self.clipboard.try_send(request) {
-            error.into_inner().finish(Err(ClipboardError::Unavailable));
-        } else {
-            self.grant = Some(action);
-        }
-        async move { result.await.unwrap_or(Err(ClipboardError::Unavailable)) }
+        self.grant = Some(action);
+        self.clipboard.send_replace(Some(request));
+        result
     }
 
-    /// Immediately invalidate both queued commands and delayed clipboard requests.
     pub fn cancel_clipboard(&mut self) {
         self.grant = None;
+        self.clipboard.send_replace(None);
     }
 }
 
 pub(super) fn channel() -> CliprdrClient {
-    CliprdrClient::new(Box::<TextClipboard>::default())
+    CliprdrClient::new(Box::<Clipboard>::default())
 }
 
 #[derive(Default)]
-struct TextClipboard {
+struct Clipboard {
     initialize: bool,
-    remote_text: bool,
-    // A FormatDataResponse has no ID. Keep this slot reserved even after
-    // revocation/timeout until the old response has actually been discarded.
-    awaiting_data: bool,
-    awaiting_offer: bool,
-    offer_accepted: bool,
-    pending: Option<Request>,
+    request: Option<Request>,
+    start: bool,
+    expires: Option<Instant>,
+    // ACKs and FormatDataResponse have no correlation ID. A superseded
+    // request keeps its wire slot until we discard the stale response.
+    awaiting_offer: Option<bool>,
+    awaiting_data: Option<bool>,
+    accepted: bool,
     requested: Option<ClipboardFormatId>,
+    paste: Option<ClipboardFormatId>,
+    upload: Option<FileContentsRequest>,
+    // Nonzero while that file's end has not yet been requested.
+    upload_ends: Vec<u64>,
+    huge: bool,
+    targets: Option<mpsc::Receiver<DownloadTarget>>,
+    selected: bool,
+    sample: Option<(Instant, u64)>,
+    download: Option<files::Download>,
+    fetching: Option<FileContentsRequest>,
+    chunk: Option<Vec<u8>>,
+    stream_id: u32,
 }
 
-impl_as_any!(TextClipboard);
-impl fmt::Debug for TextClipboard {
+impl_as_any!(Clipboard);
+impl fmt::Debug for Clipboard {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("TextClipboard")
+        f.write_str("Clipboard")
     }
 }
 
-fn backend(stage: &mut ActiveStage) -> Option<&mut TextClipboard> {
+impl Clipboard {
+    fn action(&self) -> Option<Arc<ClipboardAction>> {
+        self.request.as_ref()?.action()
+    }
+    fn refresh_upload_deadline(&mut self) {
+        let idle = if self.upload_ends.iter().all(|&n| n == 0) {
+            Duration::from_secs(3)
+        } else {
+            FILE_IDLE
+        };
+        self.expires = Some(Instant::now() + idle);
+    }
+    fn invalidate(&mut self) {
+        if let Some(slot) = &mut self.awaiting_data {
+            *slot = false;
+        }
+        if let Some(slot) = &mut self.awaiting_offer {
+            *slot = false;
+        }
+        self.accepted = false;
+        self.paste = None;
+        self.targets = None;
+        self.selected = false;
+        self.sample = None;
+        self.download = None;
+        self.fetching = None;
+        self.chunk = None;
+    }
+    fn finish(&mut self, result: Outcome) {
+        self.invalidate();
+        self.start = false;
+        self.expires = None;
+        self.upload_ends.clear();
+        if let Some(request) = self.request.take() {
+            request.send(result);
+        }
+    }
+    fn hide(&mut self) {
+        // Finder may fully cover the RDP window before delivering the URL.
+        // A file offer still needs a local destination and a live UI grant.
+        // Switching tabs explicitly revokes that grant, even while hidden.
+        if self.download.is_none() || self.action().is_none() {
+            self.finish(Err(ClipboardError::Unavailable));
+        }
+    }
+    fn begin(&mut self, request: Option<Request>) {
+        self.finish(Err(ClipboardError::Unavailable));
+        self.request = request;
+        self.start = self.action().is_some();
+        if matches!(
+            self.action().as_deref(),
+            Some(ClipboardAction::Upload(_) | ClipboardAction::Download)
+        ) {
+            self.expires = Some(Instant::now() + FILE_IDLE);
+        }
+    }
+
+    fn offer(&mut self, files: &[FileDescriptor]) -> Result<(), ClipboardError> {
+        let download = files::Download::new(files, self.huge)?;
+        let (targets, rx) = mpsc::channel(files.len());
+        self.targets = Some(rx);
+        self.download = Some(download);
+        self.expires = Some(Instant::now() + FILE_IDLE);
+        if let Some(request) = &self.request {
+            request.send(Ok(ClipboardResult::FileList {
+                names: files.iter().map(|f| f.name.clone()).collect(),
+                targets,
+            }));
+        }
+        Ok(())
+    }
+
+    async fn wait_for_target(&mut self) {
+        let Some(rx) = self
+            .targets
+            .as_mut()
+            .filter(|_| self.fetching.is_none() && !self.selected)
+        else {
+            return std::future::pending().await;
+        };
+        let Some(target) = rx.recv().await else {
+            self.finish(Ok(ClipboardResult::Finished));
+            return;
+        };
+        let Some(download) = self.download.as_mut() else {
+            return;
+        };
+        if let Err(error) = download.select(target) {
+            self.finish(Err(error));
+            return;
+        }
+        self.selected = true;
+        self.sample.get_or_insert((Instant::now(), 0));
+    }
+
+    async fn advance_download(&mut self) -> Result<Option<FileContentsRequest>, ClipboardError> {
+        let mut download = self.download.take().ok_or(ClipboardError::InvalidFiles)?;
+        let chunk = self.chunk.take();
+        let fetching = self.fetching.take();
+        let request = self.request.clone().ok_or(ClipboardError::Unavailable)?;
+        self.selected = false;
+        self.stream_id = self.stream_id.wrapping_add(1);
+        let id = self.stream_id;
+        let (download, next) = tokio::task::spawn_blocking(move || {
+            if let Some(data) = chunk {
+                download.append(&fetching.ok_or(ClipboardError::InvalidFiles)?, &data)?;
+            }
+            let next = download.next(id, || request.action().is_some())?;
+            Ok::<_, ClipboardError>((download, next))
+        })
+        .await
+        .map_err(|_| ClipboardError::FileIo)??;
+        if self.action().is_none() {
+            return Err(ClipboardError::Unavailable);
+        }
+        if download.finished() {
+            self.finish(Ok(ClipboardResult::Finished));
+            return Ok(None);
+        }
+        if let Some((at, bytes)) = self.sample
+            && let Some(request) = &self.request
+            && request.reply.capacity() > 1
+            && (at.elapsed() >= Duration::from_millis(300)
+                || (bytes == 0
+                    && download.written == 0
+                    && next
+                        .as_ref()
+                        .is_some_and(|r| r.flags == FileContentsFlags::RANGE)))
+        {
+            let rate =
+                ((download.written - bytes) as f64 / at.elapsed().as_secs_f64().max(0.001)) as u64;
+            request.send(Ok(ClipboardResult::Progress {
+                written: download.written,
+                total: download.total(),
+                rate,
+            }));
+            self.sample = Some((Instant::now(), download.written));
+        }
+        self.expires = Some(Instant::now() + FILE_IDLE);
+        self.download = Some(download);
+        self.fetching = next.clone();
+        Ok(next)
+    }
+}
+
+pub(super) async fn destination(stage: &mut ActiveStage) {
+    match backend(stage) {
+        Some(c) => c.wait_for_target().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn backend(stage: &mut ActiveStage) -> Option<&mut Clipboard> {
     stage
         .get_svc_processor_mut::<CliprdrClient>()?
         .downcast_backend_mut()
 }
 
 pub(super) fn deadline(stage: &mut ActiveStage) -> Option<Instant> {
-    let request = backend(stage)?.pending.as_ref()?;
-    if request.grant.strong_count() == 0 || request.reply.is_closed() {
-        return None;
-    }
-    Some(request.expires)
+    backend(stage)?.expires
 }
 
-pub(super) fn cancel(stage: &mut ActiveStage, reason: ClipboardError) {
-    if let Some(request) = backend(stage).and_then(|backend| backend.pending.take()) {
-        request.finish(Err(reason));
+pub(super) fn hide(stage: &mut ActiveStage) {
+    if let Some(c) = backend(stage) {
+        c.hide();
     }
 }
 
-/// Reset all in-flight clipboard state after session deactivation / reactivation.
+pub(super) fn expire(stage: &mut ActiveStage) {
+    if let Some(c) = backend(stage) {
+        if !c.upload_ends.is_empty() && c.upload_ends.iter().all(|&n| n == 0) {
+            c.finish(Ok(ClipboardResult::Finished));
+        } else {
+            c.finish(Err(ClipboardError::Timeout));
+        }
+    }
+}
+
 pub(super) fn reset(stage: &mut ActiveStage, reason: ClipboardError) {
-    if let Some(clipboard) = backend(stage) {
-        if let Some(request) = clipboard.pending.take() {
-            request.finish(Err(reason));
+    if let Some(c) = backend(stage) {
+        if matches!(c.action().as_deref(), Some(ClipboardAction::Sync(_))) {
+            let active = c.request.take();
+            c.begin(active);
+        } else {
+            c.finish(Err(reason));
         }
-        clipboard.initialize = false;
-        clipboard.remote_text = false;
-        clipboard.awaiting_data = false;
-        clipboard.awaiting_offer = false;
-        clipboard.offer_accepted = false;
-        clipboard.requested = None;
     }
 }
 
-pub(super) fn start(stage: &mut ActiveStage, request: Request) -> Option<Vec<u8>> {
-    let Some(channel) = stage
-        .get_svc_processor_mut::<CliprdrClient>()
-        .filter(|c| c.is_ready())
-    else {
-        request.finish(Err(ClipboardError::Unavailable));
-        return None;
-    };
-    let Some(action) = request.action() else {
-        request.finish(Err(ClipboardError::Timeout));
-        return None;
-    };
-    let clipboard = channel.downcast_backend_mut::<TextClipboard>()?;
-    if clipboard
-        .pending
-        .as_ref()
-        .and_then(Request::action)
-        .is_some()
-    {
-        request.finish(Err(ClipboardError::Busy));
-        return None;
+pub(super) fn start(stage: &mut ActiveStage, request: Option<Request>) {
+    if let Some(c) = backend(stage) {
+        c.begin(request);
+    } else if let Some(request) = request {
+        request.send(Err(ClipboardError::Unavailable));
     }
-    let is_send = matches!(action.as_ref(), ClipboardAction::Send(_));
-    let messages = if is_send {
-        // Do not treat an earlier offer's delayed ACK as acceptance of a new snapshot.
-        if clipboard.awaiting_offer {
-            request.finish(Err(ClipboardError::Busy));
-            return None;
-        }
-        channel.initiate_copy(&[ClipboardFormat::new(TEXT)])
-    } else {
-        if clipboard.awaiting_data {
-            request.finish(Err(ClipboardError::Busy));
-            return None;
-        }
-        if !clipboard.remote_text {
-            request.finish(Err(ClipboardError::NoText));
-            return None;
-        }
-        channel.initiate_paste(TEXT)
-    };
-    let Ok(messages) = messages else {
-        request.finish(Err(ClipboardError::Unavailable));
-        return None;
-    };
-    let Ok(bytes) = stage.process_svc_processor_messages(messages) else {
-        request.finish(Err(ClipboardError::Unavailable));
-        return None;
-    };
-    let clipboard = backend(stage)?;
-    if is_send {
-        clipboard.remote_text = false;
-        clipboard.awaiting_offer = true;
-        clipboard.offer_accepted = false;
-    } else {
-        clipboard.awaiting_data = true;
-    }
-    clipboard.pending = Some(request);
-    Some(bytes)
 }
 
-/// Run immediately after processing a packet. Never poll the local clipboard.
 pub(super) async fn respond(
     stage: &mut ActiveStage,
     stream: &mut Stream,
@@ -223,102 +334,210 @@ pub(super) async fn respond(
     let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() else {
         return Ok(());
     };
-    let ready = channel.is_ready();
-    let Some(clipboard) = channel.downcast_backend_mut::<TextClipboard>() else {
+    let Some(messages) = next_messages(channel).await else {
         return Ok(());
     };
-    let mut sent = None;
-    let messages = if std::mem::take(&mut clipboard.initialize) {
-        // Complete initialization with an empty list, even if the OS has text.
-        channel.initiate_copy(&[])
-    } else if let Some(format) = clipboard.requested.take().filter(|_| ready) {
-        let mut answer = OwnedFormatDataResponse::new_error();
-        if format == TEXT
-            && clipboard.offer_accepted
-            && let Some(action) = clipboard.pending.as_ref().and_then(Request::action)
-            && let ClipboardAction::Send(text) = action.as_ref()
-        {
-            let lines = Zeroizing::new(text.replace("\r\n", "\n"));
-            let normalized = Zeroizing::new(lines.replace('\n', "\r\n"));
-            answer = OwnedFormatDataResponse::new_unicode_string(&normalized);
-            clipboard.offer_accepted = false;
-            sent = clipboard.pending.take();
-        }
-        channel.submit_format_data(answer)
-    } else {
-        return Ok(());
-    }
-    .map_err(|_| Failure::Stream)?;
     let bytes = Zeroizing::new(
         stage
             .process_svc_processor_messages(messages)
             .map_err(|_| Failure::Stream)?,
     );
-    // A tab switch may have revoked a snapshot while we were encoding it.
-    // Check once more before committing the (non-cancellable) framed write.
-    if let Some(request) = sent.as_ref()
-        && request.action().is_none()
-    {
-        let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() else {
-            return Ok(());
-        };
-        let failed = channel
-            .submit_format_data(OwnedFormatDataResponse::new_error())
-            .map_err(|_| Failure::Stream)?;
-        let bytes = stage
-            .process_svc_processor_messages(failed)
-            .map_err(|_| Failure::Stream)?;
-        return write_frame(stream, &bytes, monitor).await;
-    }
-    write_frame(stream, &bytes, monitor).await?;
-    if let Some(request) = sent {
-        request.finish(Ok(ClipboardResult::Sent));
-    }
-    Ok(())
+    write_frame(stream, &bytes, monitor).await
 }
 
-impl CliprdrBackend for TextClipboard {
+async fn next_messages(
+    channel: &mut CliprdrClient,
+) -> Option<ironrdp::svc::SvcProcessorMessages<CliprdrClient>> {
+    let ready = channel.is_ready();
+    let c = channel.downcast_backend_mut::<Clipboard>()?;
+    let messages = if std::mem::take(&mut c.initialize) {
+        channel.initiate_copy(&[])
+    } else if !ready {
+        return None;
+    } else if let Some(format) = c.requested.take() {
+        let mut answer = OwnedFormatDataResponse::new_error();
+        if format == TEXT
+            && c.accepted
+            && let Some(ClipboardAction::Sync(Some(text))) = c.action().as_deref()
+        {
+            let lines = Zeroizing::new(text.replace("\r\n", "\n"));
+            let normalized = Zeroizing::new(lines.replace('\n', "\r\n"));
+            answer = OwnedFormatDataResponse::new_unicode_string(&normalized);
+        }
+        if c.action().is_none() {
+            answer = OwnedFormatDataResponse::new_error();
+        }
+        channel.submit_format_data(answer)
+    } else if let Some(req) = c.upload.take() {
+        let id = req.stream_id;
+        let index = req.index as usize;
+        let position = req.position;
+        let range = req.flags == FileContentsFlags::RANGE;
+        let grant = c.request.as_ref().map(|r| r.grant.clone());
+        let answer = if c.accepted {
+            tokio::task::spawn_blocking(move || {
+                let action = grant?.upgrade()?;
+                let ClipboardAction::Upload(files) = action.as_ref() else {
+                    return None;
+                };
+                files.read(&req)
+            })
+            .await
+            .ok()
+            .flatten()
+            .filter(|_| c.action().is_some())
+        } else {
+            None
+        };
+        if let Some(response) = &answer {
+            // CLIPRDR has no completion PDU. After every file has been
+            // read through EOF, allow a brief grace period for final probes.
+            if range
+                && let Some(end) = c.upload_ends.get_mut(index)
+                && position + response.data().len() as u64 >= *end
+            {
+                *end = 0;
+            }
+            c.refresh_upload_deadline();
+        } else if c.accepted {
+            c.finish(Err(ClipboardError::FileIo));
+        }
+        channel.submit_file_contents(answer.unwrap_or_else(|| FileContentsResponse::new_error(id)))
+    } else if c.selected || c.chunk.is_some() {
+        match c.advance_download().await {
+            Ok(Some(req)) => channel.request_file_contents(req),
+            Ok(None) => return None,
+            Err(e) => {
+                c.finish(Err(e));
+                return None;
+            }
+        }
+    } else if c.start && c.awaiting_offer.is_none() {
+        c.start = false;
+        let action = c.action()?;
+        match action.as_ref() {
+            ClipboardAction::Download => {
+                if let Some(request) = &c.request {
+                    request.send(Ok(ClipboardResult::CopySelection));
+                }
+                return None;
+            }
+            ClipboardAction::Sync(text) => {
+                let text = text.as_ref()?;
+                if let Err(e) = validate_send(text) {
+                    if let Some(request) = &c.request {
+                        request.send(Err(e));
+                    }
+                    return None;
+                }
+                c.awaiting_offer = Some(true);
+                channel.initiate_copy(&[ClipboardFormat::new(TEXT)])
+            }
+            ClipboardAction::Upload(files) => {
+                if files.descriptors.iter().any(|file| {
+                    files::check_size(file.file_size.unwrap_or_default(), c.huge).is_err()
+                }) {
+                    c.finish(Err(ClipboardError::FileTooLarge));
+                    return None;
+                }
+                c.awaiting_offer = Some(true);
+                channel.initiate_file_copy(files.descriptors.clone())
+            }
+        }
+    } else if c.awaiting_data.is_none()
+        && c.action().is_some()
+        && let Some(format) = c.paste.take()
+    {
+        c.awaiting_data = Some(true);
+        channel.initiate_paste(format)
+    } else {
+        return None;
+    };
+    let Ok(messages) = messages else {
+        if let Some(c) = channel.downcast_backend_mut::<Clipboard>() {
+            if c.awaiting_offer == Some(true) {
+                c.awaiting_offer = None;
+            }
+            if c.awaiting_data == Some(true) {
+                c.awaiting_data = None;
+            }
+            c.finish(Err(ClipboardError::Unavailable));
+        }
+        return None;
+    };
+    Some(messages)
+}
+
+impl CliprdrBackend for Clipboard {
     fn max_message_size(&self) -> Option<usize> {
-        // Bound SVC reassembly before any remote format/data parsing while leaving
-        // headroom so oversized remote text reports TooLarge instead of dropping the session.
         Some(MAX_SVC_MESSAGE_SIZE)
     }
     fn temporary_directory(&self) -> &str {
         ""
     }
     fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
-        ClipboardGeneralCapabilityFlags::empty()
+        ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
+            | ClipboardGeneralCapabilityFlags::HUGE_FILE_SUPPORT_ENABLED
+            | ClipboardGeneralCapabilityFlags::FILECLIP_NO_FILE_PATHS
     }
     fn on_ready(&mut self) {}
-    fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
+    fn on_process_negotiated_capabilities(&mut self, flags: ClipboardGeneralCapabilityFlags) {
+        self.huge = flags.contains(ClipboardGeneralCapabilityFlags::HUGE_FILE_SUPPORT_ENABLED);
+    }
     fn on_request_format_list(&mut self) {
+        self.invalidate();
         self.initialize = true;
-        self.remote_text = false;
-        self.awaiting_data = false;
-        self.awaiting_offer = false;
-        self.offer_accepted = false;
+        self.awaiting_data = None;
+        self.awaiting_offer = Some(false);
         self.requested = None;
-        self.pending = None;
+        self.start = self.action().is_some();
     }
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
-        self.pending = None;
-        self.offer_accepted = false;
-        self.remote_text = formats.iter().any(|f| f.id() == TEXT && f.name().is_none())
-            && !formats.iter().any(|f| {
-                f.id() == ClipboardFormatId::CF_HDROP
-                    || f.name() == Some(&ClipboardFormatName::FILE_LIST)
-            });
+        if self.start {
+            return;
+        }
+        let interrupted =
+            self.download.is_some() || self.paste.is_some() || self.awaiting_data == Some(true);
+        self.invalidate();
+        let file_list = formats
+            .iter()
+            .find(|f| f.name() == Some(&ClipboardFormatName::FILE_LIST));
+        match self.action().as_deref() {
+            Some(ClipboardAction::Download) => {
+                if !interrupted && let Some(list) = file_list {
+                    self.paste = Some(list.id());
+                } else if !formats.is_empty() || interrupted {
+                    self.finish(Err(ClipboardError::InvalidFiles));
+                }
+            }
+            Some(ClipboardAction::Sync(_))
+                if file_list.is_none()
+                    && !formats
+                        .iter()
+                        .any(|f| f.id() == ClipboardFormatId::CF_HDROP)
+                    && formats.iter().any(|f| f.id() == TEXT && f.name().is_none()) =>
+            {
+                self.paste = Some(TEXT);
+            }
+            Some(ClipboardAction::Upload(_)) => self.finish(Ok(ClipboardResult::Finished)),
+            _ => {}
+        }
     }
     fn on_format_list_response(&mut self, ok: bool) {
-        if std::mem::take(&mut self.awaiting_offer)
-            && matches!(
-                self.pending.as_ref().and_then(Request::action).as_deref(),
-                Some(ClipboardAction::Send(_))
-            )
-        {
-            self.offer_accepted = ok;
-            if !ok {
-                self.pending = None;
+        if self.awaiting_offer.take() == Some(true) {
+            self.accepted = ok;
+            if !ok && !matches!(self.action().as_deref(), Some(ClipboardAction::Sync(_))) {
+                self.finish(Err(ClipboardError::Unavailable));
+            } else if let Some(ClipboardAction::Upload(files)) = self.action().as_deref()
+                && let Some(request) = &self.request
+            {
+                self.upload_ends = files
+                    .descriptors
+                    .iter()
+                    .map(|file| file.file_size.unwrap_or_default())
+                    .collect();
+                request.send(Ok(ClipboardResult::PasteFiles));
+                self.refresh_upload_deadline();
             }
         }
     }
@@ -326,24 +545,46 @@ impl CliprdrBackend for TextClipboard {
         self.requested = Some(request.format);
     }
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
-        if !std::mem::take(&mut self.awaiting_data) {
+        if self.awaiting_data.take() != Some(true) {
             return;
         }
-        if matches!(
-            self.pending.as_ref().and_then(Request::action).as_deref(),
-            Some(ClipboardAction::Receive)
-        ) && let Some(request) = self.pending.take()
-        {
-            request.finish(decode_text(response).map(ClipboardResult::Received));
+        match self.action().as_deref() {
+            Some(ClipboardAction::Sync(_)) => {
+                if let Some(request) = &self.request {
+                    request.send(decode_text(response).map(ClipboardResult::Received));
+                }
+            }
+            Some(ClipboardAction::Download) => self.finish(Err(ClipboardError::InvalidFiles)),
+            _ => {}
         }
     }
-    // File streaming and locking are never negotiated or initiated.
-    fn on_file_contents_request(&mut self, _: FileContentsRequest) {}
-    fn on_file_contents_response(&mut self, _: FileContentsResponse<'_>) {}
+    fn on_remote_file_list(&mut self, files: &[FileDescriptor], _: Option<u32>) {
+        if self.awaiting_data.take() == Some(true)
+            && matches!(self.action().as_deref(), Some(ClipboardAction::Download))
+            && let Err(error) = self.offer(files)
+        {
+            self.finish(Err(error));
+        }
+    }
+    fn on_file_contents_request(&mut self, request: FileContentsRequest) {
+        self.upload = Some(request);
+    }
+    fn on_file_contents_response(&mut self, response: FileContentsResponse<'_>) {
+        if self
+            .fetching
+            .as_ref()
+            .is_some_and(|req| req.stream_id == response.stream_id())
+        {
+            if response.is_error() {
+                self.finish(Err(ClipboardError::FileIo));
+            } else {
+                self.chunk = Some(response.data().to_vec());
+            }
+        }
+    }
     fn on_lock(&mut self, _: LockDataId) {}
     fn on_unlock(&mut self, _: LockDataId) {}
 }
-
 fn validate_send(text: &str) -> Result<(), ClipboardError> {
     if text.len() > TEXT_LIMIT
         || text.len() + text.matches('\n').count() - text.matches("\r\n").count() > TEXT_LIMIT
@@ -444,22 +685,257 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn channel_reinit_clears_inflight_clipboard_flags() {
-        let mut backend = TextClipboard {
-            remote_text: true,
-            awaiting_data: true,
-            awaiting_offer: true,
-            offer_accepted: true,
-            requested: Some(TEXT),
-            ..Default::default()
+    use ironrdp::{
+        core::{decode, encode_vec},
+        svc::{SvcMessage, SvcProcessor},
+    };
+
+    fn process(client: &mut CliprdrClient, pdu: ClipboardPdu<'_>) -> Vec<SvcMessage> {
+        client.process(&encode_vec(&pdu).unwrap()).unwrap()
+    }
+
+    async fn ready() -> CliprdrClient {
+        let mut client = channel();
+        process(&mut client, ClipboardPdu::MonitorReady);
+        let init: Vec<SvcMessage> = next_messages(&mut client).await.unwrap().into();
+        assert_eq!(init.len(), 3);
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        assert!(client.is_ready());
+        client
+    }
+
+    fn begin(
+        client: &mut CliprdrClient,
+        action: ClipboardAction,
+    ) -> (Arc<ClipboardAction>, mpsc::Receiver<Outcome>) {
+        let grant = Arc::new(action);
+        let (reply, rx) = mpsc::channel(4);
+        client
+            .downcast_backend_mut::<Clipboard>()
+            .unwrap()
+            .begin(Some(Request {
+                grant: Arc::downgrade(&grant),
+                reply,
+            }));
+        (grant, rx)
+    }
+
+    async fn packet(client: &mut CliprdrClient) -> Vec<u8> {
+        let messages: Vec<SvcMessage> = next_messages(client).await.unwrap().into();
+        assert_eq!(messages.len(), 1);
+        messages[0].encode_unframed_pdu().unwrap()
+    }
+
+    #[tokio::test]
+    async fn automatic_text_sync_discards_late_responses_and_revokes_on_blur() {
+        let mut client = ready().await;
+        let (grant, mut events) = begin(
+            &mut client,
+            ClipboardAction::Sync(Some(Zeroizing::new("a\nb".into()))),
+        );
+        let offer = packet(&mut client).await;
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        for _ in 0..2 {
+            process(
+                &mut client,
+                ClipboardPdu::FormatDataRequest(FormatDataRequest { format: TEXT }),
+            );
+            let bytes = packet(&mut client).await;
+            let ClipboardPdu::FormatDataResponse(response) = decode(&bytes).unwrap() else {
+                panic!()
+            };
+            assert_eq!(*decode_text(response).unwrap(), "a\r\nb");
+        }
+        client.process(&offer).unwrap();
+        packet(&mut client).await;
+        client.process(&offer).unwrap();
+        assert!(next_messages(&mut client).await.is_none());
+        process(
+            &mut client,
+            ClipboardPdu::FormatDataResponse(OwnedFormatDataResponse::new_unicode_string("old")),
+        );
+        assert!(events.try_recv().is_err());
+        packet(&mut client).await;
+        process(
+            &mut client,
+            ClipboardPdu::FormatDataResponse(OwnedFormatDataResponse::new_unicode_string("new")),
+        );
+        assert!(
+            matches!(events.try_recv(), Ok(Ok(ClipboardResult::Received(text))) if *text == "new")
+        );
+        drop(grant);
+        client.process(&offer).unwrap();
+        assert!(next_messages(&mut client).await.is_none());
+        process(
+            &mut client,
+            ClipboardPdu::FormatDataRequest(FormatDataRequest { format: TEXT }),
+        );
+        let bytes = packet(&mut client).await;
+        assert!(
+            matches!(decode::<ClipboardPdu>(&bytes).unwrap(), ClipboardPdu::FormatDataResponse(r) if r.is_error())
+        );
+    }
+
+    #[tokio::test]
+    async fn two_cliprdr_channels_exchange_files_after_copy_and_paste() {
+        let mut sender = ready().await;
+        let mut receiver = ready().await;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("测试.dat");
+        let data = vec![0x56; 300_000];
+        std::fs::write(&path, &data).unwrap();
+        let (_upload, mut sent) = begin(
+            &mut sender,
+            ClipboardAction::Upload(Upload::open(&[path]).unwrap()),
+        );
+        let (_download, mut received) = begin(&mut receiver, ClipboardAction::Download);
+        assert!(next_messages(&mut receiver).await.is_none());
+        assert!(matches!(
+            received.try_recv(),
+            Ok(Ok(ClipboardResult::CopySelection))
+        ));
+        let offer = packet(&mut sender).await;
+        assert!(sent.try_recv().is_err());
+        let ack = receiver.process(&offer).unwrap();
+        sender
+            .process(&ack[0].encode_unframed_pdu().unwrap())
+            .unwrap();
+        assert!(matches!(
+            sent.try_recv(),
+            Ok(Ok(ClipboardResult::PasteFiles))
+        ));
+        let list_request = packet(&mut receiver).await;
+        let list = sender.process(&list_request).unwrap();
+        receiver
+            .process(&list[0].encode_unframed_pdu().unwrap())
+            .unwrap();
+        // Processing the descriptor list and unrelated RDP packets must
+        // never request any body bytes before the drop callback.
+        for _ in 0..3 {
+            assert!(next_messages(&mut receiver).await.is_none());
+        }
+        let Ok(Ok(ClipboardResult::FileList { names, targets })) = received.try_recv() else {
+            panic!("missing file promise")
         };
-        backend.on_request_format_list();
-        assert!(backend.initialize);
-        assert!(!backend.remote_text);
-        assert!(!backend.awaiting_data);
-        assert!(!backend.awaiting_offer);
-        assert!(!backend.offer_accepted);
-        assert!(backend.requested.is_none());
+        assert_eq!(names, ["测试.dat"]);
+        let path = root.path().join("finder-renamed.dat");
+        targets
+            .try_send(DownloadTarget::new(0, path.clone(), |ok| assert!(ok)))
+            .unwrap();
+        receiver
+            .downcast_backend_mut::<Clipboard>()
+            .unwrap()
+            .wait_for_target()
+            .await;
+        for _ in 0..2 {
+            let request = packet(&mut receiver).await;
+            sender.process(&request).unwrap();
+            let chunk = packet(&mut sender).await;
+            receiver.process(&chunk).unwrap();
+        }
+        assert!(next_messages(&mut receiver).await.is_none());
+        while let Ok(Ok(event)) = received.try_recv() {
+            if matches!(event, ClipboardResult::Finished) {
+                assert_eq!(std::fs::read(path).unwrap(), data);
+                return;
+            }
+        }
+        panic!("missing completion");
+    }
+
+    #[tokio::test]
+    async fn large_download_survives_occlusion_and_revocation_cleans_up() {
+        let mut client = channel();
+        process(
+            &mut client,
+            ClipboardPdu::Capabilities(Capabilities::new(
+                ClipboardProtocolVersion::V2,
+                Clipboard::default().client_capabilities(),
+            )),
+        );
+        process(&mut client, ClipboardPdu::MonitorReady);
+        next_messages(&mut client).await.unwrap();
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        let (grant, mut events) = begin(&mut client, ClipboardAction::Download);
+        assert!(next_messages(&mut client).await.is_none());
+        events.try_recv().unwrap().unwrap();
+        let c = client.downcast_backend_mut::<Clipboard>().unwrap();
+        let size = 1u64 << 33;
+        // Keep the first file small enough for low-space test machines.
+        let first = 512 * 1024;
+        c.offer(&[
+            FileDescriptor::new("first").with_file_size(first),
+            FileDescriptor::new("large").with_file_size(size - first),
+        ])
+        .unwrap();
+        let Ok(Ok(ClipboardResult::FileList { targets, .. })) = events.try_recv() else {
+            panic!()
+        };
+        c.hide();
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        targets
+            .try_send(DownloadTarget::new(
+                0,
+                dir.path().join("first"),
+                move |ok| tx.send(ok).unwrap(),
+            ))
+            .unwrap();
+        c.wait_for_target().await;
+        let bytes = packet(&mut client).await;
+        let ClipboardPdu::FileContentsRequest(req) = decode(&bytes).unwrap() else {
+            panic!()
+        };
+        assert_eq!(req.requested_size, 256 * 1024);
+        assert!(
+            matches!(events.try_recv(), Ok(Ok(ClipboardResult::Progress { written: 0, total: Some(n), .. })) if n == size)
+        );
+        process(
+            &mut client,
+            ClipboardPdu::FileContentsResponse(FileContentsResponse::new_data_response(
+                req.stream_id,
+                vec![42; req.requested_size as usize],
+            )),
+        );
+        let bytes = packet(&mut client).await;
+        let ClipboardPdu::FileContentsRequest(next) = decode(&bytes).unwrap() else {
+            panic!()
+        };
+        assert_eq!(next.position, u64::from(req.requested_size));
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+        drop(grant);
+        client.downcast_backend_mut::<Clipboard>().unwrap().hide();
+        assert!(!rx.try_recv().unwrap());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_drag_never_fetches_content_even_for_unknown_size() {
+        let mut client = ready().await;
+        let (_grant, mut events) = begin(&mut client, ClipboardAction::Download);
+        assert!(next_messages(&mut client).await.is_none());
+        events.try_recv().unwrap().unwrap();
+        let c = client.downcast_backend_mut::<Clipboard>().unwrap();
+        c.offer(&[FileDescriptor::new("unknown")]).unwrap();
+        let Ok(Ok(ClipboardResult::FileList { targets, .. })) = events.try_recv() else {
+            panic!()
+        };
+        drop(targets);
+        c.wait_for_target().await;
+        assert!(c.download.is_none());
+        assert!(next_messages(&mut client).await.is_none());
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Ok(ClipboardResult::Finished))
+        ));
     }
 }
