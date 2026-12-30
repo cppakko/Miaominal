@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
-use crate::ui::components::connection::{WORKSPACE_SPREAD, entry_mask};
+use crate::ui::components::connection::{WORKSPACE_SPREAD, entry_mask, entry_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
@@ -30,6 +30,69 @@ impl PrimaryViewTransitionRenderState {
             return self.animating;
         }
         false
+    }
+
+    // Both layers occupy the entire space between the tab bar and footer.
+    // Only the live destination underneath the mask has a page-specific layout.
+    fn connection_layers(
+        self,
+        incoming: AnyElement,
+        outgoing: AnyElement,
+        search_bar: Option<gpui_kit::Div>,
+    ) -> AnyElement {
+        let colors = ShellColors::current();
+        let workspace = || {
+            div()
+                .absolute()
+                .inset_0()
+                .mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
+                .bg(colors.canvas)
+        };
+        let from_terminal = matches!(self.from, PrimaryViewKind::Terminal(_));
+        let previous = div()
+            .absolute()
+            .inset_0()
+            .top(space(if from_terminal {
+                ShellMetrics::WORKSPACE_TOP_INSET
+            } else {
+                ShellMetrics::MANAGEMENT_TOP_INSET
+            }))
+            .when(!from_terminal, |layer| layer.right(space(12.0)))
+            .flex()
+            .child(outgoing)
+            .children(search_bar);
+
+        let destination = if matches!(self.to, PrimaryViewKind::Terminal(_)) {
+            workspace().pt(space(ShellMetrics::WORKSPACE_TOP_INSET))
+        } else {
+            div().absolute().inset_0()
+        };
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .bg(colors.chrome)
+            .child(destination.flex().child(incoming))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(colors.chrome)
+                    .opacity(((1.0 - self.visibility) / 0.1).min(1.0))
+                    .child(workspace().child(previous)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .mx(space(ShellMetrics::WORKSPACE_MARGIN))
+                    .occlude()
+                    .child(entry_mask(self.visibility)),
+            )
+            .into_any_element()
     }
 
     fn slide_in(self, incoming: AnyElement, direction: f32) -> AnyElement {
@@ -404,10 +467,10 @@ impl Render for AppView {
                     .flex()
                     .flex_col()
                     .bg(ShellColors::current().canvas)
-                    .when(!edge_to_edge, |this| {
+                    .when(!edge_to_edge && !connection_open, |this| {
                         this.mx(space(ShellMetrics::WORKSPACE_MARGIN))
                             .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
-                            .pt(space(if search_visible || leaving_hosts {
+                            .pt(space(if search_visible {
                                 ShellMetrics::MANAGEMENT_TOP_INSET
                             } else {
                                 ShellMetrics::WORKSPACE_TOP_INSET
@@ -618,7 +681,7 @@ impl AppView {
                 (
                     PrimaryViewKind::Sidebar(SidebarSection::Hosts) | PrimaryViewKind::Terminal(_),
                     PrimaryViewKind::Sftp(id),
-                ) => self.controllers.sftp.read(cx).is_opening(id),
+                ) => self.controllers.sftp.read(cx).needs_workspace_entry(id),
                 #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
                 (
                     PrimaryViewKind::Sidebar(SidebarSection::Hosts) | PrimaryViewKind::Terminal(_),
@@ -652,12 +715,19 @@ impl AppView {
             };
         };
 
-        let eased = transition_progress(
-            transition.started_at,
-            transition.duration,
-            now,
-            cx.reduce_motion(),
-        );
+        let eased = if transition.connection_open && !cx.reduce_motion() {
+            entry_progress(
+                now.saturating_duration_since(transition.started_at)
+                    .as_secs_f32(),
+            )
+        } else {
+            transition_progress(
+                transition.started_at,
+                transition.duration,
+                now,
+                cx.reduce_motion(),
+            )
+        };
         // Prompts and errors must be usable immediately. A quick success still
         // finishes the spread before the shared logo and check take over.
         let interrupt_opening = transition.connection_open
@@ -1277,72 +1347,7 @@ impl AppView {
                 visibility: 1.0,
             });
         let outgoing = self.render_primary_view_shell(transition.from, editor, surface, window, cx);
-        let from_terminal = matches!(transition.from, PrimaryViewKind::Terminal(_));
-        let inset = space(if framed {
-            0.0
-        } else {
-            ShellMetrics::WORKSPACE_TOP_INSET - ShellMetrics::MANAGEMENT_TOP_INSET
-        });
-        let progress = transition.visibility;
-        // A framed page owns the entire area between the tab bar and footer. Restore
-        // the old view's outer gutters only on the outgoing layer.
-        let previous = div()
-            .absolute()
-            .inset_0()
-            .when(!from_terminal, |layer| layer.right(space(12.0)))
-            .when(framed, |layer| {
-                layer
-                    .mx(space(ShellMetrics::WORKSPACE_MARGIN))
-                    .top(space(if from_terminal {
-                        ShellMetrics::WORKSPACE_TOP_INSET
-                    } else {
-                        ShellMetrics::MANAGEMENT_TOP_INSET
-                    }))
-            })
-            .flex()
-            .bg(ShellColors::current().canvas)
-            .child(outgoing)
-            .children(search_bar);
-        div()
-            .flex_1()
-            .w_full()
-            .min_h_0()
-            .relative()
-            .overflow_hidden()
-            .child(div().absolute().inset_0().top(inset).flex().child(incoming))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .when(framed, |layer| {
-                        let colors = ShellColors::current();
-                        layer.bg(colors.chrome).child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .mx(space(ShellMetrics::WORKSPACE_MARGIN))
-                                .rounded_t(space(ShellMetrics::WORKSPACE_RADIUS))
-                                .bg(colors.canvas),
-                        )
-                    })
-                    .opacity(((1.0 - progress) / 0.1).min(1.0))
-                    .child(previous),
-            )
-            .child(
-                div().absolute().inset_0().occlude().child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .top(inset)
-                        .when(framed, |mask| {
-                            mask.mx(space(ShellMetrics::WORKSPACE_MARGIN))
-                        })
-                        .when(!framed, |mask| mask.mx_2())
-                        .overflow_hidden()
-                        .child(entry_mask(progress, framed)),
-                ),
-            )
-            .into_any_element()
+        transition.connection_layers(incoming, outgoing, search_bar)
     }
 
     fn render_primary_view_transition(
@@ -1734,6 +1739,72 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn connection_mask_matches_terminal_bounds_for_every_destination(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::test::TestWindowExt as _;
+        struct Probe {
+            destination: PrimaryViewKind,
+            rem: f32,
+        }
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                window.set_rem_size(px(self.rem));
+                let transition = PrimaryViewTransitionRenderState {
+                    from: PrimaryViewKind::Sidebar(SidebarSection::Hosts),
+                    to: self.destination,
+                    visibility: 0.5,
+                    animating: true,
+                };
+                let terminal = div()
+                    .size_full()
+                    .px_2()
+                    .child(div().id("terminal-pane").test_support().size_full());
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(transition.connection_layers(
+                        terminal.into_any_element(),
+                        div().into_any_element(),
+                        None,
+                    ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let id = TabId::new(1);
+        let terminal = PrimaryViewKind::Terminal(id);
+        let (probe, cx) = cx.add_window_view(|_, _| Probe {
+            destination: terminal,
+            rem: 14.,
+        });
+        for rem in [14., 18.] {
+            let mut reference = None;
+            for destination in [
+                terminal,
+                PrimaryViewKind::Sftp(id),
+                #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+                PrimaryViewKind::Desktop(id),
+            ] {
+                cx.update(|window, cx| {
+                    probe.update(cx, |probe, cx| {
+                        probe.destination = destination;
+                        probe.rem = rem;
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    let bounds = window.find("connection-entry-mask").bounds();
+                    assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+                    let pane =
+                        reference.get_or_insert_with(|| window.find("terminal-pane").bounds());
+                    assert_eq!(bounds, *pane);
+                });
+            }
+        }
+    }
 
     #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     #[test]

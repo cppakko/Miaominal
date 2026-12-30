@@ -174,7 +174,7 @@ fn check_failed_opening(cx: &mut TestAppContext, split: bool) {
         let mut tab = SftpTabState::new(&profile);
         tab.opening = Some(SftpOpening::new(&profile, false, false));
         *owner.tab_mut(TAB).unwrap() = tab;
-        assert!(owner.is_opening(TAB));
+        assert!(owner.needs_workspace_entry(TAB));
         owner.handle_event(
             TAB,
             SftpEvent::Error {
@@ -193,7 +193,7 @@ fn check_failed_opening(cx: &mut TestAppContext, split: bool) {
             .finished
             .unwrap();
         owner.handle_event(TAB, SftpEvent::Closed, cx);
-        assert!(!owner.is_opening(TAB));
+        assert!(owner.needs_workspace_entry(TAB));
         assert!(!owner.opening_interrupted(TAB));
         assert!(owner.can_retry(TAB));
         assert!(owner.can_reuse_for_profile(TAB, &profile.id));
@@ -213,6 +213,9 @@ fn check_failed_opening(cx: &mut TestAppContext, split: bool) {
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
+        if split {
+            assert!(!controller.read(cx).needs_workspace_entry(TAB));
+        }
         window.click("sftp-copy-error-1", cx);
         assert_eq!(
             cx.read_from_clipboard()
@@ -227,6 +230,41 @@ fn check_failed_opening(cx: &mut TestAppContext, split: bool) {
         assert!(opening.retry);
         assert!(opening.failure.is_none() && opening.finished.is_none());
         assert!(tab.loading_remote && tab.commands.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn first_listing_before_first_frame_still_enters_the_workspace_once(cx: &mut TestAppContext) {
+    let Fixture {
+        controller,
+        cx,
+        _runtime,
+        _directory,
+    } = panel_fixture(cx, true);
+    controller.update(cx, |owner, cx| {
+        cx.set_reduce_motion(false);
+        let profile = owner.session_profiles().remove(0);
+        let mut tab = SftpTabState::new(&profile);
+        tab.opening = Some(SftpOpening::new(&profile, false, false));
+        *owner.tab_mut(TAB).unwrap() = tab;
+        owner.handle_event(
+            TAB,
+            SftpEvent::DirectoryListing {
+                request_id: None,
+                path: "/files".into(),
+                entries: vec![],
+            },
+            cx,
+        );
+        assert!(owner.needs_workspace_entry(TAB));
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find(("connection-opening", TAB.raw()));
+        assert!(!controller.read(cx).needs_workspace_entry(TAB));
+        cx.set_reduce_motion(true);
+        window.render_frame(cx);
+        assert!(window.try_find(("connection-opening", TAB.raw())).is_none());
     });
 }
 
@@ -354,7 +392,7 @@ fn check_interruption(cx: &mut TestAppContext, split: bool) {
         assert!(tab.interruption.is_none());
         assert!(tab.opening.as_ref().unwrap().reconnecting);
         assert_eq!(tab.transfers.len(), 3);
-        assert!(!owner.is_opening(TAB));
+        assert!(!owner.needs_workspace_entry(TAB));
     });
 }
 

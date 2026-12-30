@@ -566,6 +566,8 @@ impl Default for SftpLayoutState {
 /// One attempt per worker. Directory refreshes reuse the worker and never restart it.
 #[derive(Clone)]
 pub(super) struct SftpOpening {
+    // The worker may finish before the shell paints the new tab.
+    pub(super) entry_pending: bool,
     pub(super) started: Instant,
     pub(super) finished: Option<Instant>,
     pub(super) summary: SharedString,
@@ -580,6 +582,7 @@ impl SftpOpening {
             started: Instant::now(),
             finished: None,
             summary: profile.connection_label().into(),
+            entry_pending: !retry && !reconnecting,
             failure: None,
             retry,
             reconnecting,
@@ -3814,11 +3817,13 @@ impl SftpController {
             .or_else(|| self.catalog_query.profile(&profile_id))
     }
 
-    pub(in crate::ui) fn is_opening(&self, tab_id: TabId) -> bool {
+    pub(in crate::ui) fn needs_workspace_entry(&self, tab_id: TabId) -> bool {
         self.tab(tab_id).is_some_and(|tab| {
-            tab.opening
-                .as_ref()
-                .is_some_and(|opening| !opening.reconnecting && opening.finished.is_none())
+            tab.owner.is_none()
+                && tab
+                    .opening
+                    .as_ref()
+                    .is_some_and(|opening| opening.entry_pending)
         })
     }
 

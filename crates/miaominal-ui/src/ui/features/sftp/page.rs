@@ -148,18 +148,14 @@ impl SftpOpening {
             })
         };
         let workspace = matches!(surface, OpeningSurface::Workspace);
-        let progress = match surface {
-            OpeningSurface::Workspace => connection::Progress::workspace(
-                self.started,
-                self.finished,
-                label,
-                failed,
-                self.retry,
-            ),
-            OpeningSurface::SidePanel => {
-                connection::Progress::panel(self.started, self.finished, label, failed, self.retry)
-            }
-        }?;
+        let mut progress = connection::Progress::workspace(
+            self.started,
+            self.finished,
+            label,
+            failed,
+            self.retry,
+        )?;
+        progress.entering_workspace = workspace && self.entry_pending;
         let details = self
             .failure
             .as_ref()
@@ -3137,6 +3133,32 @@ impl SftpController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        // Sample the opening before building either browser. A large local
+        // directory should not cost a table layout on each frame of the mask.
+        let opening = self.tab_mut(tab_id).and_then(|mut tab| {
+            let state = tab.opening.as_mut().filter(|o| !o.reconnecting)?;
+            let overlay = state.overlay(
+                tab_id,
+                OpeningSurface::Workspace,
+                entity.downgrade(),
+                window,
+                cx,
+            );
+            state.entry_pending = false;
+            overlay.map(|layer| (layer, state.finished.is_none() || state.failure.is_some()))
+        });
+        let opening = match opening {
+            Some((layer, true)) => {
+                return div()
+                    .size_full()
+                    .relative()
+                    .bg(ShellColors::current().chrome)
+                    .child(layer)
+                    .into_any_element();
+            }
+            Some((layer, false)) => Some(layer),
+            None => None,
+        };
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let extended = material.extended;
@@ -3651,19 +3673,6 @@ impl SftpController {
                     })),
             );
 
-        let opening = sftp_tab
-            .opening
-            .as_ref()
-            .filter(|o| !o.reconnecting)
-            .and_then(|opening| {
-                opening.overlay(
-                    tab_id,
-                    OpeningSurface::Workspace,
-                    entity.downgrade(),
-                    window,
-                    cx,
-                )
-            });
         div()
             .size_full()
             .relative()

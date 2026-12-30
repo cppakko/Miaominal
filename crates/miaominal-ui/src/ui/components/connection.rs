@@ -19,36 +19,8 @@ const FAILURE_SETTLED: f32 = 0.64;
 const BADGE_START: Duration = Duration::from_millis(185);
 const PANE_RADIUS: f32 = 16.0;
 
-#[derive(Clone, Copy)]
-struct Timing {
-    spread: Duration,
-    hold: f32,
-    reveal: f32,
-}
-
-impl Timing {
-    // The first visible frame must precede completion. Even the fastest
-    // handshake can no longer have an overlay after this upper bound.
-    fn settled(self, finished: Option<Instant>) -> bool {
-        finished.is_some_and(|at| {
-            at.elapsed()
-                >= self.spread + BADGE_START + Duration::from_secs_f32(self.hold + self.reveal)
-        })
-    }
-}
-
-const WORKSPACE: Timing = Timing {
-    spread: WORKSPACE_SPREAD,
-    hold: 0.58,
-    reveal: 0.38,
-};
-
-// A panel has no workspace transition to wait for. Keep the logo spring intact.
-const PANEL: Timing = Timing {
-    spread: Duration::from_millis(160),
-    hold: 0.46,
-    reveal: 0.26,
-};
+const HOLD: f32 = 0.58;
+const REVEAL: f32 = 0.38;
 
 pub(in crate::ui) struct Progress {
     started: Instant,
@@ -56,9 +28,8 @@ pub(in crate::ui) struct Progress {
     label: SharedString,
     failed: bool,
     retry: bool,
-    timing: Timing,
+    pub(in crate::ui) entering_workspace: bool,
     surface: Hsla,
-    key: &'static str,
 }
 
 impl Progress {
@@ -69,7 +40,13 @@ impl Progress {
         failed: bool,
         retry: bool,
     ) -> Option<Self> {
-        if !failed && WORKSPACE.settled(finished) {
+        // No visible success animation can outlive this bound, even for an instant handshake.
+        if !failed
+            && finished.is_some_and(|at| {
+                at.elapsed()
+                    >= WORKSPACE_SPREAD + BADGE_START + Duration::from_secs_f32(HOLD + REVEAL)
+            })
+        {
             return None;
         }
         Some(Self {
@@ -78,33 +55,14 @@ impl Progress {
             label: label().into(),
             failed,
             retry,
-            timing: WORKSPACE,
+            entering_workspace: false,
             surface: surface_color(),
-            key: "workspace-connecting",
         })
     }
+}
 
-    pub(in crate::ui) fn panel(
-        started: Instant,
-        finished: Option<Instant>,
-        label: impl FnOnce() -> String,
-        failed: bool,
-        retry: bool,
-    ) -> Option<Self> {
-        if !failed && PANEL.settled(finished) {
-            return None;
-        }
-        Some(Self {
-            started,
-            finished,
-            label: label().into(),
-            failed,
-            retry,
-            timing: PANEL,
-            surface: ShellColors::current().canvas,
-            key: "sftp-connecting",
-        })
-    }
+pub(in crate::ui) fn entry_progress(age: f32) -> f32 {
+    smooth(age / WORKSPACE_SPREAD.as_secs_f32())
 }
 
 fn smooth(t: f32) -> f32 {
@@ -123,7 +81,6 @@ struct Visible {
 }
 
 struct Frame {
-    timing: Timing,
     surface: Hsla,
     summary: SharedString,
     label: SharedString,
@@ -146,10 +103,12 @@ impl Visible {
     ) -> (Option<Frame>, Option<Self>) {
         let previous = previous.filter(|s| s.attempt == progress.started);
         let failed = progress.failed;
-        let timing = progress.timing;
         // A failed opening is a persistent page, including in background tabs
         // and with reduced motion. Only success reveals the content below.
-        if !failed && progress.finished.is_some() && (previous.is_none() || reduced) {
+        if !failed
+            && progress.finished.is_some()
+            && (reduced || (previous.is_none() && !progress.entering_workspace))
+        {
             return (None, None);
         }
         let label = progress.label.clone();
@@ -176,11 +135,11 @@ impl Visible {
             let start = if progress.retry {
                 at
             } else {
-                at.max(state.first_frame + timing.spread + BADGE_START)
+                at.max(state.first_frame + WORKSPACE_SPREAD + BADGE_START)
             };
             now.saturating_duration_since(start).as_secs_f32()
         });
-        if !failed && outcome_age.is_some_and(|t| t >= timing.hold + timing.reveal) {
+        if !failed && outcome_age.is_some_and(|t| t >= HOLD + REVEAL) {
             return (None, None);
         }
         if label != state.label {
@@ -189,7 +148,7 @@ impl Visible {
             state.changed_at = progress.finished.unwrap_or(now);
         }
         let change = if reduced
-            || state.changed_at < state.first_frame + timing.spread + Duration::from_millis(420)
+            || state.changed_at < state.first_frame + WORKSPACE_SPREAD + Duration::from_millis(420)
         {
             1.
         } else {
@@ -203,7 +162,6 @@ impl Visible {
             state.previous = None;
         }
         let frame = Frame {
-            timing,
             surface: progress.surface,
             summary: state.summary.clone(),
             label: state.label.clone(),
@@ -226,7 +184,7 @@ impl Visible {
 pub(in crate::ui) enum Mask {
     Square,
     Rounded,
-    /// The SFTP page owns the outer canvas that the terminal shell normally supplies.
+    /// The page owns the outer canvas that the terminal shell normally supplies.
     Framed,
 }
 
@@ -256,41 +214,42 @@ pub(in crate::ui) fn render(
     cx: &App,
 ) -> Option<AnyElement> {
     let reduced = cx.reduce_motion();
-    let frame = window.with_global_id((progress.key, id.raw()).into(), |key, window| {
-        window.with_element_state::<Option<Visible>, _>(key, |prior, window| {
-            let (frame, mut visible) =
-                Visible::sample(prior.flatten(), progress, summary, Instant::now(), reduced);
-            if let (Some(frame), Some(state)) = (&frame, &mut visible) {
-                if !reduced
-                    && (frame.age < frame.timing.spread.as_secs_f32() + 0.82
-                        || frame.change < 1.
-                        || frame
-                            .outcome_age
-                            .is_some_and(|age| !frame.failed || age < FAILURE_SETTLED))
-                {
-                    state.ticker = None;
-                    window.request_animation_frame();
-                } else if frame.failed {
-                    state.ticker = None;
-                } else if state.ticker.is_none() {
-                    // Do not repaint a whole workspace at display frequency while
-                    // waiting for a password, host key, or a slow network.
-                    let view = window.current_view();
-                    state.ticker = Some(window.spawn(cx, async move |cx| {
-                        loop {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(100))
-                                .await;
-                            if cx.update(|_, cx| cx.notify(view)).is_err() {
-                                break;
+    let frame =
+        window.with_global_id(("workspace-connecting", id.raw()).into(), |key, window| {
+            window.with_element_state::<Option<Visible>, _>(key, |prior, window| {
+                let (frame, mut visible) =
+                    Visible::sample(prior.flatten(), progress, summary, Instant::now(), reduced);
+                if let (Some(frame), Some(state)) = (&frame, &mut visible) {
+                    if !reduced
+                        && (frame.age < WORKSPACE_SPREAD.as_secs_f32() + 0.82
+                            || frame.change < 1.
+                            || frame
+                                .outcome_age
+                                .is_some_and(|age| !frame.failed || age < FAILURE_SETTLED))
+                    {
+                        state.ticker = None;
+                        window.request_animation_frame();
+                    } else if frame.failed {
+                        state.ticker = None;
+                    } else if state.ticker.is_none() {
+                        // Do not repaint a whole workspace at display frequency while
+                        // waiting for a password, host key, or a slow network.
+                        let view = window.current_view();
+                        state.ticker = Some(window.spawn(cx, async move |cx| {
+                            loop {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(100))
+                                    .await;
+                                if cx.update(|_, cx| cx.notify(view)).is_err() {
+                                    break;
+                                }
                             }
-                        }
-                    }));
+                        }));
+                    }
                 }
-            }
-            (frame, visible)
-        })
-    })?;
+                (frame, visible)
+            })
+        })?;
     let failed = frame.failed;
     let canvas = canvas(
         move |bounds, window, cx| {
@@ -366,18 +325,25 @@ fn surface_color() -> Hsla {
     rgb(roles.background).into()
 }
 
-pub(in crate::ui) fn entry_mask(progress: f32, framed: bool) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let mask = if framed { Mask::Framed } else { Mask::Rounded };
-            let bounds = mask.content_bounds(bounds, window);
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                paint_entry(bounds, progress, px(PANE_RADIUS), surface_color(), window);
-            });
-        },
-    )
-    .size_full()
+/// The shell supplies the same outer workspace bounds for every destination.
+pub(in crate::ui) fn entry_mask(progress: f32) -> impl IntoElement {
+    div()
+        .id("connection-entry-mask")
+        .absolute()
+        .inset_0()
+        .top(space(ShellMetrics::WORKSPACE_TOP_INSET))
+        .mx_2()
+        .overflow_hidden()
+        .test_support()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    paint_entry(bounds, progress, px(PANE_RADIUS), surface_color(), window);
+                },
+            )
+            .size_full(),
+        )
 }
 
 fn disc(window: &mut Window, center: Point<Pixels>, r: Pixels, color: Hsla) {
@@ -388,6 +354,12 @@ fn disc(window: &mut Window, center: Point<Pixels>, r: Pixels, color: Hsla) {
     }
 }
 
+fn entry_disc(bounds: Bounds<Pixels>, progress: f32) -> (Point<Pixels>, Pixels) {
+    let center = point(bounds.center().x, bounds.bottom());
+    let radius = px(f32::from(bounds.size.width * 0.5).hypot(bounds.size.height.into()) * progress);
+    (center, radius)
+}
+
 fn paint_entry(
     bounds: Bounds<Pixels>,
     progress: f32,
@@ -395,9 +367,8 @@ fn paint_entry(
     surface: Hsla,
     window: &mut Window,
 ) {
-    let center = point(bounds.center().x, bounds.bottom());
+    let (center, radius) = entry_disc(bounds, progress);
     let half_width = bounds.size.width * 0.5;
-    let radius = px(f32::from(half_width).hypot(bounds.size.height.into()) * progress);
     disc(window, center, radius, surface);
 
     // GPUI scissors are rectangular. Restore the canvas outside each arc
@@ -524,7 +495,7 @@ impl Frame {
         if self.reduced {
             2.
         } else {
-            self.age - self.timing.spread.as_secs_f32()
+            self.age - WORKSPACE_SPREAD.as_secs_f32()
         }
     }
     fn info_age(&self) -> f32 {
@@ -539,7 +510,7 @@ impl Frame {
         if self.failed {
             return 1.;
         }
-        1. - smooth((self.outcome_age.unwrap_or(0.) - self.timing.hold + 0.12) / 0.12)
+        1. - smooth((self.outcome_age.unwrap_or(0.) - HOLD + 0.12) / 0.12)
     }
 
     fn failure_lift(&self) -> f32 {
@@ -716,12 +687,12 @@ impl Frame {
 
     fn reveal_radius(&self, bounds: Bounds<Pixels>, center: Point<Pixels>) -> Option<Pixels> {
         let elapsed = self.outcome_age?;
-        if self.failed || elapsed <= self.timing.hold {
+        if self.failed || elapsed <= HOLD {
             return None;
         }
         let dx = (center.x - bounds.left()).max(bounds.right() - center.x);
         let dy = (center.y - bounds.top()).max(bounds.bottom() - center.y);
-        let progress = smooth((elapsed - self.timing.hold) / self.timing.reveal);
+        let progress = smooth((elapsed - HOLD) / REVEAL);
         Some(px(f32::from(dx).hypot(dy.into()) * progress))
     }
 
@@ -738,7 +709,7 @@ impl Frame {
         if age < 0. && !self.failed {
             paint_entry(
                 bounds,
-                smooth(self.age / self.timing.spread.as_secs_f32()),
+                entry_progress(self.age),
                 radius,
                 self.surface,
                 window,
@@ -910,6 +881,22 @@ mod tests {
     }
 
     #[test]
+    fn entry_spreads_from_bottom_center_to_both_top_corners() {
+        let bounds = Bounds::new(point(px(15.), px(12.)), size(px(800.), px(300.)));
+        for (age, expected) in [
+            (0., 0.),
+            (0.135, 78.125),
+            (0.270, 250.),
+            (0.540, 500.),
+            (1., 500.),
+        ] {
+            let (center, radius) = entry_disc(bounds, entry_progress(age));
+            assert_eq!(center, point(px(415.), px(312.)));
+            assert_eq!(radius, px(expected));
+        }
+    }
+
+    #[test]
     fn fast_success_skips_unseen_stages_and_freezes_elapsed_time() {
         let mut progress = connecting();
         let start = progress.started;
@@ -1029,7 +1016,7 @@ mod tests {
     fn panel_waits_for_the_first_listing_and_skips_unseen_success() {
         let start = Instant::now();
         let mut progress =
-            Progress::panel(start, None, || "Connecting SFTP".into(), false, false).unwrap();
+            Progress::workspace(start, None, || "Connecting SFTP".into(), false, false).unwrap();
         let (_, visible) = Visible::sample(None, &progress, || "host".into(), start, false);
         let now = start + Duration::from_secs(2);
         let (frame, visible) = Visible::sample(visible, &progress, || unreachable!(), now, false);
@@ -1038,7 +1025,7 @@ mod tests {
         progress.label = "Connected".into();
         let (frame, visible) = Visible::sample(visible, &progress, || unreachable!(), now, false);
         assert_eq!(frame.unwrap().outcome_age, Some(0.));
-        let end = now + Duration::from_millis(750);
+        let end = now + Duration::from_secs(1);
         let (frame, _) = Visible::sample(visible, &progress, || unreachable!(), end, false);
         assert!(frame.is_none());
         let (frame, _) = Visible::sample(None, &progress, || unreachable!(), now, false);
