@@ -778,7 +778,10 @@ mod vnc_tests {
     fn desktop_defaults_are_local_and_preserved_by_sync() {
         let base: AppSettings = toml::from_str("").unwrap();
         assert!(!base.vnc_actual_size && !base.vnc_view_only);
-        assert_eq!(base.vnc_shortcuts, miaominal_core::rdp::RdpShortcuts::Remote);
+        assert_eq!(
+            base.vnc_shortcuts,
+            miaominal_core::rdp::RdpShortcuts::Remote
+        );
         let mut local = base.clone();
         local.vnc_actual_size = true;
         assert!(changed(&base, &local));

@@ -193,13 +193,16 @@ where
     let server_name =
         ServerName::try_from(tls.server_name.clone()).map_err(|_| Failure::Certificate)?;
     let connector = TlsConnector::from(Arc::new(config));
-    let mut tls_stream = timeout(TLS_HANDSHAKE_TIMEOUT, connector.connect(server_name, stream))
-        .await
-        .map_err(|_| Failure::HandshakeTimeout)?
-        .map_err(|err| {
-            log::debug!("VNC VeNCrypt TLS handshake failed: {:?}", err.kind());
-            Failure::Certificate
-        })?;
+    let mut tls_stream = timeout(
+        TLS_HANDSHAKE_TIMEOUT,
+        connector.connect(server_name, stream),
+    )
+    .await
+    .map_err(|_| Failure::HandshakeTimeout)?
+    .map_err(|err| {
+        log::debug!("VNC VeNCrypt TLS handshake failed: {:?}", err.kind());
+        Failure::Certificate
+    })?;
 
     // Check certificate validation outcome BEFORE returning the stream so zero
     // RFB credentials or messages are ever transmitted to an unapproved peer.

@@ -1,7 +1,5 @@
 use crate::{
-    Auth, Cursor, Failure, Frame, Input, TlsConfig, connect,
-    framebuffer::Framebuffer,
-    input,
+    Auth, Cursor, Failure, Frame, Input, TlsConfig, connect, framebuffer::Framebuffer, input,
 };
 use std::{
     collections::VecDeque,
@@ -289,7 +287,14 @@ impl Session {
         password: Zeroizing<String>,
         options: SessionOptions,
     ) -> Result<(Self, Updates), Failure> {
-        Self::direct_with_auth(runtime, host, port, Auth::VncPassword(password), options, None)
+        Self::direct_with_auth(
+            runtime,
+            host,
+            port,
+            Auth::VncPassword(password),
+            options,
+            None,
+        )
     }
 
     pub fn direct_with_auth(
@@ -610,10 +615,7 @@ async fn send_refresh(
     Ok(())
 }
 
-fn schedule_publish(
-    deadline: &mut Option<TokioInstant>,
-    last_publish: Option<TokioInstant>,
-) {
+fn schedule_publish(deadline: &mut Option<TokioInstant>, last_publish: Option<TokioInstant>) {
     if deadline.is_some() {
         return;
     }

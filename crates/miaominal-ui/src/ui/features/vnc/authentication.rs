@@ -386,7 +386,11 @@ impl Desktop {
         let is_password = matches!(challenge.request, Prompt::Password(_));
         let is_ard = matches!(challenge.request, Prompt::ArdCredentials { .. });
         let inputs = challenge.inputs.clone();
-        let focus = if is_ard && inputs.first().is_some_and(|u| !u.read(cx).value().trim().is_empty()) {
+        let focus = if is_ard
+            && inputs
+                .first()
+                .is_some_and(|u| !u.read(cx).value().trim().is_empty())
+        {
             inputs.get(1).map(|field| field.focus_handle(cx))
         } else {
             inputs.first().map(|field| field.focus_handle(cx))
@@ -402,16 +406,12 @@ impl Desktop {
                     v_flex()
                         .w_full()
                         .gap_4()
-                        .children(
-                            labels
-                                .iter()
-                                .zip(&inputs)
-                                .enumerate()
-                                .map(|(idx, (label, input))| {
-                                    let revealable = is_password || (is_ard && idx == 1);
-                                    authentication_field(label.clone(), input, revealable)
-                                }),
-                        )
+                        .children(labels.iter().zip(&inputs).enumerate().map(
+                            |(idx, (label, input))| {
+                                let revealable = is_password || (is_ard && idx == 1);
+                                authentication_field(label.clone(), input, revealable)
+                            },
+                        ))
                         .into_any_element()
                 });
                 let actions = h_flex()

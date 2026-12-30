@@ -660,7 +660,11 @@ async fn clipboard_text_transfers_both_ways_and_respects_view_only() {
         session
             .send(Input::Clipboard(Zeroizing::new("hello".into())))
             .unwrap();
-        expect(&mut peer, &[6, 0, 0, 0, 0, 0, 0, 5, b'h', b'e', b'l', b'l', b'o']).await;
+        expect(
+            &mut peer,
+            &[6, 0, 0, 0, 0, 0, 0, 5, b'h', b'e', b'l', b'l', b'o'],
+        )
+        .await;
 
         // ServerCutText (message type 3) -> Update::Clipboard.
         peer.write_all(&[3, 0, 0, 0, 0, 0, 0, 4, b'p', b'o', b'n', b'g'])

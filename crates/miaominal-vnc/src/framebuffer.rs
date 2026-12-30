@@ -176,8 +176,7 @@ impl Frame {
         for tile in &self.tiles {
             let row_bytes = usize::from(tile.width) * 4;
             for line in 0..usize::from(tile.height) {
-                let dst_start =
-                    (usize::from(tile.y) + line) * stride + usize::from(tile.x) * 4;
+                let dst_start = (usize::from(tile.y) + line) * stride + usize::from(tile.x) * 4;
                 let src_start = line * row_bytes;
                 bgra[dst_start..dst_start + row_bytes]
                     .copy_from_slice(&tile.bgra[src_start..src_start + row_bytes]);
@@ -351,9 +350,9 @@ impl Framebuffer {
             let src_row_bytes = usize::from(rect.width) * 3;
             let dst_row_bytes = usize::from(rect.width) * 4;
             for (line, src_row) in self.jpeg_scratch.chunks_exact(src_row_bytes).enumerate() {
-                let start =
-                    ((usize::from(rect.y) + line) * usize::from(self.width) + usize::from(rect.x))
-                        * 4;
+                let start = ((usize::from(rect.y) + line) * usize::from(self.width)
+                    + usize::from(rect.x))
+                    * 4;
                 let dst = &mut self.bgra[start..start + dst_row_bytes];
                 for (pixel, rgb) in dst
                     .as_chunks_mut::<4>()

@@ -7,7 +7,13 @@ pub(in crate::ui) trait ImeTarget: Sized + 'static {
     fn composing(&self, generation: u64, window: Option<&Window>) -> Option<&str>;
     fn set_preedit(&mut self, text: String);
     fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>);
-    fn commit_text(&mut self, text: &str, generation: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn commit_text(
+        &mut self,
+        text: &str,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for ch in text.chars().filter(|c| !c.is_control()) {
             if self.composing(generation, Some(window)).is_none() {
                 break;

@@ -1,4 +1,7 @@
-use crate::{Failure, tls::{self, TlsConfig}};
+use crate::{
+    Failure,
+    tls::{self, TlsConfig},
+};
 use std::{
     io,
     pin::Pin,

@@ -187,7 +187,8 @@ impl Desktop {
             self.leave_control(window, cx);
             return;
         }
-        if k.is_modifier_key() || (down && (!self.ime_marked.is_empty() || self.local_shortcut(k))) {
+        if k.is_modifier_key() || (down && (!self.ime_marked.is_empty() || self.local_shortcut(k)))
+        {
             return;
         }
         let id = key_identity(&k.key);
@@ -520,7 +521,9 @@ fn keysym(k: &Keystroke) -> Option<u32> {
                     .and_then(single_char)
                     .or_else(|| single_char(name))?
             };
-            if k.modifiers.shift && (shortcut_mod || k.key_char.is_none()) && ch.is_ascii_alphabetic()
+            if k.modifiers.shift
+                && (shortcut_mod || k.key_char.is_none())
+                && ch.is_ascii_alphabetic()
             {
                 ch = ch.to_ascii_uppercase();
             }

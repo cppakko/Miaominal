@@ -27,8 +27,14 @@ impl RemotePointer {
             PointerUpdate::Bitmap(bitmap) => {
                 let (width, height) = bitmap.size();
                 let (hotspot_x, hotspot_y) = bitmap.hotspot();
-                self.0
-                    .set_bitmap(width, height, hotspot_x, hotspot_y, bitmap.into_bgra(), window)
+                self.0.set_bitmap(
+                    width,
+                    height,
+                    hotspot_x,
+                    hotspot_y,
+                    bitmap.into_bgra(),
+                    window,
+                )
             }
         }
     }
