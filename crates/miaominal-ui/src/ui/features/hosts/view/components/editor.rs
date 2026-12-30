@@ -1083,12 +1083,16 @@ impl HostsController {
                 EditorSection::RdpKeyboard => "host-editor-rdp-keyboard",
             };
             let controller = controller.clone();
+            // Extend the highlight into the drawer gutters without moving the icons.
+            let outset = px(10.);
             let header = Button::new(id)
                 .ghost()
-                .w_full()
-                .p_0()
-                .h(space(43.))
-                .rounded(px(8.))
+                .mx(-outset)
+                .px(outset)
+                .my(space(3.))
+                .py_0()
+                .h(space(37.))
+                .rounded(px(12.))
                 .toggled(expanded)
                 .accessibility_label(label.clone())
                 .child(
