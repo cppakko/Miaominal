@@ -1,0 +1,331 @@
+//! The queue and completion callbacks live on GPUI. Only owned operations travel to Tokio.
+//! Publication is part of the queue item: a later write cannot publish before an earlier one.
+use super::*;
+use anyhow::{Result, anyhow};
+use futures::{FutureExt, future::LocalBoxFuture};
+use gpui_kit::Window;
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    sync::Arc,
+};
+use tokio::sync::{Semaphore, oneshot};
+
+type CommitId = u64;
+type PersistenceEpoch = u64;
+type PersistenceCommand = Box<dyn FnOnce(&mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct PersistenceCoordinator(Rc<Queue>);
+struct Queue {
+    runtime: TokioHandle,
+    reads: Arc<Semaphore>,
+    pending: RefCell<VecDeque<PersistenceCommand>>,
+    running: Cell<bool>,
+    serial: Cell<CommitId>,
+    epoch: Cell<PersistenceEpoch>,
+    pub(super) closing: Cell<bool>,
+    errors: Cell<u64>,
+}
+
+pub(crate) struct Commit<T>(LocalBoxFuture<'static, Result<T>>);
+
+impl<T: 'static> Commit<T> {
+    pub fn ready(result: Result<T>) -> Self {
+        Self(std::future::ready(result).boxed_local())
+    }
+    pub fn map<U: 'static>(self, f: impl FnOnce(T) -> Result<U> + 'static) -> Commit<U> {
+        Commit(async move { self.0.await.and_then(f) }.boxed_local())
+    }
+    pub async fn result(self) -> Result<T> {
+        self.0.await
+    }
+    pub fn on<C: 'static>(
+        mut self,
+        owner: &C,
+        cx: &mut Context<C>,
+        f: impl FnOnce(&C, Result<T>, &mut Context<C>) + 'static,
+    ) {
+        if let Some(r) = self.0.as_mut().now_or_never() {
+            f(owner, r, cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let r = self.result().await;
+            let _ = this.update(cx, |owner, cx| f(owner, r, cx));
+        })
+        .detach();
+    }
+    pub fn on_mut<C: 'static>(
+        mut self,
+        owner: &mut C,
+        cx: &mut Context<C>,
+        f: impl FnOnce(&mut C, Result<T>, &mut Context<C>) + 'static,
+    ) {
+        if let Some(r) = self.0.as_mut().now_or_never() {
+            f(owner, r, cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let r = self.result().await;
+            let _ = this.update(cx, |owner, cx| f(owner, r, cx));
+        })
+        .detach();
+    }
+    pub fn in_window<C: 'static>(
+        mut self,
+        owner: &mut C,
+        window: &mut Window,
+        cx: &mut Context<C>,
+        f: impl FnOnce(&mut C, Result<T>, &mut Window, &mut Context<C>) + 'static,
+    ) {
+        if let Some(r) = self.0.as_mut().now_or_never() {
+            f(owner, r, window, cx);
+            return;
+        }
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let r = self.result().await;
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |owner, cx| f(owner, r, window, cx))
+            });
+        })
+        .detach();
+    }
+    pub fn with_window<C: 'static>(
+        mut self,
+        owner: &C,
+        window: &mut Window,
+        cx: &mut Context<C>,
+        f: impl FnOnce(&C, Result<T>, &mut Window, &mut Context<C>) + 'static,
+    ) {
+        if let Some(r) = self.0.as_mut().now_or_never() {
+            f(owner, r, window, cx);
+            return;
+        }
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let r = self.result().await;
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |owner, cx| f(owner, r, window, cx))
+            });
+        })
+        .detach();
+    }
+}
+
+impl PersistenceCoordinator {
+    pub(super) fn new(runtime: TokioHandle) -> Self {
+        Self(Rc::new(Queue {
+            runtime,
+            reads: Arc::new(Semaphore::new(4)),
+            pending: RefCell::default(),
+            running: Cell::new(false),
+            serial: Cell::new(0),
+            epoch: Cell::new(0),
+            closing: Cell::new(false),
+            errors: Cell::new(0),
+        }))
+    }
+    pub fn current(cx: &App) -> Option<Self> {
+        cx.try_global::<GlobalApplicationState>()
+            .map(|a| a.0.read(cx).persistence.clone())
+    }
+    pub fn busy(&self) -> bool {
+        self.0.running.get()
+    }
+    pub fn closing(&self) -> bool {
+        self.0.closing.get()
+    }
+    pub fn set_closing(&self, value: bool) {
+        self.0.closing.set(value)
+    }
+    pub fn errors(&self) -> u64 {
+        self.0.errors.get()
+    }
+    pub fn invalidate_credentials(&self) {
+        self.0.epoch.set(self.0.epoch.get().wrapping_add(1))
+    }
+    fn advance(&self, cx: &mut App) {
+        let next = self.0.pending.borrow_mut().pop_front();
+        if let Some(run) = next {
+            run(cx)
+        } else {
+            self.0.running.set(false)
+        }
+    }
+
+    pub fn submit<T: Send + 'static, U: 'static>(
+        &self,
+        cx: &mut App,
+        sensitive: bool,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
+        publish: impl FnOnce(Result<T>, &mut App) -> Result<U> + 'static,
+    ) -> Commit<U> {
+        if self.closing() {
+            return Commit::ready(Err(anyhow!("persistence suspended")));
+        }
+        let epoch = self.0.epoch.get();
+        let id = self.0.serial.get().wrapping_add(1);
+        self.0.serial.set(id);
+        let queue = self.clone();
+        let (send, receive) = oneshot::channel();
+        let queued = Instant::now();
+        self.0.pending.borrow_mut().push_back(Box::new(move |cx| {
+            let stale = sensitive && epoch != queue.0.epoch.get();
+            let worker = queue.0.runtime.spawn_blocking(move || {
+                if stale {
+                    anyhow::bail!("credential context changed")
+                }
+                let start = Instant::now();
+                let result = operation();
+                log::debug!(
+                    "persistence id={id} wait={:?} work={:?}",
+                    start - queued,
+                    start.elapsed()
+                );
+                result
+            });
+            cx.spawn(async move |cx| {
+                let result = worker
+                    .await
+                    .map_err(|_| anyhow!("persistence worker stopped"))
+                    .and_then(|x| x);
+                cx.update(move |cx| {
+                    let start = Instant::now();
+                    let result = publish(result, cx);
+                    if result.is_err() {
+                        queue.0.errors.set(queue.errors().wrapping_add(1));
+                    }
+                    let _ = send.send(result);
+                    log::debug!("persistence id={id} publish={:?}", start.elapsed());
+                    queue.advance(cx);
+                });
+            })
+            .detach();
+        }));
+        if !self.0.running.replace(true) {
+            self.advance(cx)
+        }
+        Commit(
+            async move {
+                receive
+                    .await
+                    .map_err(|_| anyhow!("persistence cancelled"))?
+            }
+            .boxed_local(),
+        )
+    }
+
+    pub fn barrier(&self, cx: &mut App) -> Commit<()> {
+        let before = self.errors();
+        let queue = self.clone();
+        self.submit(
+            cx,
+            false,
+            || Ok(()),
+            move |r, _| {
+                r?;
+                anyhow::ensure!(
+                    queue.errors() == before,
+                    "pending changes could not be saved"
+                );
+                Ok(())
+            },
+        )
+    }
+}
+
+pub(crate) fn read<T: Send + 'static>(
+    cx: &mut App,
+    operation: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Commit<T> {
+    let Some(queue) = PersistenceCoordinator::current(cx) else {
+        let task = cx.background_executor().spawn(async move { operation() });
+        return Commit(task.boxed_local());
+    };
+    let epoch = queue.0.epoch.get();
+    Commit(
+        async move {
+            let _permit = queue.0.reads.acquire().await?;
+            anyhow::ensure!(epoch == queue.0.epoch.get(), "credential context changed");
+            let r = queue
+                .0
+                .runtime
+                .spawn_blocking(operation)
+                .await
+                .map_err(|_| anyhow!("read worker stopped"))?;
+            anyhow::ensure!(epoch == queue.0.epoch.get(), "credential context changed");
+            r
+        }
+        .boxed_local(),
+    )
+}
+
+pub(crate) fn warning(key: &str, cx: &mut App) {
+    use crate::ui::components::notifications::*;
+    publish_app_notification(
+        AppNotification::new(
+            AppNotificationTone::Warning,
+            AppNotificationPriority::High,
+            i18n::string(key),
+            String::new(),
+        )
+        .stable_id(key.to_string()),
+        cx,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+    use std::time::Duration;
+
+    #[gpui_kit::test]
+    fn blocked_writer_does_not_block_ui_and_publication_is_ordered(cx: &mut TestAppContext) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let q = PersistenceCoordinator::new(rt.handle().clone());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        cx.update(|cx| {
+            let seen = events.clone();
+            q.submit(
+                cx,
+                false,
+                move || {
+                    rx.recv_timeout(Duration::from_secs(5))?;
+                    Ok(1)
+                },
+                move |r, _| {
+                    seen.borrow_mut().push(r?);
+                    Ok(())
+                },
+            );
+            let seen = events.clone();
+            q.submit(
+                cx,
+                true,
+                || Ok(2),
+                move |r, _| {
+                    assert!(r.is_err());
+                    seen.borrow_mut().push(2);
+                    r
+                },
+            );
+            q.invalidate_credentials();
+        });
+        cx.run_until_parked();
+        cx.update(|_| events.borrow_mut().push(0));
+        assert_eq!(*events.borrow(), [0]);
+        tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while q.busy() {
+            cx.run_until_parked();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(*events.borrow(), [0, 1, 2]);
+        assert_eq!(q.errors(), 1);
+    }
+}

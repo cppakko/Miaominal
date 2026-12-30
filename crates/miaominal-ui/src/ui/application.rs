@@ -25,6 +25,8 @@ use super::contracts::{
 use super::i18n;
 
 mod catalog;
+pub(crate) mod persistence;
+use persistence::PersistenceCoordinator;
 mod managed_keys;
 mod proxies;
 mod runtime_persistence;
@@ -139,6 +141,7 @@ pub(crate) struct ApplicationBootstrapSnapshot {
 }
 
 pub(crate) struct ApplicationState {
+    persistence: PersistenceCoordinator,
     services: AppServices,
     settings_store: SettingsStore,
     catalog: Rc<ConnectionCatalog>,
@@ -293,6 +296,7 @@ impl ApplicationState {
             });
 
         Self {
+            persistence: PersistenceCoordinator::new(runtime.clone()),
             services,
             settings_store,
             catalog: Rc::new(ConnectionCatalog::new(sessions, proxies)),
@@ -872,6 +876,7 @@ impl ApplicationState {
         source: ApplicationVaultTransitionSource,
         cx: &mut Context<Self>,
     ) {
+        self.persistence.invalidate_credentials();
         let was_unlocked = self.vault_status == ApplicationVaultStatus::Unlocked;
         let LocalVaultTransition {
             mode,
