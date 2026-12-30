@@ -144,8 +144,14 @@ impl Session {
                 )
                 .await
                 .map_err(|_| Failure::ConnectTimeout)?
-                .map_err(|_| Failure::Connect)?;
-                stream.set_nodelay(true).map_err(|_| Failure::Connect)?;
+                .map_err(|err| {
+                    log::debug!("VNC TCP connect failed: {:?}", err.kind());
+                    Failure::Connect
+                })?;
+                stream.set_nodelay(true).map_err(|err| {
+                    log::debug!("VNC set_nodelay failed: {:?}", err.kind());
+                    Failure::Connect
+                })?;
                 Ok(stream)
             },
             password,
@@ -234,12 +240,16 @@ impl Session {
                     result.map_or_else(Status::Failed, |_| Status::Closed),
             };
             // The receive future is gone. Give the network task a bounded
-            // chance to flush any synthetic releases before closing.
-            let _ = timeout(Duration::from_millis(100), async {
-                let _ = held.send(&mut client, Input::Release).await;
-                client.drain().await;
-            })
-            .await;
+            // chance to flush any synthetic releases before closing, without
+            // waiting when nothing was held or the transport is already broken.
+            if held.has_held() {
+                let _ = timeout(Duration::from_millis(100), async {
+                    if held.send(&mut client, Input::Release).await.is_ok() {
+                        client.drain().await;
+                    }
+                })
+                .await;
+            }
             let _ = client.inner.close().await;
             let _ = states.send(result);
         });
@@ -311,6 +321,18 @@ async fn drive(
                         Some((layout.width, layout.height).into())
                     }
                     VncEvent::Bell | VncEvent::Text(_) => continue,
+                    VncEvent::Error(reason) => {
+                        let lower = reason.to_ascii_lowercase();
+                        if lower.contains("io")
+                            || lower.contains("eof")
+                            || lower.contains("broken pipe")
+                            || lower.contains("connection reset")
+                            || lower.contains("closed")
+                        {
+                            return Err(Failure::Disconnected);
+                        }
+                        return Err(Failure::Display);
+                    }
                     _ => return Err(Failure::Display),
                 };
                 if let Some(screen) = resize {

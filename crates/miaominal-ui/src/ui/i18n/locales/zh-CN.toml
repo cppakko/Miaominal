@@ -2885,6 +2885,7 @@ invalid_password = "VNC 密码须为 1–8 个 UTF-8 字节，部分字符占多
 connect_timeout = "连接 VNC 服务器超时。"
 handshake_timeout = "VNC 握手超时。"
 handshake = "RFB 版本不支持或握手异常，请检查地址和端口。"
+rejected = "VNC 服务器拒绝了连接，请检查最大连接数或访问限制。"
 unsupported = "服务器不提供标准 VNC 密码认证。请使用兼容其安全模式的客户端。"
 authentication = "VNC 认证失败，请检查 VNC 密码。"
 display_error = "桌面图像或尺寸不受支持。单边上限为 8192 像素，总计最多 8,294,400 像素。"

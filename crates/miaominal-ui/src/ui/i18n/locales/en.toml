@@ -2884,6 +2884,7 @@ invalid_password = "The VNC password must be 1–8 UTF-8 bytes. Some characters 
 connect_timeout = "The VNC connection timed out."
 handshake_timeout = "The VNC server did not finish the handshake in time."
 handshake = "Unsupported RFB version or invalid handshake. Check the address and port."
+rejected = "The VNC server rejected the connection. Check client limits or server access rules."
 unsupported = "This server doesn’t offer standard VNC password authentication. Use a compatible client for its security mode."
 authentication = "VNC sign-in failed. Check the VNC password."
 display_error = "Unsupported desktop image or size. The limit is 8,192 pixels per side and 8,294,400 pixels in total."

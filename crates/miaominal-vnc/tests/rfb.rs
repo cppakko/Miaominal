@@ -73,7 +73,7 @@ async fn password_only_fragmented_handshakes_and_idle_input() {
             .await
             .unwrap();
             peer.read_exact(&mut [0; 20]).await.unwrap();
-            assert_eq!(encodings(&mut peer).await, [1, 16, 7, 0, -223, -308, -224]);
+            assert_eq!(encodings(&mut peer).await, [1, 7, 16, 0, -223, -308, -224]);
             expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 2, 0, 1]).await;
             assert_eq!(state(&mut updates).await, Status::Connected);
             peer.write_all(&[
@@ -127,22 +127,62 @@ async fn password_only_fragmented_handshakes_and_idle_input() {
 
 #[tokio::test]
 async fn rejected_offers_send_neither_selection_nor_client_init() {
-    for (version, offer_bytes) in [
-        (V33, &[0, 0, 0, 1][..]),
-        (V33, &[0, 0, 1, 2]),
-        (V37, &[1, 1]),
-        (V38, &[0]),
-        (V38, &[1, 1]),
-        (V38, &[3, 18, 19, 30]),
+    for (version, offer_bytes, expected) in [
+        (V33, &[0, 0, 0, 0][..], Failure::Rejected),
+        (V33, &[0, 0, 0, 1], Failure::UnsupportedSecurity),
+        (V33, &[0, 0, 1, 2], Failure::UnsupportedSecurity),
+        (V37, &[0], Failure::Rejected),
+        (V37, &[1, 1], Failure::UnsupportedSecurity),
+        (V38, &[0], Failure::Rejected),
+        (V38, &[1, 1], Failure::UnsupportedSecurity),
+        (V38, &[3, 18, 19, 30], Failure::UnsupportedSecurity),
     ] {
         let (_session, mut updates, mut peer) = start();
         handshake_started(&mut updates).await;
         offer(&mut peer, version, offer_bytes).await;
+        assert_eq!(state(&mut updates).await, Status::Failed(expected));
+        assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+    }
+}
+
+#[tokio::test]
+async fn rfc6143_version_downgrade_accepts_3_4_3_6_and_4_x_5_x_servers() {
+    for (server_banner, expected_client) in [
+        (b"RFB 003.004\n", V33),
+        (b"RFB 003.006\n", V33),
+        (b"RFB 004.000\n", V38),
+        (b"RFB 004.001\n", V38),
+        (b"RFB 005.000\n", V38),
+    ] {
+        let (_session, mut updates, mut peer) = start();
+        handshake_started(&mut updates).await;
+        peer.write_all(server_banner).await.unwrap();
+        expect(&mut peer, expected_client).await;
+        if expected_client == V33 {
+            peer.write_all(&[0, 0, 0, 2]).await.unwrap();
+        } else {
+            peer.write_all(&[2, 1, 2]).await.unwrap();
+            expect(&mut peer, &[2]).await;
+        }
+        peer.write_all(&[42; 16]).await.unwrap();
+        peer.read_exact(&mut [0; 16]).await.unwrap();
+        peer.write_u32(1).await.unwrap();
+        if expected_client == V38 {
+            peer.write_u32(0).await.unwrap();
+        }
         assert_eq!(
             state(&mut updates).await,
-            Status::Failed(Failure::UnsupportedSecurity)
+            Status::Failed(Failure::Authentication)
         );
-        assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+    }
+    for bad in [b"RFB 003.002\n", b"RFB 002.008\n", b"HTTP/1.1 20\n"] {
+        let (_session, mut updates, mut peer) = start();
+        handshake_started(&mut updates).await;
+        peer.write_all(bad).await.unwrap();
+        assert_eq!(
+            state(&mut updates).await,
+            Status::Failed(Failure::Handshake)
+        );
     }
 }
 
@@ -244,7 +284,7 @@ async fn connected(options: SessionOptions) -> (Session, Updates, DuplexStream) 
     .await
     .unwrap();
     peer.read_exact(&mut [0; 20]).await.unwrap();
-    assert_eq!(encodings(&mut peer).await, [1, 16, 7, 0, -223, -308, -224]);
+    assert_eq!(encodings(&mut peer).await, [1, 7, 16, 0, -223, -308, -224]);
     expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 5, 0, 1]).await;
     assert_eq!(state(&mut updates).await, Status::Connected);
     (session, updates, peer)

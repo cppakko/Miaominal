@@ -12,6 +12,8 @@ pub enum Failure {
     HandshakeTimeout,
     #[error("Unsupported RFB version or invalid handshake")]
     Handshake,
+    #[error("The VNC server rejected the connection")]
+    Rejected,
     #[error("The server does not offer VNC password authentication")]
     UnsupportedSecurity,
     #[error("VNC authentication failed")]

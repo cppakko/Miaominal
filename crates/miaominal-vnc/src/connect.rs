@@ -13,8 +13,8 @@ use zeroize::Zeroizing;
 const VNC_AUTH: u8 = 2;
 const ENCODINGS: [VncEncoding; 7] = [
     VncEncoding::CopyRect,
-    VncEncoding::Zrle,
     VncEncoding::Tight,
+    VncEncoding::Zrle,
     VncEncoding::Raw,
     VncEncoding::DesktopSizePseudo,
     VncEncoding::ExtendedDesktopSizePseudo,
@@ -86,10 +86,13 @@ where
         .try_start()
         .await
         .and_then(|state| state.finish())
-        .map_err(|error| match error {
-            VncError::WrongPassword | VncError::General(_) => Failure::Authentication,
-            VncError::InvalidImageData | VncError::WrongPixelFormat => Failure::Display,
-            _ => Failure::Handshake,
+        .map_err(|error| {
+            log::debug!("VNC handshake failed: {}", classify_vnc_error(&error));
+            match error {
+                VncError::WrongPassword | VncError::General(_) => Failure::Authentication,
+                VncError::InvalidImageData | VncError::WrongPixelFormat => Failure::Display,
+                _ => Failure::Handshake,
+            }
         })?;
     Ok(Client {
         inner,
@@ -109,40 +112,87 @@ struct PasswordStream<S> {
     written: watch::Sender<u64>,
 }
 
+fn classify_vnc_error(error: &VncError) -> &'static str {
+    match error {
+        VncError::WrongPassword => "wrong_password",
+        VncError::General(_) => "server_auth_error",
+        VncError::InvalidImageData => "invalid_image_data",
+        VncError::WrongPixelFormat => "wrong_pixel_format",
+        VncError::IoError(_) => "io_error",
+        VncError::ConnectError => "connect_error",
+        _ => "protocol_error",
+    }
+}
+
+/// RFC 6143 §7.1.1: parse `RFB MMM.mmm\n` and downgrade to the highest
+/// version we support (3.3 for 3.3–3.6, 3.7 for 3.7, 3.8 for 3.8+ / 4.x / 5.x).
+fn negotiate_banner(version: &[u8; 12]) -> Option<&'static [u8; 12]> {
+    if !version.starts_with(b"RFB ") || version[7] != b'.' || version[11] != b'\n' {
+        return None;
+    }
+    let parse3 = |digits: &[u8]| -> Option<u16> {
+        if !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let s = std::str::from_utf8(digits).ok()?;
+        s.parse::<u16>().ok()
+    };
+    let major = parse3(&version[4..7])?;
+    let minor = parse3(&version[8..11])?;
+    if major < 3 || (major == 3 && minor < 3) {
+        return None;
+    }
+    if major == 3 && minor < 7 {
+        Some(b"RFB 003.003\n")
+    } else if major == 3 && minor == 7 {
+        Some(b"RFB 003.007\n")
+    } else {
+        Some(b"RFB 003.008\n")
+    }
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin> PasswordStream<S> {
     async fn negotiate(mut stream: S) -> Result<Self, Failure> {
         let mut version = [0; 12];
-        stream
-            .read_exact(&mut version)
-            .await
-            .map_err(|_| Failure::Handshake)?;
-        let banner: &'static [u8; 12] = match &version {
-            b"RFB 003.003\n" => b"RFB 003.003\n",
-            b"RFB 003.007\n" => b"RFB 003.007\n",
-            // Apple's 003.889 banner also accepts a standard 3.8 offer.
-            // Only password mode is supported, never ARD account authentication.
-            b"RFB 003.008\n" | b"RFB 003.889\n" => b"RFB 003.008\n",
-            _ => return Err(Failure::Handshake),
-        };
-        stream
-            .write_all(banner)
-            .await
-            .map_err(|_| Failure::Handshake)?;
-        stream.flush().await.map_err(|_| Failure::Handshake)?;
+        stream.read_exact(&mut version).await.map_err(|err| {
+            log::debug!("VNC version read failed: {:?}", err.kind());
+            Failure::Handshake
+        })?;
+        let banner = negotiate_banner(&version).ok_or(Failure::Handshake)?;
+        stream.write_all(banner).await.map_err(|err| {
+            log::debug!("VNC version write failed: {:?}", err.kind());
+            Failure::Handshake
+        })?;
+        stream.flush().await.map_err(|err| {
+            log::debug!("VNC version flush failed: {:?}", err.kind());
+            Failure::Handshake
+        })?;
         let mut preface = banner.to_vec();
         if banner == b"RFB 003.003\n" {
-            let selected = stream.read_u32().await.map_err(|_| Failure::Handshake)?;
+            let selected = stream.read_u32().await.map_err(|err| {
+                log::debug!("VNC 3.3 security read failed: {:?}", err.kind());
+                Failure::Handshake
+            })?;
+            if selected == 0 {
+                return Err(Failure::Rejected);
+            }
             if selected != u32::from(VNC_AUTH) {
                 return Err(Failure::UnsupportedSecurity);
             }
             preface.extend(selected.to_be_bytes());
         } else {
-            let count = stream.read_u8().await.map_err(|_| Failure::Handshake)?;
+            let count = stream.read_u8().await.map_err(|err| {
+                log::debug!("VNC security count read failed: {:?}", err.kind());
+                Failure::Handshake
+            })?;
+            if count == 0 {
+                return Err(Failure::Rejected);
+            }
             let mut types = vec![0; usize::from(count)];
-            stream
-                .read_exact(&mut types)
-                .await
-                .map_err(|_| Failure::Handshake)?;
+            stream.read_exact(&mut types).await.map_err(|err| {
+                log::debug!("VNC security list read failed: {:?}", err.kind());
+                Failure::Handshake
+            })?;
             if !types.contains(&VNC_AUTH) {
                 return Err(Failure::UnsupportedSecurity);
             }

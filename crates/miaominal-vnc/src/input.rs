@@ -16,6 +16,10 @@ pub(crate) struct Held {
 }
 
 impl Held {
+    pub(crate) fn has_held(&self) -> bool {
+        !self.keys.is_empty() || self.pointer.is_some()
+    }
+
     pub(crate) async fn send(&mut self, client: &mut Client, input: Input) -> Result<(), Failure> {
         // Update held state only after the writer accepted the event so that
         // cancellation mid-release can resume with the remaining keys.

@@ -440,6 +440,7 @@ fn error_text(e: Failure) -> String {
         Failure::ConnectTimeout => "vnc.connect_timeout",
         Failure::HandshakeTimeout => "vnc.handshake_timeout",
         Failure::Handshake => "vnc.handshake",
+        Failure::Rejected => "vnc.rejected",
         Failure::UnsupportedSecurity => "vnc.unsupported",
         Failure::Authentication => "vnc.authentication",
         Failure::Display => "vnc.display_error",
