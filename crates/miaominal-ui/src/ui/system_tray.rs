@@ -244,7 +244,7 @@ fn main_window_should_close(window: &mut Window, cx: &mut App) -> bool {
             CloseAction::Exit => match primary_exit_route(cx.windows().len()) {
                 // Preserve GPUI's original single-window close path so its native window teardown and
                 // application shutdown behavior remain unchanged when no detached window exists.
-                PrimaryExitRoute::NativeWindowClose => true,
+                PrimaryExitRoute::NativeWindowClose => !drain_before_exit(cx),
                 PrimaryExitRoute::QuitApplication => {
                     // GPUI's App::quit clears all windows without invoking each window's
                     // on_window_should_close callback, so retire detached tab resources first.
@@ -271,6 +271,115 @@ fn handle_tray_command(command: TrayCommand, cx: &mut App) {
 }
 
 pub fn quit_application(cx: &mut App) {
+    if !drain_before_exit(cx) {
+        finish_exit(cx)
+    }
+}
+
+fn drain_before_exit(cx: &mut App) -> bool {
+    use crate::ui::application::{
+        application_state,
+        persistence::{self, PersistenceCoordinator},
+        preferences,
+    };
+    use gpui_kit::{PromptButton, PromptLevel};
+    use std::time::{Duration, Instant};
+    let Some(queue) = PersistenceCoordinator::current(cx) else {
+        return false;
+    };
+    if queue.closing() {
+        return true;
+    }
+    preferences::flush(cx);
+    let app = application_state(cx);
+    if !queue.busy() && !app.read(cx).preferences_failed() {
+        return false;
+    }
+    queue.set_closing(true);
+    let mut failures = queue.errors();
+    cx.spawn(async move |cx| {
+        let mut start = Instant::now();
+        let mut shown = false;
+        let mut discard = false;
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(30))
+                .await;
+            let failed = !discard
+                && (queue.errors() != failures
+                    || cx.update(|cx| app.read(cx).preferences_failed()));
+            if !queue.busy() && !failed {
+                cx.update(finish_exit);
+                break;
+            }
+            if !shown && start.elapsed() >= Duration::from_millis(500) {
+                cx.update(|cx| persistence::warning("persistence.saving", cx));
+                shown = true;
+            }
+            if discard || (!failed && start.elapsed() < Duration::from_secs(5)) {
+                continue;
+            }
+            let prompt = cx.update(|cx| {
+                let handle = cx.active_window().or_else(|| main_window_handle(cx))?;
+                handle
+                    .update(cx, |_, window, cx| {
+                        if window.has_active_prompt() {
+                            return None;
+                        }
+                        Some(window.prompt(
+                            PromptLevel::Warning,
+                            &i18n::string(if failed {
+                                "persistence.failed"
+                            } else {
+                                "persistence.waiting"
+                            }),
+                            None,
+                            &[
+                                PromptButton::cancel(i18n::string("dialogs.common.cancel")),
+                                PromptButton::ok(i18n::string(if failed {
+                                    "persistence.retry"
+                                } else {
+                                    "persistence.wait"
+                                })),
+                                PromptButton::Other(i18n::string("persistence.discard").into()),
+                            ],
+                            cx,
+                        ))
+                    })
+                    .ok()
+                    .flatten()
+            });
+            let Some(prompt) = prompt else {
+                queue.set_closing(false);
+                break;
+            };
+            match prompt.await {
+                Ok(1) => {
+                    if failed {
+                        let can_retry = cx.update(|cx| app.read(cx).preferences_failed());
+                        queue.set_closing(false);
+                        if !can_retry {
+                            break;
+                        }
+                        failures = queue.errors();
+                        cx.update(|cx| app.update(cx, |app, cx| app.retry_preferences(cx)));
+                        queue.set_closing(true);
+                    }
+                    start = Instant::now();
+                }
+                Ok(2) => discard = true,
+                _ => {
+                    queue.set_closing(false);
+                    break;
+                }
+            }
+        }
+    })
+    .detach();
+    true
+}
+
+fn finish_exit(cx: &mut App) {
     crate::ui::windowing::prepare_detached_windows_for_application_quit(cx);
     cx.quit();
 }

@@ -655,7 +655,7 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
                         "vnc.actual_default",
                         |owner| owner.settings().vnc_actual_size,
                         |owner, value, cx| {
-                            owner.settings_store.update(|s| s.vnc_actual_size = value);
+                            owner.change_preference(cx, |s| s.vnc_actual_size = value);
                             cx.notify();
                         },
                     ),
@@ -664,7 +664,7 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
                         "vnc.read_only_default",
                         |owner| owner.settings().vnc_view_only,
                         |owner, value, cx| {
-                            owner.settings_store.update(|s| s.vnc_view_only = value);
+                            owner.change_preference(cx, |s| s.vnc_view_only = value);
                             cx.notify();
                         },
                     ),
@@ -694,9 +694,9 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
                                             .disabled(options.is_disabled())
                                             .on_click(move |_, _, cx| {
                                                 controller.update(cx, |owner, cx| {
-                                                    owner
-                                                        .settings_store
-                                                        .update(|s| s.vnc_shortcuts = mode);
+                                                    owner.change_preference(cx, |s| {
+                                                        s.vnc_shortcuts = mode
+                                                    });
                                                     cx.notify();
                                                 });
                                             }),

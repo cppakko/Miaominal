@@ -994,7 +994,7 @@ impl AppView {
                         crate::ui::system_tray::promote_next_primary_window(closing_id, cx);
                         window.remove_window();
                     } else {
-                        cx.quit();
+                        crate::ui::system_tray::quit_application(cx);
                     }
                 }
                 LastTabCloseAction::OpenHome => {

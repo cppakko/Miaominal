@@ -2934,3 +2934,13 @@ save_hint = "Saved on this device only. Standard VNC passwords only. Leave blank
 preferences = "Applies to new VNC connections on this device. A host configured as view-only always opens in view-only mode."
 actual_default = "Open VNC desktops at actual size"
 read_only_default = "Open VNC desktops in view-only mode"
+
+[persistence]
+failed = "Could not save changes. Check file access and try again."
+saving = "Saving changes…"
+waiting = "Some changes are still being saved."
+retry = "Retry"
+wait = "Keep waiting"
+discard = "Discard unsaved changes and quit"
+conflict = "This host changed elsewhere. Reopen it to review the latest values."
+projection = "Could not update the managed OpenSSH configuration."

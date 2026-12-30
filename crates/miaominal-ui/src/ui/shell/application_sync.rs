@@ -87,7 +87,12 @@ impl AppView {
             let next_auto_collect = next_settings.auto_collect_session_monitoring;
             let next_local_hidden_columns = next_settings.local_sftp_hidden_columns.clone();
             let next_remote_hidden_columns = next_settings.remote_sftp_hidden_columns.clone();
+            let changed = miaominal_settings::changed(&previous_settings, next_settings);
             self.controllers.settings.update(cx, |controller, cx| {
+                if !changed {
+                    controller.replace_sync_engine(snapshot_sync_engine.clone());
+                    return;
+                }
                 controller.replace_application_settings(
                     snapshot.settings_store,
                     snapshot_sync_engine.clone(),
@@ -115,8 +120,10 @@ impl AppView {
                     );
                 });
             }
-            miaominal_settings::sync_component_theme(cx);
-            crate::ui::sync_system_tray(cx);
+            if changed {
+                miaominal_settings::sync_component_theme(cx);
+                crate::ui::sync_system_tray(cx);
+            }
             self.application_generations.settings = snapshot.generations.settings;
         }
 
@@ -327,17 +334,6 @@ impl AppView {
             local_vault_status,
             cx,
         );
-    }
-
-    pub(in crate::ui::shell) fn publish_settings_application_state(&self, cx: &mut Context<Self>) {
-        if self.applying_application_snapshot {
-            return;
-        }
-        application_state(cx).update(cx, |application, cx| {
-            if let Err(error) = application.refresh_persisted_settings(cx) {
-                log::warn!("failed to refresh persisted settings for application: {error:?}");
-            }
-        });
     }
 
     pub(in crate::ui::shell) fn publish_chat_application_state(&self, cx: &mut Context<Self>) {

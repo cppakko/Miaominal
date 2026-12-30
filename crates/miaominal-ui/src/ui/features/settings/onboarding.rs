@@ -1625,7 +1625,7 @@ mod tests {
             // The latest choice is visible before the writer has run.
             assert_eq!(settings.read(cx).onboarding_seed(), "#24785d");
             assert_eq!(settings.read(cx).onboarding_theme(), ThemeId::Dark);
-            assert_eq!(settings.read(cx).settings().seed_color, before);
+            assert_ne!(settings.read(cx).settings().seed_color, before);
         })
         .unwrap();
         cx.run_until_parked();

@@ -2935,3 +2935,13 @@ save_hint = "只在本机保存。仅支持标准 VNC 密码认证，留空可�
 preferences = "仅适用于本机新建的 VNC 连接。已设为只读的主机始终以只读模式打开。"
 actual_default = "按实际大小打开 VNC 桌面"
 read_only_default = "以只读模式打开 VNC 桌面"
+
+[persistence]
+failed = "未能保存修改，请检查文件权限后重试。"
+saving = "正在保存修改…"
+waiting = "仍有修改正在保存。"
+retry = "重试"
+wait = "继续等待"
+discard = "放弃未保存的修改并退出"
+conflict = "该主机已在其他地方修改，请重新打开并检查最新内容。"
+projection = "未能更新托管的 OpenSSH 配置。"

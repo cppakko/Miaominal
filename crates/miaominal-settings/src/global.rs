@@ -28,6 +28,19 @@ fn ensure_initialized() {
 }
 
 pub fn install(settings: AppSettings) {
+    {
+        let mut guard = GLOBAL.write().expect("settings poisoned");
+        if guard.theme.is_some()
+            && guard.settings.as_ref().is_some_and(|old| {
+                old.theme_id == settings.theme_id
+                    && old.seed_color == settings.seed_color
+                    && old.terminal_color_scheme == settings.terminal_color_scheme
+            })
+        {
+            guard.settings = Some(settings);
+            return;
+        }
+    }
     let theme = Theme::from_settings(&settings);
     let mut guard = GLOBAL.write().expect("settings poisoned");
     guard.settings = Some(settings);

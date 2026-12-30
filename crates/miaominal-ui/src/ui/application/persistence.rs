@@ -284,6 +284,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn blocked_writer_does_not_block_ui_and_publication_is_ordered(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let q = PersistenceCoordinator::new(rt.handle().clone());
         let events = Rc::new(RefCell::new(Vec::new()));

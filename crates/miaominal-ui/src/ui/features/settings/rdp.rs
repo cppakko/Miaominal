@@ -32,8 +32,9 @@ pub(super) fn settings_description() -> String {
 impl SettingsController {
     pub(super) fn save_rdp_path(&mut self, path: String, cx: &mut Context<Self>) {
         let kind = self.settings().rdp_client.kind();
-        self.settings_store
-            .update(|settings| settings.rdp_client = RdpClientSettings::new(kind, path.trim()));
+        self.change_preference(cx, |settings| {
+            settings.rdp_client = RdpClientSettings::new(kind, path.trim())
+        });
         self.detect_rdp(cx);
         cx.notify();
     }
@@ -42,8 +43,9 @@ impl SettingsController {
         if self.settings().rdp_client.kind() == kind {
             return;
         }
-        self.settings_store
-            .update(|settings| settings.rdp_client = RdpClientSettings::new(kind, ""));
+        self.change_preference(cx, |settings| {
+            settings.rdp_client = RdpClientSettings::new(kind, "")
+        });
         set_input_value(&self.forms.rdp_path_input, "", window, cx);
         self.detect_rdp(cx);
         cx.notify();
@@ -126,7 +128,7 @@ impl SettingFieldElement for RdpClientField {
                         .label(i18n::string("rdp.desktop.default"))
                         .on_click(move |checked, _, cx| {
                             preference.update(cx, |owner, cx| {
-                                owner.settings_store.update(|settings| {
+                                owner.change_preference(cx, |settings| {
                                     settings.embed_rdp = Some(*checked);
                                 });
                                 cx.notify();

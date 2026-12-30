@@ -119,6 +119,16 @@ impl SettingsStore {
         Ok(())
     }
 
+    /// Change only this snapshot. The desktop shell publishes the merged preview.
+    pub fn preview(&mut self, edit: impl FnOnce(&mut AppSettings)) {
+        edit(&mut self.settings);
+        self.settings.sanitize();
+    }
+
+    pub fn replace_unpublished(&mut self, next: AppSettings) -> Result<bool> {
+        self.update_inner(|s| *s = next, false)
+    }
+
     pub fn update<F: FnOnce(&mut AppSettings)>(&mut self, f: F) -> bool {
         self.update_inner(f, true).unwrap_or_else(|error| {
             log::warn!("failed to update settings: {error:?}");

@@ -633,7 +633,7 @@ impl SettingsController {
             .or(fallback_id);
 
         if selected_id != settings.selected_ai_provider_id {
-            self.settings_store.update(|settings| {
+            self.change_preference(cx, |settings| {
                 settings.selected_ai_provider_id = selected_id.clone();
             });
         }

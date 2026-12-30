@@ -701,7 +701,6 @@ pub(in crate::ui) struct SettingsController {
     pub(super) forms: SettingsForms,
     sync: SyncUiState,
     onboarding: OnboardingState,
-    pending_appearance: Option<onboarding_appearance::AppearanceChange>,
     workspace_entrance_start: Cell<Option<Instant>>,
     pub(super) import_report: Option<ProfileImportReport>,
     local_vault_status: LocalVaultStatus,
@@ -1819,8 +1818,7 @@ impl SettingsController {
                     return;
                 };
                 if this
-                    .settings_store
-                    .update(|settings| settings.last_tab_close_behavior = behavior)
+                    .change_preference(cx, |settings| settings.last_tab_close_behavior = behavior)
                 {
                     let message = match behavior {
                         LastTabCloseBehavior::ExitApplication => {
@@ -1842,9 +1840,7 @@ impl SettingsController {
                 let Some(behavior) = selected.as_ref().copied() else {
                     return;
                 };
-                if this
-                    .settings_store
-                    .update(|settings| settings.window_close_behavior = behavior)
+                if this.change_preference(cx, |settings| settings.window_close_behavior = behavior)
                 {
                     crate::ui::sync_system_tray(cx);
                     let message = match behavior {
@@ -1867,10 +1863,9 @@ impl SettingsController {
                 let Some(duration) = selected.as_ref().copied() else {
                     return;
                 };
-                if this
-                    .settings_store
-                    .update(|settings| settings.local_vault_auto_lock_duration = duration)
-                {
+                if this.change_preference(cx, |settings| {
+                    settings.local_vault_auto_lock_duration = duration
+                }) {
                     cx.emit(AppCommand::Feedback(i18n::string(
                         "status.local_vault_auto_lock_duration_changed",
                     )));
@@ -1885,8 +1880,7 @@ impl SettingsController {
                     return;
                 };
                 if this
-                    .settings_store
-                    .update(|settings| settings.monitor_history_duration = duration)
+                    .change_preference(cx, |settings| settings.monitor_history_duration = duration)
                 {
                     cx.emit(AppCommand::Feedback(i18n::string(
                         "status.monitor_history_duration_changed",
@@ -1946,10 +1940,9 @@ impl SettingsController {
                 let Some(behavior) = selected.as_ref().copied() else {
                     return;
                 };
-                if this
-                    .settings_store
-                    .update(|settings| settings.terminal_right_click_behavior = behavior)
-                {
+                if this.change_preference(cx, |settings| {
+                    settings.terminal_right_click_behavior = behavior
+                }) {
                     let message = match behavior {
                         TerminalRightClickBehavior::ContextMenu => {
                             i18n::string("status.right_click_context_menu")
@@ -2029,6 +2022,9 @@ impl SettingsController {
                     InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Blur
                 ) {
                     this.update_font_fallbacks(input.read(cx).value().to_string(), cx);
+                    if !matches!(event, InputEvent::Change) {
+                        crate::ui::application::preferences::flush(cx);
+                    }
                 }
             },
         );
@@ -2084,7 +2080,6 @@ impl SettingsController {
             forms,
             sync: bootstrap.sync,
             onboarding: bootstrap.onboarding,
-            pending_appearance: None,
             workspace_entrance_start: Cell::new(None),
             import_report: None,
             local_vault_status: bootstrap.local_vault_status,
@@ -2524,15 +2519,20 @@ impl SettingsController {
         cx.notify();
     }
 
+    pub(super) fn change_preference(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut AppSettings),
+    ) -> bool {
+        crate::ui::application::preferences::change(&mut self.settings_store, cx, f)
+    }
+
     pub(in crate::ui) fn persist_agent_mode_preference(
         &mut self,
         mode: miaominal_settings::AiAgentMode,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .settings_store
-            .update(|settings| settings.agent_mode = mode)
-        {
+        if self.change_preference(cx, |settings| settings.agent_mode = mode) {
             cx.notify();
         }
     }
@@ -2562,7 +2562,7 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut selected = false;
-        if self.settings_store.update(|settings| {
+        if self.change_preference(cx, |settings| {
             selected = select_ai_provider_setting(settings, &provider_id);
         }) {
             cx.notify();
@@ -2592,7 +2592,7 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut updated = false;
-        let changed = self.settings_store.update(|settings| {
+        let changed = self.change_preference(cx, |settings| {
             updated = set_ai_provider_reasoning_effort_setting(settings, provider_id, effort);
         });
         if changed {
@@ -2697,9 +2697,7 @@ impl SettingsController {
         self.workspace_entrance_start
             .set((!cx.reduce_motion()).then(Instant::now));
         cx.emit(AppCommand::SidebarSectionRequested(SidebarSection::Hosts));
-        let mut settings_store = self.settings_store.clone();
-        settings_store.update(|settings| settings.mark_current_onboarding_completed());
-        self.replace_settings_store(settings_store, cx);
+        self.change_preference(cx, |settings| settings.mark_current_onboarding_completed());
         cx.notify();
         true
     }
@@ -3012,6 +3010,7 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) {
         self.replace_settings_store(settings_store, cx);
+        self.apply_ssh_network_timeouts();
         self.replace_sync_engine(sync_engine);
         let settings = self.settings_store.settings().clone();
 
@@ -3152,9 +3151,7 @@ impl SettingsController {
             trimmed.to_string()
         };
 
-        let changed = self
-            .settings_store
-            .update(|settings| settings.font_family = next.clone());
+        let changed = self.change_preference(cx, |settings| settings.font_family = next.clone());
         if changed {
             miaominal_settings::sync_component_theme(cx);
             cx.emit(AppCommand::Feedback(i18n::string_args(
@@ -3172,9 +3169,8 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) -> bool {
         let default_font = miaominal_settings::default_interface_font_family();
-        let changed = self
-            .settings_store
-            .update(|settings| settings.font_family = default_font.clone());
+        let changed =
+            self.change_preference(cx, |settings| settings.font_family = default_font.clone());
         sync_font_family_picker(
             &self.forms.font_family_picker,
             &self.forms.font_family_options,
@@ -3205,9 +3201,8 @@ impl SettingsController {
             trimmed.to_string()
         };
 
-        let changed = self
-            .settings_store
-            .update(|settings| settings.terminal_font_family = next.clone());
+        let changed =
+            self.change_preference(cx, |settings| settings.terminal_font_family = next.clone());
         if changed {
             miaominal_settings::sync_component_theme(cx);
             cx.emit(AppCommand::Feedback(i18n::string_args(
@@ -3225,7 +3220,7 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) -> bool {
         let default_font = miaominal_settings::default_font_family();
-        let changed = self.settings_store.update(|settings| {
+        let changed = self.change_preference(cx, |settings| {
             settings.terminal_font_family = default_font.clone();
         });
         sync_font_family_picker(
@@ -3256,9 +3251,7 @@ impl SettingsController {
             .map(|fallback| fallback.trim().to_string())
             .filter(|fallback| !fallback.is_empty())
             .collect();
-        let changed = self
-            .settings_store
-            .update(|settings| settings.font_fallbacks = fallbacks);
+        let changed = self.change_preference(cx, |settings| settings.font_fallbacks = fallbacks);
         if changed {
             cx.notify();
         }
@@ -3272,9 +3265,7 @@ impl SettingsController {
     ) -> bool {
         let defaults = miaominal_settings::default_font_fallbacks();
         let value = defaults.join(", ");
-        let changed = self
-            .settings_store
-            .update(|settings| settings.font_fallbacks = defaults);
+        let changed = self.change_preference(cx, |settings| settings.font_fallbacks = defaults);
         set_input_value(&self.forms.font_fallbacks_input, value, window, cx);
         if changed {
             cx.notify();
@@ -3287,9 +3278,11 @@ impl SettingsController {
         delta: f32,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(target) =
-            SettingsService::adjust_interface_font_size(&mut self.settings_store, delta)
-        else {
+        let target = (self.settings().interface_font_size + delta).clamp(
+            miaominal_settings::FONT_SIZE_MIN,
+            miaominal_settings::FONT_SIZE_MAX,
+        );
+        if !self.change_preference(cx, |s| s.interface_font_size = target) {
             return false;
         };
         miaominal_settings::sync_component_theme(cx);
@@ -3307,9 +3300,11 @@ impl SettingsController {
         delta: f32,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(target) =
-            SettingsService::adjust_terminal_font_size(&mut self.settings_store, delta)
-        else {
+        let target = (self.settings().terminal_font_size + delta).clamp(
+            miaominal_settings::FONT_SIZE_MIN,
+            miaominal_settings::FONT_SIZE_MAX,
+        );
+        if !self.change_preference(cx, |s| s.terminal_font_size = target) {
             return false;
         };
         miaominal_settings::sync_component_theme(cx);
@@ -3323,8 +3318,11 @@ impl SettingsController {
     }
 
     pub(in crate::ui) fn adjust_line_height(&mut self, delta: f32, cx: &mut Context<Self>) -> bool {
-        let Some(target) = SettingsService::adjust_line_height(&mut self.settings_store, delta)
-        else {
+        let target = (self.settings().line_height + delta).clamp(
+            miaominal_settings::LINE_HEIGHT_MIN,
+            miaominal_settings::LINE_HEIGHT_MAX,
+        );
+        if !self.change_preference(cx, |s| s.line_height = target) {
             return false;
         };
         miaominal_settings::sync_component_theme(cx);
@@ -3342,10 +3340,10 @@ impl SettingsController {
         normalized: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.show_onboarding() || self.pending_appearance.is_some() {
+        if self.show_onboarding() {
             return self.preview_appearance(None, Some(normalized), cx);
         }
-        let changed = self.settings_store.update(|settings| {
+        let changed = self.change_preference(cx, |settings| {
             settings.seed_color = normalized.clone();
             settings.terminal_color_scheme = miaominal_settings::TerminalColorScheme::ThemeDefault;
         });
@@ -3366,7 +3364,7 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) -> bool {
         let default_seed = crate::ui::theme::DEFAULT_SEED_COLOR.to_string();
-        let changed = self.settings_store.update(|settings| {
+        let changed = self.change_preference(cx, |settings| {
             settings.seed_color = default_seed.clone();
             settings.terminal_color_scheme = miaominal_settings::TerminalColorScheme::ThemeDefault;
         });
@@ -3398,11 +3396,11 @@ impl SettingsController {
     }
 
     pub(in crate::ui) fn set_theme(&mut self, theme_id: ThemeId, cx: &mut Context<Self>) {
-        if self.show_onboarding() || self.pending_appearance.is_some() {
+        if self.show_onboarding() {
             self.preview_appearance(Some(theme_id), None, cx);
             return;
         }
-        if self.settings_store.update(|settings| {
+        if self.change_preference(cx, |settings| {
             settings.theme_id = theme_id;
             settings.terminal_color_scheme = miaominal_settings::TerminalColorScheme::ThemeDefault;
         }) {
@@ -3421,7 +3419,7 @@ impl SettingsController {
         scheme: miaominal_settings::TerminalColorScheme,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_store.update(|settings| {
+        if self.change_preference(cx, |settings| {
             settings.terminal_color_scheme = scheme;
             if let Some(theme_id) = scheme.preset_theme_id() {
                 settings.theme_id = theme_id;
@@ -3437,10 +3435,7 @@ impl SettingsController {
         style: miaominal_settings::TerminalCursorStyle,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .settings_store
-            .update(|settings| settings.terminal_cursor_style = style)
-        {
+        if self.change_preference(cx, |settings| settings.terminal_cursor_style = style) {
             cx.notify();
         }
     }
@@ -3460,10 +3455,9 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) {
         let clamped = secs.min(miaominal_settings::SSH_KEEPALIVE_INTERVAL_SECS_MAX);
-        if self
-            .settings_store
-            .update(|settings| settings.ssh_keepalive_interval_secs = clamped)
-        {
+        if self.change_preference(cx, |settings| {
+            settings.ssh_keepalive_interval_secs = clamped
+        }) {
             self.apply_ssh_network_timeouts();
             cx.notify();
         }
@@ -3474,10 +3468,7 @@ impl SettingsController {
             miaominal_settings::SSH_KEEPALIVE_MAX_MIN,
             miaominal_settings::SSH_KEEPALIVE_MAX_MAX,
         );
-        if self
-            .settings_store
-            .update(|settings| settings.ssh_keepalive_max = clamped)
-        {
+        if self.change_preference(cx, |settings| settings.ssh_keepalive_max = clamped) {
             self.apply_ssh_network_timeouts();
             cx.notify();
         }
@@ -3492,10 +3483,7 @@ impl SettingsController {
             miaominal_settings::SSH_CONNECT_TIMEOUT_SECS_MIN,
             miaominal_settings::SSH_CONNECT_TIMEOUT_SECS_MAX,
         );
-        if self
-            .settings_store
-            .update(|settings| settings.ssh_connect_timeout_secs = clamped)
-        {
+        if self.change_preference(cx, |settings| settings.ssh_connect_timeout_secs = clamped) {
             self.apply_ssh_network_timeouts();
             cx.notify();
         }
@@ -3657,10 +3645,7 @@ pub(super) fn ssh_connect_timeout_select_options() -> Vec<SelectOption<u64>> {
 
 impl SettingsController {
     pub(in crate::ui) fn set_language(&mut self, language: AppLanguage, cx: &mut Context<Self>) {
-        if self
-            .settings_store
-            .update(|settings| settings.language = language)
-        {
+        if self.change_preference(cx, |settings| settings.language = language) {
             i18n::set_language(language);
             crate::ui::sync_system_tray(cx);
             cx.emit(AppCommand::LocaleRefresh);
@@ -3719,10 +3704,7 @@ impl SettingsController {
             miaominal_settings::RECENT_CONNECTIONS_COUNT_MIN as i16,
             miaominal_settings::RECENT_CONNECTIONS_COUNT_MAX as i16,
         ) as u8;
-        if self
-            .settings_store
-            .update(|settings| settings.recent_connections_count = next)
-        {
+        if self.change_preference(cx, |settings| settings.recent_connections_count = next) {
             let message = if next == 0 {
                 i18n::string("status.recent_connections_hidden")
             } else {
@@ -3739,9 +3721,9 @@ impl SettingsController {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let changed = self
-            .settings_store
-            .update(|settings| settings.auto_collect_session_monitoring = enabled);
+        let changed = self.change_preference(cx, |settings| {
+            settings.auto_collect_session_monitoring = enabled
+        });
         if changed {
             let message = if enabled {
                 i18n::string("status.auto_collect_session_monitoring_enabled")
@@ -3789,7 +3771,7 @@ impl SettingsController {
         let Some(slot) = self.recording_binding.take() else {
             return;
         };
-        let changed = self.settings_store.update(|settings| match slot {
+        let changed = self.change_preference(cx, |settings| match slot {
             KeyBindingSlot::NextTab => settings.key_bindings.next_tab = binding.clone(),
             KeyBindingSlot::CloseTab => settings.key_bindings.close_tab = binding.clone(),
             KeyBindingSlot::ReopenTab => settings.key_bindings.reopen_tab = binding.clone(),
@@ -3860,7 +3842,7 @@ impl SettingsController {
             KeyBindingSlot::PrevCommand => defaults.prev_command,
             KeyBindingSlot::NextCommand => defaults.next_command,
         };
-        let changed = self.settings_store.update(|settings| match slot {
+        let changed = self.change_preference(cx, |settings| match slot {
             KeyBindingSlot::NextTab => settings.key_bindings.next_tab = default_binding.clone(),
             KeyBindingSlot::CloseTab => settings.key_bindings.close_tab = default_binding.clone(),
             KeyBindingSlot::ReopenTab => settings.key_bindings.reopen_tab = default_binding.clone(),
@@ -3898,9 +3880,9 @@ impl SettingsController {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        let changed = self
-            .settings_store
-            .update(|settings| settings.terminal_shift_right_click_context_menu = enabled);
+        let changed = self.change_preference(cx, |settings| {
+            settings.terminal_shift_right_click_context_menu = enabled
+        });
         if changed {
             let message = if enabled {
                 i18n::string("status.shift_right_click_enabled")
@@ -3917,9 +3899,8 @@ impl SettingsController {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        let changed = self
-            .settings_store
-            .update(|settings| settings.terminal_free_type_mode = enabled);
+        let changed =
+            self.change_preference(cx, |settings| settings.terminal_free_type_mode = enabled);
         if changed {
             let message = if enabled {
                 i18n::string("status.free_type_mode_enabled")
@@ -3938,12 +3919,12 @@ impl SettingsController {
         cx: &mut Context<Self>,
     ) {
         let changed = match side {
-            SftpBrowserSide::Local => self
-                .settings_store
-                .update(|settings| settings.local_sftp_hidden_columns = hidden_columns),
-            SftpBrowserSide::Remote => self
-                .settings_store
-                .update(|settings| settings.remote_sftp_hidden_columns = hidden_columns),
+            SftpBrowserSide::Local => self.change_preference(cx, |settings| {
+                settings.local_sftp_hidden_columns = hidden_columns
+            }),
+            SftpBrowserSide::Remote => self.change_preference(cx, |settings| {
+                settings.remote_sftp_hidden_columns = hidden_columns
+            }),
         };
 
         if changed {

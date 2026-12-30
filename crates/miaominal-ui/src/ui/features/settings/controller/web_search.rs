@@ -16,19 +16,15 @@ impl SettingsController {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .settings_store
-            .update(|settings| settings.agent_auto_approve_dangerous = enabled)
-        {
+        if self.change_preference(cx, |settings| {
+            settings.agent_auto_approve_dangerous = enabled
+        }) {
             cx.notify();
         }
     }
 
     pub(in crate::ui) fn set_web_search_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self
-            .settings_store
-            .update(|settings| settings.web_search.enabled = enabled)
-        {
+        if self.change_preference(cx, |settings| settings.web_search.enabled = enabled) {
             let message = if enabled {
                 i18n::string("settings.web_search.status.enabled")
             } else {

@@ -276,7 +276,6 @@ impl ControllerSet {
                         .read(cx)
                         .clear_all_terminal_free_type_selections();
                 }
-                this.publish_settings_application_state(cx);
                 cx.notify();
             },
         ));

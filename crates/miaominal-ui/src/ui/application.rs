@@ -26,6 +26,7 @@ use super::i18n;
 
 mod catalog;
 pub(crate) mod persistence;
+pub(crate) mod preferences;
 use persistence::PersistenceCoordinator;
 mod managed_keys;
 mod proxies;
@@ -142,6 +143,7 @@ pub(crate) struct ApplicationBootstrapSnapshot {
 
 pub(crate) struct ApplicationState {
     persistence: PersistenceCoordinator,
+    preferences: preferences::Preferences,
     services: AppServices,
     settings_store: SettingsStore,
     catalog: Rc<ConnectionCatalog>,
@@ -296,6 +298,7 @@ impl ApplicationState {
             });
 
         Self {
+            preferences: Default::default(),
             persistence: PersistenceCoordinator::new(runtime.clone()),
             services,
             settings_store,
@@ -364,7 +367,7 @@ impl ApplicationState {
     pub(crate) fn snapshot(&self) -> ApplicationBootstrapSnapshot {
         ApplicationBootstrapSnapshot {
             services: self.services.clone(),
-            settings_store: self.settings_store.clone(),
+            settings_store: self.preferences.effective(&self.settings_store),
             profiles: self.catalog.profiles(),
             proxies: self.catalog.proxies(),
             selected_profile: self.selected_profile,
