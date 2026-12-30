@@ -82,7 +82,7 @@ async fn pixels(listener: &TcpListener, events: &mut Events, shared: bool) -> Tc
             Event::Stage(_) => {}
             Event::Image(frame) => {
                 assert!(connected);
-                assert_eq!(frame.bgra, [1, 2, 3, 255]);
+                assert_eq!(frame.to_bgra(), [1, 2, 3, 255]);
                 break;
             }
             Event::Failed(error) => panic!("desktop failed {error:?}"),

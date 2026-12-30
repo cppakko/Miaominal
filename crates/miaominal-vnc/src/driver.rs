@@ -1,5 +1,10 @@
-use crate::{Failure, Frame, Input, connect, input};
+use crate::{
+    Failure, Frame, Input, connect,
+    framebuffer::Framebuffer,
+    input,
+};
 use std::{
+    collections::VecDeque,
     future::Future,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -8,11 +13,14 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     runtime::Handle,
-    sync::{mpsc, oneshot},
-    time::{MissedTickBehavior, interval, timeout},
+    sync::{Notify, mpsc, oneshot},
+    time::{Instant as TokioInstant, sleep_until, timeout},
 };
 use vnc::{VncEvent, X11Event};
 use zeroize::Zeroizing;
+
+const INPUT_QUEUE_CAPACITY: usize = 256;
+const MAX_EVENT_BATCH: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -33,14 +41,13 @@ pub struct Updates {
     frames: Frames,
 }
 
-/// A single-consumer, latest-frame stream. A slow renderer cannot block status or input.
+/// A single-consumer, latest-frame stream. A slow renderer cannot block status
+/// or input, and dirty tiles from unread frames are merged rather than dropped.
 pub struct Frames {
     ready: mpsc::Receiver<()>,
     latest: Latest,
 }
 
-// The signal and the full snapshot are separate so a slow consumer takes
-// the newest frame, without blocking on decode or an extra pixel copy.
 type Latest = Arc<Mutex<Option<Frame>>>;
 
 struct Images {
@@ -49,13 +56,29 @@ struct Images {
 }
 
 impl Images {
-    fn publish(&self, image: Option<Frame>) {
-        let notify = image.is_some();
-        let old = std::mem::replace(&mut *self.latest.lock().unwrap(), image);
+    /// Returns `true` if a previously unread frame was discarded (`image` is `None`).
+    fn publish(&self, image: Option<Frame>) -> bool {
+        let mut guard = self.latest.lock().unwrap();
+        let (old, notify, discarded) = match image {
+            Some(mut frame) => {
+                if let Some(older) = guard.take() {
+                    frame.merge_older(older);
+                }
+                let old = guard.replace(frame);
+                (old, true, false)
+            }
+            None => {
+                let old = guard.take();
+                let had = old.is_some();
+                (old, false, had)
+            }
+        };
+        drop(guard);
         drop(old);
         if notify {
             let _ = self.ready.try_send(());
         }
+        discarded
     }
 }
 
@@ -107,10 +130,93 @@ enum Command {
     Visible(bool),
 }
 
+struct InputQueueState {
+    items: VecDeque<Command>,
+    closed: bool,
+}
+
+/// Bounded command queue that preserves strict FIFO ordering while coalescing
+/// consecutive pure pointer-motion updates (identical button mask, no wheel bits)
+/// in place so high-frequency mouse movement cannot exhaust the queue.
+struct InputQueue {
+    state: Mutex<InputQueueState>,
+    notify: Notify,
+}
+
+impl InputQueue {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(InputQueueState {
+                items: VecDeque::with_capacity(32),
+                closed: false,
+            }),
+            notify: Notify::new(),
+        })
+    }
+
+    fn try_push(&self, command: Command) -> Result<(), Failure> {
+        let mut state = self.state.lock().unwrap();
+        if state.closed {
+            return Err(Failure::Disconnected);
+        }
+        if let Command::Input(Input::Pointer { x, y, buttons }) = command
+            && (buttons & 0b1111_1000) == 0
+            && let Some(Command::Input(Input::Pointer {
+                x: prev_x,
+                y: prev_y,
+                buttons: prev_buttons,
+            })) = state.items.back_mut()
+            && *prev_buttons == buttons
+        {
+            *prev_x = x;
+            *prev_y = y;
+            return Ok(());
+        }
+        if state.items.len() >= INPUT_QUEUE_CAPACITY {
+            return Err(Failure::InputStalled);
+        }
+        state.items.push_back(command);
+        drop(state);
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    fn close(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        drop(state);
+        self.notify.notify_waiters();
+    }
+
+    async fn recv(&self) -> Option<Command> {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut state = self.state.lock().unwrap();
+                if let Some(command) = state.items.pop_front() {
+                    return Some(command);
+                }
+                if state.closed {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
 /// Dropping the handle cancels the connection, including a pending handshake.
 pub struct Session {
-    input: mpsc::Sender<Command>,
+    input: Arc<InputQueue>,
     stop: Option<oneshot::Sender<Failure>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.input.close();
+    }
 }
 
 impl Session {
@@ -194,7 +300,8 @@ impl Session {
         if !(1..=8).contains(&password.len()) {
             return Err(Failure::InvalidPassword);
         }
-        let (input, events) = mpsc::channel(256);
+        let input = InputQueue::new();
+        let events = input.clone();
         let (stop, mut cancel) = oneshot::channel();
         // At most four transitions per session. Frames have their own bounded slot.
         let (states, status) = mpsc::unbounded_channel();
@@ -219,13 +326,18 @@ impl Session {
             let mut client = tokio::select! {
                 biased;
                 stop = &mut cancel => {
+                    events.close();
                     let _ = states.send(stop.map_or(Status::Closed, Status::Failed));
                     return;
                 }
-                _ = images.ready.closed() => return,
+                _ = images.ready.closed() => {
+                    events.close();
+                    return;
+                }
                 result = connect => match result {
                     Ok(client) => client,
                     Err(err) => {
+                        events.close();
                         let _ = states.send(Status::Failed(err));
                         return;
                     }
@@ -236,9 +348,10 @@ impl Session {
             let result = tokio::select! {
                 biased;
                 stop = cancel => stop.map_or(Status::Closed, Status::Failed),
-                result = drive(&mut client, &mut held, events, images, options) =>
+                result = drive(&mut client, &mut held, &events, images, options) =>
                     result.map_or_else(Status::Failed, |_| Status::Closed),
             };
+            events.close();
             // The receive future is gone. Give the network task a bounded
             // chance to flush any synthetic releases before closing, without
             // waiting when nothing was held or the transport is already broken.
@@ -278,88 +391,166 @@ impl Session {
     }
 
     fn enqueue(&mut self, command: Command) -> Result<(), Failure> {
-        self.input.try_send(command).map_err(|err| match err {
-            mpsc::error::TrySendError::Full(_) => {
-                if let Some(stop) = self.stop.take() {
-                    let _ = stop.send(Failure::InputStalled);
-                }
-                Failure::InputStalled
+        self.input.try_push(command).map_err(|err| {
+            if err == Failure::InputStalled
+                && let Some(stop) = self.stop.take()
+            {
+                let _ = stop.send(Failure::InputStalled);
             }
-            mpsc::error::TrySendError::Closed(_) => Failure::Disconnected,
+            err
         })
     }
+}
+
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const BATCH_WINDOW: Duration = Duration::from_millis(1);
+
+enum EventOutcome {
+    None,
+    Dirty,
+    ImmediateRefresh,
+    Resized,
+}
+
+fn apply_event(
+    frame: &mut Framebuffer,
+    event: VncEvent,
+    metrics: &mut Option<crate::metrics::Metrics>,
+    images: &Images,
+    refresh: &mut Option<X11Event>,
+) -> Result<EventOutcome, Failure> {
+    let started = metrics.as_ref().map(|_| Instant::now());
+    let resize = match event {
+        VncEvent::RawImage(rect, bytes) => {
+            frame.raw(rect, &bytes)?;
+            None
+        }
+        VncEvent::Copy(dst, src) => {
+            frame.copy(dst, src)?;
+            None
+        }
+        VncEvent::JpegImage(rect, bytes) => {
+            frame.jpeg(rect, &bytes)?;
+            None
+        }
+        VncEvent::SetResolution(screen) => Some(screen),
+        VncEvent::DesktopUpdate(update) => {
+            let Some(layout) = update.layout else {
+                return Ok(EventOutcome::None);
+            };
+            Some((layout.width, layout.height).into())
+        }
+        VncEvent::Bell | VncEvent::Text(_) => return Ok(EventOutcome::None),
+        VncEvent::Error(reason) => {
+            let lower = reason.to_ascii_lowercase();
+            if lower.contains("io")
+                || lower.contains("eof")
+                || lower.contains("broken pipe")
+                || lower.contains("connection reset")
+                || lower.contains("closed")
+            {
+                return Err(Failure::Disconnected);
+            }
+            return Err(Failure::Display);
+        }
+        _ => return Err(Failure::Display),
+    };
+    if let Some(screen) = resize {
+        let initial = frame.width == 0;
+        let resized = frame.resize(screen)?;
+        if initial {
+            // ServerInit already triggered the first full request.
+            return Ok(EventOutcome::None);
+        }
+        if resized {
+            images.publish(None);
+            *refresh = Some(X11Event::FullRefresh);
+            return Ok(EventOutcome::Resized);
+        }
+        // TigerVNC can answer a full request with just the current layout.
+        // That consumes the request. Ask for the queued pixels incrementally,
+        // or another full request will elicit the same layout again.
+        refresh.get_or_insert(X11Event::Refresh);
+        return Ok(EventOutcome::ImmediateRefresh);
+    }
+    if let (Some(metrics), Some(start)) = (metrics.as_mut(), started) {
+        metrics.applied(start.elapsed());
+    }
+    refresh.get_or_insert(X11Event::Refresh);
+    Ok(EventOutcome::Dirty)
+}
+
+async fn send_refresh(
+    client: &mut connect::Client,
+    refresh: &mut Option<X11Event>,
+) -> Result<(), Failure> {
+    if let Some(request) = refresh.take() {
+        timeout(Duration::from_secs(2), client.send(request))
+            .await
+            .map_err(|_| Failure::InputStalled)??;
+    }
+    Ok(())
+}
+
+fn schedule_publish(
+    deadline: &mut Option<TokioInstant>,
+    last_publish: Option<TokioInstant>,
+) {
+    if deadline.is_some() {
+        return;
+    }
+    let now = TokioInstant::now();
+    let target = match last_publish {
+        Some(prev) => (prev + FRAME_INTERVAL).max(now + BATCH_WINDOW),
+        None => now + BATCH_WINDOW,
+    };
+    *deadline = Some(target);
 }
 
 async fn drive(
     client: &mut connect::Client,
     held: &mut input::Held,
-    mut input: mpsc::Receiver<Command>,
+    input: &InputQueue,
     images: Images,
     mut options: SessionOptions,
 ) -> Result<(), Failure> {
     let mut metrics = crate::metrics::Metrics::configured();
-    let mut frame = Frame::default();
-    let mut dirty = false;
+    let mut frame = Framebuffer::default();
     let mut refresh = None;
-    let mut tick = interval(Duration::from_secs_f64(1. / 30.));
-    tick.reset();
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut last_publish: Option<TokioInstant> = None;
+    let mut publish_deadline: Option<TokioInstant> = None;
     loop {
+        let next_publish = publish_deadline.unwrap_or_else(TokioInstant::now);
         // recv_event holds the client's lock. Drop that future before any
         // input, refresh or close, including when the server sends nothing.
+        // Bias toward draining ready server events and user input before
+        // publishing so multi-rectangle FramebufferUpdates stay untorn.
         tokio::select! {
+            biased;
             event = client.inner.recv_event() => {
+                let mut immediate = false;
                 let event = event.map_err(|_| Failure::Disconnected)?;
-                let started = metrics.as_ref().map(|_| Instant::now());
-                let resize = match event {
-                    VncEvent::RawImage(rect, bytes) => { frame.raw(rect, &bytes)?; None }
-                    VncEvent::Copy(dst, src) => { frame.copy(dst, src)?; None }
-                    VncEvent::JpegImage(rect, bytes) => { frame.jpeg(rect, &bytes)?; None }
-                    VncEvent::SetResolution(screen) => Some(screen),
-                    VncEvent::DesktopUpdate(update) => {
-                        let Some(layout) = update.layout else { continue };
-                        Some((layout.width, layout.height).into())
+                let mut process = |outcome: EventOutcome| match outcome {
+                    EventOutcome::None => {}
+                    EventOutcome::Dirty => schedule_publish(&mut publish_deadline, last_publish),
+                    EventOutcome::ImmediateRefresh => immediate = true,
+                    EventOutcome::Resized => {
+                        publish_deadline = None;
+                        immediate = true;
                     }
-                    VncEvent::Bell | VncEvent::Text(_) => continue,
-                    VncEvent::Error(reason) => {
-                        let lower = reason.to_ascii_lowercase();
-                        if lower.contains("io")
-                            || lower.contains("eof")
-                            || lower.contains("broken pipe")
-                            || lower.contains("connection reset")
-                            || lower.contains("closed")
-                        {
-                            return Err(Failure::Disconnected);
-                        }
-                        return Err(Failure::Display);
-                    }
-                    _ => return Err(Failure::Display),
                 };
-                if let Some(screen) = resize {
-                    let initial = frame.width == 0;
-                    let resized = frame.resize(screen)?;
-                    if initial {
-                        // ServerInit already triggered the first full request.
-                        continue;
+                process(apply_event(&mut frame, event, &mut metrics, &images, &mut refresh)?);
+                for _ in 1..MAX_EVENT_BATCH {
+                    match client.inner.poll_event().await.map_err(|_| Failure::Disconnected)? {
+                        Some(next) => {
+                            process(apply_event(&mut frame, next, &mut metrics, &images, &mut refresh)?);
+                        }
+                        None => break,
                     }
-                    if resized {
-                        dirty = false;
-                        images.publish(None);
-                        refresh = Some(X11Event::FullRefresh);
-                    } else {
-                        // TigerVNC can answer a full request with just the
-                        // current layout. That consumes the request. Ask
-                        // for the queued pixels incrementally, or another
-                        // full request will elicit the same layout again.
-                        refresh.get_or_insert(X11Event::Refresh);
-                    }
-                    continue;
                 }
-                if let (Some(metrics), Some(start)) = (&mut metrics, started) {
-                    metrics.applied(start.elapsed());
+                if immediate && options.visible {
+                    send_refresh(client, &mut refresh).await?;
                 }
-                dirty = true;
-                refresh.get_or_insert(X11Event::Refresh);
             },
             command = input.recv() => {
                 let action = match command {
@@ -368,9 +559,16 @@ async fn drive(
                         options.visible = visible;
                         if visible {
                             refresh = Some(X11Event::FullRefresh);
+                            send_refresh(client, &mut refresh).await?;
+                            if frame.has_dirty() {
+                                schedule_publish(&mut publish_deadline, last_publish);
+                            }
                             continue;
                         }
-                        images.publish(None);
+                        publish_deadline = None;
+                        if images.publish(None) {
+                            frame.mark_all_dirty(false);
+                        }
                         Input::Release
                     }
                     Some(Command::ViewOnly(value)) => {
@@ -380,6 +578,9 @@ async fn drive(
                     }
                     Some(Command::Input(Input::Refresh)) => {
                         refresh = Some(X11Event::FullRefresh);
+                        if options.visible {
+                            send_refresh(client, &mut refresh).await?;
+                        }
                         continue;
                     }
                     Some(Command::Input(Input::Release)) => Input::Release,
@@ -394,22 +595,16 @@ async fn drive(
                 timeout(Duration::from_secs(2), held.send(client, action))
                     .await.map_err(|_| Failure::InputStalled)??;
             }
-            _ = tick.tick(), if options.visible && (dirty || refresh.is_some()) => {
-                // Merge only full display snapshots. Never skip an incremental
-                // rectangle or stall the decoder behind a slow/hidden view.
-                if dirty {
-                    let start = metrics.as_ref().map(|_| Instant::now());
-                    let snapshot = frame.clone();
-                    if let (Some(metrics), Some(start)) = (&mut metrics, start) {
-                        metrics.copied(start.elapsed());
+            _ = sleep_until(next_publish), if options.visible && publish_deadline.is_some() => {
+                publish_deadline = None;
+                if let Some(snapshot) = frame.take_frame() {
+                    if let Some(metrics) = &mut metrics {
+                        metrics.copied(snapshot.copy_time());
                     }
                     images.publish(Some(snapshot));
-                    dirty = false;
+                    last_publish = Some(TokioInstant::now());
                 }
-                if let Some(request) = refresh.take() {
-                    timeout(Duration::from_secs(2), client.send(request))
-                        .await.map_err(|_| Failure::InputStalled)??;
-                }
+                send_refresh(client, &mut refresh).await?;
             }
             _ = images.ready.closed() => return Ok(()),
         }

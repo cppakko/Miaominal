@@ -10,7 +10,8 @@ use zeroize::Zeroizing;
 
 pub use miaominal_core::profile::VncConnectionMode;
 pub use miaominal_vnc::{
-    Failure, Frame, Frames, Input, Session, SessionOptions, Status, Update, Updates,
+    Failure, Frame, Frames, Input, Session, SessionOptions, Status, TILE_SIZE, TilePatch, Update,
+    Updates,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

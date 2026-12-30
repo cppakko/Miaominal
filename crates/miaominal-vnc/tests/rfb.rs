@@ -85,7 +85,7 @@ async fn password_only_fragmented_handshakes_and_idle_input() {
                 panic!("missing frame")
             };
             assert_eq!((frame.width, frame.height), (2, 1));
-            assert_eq!(frame.bgra, [3, 2, 1, 255, 6, 5, 4, 255]);
+            assert_eq!(frame.to_bgra(), [3, 2, 1, 255, 6, 5, 4, 255]);
             expect(&mut peer, &[3, 1, 0, 0, 0, 0, 0, 2, 0, 1]).await;
             assert!(
                 timeout(Duration::from_millis(75), updates.next())
@@ -350,16 +350,12 @@ async fn mixed_encodings_keep_wire_order_and_channels() {
         )
         .await;
         let frame = next_frame(&mut updates).await;
+        let bgra = frame.to_bgra();
         assert_eq!(
-            &frame.bgra[..16],
+            &bgra[..16],
             &[1, 2, 3, 255, 1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255]
         );
-        assert!(
-            frame.bgra[16] < 4
-                && frame.bgra[17] < 4
-                && frame.bgra[18] > 250
-                && frame.bgra[19] == 255
-        );
+        assert!(bgra[16] < 4 && bgra[17] < 4 && bgra[18] > 250 && bgra[19] == 255);
         expect(&mut peer, INCREMENTAL).await;
     })
     .await
@@ -387,7 +383,7 @@ async fn a_layout_only_reply_to_a_full_request_keeps_the_pixel_stream_moving() {
             );
             update(&mut peer, &[rectangle(0, 5, 1, 0, &[9; 20])]).await;
             assert_eq!(
-                next_frame(&mut updates).await.bgra,
+                next_frame(&mut updates).await.to_bgra(),
                 [9, 9, 9, 255].repeat(5)
             );
             expect(&mut peer, INCREMENTAL).await;
@@ -413,7 +409,7 @@ async fn resizing_invalidates_stale_snapshots_but_same_size_preserves_pixels() {
         update(&mut peer, &[rectangle(1, 1, 1, 1, &[0, 0, 0, 0])]).await;
         expect(&mut peer, INCREMENTAL).await;
         let f = next_frame(&mut updates).await;
-        assert_eq!(&f.bgra[..8], &[4, 5, 6, 255, 4, 5, 6, 255]);
+        assert_eq!(&f.to_bgra()[..8], &[4, 5, 6, 255, 4, 5, 6, 255]);
         update(&mut peer, &[rectangle(0, 1, 1, 0, &[9, 8, 7, 0])]).await;
         expect(&mut peer, INCREMENTAL).await;
         update(&mut peer, &[rectangle(0, 2, 2, -223, &[])]).await;
@@ -426,7 +422,7 @@ async fn resizing_invalidates_stale_snapshots_but_same_size_preserves_pixels() {
         update(&mut peer, &[rectangle(0, 2, 2, 0, &[5; 16])]).await;
         let f = next_frame(&mut updates).await;
         assert_eq!((f.width, f.height), (2, 2));
-        assert_eq!(f.bgra, [5, 5, 5, 255].repeat(4));
+        assert_eq!(f.to_bgra(), [5, 5, 5, 255].repeat(4));
         expect(&mut peer, &[3, 1, 0, 0, 0, 0, 0, 2, 0, 2]).await;
         update(&mut peer, &[rectangle(0, 3, 1, -308, &[0; 4])]).await;
         expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 3, 0, 1]).await;
@@ -492,7 +488,10 @@ async fn view_only_and_hidden_sessions_release_and_suppress_input() {
         );
         session.set_visible(true).unwrap();
         expect(&mut peer, FULL).await;
-        assert_eq!(&next_frame(&mut updates).await.bgra[..4], &[1, 2, 3, 255]);
+        assert_eq!(
+            &next_frame(&mut updates).await.to_bgra()[..4],
+            &[1, 2, 3, 255]
+        );
     })
     .await
     .unwrap();
@@ -575,6 +574,33 @@ async fn close_flushes_releases_on_worker_threads() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn pointer_motion_coalesces_without_stalling_queue() {
+    let (mut session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+    // Queue 1000 pure motion events without draining; coalescing keeps only the latest.
+    for i in 0..1000_u16 {
+        session
+            .send(Input::Pointer {
+                x: i % 5,
+                y: 0,
+                buttons: 0,
+            })
+            .unwrap();
+    }
+    session
+        .send(Input::Pointer {
+            x: 4,
+            y: 0,
+            buttons: 1,
+        })
+        .unwrap();
+    // Latest coalesced move (999 % 5 == 4) followed by button-down click.
+    expect(&mut peer, &[5, 0, 0, 4, 0, 0, 5, 1, 0, 4, 0, 0]).await;
+    drop(session);
+    expect(&mut peer, &[5, 0, 0, 4, 0, 0]).await;
+    assert_eq!(state(&mut updates).await, Status::Closed);
 }
 
 #[path = "rfb/endurance.rs"]

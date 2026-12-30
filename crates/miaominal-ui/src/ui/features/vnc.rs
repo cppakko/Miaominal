@@ -96,8 +96,8 @@ impl Desktop {
             cx.observe_window_bounds(window, Self::sync_fullscreen),
             cx.on_release(|this, cx| {
                 this.session.take();
-                if let Some(screen) = this.screen.take() {
-                    screen.image.drop_app(cx);
+                if let Some(mut screen) = this.screen.take() {
+                    screen.drop_all_app(cx);
                 }
             }),
         ]);
@@ -245,8 +245,8 @@ impl Desktop {
         self.viewport.set(None);
         self.pan = ScrollHandle::new();
         self.metrics = None;
-        if let Some(old) = self.screen.take() {
-            old.image.drop_window(window);
+        if let Some(mut old) = self.screen.take() {
+            old.drop_all_window(window);
         }
         self.status = if let Some(ConnectionFailure::Protocol(e)) = error {
             Status::Failed(e)

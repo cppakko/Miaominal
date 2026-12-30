@@ -202,8 +202,9 @@ async fn picture(updates: &mut Updates, size: (u16, u16)) {
             Update::State(Status::Failed(error)) => panic!("RFB failure {error:?}"),
             Update::State(Status::Closed) => panic!("premature disconnect"),
             Update::Image(f) if (f.width, f.height) == size => {
-                assert_eq!(f.bgra.len(), usize::from(size.0) * usize::from(size.1) * 4);
-                assert!(f.bgra.chunks_exact(4).all(|p| p[3] == 255));
+                let bgra = f.to_bgra();
+                assert_eq!(bgra.len(), usize::from(size.0) * usize::from(size.1) * 4);
+                assert!(bgra.chunks_exact(4).all(|p| p[3] == 255));
                 return;
             }
             _ => {}

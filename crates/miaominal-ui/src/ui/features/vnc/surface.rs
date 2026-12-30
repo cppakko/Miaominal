@@ -1,6 +1,6 @@
 use super::*;
 use desktop::{DesktopImage, Scale};
-use miaominal_services::embedded_vnc::Frame;
+use miaominal_services::embedded_vnc::{Frame, TilePatch};
 use std::{
     cell::RefCell,
     time::{Duration, Instant},
@@ -12,6 +12,7 @@ pub(super) struct Metrics {
     start: Instant,
     first: bool,
     frames: u32,
+    tiles: usize,
     submission: Duration,
 }
 
@@ -22,40 +23,150 @@ impl Metrics {
                 start: Instant::now(),
                 first: true,
                 frames: 0,
+                tiles: 0,
                 submission: Duration::ZERO,
             }))
         })
     }
 
-    fn submitted(&mut self, time: Duration) {
+    fn submitted(&mut self, tiles: usize, time: Duration) {
         let elapsed = self.start.elapsed();
         self.frames += 1;
+        self.tiles += tiles;
         self.submission += time;
         if self.first {
             eprintln!(
-                "VNC first GPUI frame after Connected {elapsed:?}, paint submission {time:?}"
+                "VNC first GPUI frame after Connected {elapsed:?} ({tiles} tiles), paint submission {time:?}"
             );
             self.first = false;
         } else if elapsed >= Duration::from_secs(5) {
             eprintln!(
-                "VNC {:.1} new images/s, mean paint submission {:?}",
+                "VNC {:.1} new images/s, mean {:.1} tiles/frame, mean paint submission {:?}",
                 f64::from(self.frames) / elapsed.as_secs_f64(),
+                self.tiles as f64 / f64::from(self.frames),
                 self.submission / self.frames
             );
         } else {
             return;
         }
         self.frames = 0;
+        self.tiles = 0;
         self.submission = Duration::ZERO;
         self.start = Instant::now();
     }
 }
 
+#[derive(Clone)]
+struct TileSlot {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+    image: DesktopImage,
+}
+
 pub(super) struct Screen {
+    tiles: Vec<Option<TileSlot>>,
+    tile_size: u16,
+    cols: u16,
+    rows: u16,
     pub(super) width: u16,
     pub(super) height: u16,
-    pub(super) image: DesktopImage,
-    first_paint: Option<Rc<Cell<bool>>>,
+    first_paint: Rc<Cell<Option<usize>>>,
+}
+
+impl Screen {
+    fn build_tile(patch: TilePatch) -> Option<(u16, u16, TileSlot)> {
+        let (col, row) = (patch.col(), patch.row());
+        let (x, y) = patch.origin();
+        let (width, height) = patch.size();
+        let image = DesktopImage::new(width, height, patch.into_bgra())?;
+        Some((
+            col,
+            row,
+            TileSlot {
+                x,
+                y,
+                width,
+                height,
+                image,
+            },
+        ))
+    }
+
+    pub(super) fn new(frame: Frame) -> Option<Self> {
+        let (width, height) = frame.size();
+        let tile_size = frame.tile_size();
+        if width == 0 || height == 0 || tile_size == 0 {
+            return None;
+        }
+        let cols = width.div_ceil(tile_size);
+        let rows = height.div_ceil(tile_size);
+        let tile_count = frame.tile_count();
+        let mut tiles = vec![None; usize::from(cols) * usize::from(rows)];
+        for patch in frame.into_tiles() {
+            let (col, row, slot) = Self::build_tile(patch)?;
+            let index = usize::from(row) * usize::from(cols) + usize::from(col);
+            let target = tiles.get_mut(index)?;
+            *target = Some(slot);
+        }
+        Some(Self {
+            tiles,
+            tile_size,
+            cols,
+            rows,
+            width,
+            height,
+            first_paint: Rc::new(Cell::new(Some(tile_count))),
+        })
+    }
+
+    pub(super) fn apply(&mut self, frame: Frame, window: &mut Window) -> bool {
+        let (width, height) = frame.size();
+        let tile_size = frame.tile_size();
+        if width == 0 || height == 0 || tile_size == 0 {
+            return false;
+        }
+        let tile_count = frame.tile_count();
+        if frame.is_full_reset()
+            || (width, height) != (self.width, self.height)
+            || tile_size != self.tile_size
+        {
+            self.drop_all_window(window);
+            self.width = width;
+            self.height = height;
+            self.tile_size = tile_size;
+            self.cols = width.div_ceil(tile_size);
+            self.rows = height.div_ceil(tile_size);
+            self.tiles = vec![None; usize::from(self.cols) * usize::from(self.rows)];
+        }
+        for patch in frame.into_tiles() {
+            let Some((col, row, slot)) = Self::build_tile(patch) else {
+                return false;
+            };
+            let index = usize::from(row) * usize::from(self.cols) + usize::from(col);
+            let Some(cell) = self.tiles.get_mut(index) else {
+                return false;
+            };
+            if let Some(previous) = cell.replace(slot) {
+                previous.image.drop_window(window);
+            }
+        }
+        self.first_paint.set(Some(tile_count));
+        true
+    }
+
+    pub(super) fn drop_all_window(&mut self, window: &mut Window) {
+        for slot in self.tiles.drain(..).flatten() {
+            slot.image.drop_window(window);
+        }
+    }
+
+    pub(super) fn drop_all_app(&mut self, cx: &mut App) {
+        for slot in self.tiles.drain(..).flatten() {
+            slot.image.drop_app(cx);
+        }
+    }
 }
 
 impl Desktop {
@@ -65,35 +176,30 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Frame {
-            width,
-            height,
-            bgra,
-        } = frame;
-        let Some(image) = DesktopImage::new(width, height, bgra) else {
-            return false;
-        };
-        if let Some(old) = self.screen.replace(Screen {
-            width,
-            height,
-            image,
-            first_paint: self.metrics.as_ref().map(|_| Rc::new(Cell::new(true))),
-        }) {
-            old.image.drop_window(window);
-            if (old.width, old.height) != (width, height) {
+        let (width, height) = frame.size();
+        if let Some(screen) = self.screen.as_mut() {
+            let resized = (screen.width, screen.height) != (width, height);
+            if !screen.apply(frame, window) {
+                return false;
+            }
+            if resized {
                 self.release(window, cx);
                 self.pan.set_offset(Point::default());
                 self.viewport.set(None);
                 cx.emit(DesktopEvent::ChromeChanged);
             }
-        } else {
-            // In the workspace the overlay manager owns focus restoration.
-            if self.profile.is_none() && self.active {
-                window.focus(&self.pan_focus, cx);
-            }
-            self.update_status(cx);
-            cx.emit(DesktopEvent::ChromeChanged);
+            return true;
         }
+        let Some(screen) = Screen::new(frame) else {
+            return false;
+        };
+        self.screen = Some(screen);
+        // In the workspace the overlay manager owns focus restoration.
+        if self.profile.is_none() && self.active {
+            window.focus(&self.pan_focus, cx);
+        }
+        self.update_status(cx);
+        cx.emit(DesktopEvent::ChromeChanged);
         true
     }
 
@@ -105,8 +211,9 @@ impl Desktop {
     ) -> AnyElement {
         let viewport = self.viewport.clone();
         let (width, height) = (screen.width, screen.height);
-        let image = screen.image.clone();
-        let timing = self.metrics.clone().zip(screen.first_paint.clone());
+        let tiles = screen.tiles.clone();
+        let timing = self.metrics.clone();
+        let first_paint = screen.first_paint.clone();
         let dpi = window.scale_factor();
         let mode = if self.actual {
             Scale::Actual
@@ -124,7 +231,7 @@ impl Desktop {
                 viewport.set(view);
                 view
             },
-            move |_, view, window, cx| {
+            move |area, view, window, cx| {
                 let Some(view) = view else {
                     return;
                 };
@@ -142,11 +249,27 @@ impl Desktop {
                         cx,
                     );
                 }
-                let bounds = view.rect_bounds(0., 0., f32::from(width), f32::from(height));
-                let measurement = timing.and_then(|(metrics, first)| {
-                    first.replace(false).then(|| (metrics, Instant::now()))
-                });
-                if !image.paint(view.visible, bounds, window) {
+                let start = Instant::now();
+                let mut failed = false;
+                for tile in tiles.iter().flatten() {
+                    let tile_bounds = view.rect_bounds(
+                        f32::from(tile.x),
+                        f32::from(tile.y),
+                        f32::from(tile.width),
+                        f32::from(tile.height),
+                    );
+                    if !tile_bounds.intersects(&view.visible) {
+                        continue;
+                    }
+                    if !tile
+                        .image
+                        .paint(tile_bounds.intersect(&area), tile_bounds, window)
+                    {
+                        failed = true;
+                        break;
+                    }
+                }
+                if failed {
                     window.defer(cx, move |window, cx| {
                         let _ = owner.update(cx, |this, cx| {
                             if this.generation == generation {
@@ -154,8 +277,8 @@ impl Desktop {
                             }
                         });
                     });
-                } else if let Some((metrics, start)) = measurement {
-                    metrics.borrow_mut().submitted(start.elapsed());
+                } else if let (Some(metrics), Some(count)) = (timing, first_paint.take()) {
+                    metrics.borrow_mut().submitted(count, start.elapsed());
                 }
             },
         )

@@ -42,11 +42,14 @@ impl Desktop {
         update(&mut self.peer, &[rect]).await;
         let frame = next_frame(&mut self.updates).await;
         assert_eq!((frame.width, frame.height), (self.width, self.height));
-        assert_eq!(&frame.bgra[..4], &[marker, 1, 2, 255]);
+        let bgra = frame.to_bgra();
+        assert_eq!(&bgra[..4], &[marker, 1, 2, 255]);
         let size = usize::from(self.width) * usize::from(self.height) * 4;
-        assert_eq!(frame.bgra.len(), size);
+        assert_eq!(bgra.len(), size);
         if full {
-            assert_eq!(&frame.bgra[size - 4..], &[marker, 1, 2, 255]);
+            assert_eq!(&bgra[size - 4..], &[marker, 1, 2, 255]);
+        } else {
+            assert_eq!(frame.tile_count(), 1);
         }
         self.request(true).await;
     }

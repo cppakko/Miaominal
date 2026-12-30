@@ -1387,7 +1387,7 @@ fn vnc_over_direct_tcpip_receives_pixels_and_closes_idle_channel() {
             loop {
                 match updates.next().await.unwrap() {
                     Update::Image(frame) => {
-                        assert_eq!(frame.bgra, [1, 2, 3, 255]);
+                        assert_eq!(frame.to_bgra(), [1, 2, 3, 255]);
                         break;
                     }
                     Update::State(Status::Failed(err)) => panic!("{err}"),
