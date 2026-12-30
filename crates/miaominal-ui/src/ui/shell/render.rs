@@ -665,7 +665,7 @@ impl AppView {
                 PrimaryViewKind::Terminal(id) => self.session_tab(id, cx).is_some_and(|tab| {
                     tab.needs_attention()
                         || (tab.connection_error()
-                            && !self.controllers.session.read(cx).shows_ssh_failure(id))
+                            && !self.controllers.session.read(cx).shows_terminal_failure(id))
                 }),
                 PrimaryViewKind::Sftp(id) => self.controllers.sftp.read(cx).opening_interrupted(id),
                 #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]

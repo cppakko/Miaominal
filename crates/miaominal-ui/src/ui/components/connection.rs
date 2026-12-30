@@ -352,9 +352,11 @@ pub(in crate::ui) fn render(
     }
     Some(
         div()
+            .id(("connection-opening", id.raw()))
             .size_full()
             .overflow_hidden()
             .child(canvas)
+            .test_support()
             .into_any_element(),
     )
 }

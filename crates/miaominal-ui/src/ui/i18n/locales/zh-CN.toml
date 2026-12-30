@@ -1828,7 +1828,6 @@ editing_profile = "正在编辑 {name}"
 
 [tabs.initial]
 hosts_tab_title = "新标签页"
-session_connecting_to = "正在连接到 {connection}"
 local_terminal_title = "本地终端"
 local_terminal_starting = "正在启动本地 Shell"
 port_forward_title = "转发 {kind} {listen_host}:{listen_port} → {target_host}:{target_port}"

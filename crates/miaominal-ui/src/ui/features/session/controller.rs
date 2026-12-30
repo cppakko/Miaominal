@@ -178,21 +178,9 @@ pub(super) fn reconnect_delay(attempt: u32) -> std::time::Duration {
 }
 
 /// Track the attempt even while the pane isn't being painted.
-pub(super) struct SessionTiming {
+pub(super) struct SessionProgress {
     pub(super) started: Instant,
     pub(super) finished: Option<Instant>,
-}
-
-impl Default for SessionTiming {
-    fn default() -> Self {
-        Self {
-            started: Instant::now(),
-            finished: None,
-        }
-    }
-}
-
-pub(super) struct SshProgress {
     // Once a shell has been usable, subsequent attempts belong to that
     // terminal's history, including manual retries after automatic retries stop.
     pub(super) reconnecting: bool,
@@ -200,7 +188,7 @@ pub(super) struct SshProgress {
     pub(super) retry: bool,
 }
 
-impl SshProgress {
+impl SessionProgress {
     pub(super) fn label(&self) -> String {
         Self::stage_label(&self.stage, self.reconnecting)
     }
@@ -234,9 +222,13 @@ impl SshProgress {
         }
         label
     }
+}
 
-    pub(super) fn new() -> Self {
+impl Default for SessionProgress {
+    fn default() -> Self {
         Self {
+            started: Instant::now(),
+            finished: None,
             reconnecting: false,
             retry: false,
             stage: SessionPhaseChange {
@@ -248,8 +240,7 @@ impl SshProgress {
 }
 
 pub(in crate::ui::features::session) struct SessionTabState {
-    pub(super) timing: SessionTiming,
-    pub(super) ssh_progress: Option<SshProgress>,
+    pub(super) progress: SessionProgress,
     pub(in crate::ui::features::session) profile_id: String,
     pub(in crate::ui::features::session) port_forward_rule_id: Option<String>,
     pub(in crate::ui::features::session) rdp: Option<miaominal_services::RdpSessionSnapshot>,
@@ -362,16 +353,13 @@ impl SessionTabState {
     pub(in crate::ui) fn set_connection_state(&mut self, connection_state: SessionConnectionState) {
         match connection_state {
             SessionConnectionState::Connecting | SessionConnectionState::Reconnecting { .. } => {
-                self.timing = SessionTiming::default();
-                if let Some(progress) = &mut self.ssh_progress {
-                    *progress = SshProgress {
-                        retry: progress.stage.phase == SessionPhase::Failed
-                            && !progress.reconnecting,
-                        reconnecting: progress.reconnecting
-                            || progress.stage.phase == SessionPhase::Ready,
-                        ..SshProgress::new()
-                    };
-                }
+                self.progress = SessionProgress {
+                    retry: self.terminal_opening_failed(),
+                    reconnecting: self.purpose == SessionPurpose::Terminal
+                        && (self.progress.reconnecting
+                            || self.progress.stage.phase == SessionPhase::Ready),
+                    ..Default::default()
+                };
             }
             SessionConnectionState::Ready | SessionConnectionState::Failed { .. }
                 if matches!(
@@ -380,15 +368,13 @@ impl SessionTabState {
                         | SessionConnectionState::Reconnecting { .. }
                 ) =>
             {
-                self.timing.finished = Some(Instant::now());
-                if let Some(progress) = &mut self.ssh_progress {
-                    progress.stage.phase =
-                        if matches!(connection_state, SessionConnectionState::Ready) {
-                            SessionPhase::Ready
-                        } else {
-                            SessionPhase::Failed
-                        };
-                }
+                self.progress.finished = Some(Instant::now());
+                self.progress.stage.phase =
+                    if matches!(connection_state, SessionConnectionState::Ready) {
+                        SessionPhase::Ready
+                    } else {
+                        SessionPhase::Failed
+                    };
             }
             _ => {}
         }
@@ -397,56 +383,45 @@ impl SessionTabState {
     }
 
     pub(super) fn opening_label(&self) -> String {
-        if let Some(progress) = &self.ssh_progress {
-            return progress.label();
+        match self.progress.stage.phase {
+            SessionPhase::Connecting if self.local_terminal => {
+                i18n::string("tabs.initial.local_terminal_starting")
+            }
+            SessionPhase::Ready if self.local_terminal => {
+                i18n::string("session.status.local_running")
+            }
+            SessionPhase::Connecting if self.purpose == SessionPurpose::PortForwarding => {
+                i18n::string("session.workspace.connecting_forwarding_rule")
+            }
+            _ => self.progress.label(),
         }
-        i18n::string(
-            match (self.local_terminal, self.timing.finished.is_some()) {
-                (true, false) => "tabs.initial.local_terminal_starting",
-                (true, true) => "session.status.local_running",
-                (false, true) => "session.workspace.connected",
-                (false, false) if self.purpose == SessionPurpose::PortForwarding => {
-                    "session.workspace.connecting_forwarding_rule"
-                }
-                (false, false) => "session.workspace.connecting_to_host",
-            },
-        )
     }
 
-    // Only a shell that has been ready can have SSH history to uncover.
-    fn ssh_opening_failed(&self) -> bool {
-        matches!(self.connection_state, SessionConnectionState::Failed { .. })
-            && self
-                .ssh_progress
-                .as_ref()
-                .is_some_and(|p| !p.reconnecting && p.stage.phase == SessionPhase::Failed)
+    // A failed first attempt has no terminal history to uncover.
+    fn terminal_opening_failed(&self) -> bool {
+        self.terminal_attempt_failed() && !self.progress.reconnecting
+    }
+
+    fn terminal_attempt_failed(&self) -> bool {
+        self.purpose == SessionPurpose::Terminal
+            && matches!(self.connection_state, SessionConnectionState::Failed { .. })
+            && self.progress.stage.phase == SessionPhase::Failed
     }
 
     pub(in crate::ui) fn preserves_terminal_history(&self) -> bool {
-        self.is_terminal_read_only() && !self.ssh_opening_failed()
+        self.is_terminal_read_only() && !self.terminal_opening_failed()
     }
 
-    pub(super) fn is_ssh_reconnect(&self) -> bool {
-        self.ssh_progress
-            .as_ref()
-            .is_some_and(|progress| progress.reconnecting)
-    }
-
-    pub(super) fn ssh_reconnect_in_progress(&self) -> bool {
-        self.is_ssh_reconnect()
+    pub(super) fn terminal_reconnect_in_progress(&self) -> bool {
+        self.progress.reconnecting
             && matches!(
                 self.connection_state,
                 SessionConnectionState::Reconnecting { .. } | SessionConnectionState::Connecting
             )
     }
 
-    pub(super) fn shows_ssh_failure(&self) -> bool {
-        matches!(self.connection_state, SessionConnectionState::Failed { .. })
-            && !self.preserved_history_popup_hidden()
-            && self
-                .ssh_progress
-                .as_ref()
-                .is_some_and(|p| p.stage.phase == SessionPhase::Failed)
+    pub(super) fn shows_terminal_failure(&self) -> bool {
+        self.terminal_attempt_failed() && !self.preserved_history_popup_hidden()
     }
 
     pub(in crate::ui) fn uses_blocking_placeholder(&self) -> bool {
@@ -457,7 +432,7 @@ impl SessionTabState {
     pub(in crate::ui) fn is_terminal_read_only(&self) -> bool {
         self.purpose == SessionPurpose::Terminal
             && (self.connection_state.preserves_terminal_history()
-                || self.ssh_reconnect_in_progress())
+                || self.terminal_reconnect_in_progress())
     }
 
     pub(in crate::ui) fn preserved_history_popup_hidden(&self) -> bool {
@@ -931,90 +906,34 @@ impl SessionController {
         self.forms().borrow().search.open
     }
 
-    pub(in crate::ui) fn build_local_tab(
-        id: TabId,
-        profile: SessionProfile,
-        terminal: TerminalState,
-    ) -> (SessionTabDescriptor, PreparedSessionTab) {
-        let title = if profile.name.trim().is_empty() {
-            local_session::local_terminal_label(&profile.local_shell)
-        } else {
-            profile.name.clone()
-        };
-        let profile_id = profile.id.clone();
-
-        let session = SessionTabState {
-            profile_id,
-            port_forward_rule_id: None,
-            rdp: None,
-            terminal,
-            connection_state: SessionConnectionState::Connecting,
-            timing: Default::default(),
-            ssh_progress: None,
-            preserved_history_popup_hidden: false,
-            pending_profile: Some(profile),
-            commands: None,
-            bytes_in: 0,
-            bytes_out: 0,
-            pending_host_key: None,
-            pending_host_key_request_id: 0,
-            pending_keyboard_interactive: None,
-            pending_keyboard_interactive_request_id: 0,
-            reconnect_task: None,
-            reconnect_attempt: 0,
-            has_activity: false,
-            monitoring: SessionMonitoringState::new(false),
-            purpose: SessionPurpose::Terminal,
-            port_forward_revision: 0,
-            port_forward_log_len: 0,
-            sftp_progress_layout: SessionSftpProgressLayoutState::default(),
-            local_terminal: true,
-            owner_route: None,
-        };
-        (
-            SessionTabDescriptor::new(
-                id,
-                title,
-                i18n::string("tabs.initial.local_terminal_starting"),
-                TabKindTag::LocalTerminal,
-                TabPlacement::TopLevel,
-            ),
-            session.into(),
-        )
-    }
-
     pub(in crate::ui) fn build_pending_tab(
         id: TabId,
         profile: SessionProfile,
         terminal: TerminalState,
         auto_collect_monitoring: bool,
     ) -> (SessionTabDescriptor, PreparedSessionTab) {
-        let title = profile.name.clone();
-        let ssh_progress = profile.is_ssh().then(SshProgress::new);
-        let status = if let Some(progress) = &ssh_progress {
-            progress.label()
+        let local_terminal = profile.is_local();
+        let title = if local_terminal && profile.name.trim().is_empty() {
+            local_session::local_terminal_label(&profile.local_shell)
         } else {
-            i18n::string_args(
-                "tabs.initial.session_connecting_to",
-                &[("connection", &profile.connection_label())],
-            )
+            profile.name.clone()
         };
+        let tab_kind = if local_terminal {
+            TabKindTag::LocalTerminal
+        } else if profile.is_telnet() {
+            TabKindTag::Telnet
+        } else {
+            TabKindTag::Session
+        };
+        let auto_collect_monitoring = profile.is_ssh() && auto_collect_monitoring;
         let profile_id = profile.id.clone();
-        // Telnet sessions have no SSH sidecars, so they never collect monitoring.
-        let (tab_kind, auto_collect_monitoring) = if profile.is_telnet() {
-            (TabKindTag::Telnet, false)
-        } else {
-            (TabKindTag::Session, auto_collect_monitoring)
-        };
-
         let session = SessionTabState {
             profile_id,
             port_forward_rule_id: None,
             rdp: None,
             terminal,
             connection_state: SessionConnectionState::Connecting,
-            timing: Default::default(),
-            ssh_progress,
+            progress: Default::default(),
             preserved_history_popup_hidden: false,
             pending_profile: Some(profile),
             commands: None,
@@ -1032,11 +951,17 @@ impl SessionController {
             port_forward_revision: 0,
             port_forward_log_len: 0,
             sftp_progress_layout: SessionSftpProgressLayoutState::default(),
-            local_terminal: false,
+            local_terminal,
             owner_route: None,
         };
         (
-            SessionTabDescriptor::new(id, title, status, tab_kind, TabPlacement::TopLevel),
+            SessionTabDescriptor::new(
+                id,
+                title,
+                session.opening_label(),
+                tab_kind,
+                TabPlacement::TopLevel,
+            ),
             session.into(),
         )
     }
@@ -1075,8 +1000,7 @@ impl SessionController {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Connecting,
-            timing: Default::default(),
-            ssh_progress: None,
+            progress: Default::default(),
             preserved_history_popup_hidden: false,
             pending_profile: None,
             commands,
@@ -1125,8 +1049,7 @@ impl SessionController {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Connecting,
-            timing: Default::default(),
-            ssh_progress: None,
+            progress: Default::default(),
             preserved_history_popup_hidden: false,
             pending_profile: None,
             commands: Some(commands),
@@ -1168,19 +1091,20 @@ impl SessionController {
     pub(in crate::ui) fn is_opening_terminal(&self, tab_id: TabId) -> bool {
         self.tab(tab_id).is_some_and(|tab| {
             tab.purpose == SessionPurpose::Terminal
-                && !tab.is_ssh_reconnect()
+                && !tab.progress.reconnecting
                 && tab.reconnect_attempt == 0
                 && matches!(tab.connection_state, SessionConnectionState::Connecting)
         })
     }
 
-    pub(in crate::ui) fn shows_ssh_failure(&self, tab_id: TabId) -> bool {
-        self.tab(tab_id).is_some_and(|tab| tab.shows_ssh_failure())
+    pub(in crate::ui) fn shows_terminal_failure(&self, tab_id: TabId) -> bool {
+        self.tab(tab_id)
+            .is_some_and(|tab| tab.shows_terminal_failure())
     }
 
-    pub(in crate::ui) fn shows_ssh_error_inline(&self, tab_id: TabId) -> bool {
+    pub(in crate::ui) fn shows_terminal_error_inline(&self, tab_id: TabId) -> bool {
         self.tab(tab_id)
-            .is_some_and(|tab| tab.shows_ssh_failure() || tab.ssh_reconnect_in_progress())
+            .is_some_and(|tab| tab.shows_terminal_failure() || tab.terminal_reconnect_in_progress())
     }
 
     pub(in crate::ui) fn contains_tab(&self, tab_id: TabId) -> bool {
@@ -1635,7 +1559,7 @@ impl SessionController {
         }
 
         if matches!(decision, HostKeyDecision::Reject) {
-            self.cancel_ssh_reconnect(tab_id, cx);
+            self.cancel_terminal_reconnect(tab_id, cx);
         }
         let message = match decision {
             HostKeyDecision::AcceptOnce => i18n::string_args(
@@ -1756,9 +1680,9 @@ impl SessionController {
             manager.stop(&profile_id, &rule_id);
         } else if self
             .tab(tab_id)
-            .is_some_and(|session| session.ssh_reconnect_in_progress())
+            .is_some_and(|session| session.terminal_reconnect_in_progress())
         {
-            self.cancel_ssh_reconnect(tab_id, cx);
+            self.cancel_terminal_reconnect(tab_id, cx);
         } else if let Some(commands) = commands {
             let _ = commands.close();
         }
@@ -2518,8 +2442,7 @@ mod tests {
             rdp: None,
             terminal: TerminalState::default(),
             connection_state: SessionConnectionState::Ready,
-            timing: Default::default(),
-            ssh_progress: None,
+            progress: Default::default(),
             preserved_history_popup_hidden: false,
             pending_profile: None,
             commands: None,
@@ -3161,10 +3084,11 @@ mod tests {
 
     #[test]
     fn local_terminal_tab_uses_profile_name_and_local_kind() {
-        let (tab, session) = SessionController::build_local_tab(
+        let (tab, session) = SessionController::build_pending_tab(
             TabId::new(11),
             local_profile("local-a", "Dev box"),
             TerminalState::default(),
+            true,
         );
 
         assert_eq!(tab.title(), "Dev box");
@@ -3172,7 +3096,6 @@ mod tests {
             tab.status(),
             i18n::string("tabs.initial.local_terminal_starting")
         );
-        assert_eq!(tab.kind(), TabKindTag::LocalTerminal);
         assert_eq!(tab.kind(), TabKindTag::LocalTerminal);
         let session = session.into_payload::<SessionTabState>();
         assert!(session.local_terminal);
@@ -3185,8 +3108,12 @@ mod tests {
         profile.name = String::new();
         profile.local_shell = "/bin/zsh".into();
 
-        let (tab, _) =
-            SessionController::build_local_tab(TabId::new(12), profile, TerminalState::default());
+        let (tab, _) = SessionController::build_pending_tab(
+            TabId::new(12),
+            profile,
+            TerminalState::default(),
+            false,
+        );
 
         assert_eq!(tab.title(), "zsh");
     }
@@ -3196,8 +3123,12 @@ mod tests {
         let mut profile = SessionProfile::blank_local("local-a", 1);
         profile.name = String::new();
 
-        let (tab, _) =
-            SessionController::build_local_tab(TabId::new(13), profile, TerminalState::default());
+        let (tab, _) = SessionController::build_pending_tab(
+            TabId::new(13),
+            profile,
+            TerminalState::default(),
+            false,
+        );
 
         assert_eq!(
             tab.title(),

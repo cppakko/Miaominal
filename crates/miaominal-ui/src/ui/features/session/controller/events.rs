@@ -101,9 +101,9 @@ impl SessionController {
         if let Some(error) = outcome.schedule_reconnect_error.take() {
             self.schedule_reconnect(tab_id, error, cx);
             if let Some(session) = self.tab(tab_id)
-                && session.is_ssh_reconnect()
+                && session.progress.reconnecting
             {
-                if session.ssh_reconnect_in_progress() {
+                if session.terminal_reconnect_in_progress() {
                     outcome.tab_status = Some(i18n::string("session.workspace.reconnecting"));
                     // One alert per interruption, even if several retries fail.
                     if session.reconnect_attempt > 1 {
@@ -237,7 +237,7 @@ impl SessionController {
                     }
                     session.set_connection_state(SessionConnectionState::Ready);
                     session.reconnect_attempt = 0;
-                    if session.is_ssh_reconnect() {
+                    if session.progress.reconnecting {
                         session.terminal.push_text(&format!(
                             "[{}]\r\n",
                             i18n::string("session.workspace.reconnected")
@@ -334,23 +334,22 @@ impl SessionController {
                             error: error.clone(),
                             status: None,
                         });
-                        if let Some(progress) = &session.ssh_progress
-                            && progress.stage.phase == SessionPhase::Failed
-                        {
-                            outcome.tab_status = Some(progress.label());
+                        if session.terminal_attempt_failed() {
+                            outcome.tab_status = Some(session.opening_label());
                         }
                     }
                     if !is_connection_test {
                         outcome.refresh_monitoring_profile = Some(session.profile_id.clone());
                     }
-                    if was_ready && session.ssh_progress.is_some() {
+                    if was_ready
+                        && session.purpose == SessionPurpose::Terminal
+                        && !session.local_terminal
+                    {
                         session.terminal.push_text(&format!(
                             "\r\n[{}]\r\n",
                             i18n::string("session.workspace.interrupted")
                         ));
-                    } else if !session.ssh_opening_failed()
-                        && (!is_in_reconnect_cycle || session.ssh_progress.is_none())
-                    {
+                    } else if !session.terminal_opening_failed() && !is_in_reconnect_cycle {
                         session.terminal.push_text(&i18n::string_args(
                             "session.terminal.error_line",
                             &[("error", &error)],
@@ -358,7 +357,7 @@ impl SessionController {
                     }
                     let notification_title = if is_connection_test {
                         i18n::string("session.notifications.test_connection_failed_title")
-                    } else if session.is_ssh_reconnect() && !was_ready {
+                    } else if session.progress.reconnecting && !was_ready {
                         i18n::string("session.workspace.reconnect_failed")
                     } else if was_ready {
                         i18n::string("session.notifications.session_error_title")
@@ -457,10 +456,11 @@ impl SessionController {
                     if is_connection_test
                         && !matches!(change.phase, SessionPhase::Ready | SessionPhase::Failed)
                     {
-                        outcome.tab_status = Some(super::SshProgress::stage_label(&change, false));
+                        outcome.tab_status =
+                            Some(super::SessionProgress::stage_label(&change, false));
                         outcome.should_notify = true;
                     } else if matches!(session.connection_state, SessionConnectionState::Connecting)
-                        && let Some(progress) = &mut session.ssh_progress
+                        && session.purpose == SessionPurpose::Terminal
                         && matches!(
                             change.phase,
                             SessionPhase::Connecting
@@ -469,8 +469,8 @@ impl SessionController {
                                 | SessionPhase::OpeningShell
                         )
                     {
-                        progress.stage = change;
-                        outcome.tab_status = Some(progress.label());
+                        session.progress.stage = change;
+                        outcome.tab_status = Some(session.opening_label());
                         outcome.should_notify = true;
                     }
                 }
@@ -572,17 +572,16 @@ impl SessionController {
                             }
                             // Workers can send Closed immediately after Error.
                             // Keep the footer in sync with the failure badge.
-                            outcome.tab_status = Some(match &session.ssh_progress {
-                                _ if session.ssh_reconnect_in_progress() => {
+                            outcome.tab_status =
+                                Some(if session.terminal_reconnect_in_progress() {
                                     i18n::string("session.workspace.reconnecting")
-                                }
-                                Some(progress) if progress.stage.phase == SessionPhase::Failed => {
-                                    progress.label()
-                                }
-                                _ => i18n::string("session.status.closed"),
-                            });
-                            // A failed SSH handshake did not close a running shell.
-                            if was_ready || session.ssh_progress.is_none() {
+                                } else if session.terminal_attempt_failed() {
+                                    session.opening_label()
+                                } else {
+                                    i18n::string("session.status.closed")
+                                });
+                            // A failed terminal opening did not close a running shell.
+                            if was_ready || session.purpose != SessionPurpose::Terminal {
                                 session.terminal.push_text(&format!(
                                     "{}\r\n",
                                     i18n::string("session.terminal.closed_marker")
@@ -706,8 +705,7 @@ mod tests {
                 rdp: None,
                 terminal: TerminalState::default(),
                 connection_state: SessionConnectionState::Connecting,
-                timing: Default::default(),
-                ssh_progress: None,
+                progress: Default::default(),
                 preserved_history_popup_hidden: false,
                 pending_profile: None,
                 commands: None,
@@ -750,8 +748,7 @@ mod tests {
                 rdp: None,
                 terminal: TerminalState::default(),
                 connection_state: SessionConnectionState::Ready,
-                timing: Default::default(),
-                ssh_progress: None,
+                progress: Default::default(),
                 preserved_history_popup_hidden: false,
                 pending_profile: None,
                 commands: None,
@@ -814,16 +811,16 @@ mod tests {
             .unwrap();
         let expected = Some(i18n::string("session.workspace.connection_failed"));
         assert_eq!(failed.tab_status, expected);
-        assert!(controller.shows_ssh_failure(id));
+        assert!(controller.shows_terminal_failure(id));
         assert!(failed.notification.is_some());
-        let end = controller.tab(id).unwrap().timing.finished.unwrap();
+        let end = controller.tab(id).unwrap().progress.finished.unwrap();
         let closed = controller
             .apply_session_event(id, SessionEvent::Closed, false, "ssh")
             .unwrap();
         assert_eq!(closed.tab_status, expected);
         let mut tab = controller.tab_mut(id).unwrap();
-        let progress = tab.ssh_progress.as_ref().unwrap();
-        assert_eq!(tab.timing.finished, Some(end));
+        let progress = &tab.progress;
+        assert_eq!(tab.progress.finished, Some(end));
         assert_eq!(progress.stage.phase, SessionPhase::Failed);
         assert!(
             matches!(&tab.connection_state, SessionConnectionState::Failed { error, .. } if error == "shell rejected")
@@ -833,24 +830,24 @@ mod tests {
         assert!(!tab.preserves_terminal_history());
         assert!(terminal_text(&tab.terminal).trim().is_empty());
         tab.hide_preserved_history_popup();
-        assert!(tab.shows_ssh_failure());
+        assert!(tab.shows_terminal_failure());
         tab.set_connection_state(SessionConnectionState::Connecting);
-        let retry = tab.ssh_progress.as_ref().unwrap();
+        let retry = &tab.progress;
         assert!(!retry.reconnecting);
         assert!(retry.retry);
-        assert!(tab.timing.finished.is_none());
+        assert!(tab.progress.finished.is_none());
         assert_eq!(retry.stage.phase, SessionPhase::Connecting);
     }
 
     #[gpui_kit::test]
-    fn failed_ssh_opening_shows_inline_actions_without_a_history_dialog(
+    fn failed_terminal_opening_shows_inline_actions_without_a_history_dialog(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::ui::contracts::SessionTabDescriptor;
         use gpui_kit::{
             Entity, IntoElement, Render, Styled, Window, div, prelude::*, test::TestWindowExt as _,
         };
-        use miaominal_core::profile::SessionProfile;
+        use miaominal_core::profile::{ProfileKind, SessionProfile};
 
         const ERROR: &str = "failed to connect to [::1]:22: Connection refused (os error 61)";
         struct Pane(Entity<SessionController>, SessionTabDescriptor);
@@ -873,38 +870,77 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let id = TabId::new(1);
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let profile = SessionProfile::blank("studio", 0);
-            let owner =
-                cx.new(|_| SessionController::new_for_test_with_profiles(vec![profile.clone()]));
-            let (tab, payload) =
-                SessionController::build_pending_tab(id, profile, TerminalState::default(), false);
-            let controller = owner.read(cx);
-            controller.insert_tab(id, payload);
-            controller
-                .apply_session_event(id, SessionEvent::Error(ERROR.into()), false, "studio")
-                .unwrap();
-            controller
-                .apply_session_event(id, SessionEvent::Closed, false, "studio")
-                .unwrap();
-            Pane(owner, tab)
-        });
-        cx.update(|window, cx| {
-            window.render_frame(cx);
-            window.click("ssh-copy-error-1", cx);
-            assert_eq!(
-                cx.read_from_clipboard()
-                    .and_then(|item| item.text())
-                    .as_deref(),
-                Some(ERROR)
-            );
-            window.click("session-reconnect-1", cx);
-            let controller = view.read(cx).0.read(cx);
-            assert!(controller.is_opening_terminal(id));
-            assert!(!controller.shows_ssh_failure(id));
-            assert!(controller.tab(id).unwrap().pending_profile.is_some());
-        });
+        for kind in [ProfileKind::Ssh, ProfileKind::Telnet, ProfileKind::Local] {
+            let id = TabId::new(1);
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                let mut profile = if kind == ProfileKind::Local {
+                    SessionProfile::blank_local("studio", 0)
+                } else {
+                    SessionProfile::blank("studio", 0)
+                };
+                profile.kind = kind;
+                let owner = cx
+                    .new(|_| SessionController::new_for_test_with_profiles(vec![profile.clone()]));
+                let (tab, payload) = SessionController::build_pending_tab(
+                    id,
+                    profile,
+                    TerminalState::default(),
+                    false,
+                );
+                let controller = owner.read(cx);
+                controller.insert_tab(id, payload);
+                Pane(owner, tab)
+            });
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(("connection-opening", id.raw()));
+                let controller = view.read(cx).0.read(cx);
+                controller
+                    .apply_session_event(id, SessionEvent::Error(ERROR.into()), false, "studio")
+                    .unwrap();
+                controller
+                    .apply_session_event(id, SessionEvent::Closed, false, "studio")
+                    .unwrap();
+                assert!(controller.shows_terminal_error_inline(id));
+                window.render_frame(cx);
+                window.find(("connection-opening-failure", id.raw()));
+                window.click("session-copy-error-1", cx);
+                assert_eq!(
+                    cx.read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .as_deref(),
+                    Some(ERROR)
+                );
+                window.click("session-reconnect-1", cx);
+                let controller = view.read(cx).0.read(cx);
+                assert!(controller.is_opening_terminal(id));
+                assert!(!controller.shows_terminal_failure(id));
+                {
+                    let session = controller.tab(id).unwrap();
+                    assert!(session.progress.retry);
+                    assert_eq!(session.pending_profile.as_ref().unwrap().kind, kind);
+                }
+                window.render_frame(cx);
+                window.find(("connection-opening", id.raw()));
+                view.read(cx)
+                    .0
+                    .read(cx)
+                    .apply_session_event(
+                        id,
+                        SessionEvent::Connected("studio".into()),
+                        false,
+                        "studio",
+                    )
+                    .unwrap();
+                window.render_frame(cx);
+                assert!(window.try_find(("connection-opening", id.raw())).is_none());
+                assert!(
+                    window
+                        .try_find(("connection-opening-failure", id.raw()))
+                        .is_none()
+                );
+            });
+        }
     }
 
     #[gpui_kit::test]
@@ -915,7 +951,7 @@ mod tests {
         use gpui_kit::{
             Entity, IntoElement, Render, Styled, Window, div, prelude::*, test::TestWindowExt as _,
         };
-        use miaominal_core::profile::SessionProfile;
+        use miaominal_core::profile::{ProfileKind, SessionProfile};
         use std::{cell::Cell, rc::Rc};
 
         const ERROR: &str = "failed to connect to [::1]:22: Connection refused (os error 61)";
@@ -947,67 +983,80 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let id = TabId::new(2);
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let profile = SessionProfile::blank("studio", 0);
-            let owner =
-                cx.new(|_| SessionController::new_for_test_with_profiles(vec![profile.clone()]));
-            let (tab, payload) =
-                SessionController::build_pending_tab(id, profile, TerminalState::default(), false);
-            owner.update(cx, |controller, cx| {
-                controller.insert_tab(id, payload);
-                {
-                    let mut session = controller.tab_mut(id).unwrap();
-                    session.pending_profile = None;
-                    session.terminal.push_text("before interruption");
-                    session.set_connection_state(SessionConnectionState::Ready);
-                    session.set_connection_state(SessionConnectionState::Connecting);
-                    session.reconnect_attempt = super::super::MAX_RECONNECT_ATTEMPTS;
-                }
-                controller.schedule_reconnect(id, ERROR.into(), cx);
+        for kind in [ProfileKind::Ssh, ProfileKind::Telnet] {
+            let id = TabId::new(2);
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                let mut profile = SessionProfile::blank("studio", 0);
+                profile.kind = kind;
+                let owner = cx
+                    .new(|_| SessionController::new_for_test_with_profiles(vec![profile.clone()]));
+                let (tab, payload) = SessionController::build_pending_tab(
+                    id,
+                    profile,
+                    TerminalState::default(),
+                    false,
+                );
+                owner.update(cx, |controller, cx| {
+                    controller.insert_tab(id, payload);
+                    {
+                        let mut session = controller.tab_mut(id).unwrap();
+                        session.pending_profile = None;
+                        session.terminal.push_text("before interruption");
+                        session.set_connection_state(SessionConnectionState::Ready);
+                        session.set_connection_state(SessionConnectionState::Connecting);
+                        session.reconnect_attempt = super::super::MAX_RECONNECT_ATTEMPTS;
+                    }
+                    controller.schedule_reconnect(id, ERROR.into(), cx);
+                });
+                Pane(owner, tab, Rc::new(Cell::new(false)))
             });
-            Pane(owner, tab, Rc::new(Cell::new(false)))
-        });
-        cx.update(|window, cx| {
-            window.render_frame(cx);
-            let owner = view.read(cx).0.clone();
-            assert!(owner.read(cx).tab(id).unwrap().is_terminal_read_only());
-            assert!(window.try_find("ssh-copy-error-2").is_none());
-            assert!(window.try_find("reconnect-copy-2").is_none());
-            window.click("history", cx);
-            assert!(view.read(cx).2.get());
-            let retry = window.find("session-reconnect-2").bounds();
-            window.click("reconnect-details-2", cx);
-            window.render_frame(cx);
-            assert_eq!(window.find("session-reconnect-2").bounds(), retry);
-            window.click("reconnect-copy-2", cx);
-            assert_eq!(
-                cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
-                Some(ERROR)
-            );
-            window.click("reconnect-details-2", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("reconnect-copy-2").is_none());
-            window.click("session-reconnect-2", cx);
-            window.render_frame(cx);
-            assert!(owner.read(cx).tab(id).unwrap().ssh_reconnect_in_progress());
-            assert!(!owner.read(cx).is_opening_terminal(id));
-            owner.update(cx, |controller, cx| {
-                controller
-                    .apply_session_event(id, SessionEvent::Error(ERROR.into()), false, "studio")
-                    .unwrap();
-                cx.notify();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let owner = view.read(cx).0.clone();
+                assert!(owner.read(cx).tab(id).unwrap().is_terminal_read_only());
+                assert!(window.try_find("session-copy-error-2").is_none());
+                assert!(window.try_find("reconnect-copy-2").is_none());
+                window.click("history", cx);
+                assert!(view.read(cx).2.get());
+                let retry = window.find("session-reconnect-2").bounds();
+                window.click("reconnect-details-2", cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("session-reconnect-2").bounds(), retry);
+                window.click("reconnect-copy-2", cx);
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+                    Some(ERROR)
+                );
+                window.click("reconnect-details-2", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("reconnect-copy-2").is_none());
+                window.click("session-reconnect-2", cx);
+                window.render_frame(cx);
+                assert!(
+                    owner
+                        .read(cx)
+                        .tab(id)
+                        .unwrap()
+                        .terminal_reconnect_in_progress()
+                );
+                assert!(!owner.read(cx).is_opening_terminal(id));
+                owner.update(cx, |controller, cx| {
+                    controller
+                        .apply_session_event(id, SessionEvent::Error(ERROR.into()), false, "studio")
+                        .unwrap();
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                window.click("session-hide-2", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("reconnect-details-2").is_none());
+                window.click("session-reconnect-fab-2", cx);
+                let session = owner.read(cx).tab(id).unwrap();
+                assert!(session.terminal_reconnect_in_progress());
+                assert!(session.pending_profile.is_some());
+                assert!(terminal_text(&session.terminal).contains("before interruption"));
             });
-            window.render_frame(cx);
-            window.click("session-hide-2", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("reconnect-details-2").is_none());
-            window.click("session-reconnect-fab-2", cx);
-            let session = owner.read(cx).tab(id).unwrap();
-            assert!(session.ssh_reconnect_in_progress());
-            assert!(session.pending_profile.is_some());
-            assert!(terminal_text(&session.terminal).contains("before interruption"));
-        });
+        }
     }
 
     #[test]
@@ -1023,8 +1072,8 @@ mod tests {
                 .apply_session_event(id, SessionEvent::Closed, false, "ssh")
                 .unwrap();
             let tab = controller.tab(id).unwrap();
-            let progress = tab.ssh_progress.as_ref().unwrap();
-            assert!(tab.timing.finished.is_some());
+            let progress = &tab.progress;
+            assert!(tab.progress.finished.is_some());
             if ready {
                 assert_eq!(progress.stage.phase, SessionPhase::Ready);
                 assert_eq!(tab.connection_state, SessionConnectionState::Disconnected);
@@ -1064,31 +1113,31 @@ mod tests {
             let outcome = phase(stage, index);
             assert!(outcome.should_notify);
             let session = controller.tab(id).unwrap();
-            let progress = session.ssh_progress.as_ref().unwrap();
+            let progress = &session.progress;
             assert_eq!(progress.stage.phase, stage);
             assert_eq!(progress.stage.hop.as_ref().unwrap().index, index);
             assert_eq!(outcome.tab_status, Some(progress.label()));
             assert!(progress.label().contains(&format!("{index}/2")));
         }
         assert!(!phase(SessionPhase::Ready, 2).should_notify);
-        assert!(controller.tab(id).unwrap().timing.finished.is_none());
+        assert!(controller.tab(id).unwrap().progress.finished.is_none());
         controller
             .apply_session_event(id, SessionEvent::Connected("ssh".into()), false, "ssh")
             .unwrap();
         assert!(!controller.is_opening_terminal(id));
         assert!(!phase(SessionPhase::Connecting, 1).should_notify);
         let mut tab = controller.tab_mut(id).unwrap();
-        let progress = tab.ssh_progress.as_ref().unwrap();
-        assert!(tab.timing.finished.is_some());
+        let progress = &tab.progress;
+        assert!(tab.progress.finished.is_some());
         assert_eq!(progress.stage.phase, SessionPhase::Ready);
         assert_eq!(
             progress.label(),
             i18n::string("session.workspace.connected")
         );
         tab.set_connection_state(SessionConnectionState::Connecting);
-        let retry = tab.ssh_progress.as_ref().unwrap();
+        let retry = &tab.progress;
         assert_eq!(retry.stage.phase, SessionPhase::Connecting);
-        assert!(retry.stage.hop.is_none() && tab.timing.finished.is_none());
+        assert!(retry.stage.hop.is_none() && tab.progress.finished.is_none());
     }
 
     #[gpui_kit::test]
@@ -1121,12 +1170,11 @@ mod tests {
             let profile = SessionProfile::blank_local("local", 0);
             let owner = cx.new(|_| SessionController::new_for_test());
             let (tab, payload) =
-                SessionController::build_local_tab(id, profile, TerminalState::default());
+                SessionController::build_pending_tab(id, profile, TerminalState::default(), false);
             let controller = owner.read(cx);
             controller.insert_tab(id, payload);
             assert!(controller.is_opening_terminal(id));
             let session = controller.tab(id).unwrap();
-            assert!(session.ssh_progress.is_none());
             assert_eq!(
                 session.opening_label(),
                 i18n::string("tabs.initial.local_terminal_starting")
@@ -1152,18 +1200,51 @@ mod tests {
     }
 
     #[test]
-    fn telnet_uses_the_terminal_transition_without_ssh_stages() {
+    fn telnet_tracks_connection_and_reveals_only_after_connected() {
         use miaominal_core::profile::{ProfileKind, SessionProfile};
         let controller = SessionController::new_for_test();
         let id = TabId::new(1);
         let mut profile = SessionProfile::blank("telnet", 0);
         profile.kind = ProfileKind::Telnet;
-        let (_, tab) =
-            SessionController::build_pending_tab(id, profile, TerminalState::default(), false);
+        let (descriptor, tab) =
+            SessionController::build_pending_tab(id, profile, TerminalState::default(), true);
         controller.insert_tab(id, tab);
         assert!(controller.is_opening_terminal(id));
-        assert!(controller.tab(id).unwrap().ssh_progress.is_none());
-        assert!(controller.tab(id).unwrap().uses_blocking_placeholder());
+        let connecting = i18n::string("session.workspace.connecting_to_host");
+        assert_eq!(descriptor.status(), connecting);
+        let phase = controller
+            .apply_session_event(
+                id,
+                SessionEvent::Phase(miaominal_ssh::SessionPhaseChange {
+                    phase: SessionPhase::Connecting,
+                    hop: Some(miaominal_ssh::SessionHop::new("telnet", 1, 1)),
+                }),
+                false,
+                "telnet",
+            )
+            .unwrap();
+        assert_eq!(phase.tab_status, Some(connecting));
+        {
+            let session = controller.tab(id).unwrap();
+            assert!(session.uses_blocking_placeholder());
+            assert!(session.progress.finished.is_none());
+            assert!(!session.monitoring.auto_collect_enabled);
+        }
+        controller
+            .apply_session_event(
+                id,
+                SessionEvent::Connected("telnet".into()),
+                false,
+                "telnet",
+            )
+            .unwrap();
+        let session = controller.tab(id).unwrap();
+        assert!(!session.uses_blocking_placeholder());
+        assert!(session.progress.finished.is_some());
+        assert_eq!(
+            session.opening_label(),
+            i18n::string("session.workspace.connected")
+        );
     }
 
     #[test]

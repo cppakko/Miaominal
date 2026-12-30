@@ -1973,7 +1973,6 @@ editing_profile = "Editing {name}"
 
 [tabs.initial]
 hosts_tab_title = "New Tab"
-session_connecting_to = "Connecting to {connection}"
 local_terminal_title = "Local Terminal"
 local_terminal_starting = "Starting local shell"
 port_forward_title = "Forward {kind} {listen_host}:{listen_port} -> {target_host}:{target_port}"

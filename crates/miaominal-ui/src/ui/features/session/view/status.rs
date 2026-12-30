@@ -1,4 +1,4 @@
-use super::super::controller::{MAX_RECONNECT_ATTEMPTS, SshProgress, reconnect_delay};
+use super::super::controller::{MAX_RECONNECT_ATTEMPTS, reconnect_delay};
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::{
     BasicDialogConfig, list_enter_animation, render_basic_dialog_with_config,
@@ -112,12 +112,10 @@ impl SessionController {
             session.pending_profile = Some(profile);
             session.set_connection_state(SessionConnectionState::Connecting);
             session.reconnect_attempt = 0;
-            if let Some(progress) = &session.ssh_progress {
-                cx.emit(AppCommand::TabStatusChanged {
-                    tab_id,
-                    status: progress.label(),
-                });
-            }
+            cx.emit(AppCommand::TabStatusChanged {
+                tab_id,
+                status: session.opening_label(),
+            });
             if write_marker {
                 session.terminal.push_text(&format!(
                     "{}\r\n",
@@ -138,13 +136,13 @@ impl SessionController {
     ) -> Option<gpui_kit::AnyElement> {
         let (summary, profile_id, purpose, connection_state) = {
             let session = self.tab(tab.id())?;
-            if let Some(progress) = session.ssh_progress.as_ref().filter(|p| p.reconnecting) {
-                return self.render_ssh_reconnect(tab.id(), &session, progress, window, cx);
+            if session.progress.reconnecting {
+                return self.render_terminal_reconnect(tab.id(), &session, window, cx);
             }
             if matches!(session.connection_state, SessionConnectionState::Connecting)
                 || (matches!(session.connection_state, SessionConnectionState::Ready)
-                    && session.timing.finished.is_some())
-                || session.shows_ssh_failure()
+                    && session.progress.finished.is_some())
+                || session.shows_terminal_failure()
             {
                 let details = match &session.connection_state {
                     SessionConnectionState::Failed { error, .. } => {
@@ -155,11 +153,11 @@ impl SessionController {
                 return connection::render(
                     tab.id(),
                     &connection::Progress::workspace(
-                        session.timing.started,
-                        session.timing.finished,
+                        session.progress.started,
+                        session.progress.finished,
                         || session.opening_label(),
                         details.is_some(),
-                        session.ssh_progress.as_ref().is_some_and(|p| p.retry),
+                        session.progress.retry,
                     )?,
                     || session_summary(tab, &session, &self.profiles()),
                     details,
@@ -238,7 +236,7 @@ impl SessionController {
         let profile_id = profile_id.to_owned();
 
         let copy = copy_error_button(
-            SharedString::from(format!("ssh-copy-error-{tab_id}")),
+            SharedString::from(format!("session-copy-error-{tab_id}")),
             error.to_owned().into(),
             cx.entity().downgrade(),
         );
@@ -250,7 +248,7 @@ impl SessionController {
             cx,
             move |_, cx| {
                 let _ = retry_owner.update(cx, |controller, cx| {
-                    if controller.shows_ssh_failure(tab_id) {
+                    if controller.shows_terminal_failure(tab_id) {
                         controller.reconnect_session_tab(tab_id, &profile_id, false, cx);
                     }
                 });
@@ -273,7 +271,7 @@ impl SessionController {
             }
             if !session.preserved_history_popup_hidden()
                 && let SessionConnectionState::Failed { error, .. } = &session.connection_state
-                && session.is_ssh_reconnect()
+                && session.progress.reconnecting
             {
                 let profiles = self.profiles();
                 return Some(
@@ -282,11 +280,11 @@ impl SessionController {
                         owner: cx.entity().downgrade(),
                         profile_id: profiles
                             .iter()
-                            .find(|p| p.id == session.profile_id && p.is_ssh())
+                            .find(|p| p.id == session.profile_id && !p.is_remote_desktop())
                             .map(|p| p.id.clone()),
                         summary: session_summary(tab, &session, &profiles),
                         error: error.clone().into(),
-                        finished: session.timing.finished,
+                        finished: session.progress.finished,
                     }
                     .into_any_element(),
                 );
@@ -433,11 +431,10 @@ impl SessionController {
 
     // Only the pill intercepts clicks. History stays scrollable and selectable
     // while the controller blocks writes until the shell is ready again.
-    fn render_ssh_reconnect(
+    fn render_terminal_reconnect(
         &self,
         tab_id: TabId,
         session: &SessionTabState,
-        progress: &SshProgress,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
@@ -449,7 +446,7 @@ impl SessionController {
             SessionConnectionState::Reconnecting { attempt, .. } => {
                 let seconds = reconnect_delay(attempt)
                     .as_secs()
-                    .saturating_sub(session.timing.started.elapsed().as_secs())
+                    .saturating_sub(session.progress.started.elapsed().as_secs())
                     .max(1);
                 let retry = i18n::string_args(
                     "session.workspace.retry_in",
@@ -463,9 +460,9 @@ impl SessionController {
                     false,
                 )
             }
-            SessionConnectionState::Connecting => (progress.label(), false),
+            SessionConnectionState::Connecting => (session.opening_label(), false),
             SessionConnectionState::Ready => {
-                let age = session.timing.finished?.elapsed().as_secs_f32();
+                let age = session.progress.finished?.elapsed().as_secs_f32();
                 if age >= 1.6 {
                     return None;
                 }
@@ -473,7 +470,7 @@ impl SessionController {
                     opacity = ((1.6 - age) / 0.24).min(1.);
                 }
                 window.request_animation_frame();
-                (progress.label(), true)
+                (session.opening_label(), true)
             }
             _ => return None,
         };
@@ -521,7 +518,7 @@ impl SessionController {
                     })
                     .truncate()
                     .child(LiveRegion::new(
-                        SharedString::from(format!("ssh-reconnect-label-{tab_id}")),
+                        SharedString::from(format!("session-reconnect-label-{tab_id}")),
                         label,
                     )),
             );
@@ -539,19 +536,21 @@ impl SessionController {
                     )
                 })
                 .child(
-                    Button::new(SharedString::from(format!("ssh-cancel-reconnect-{tab_id}")))
-                        .ghost()
-                        .rounded_full()
-                        .size(space(32.))
-                        .p_0()
-                        .accessibility_label(stop.clone())
-                        .tooltip(stop)
-                        .child(Icon::new(AppIcon::Close).size(space(16.)))
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |controller, cx| {
-                                controller.cancel_ssh_reconnect(tab_id, cx)
-                            });
-                        }),
+                    Button::new(SharedString::from(format!(
+                        "session-cancel-reconnect-{tab_id}"
+                    )))
+                    .ghost()
+                    .rounded_full()
+                    .size(space(32.))
+                    .p_0()
+                    .accessibility_label(stop.clone())
+                    .tooltip(stop)
+                    .child(Icon::new(AppIcon::Close).size(space(16.)))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |controller, cx| {
+                            controller.cancel_terminal_reconnect(tab_id, cx)
+                        });
+                    }),
                 );
         }
         let overlay = div()
@@ -569,7 +568,7 @@ impl SessionController {
         Some(
             overlay
                 .with_animation(
-                    status_indicator_animation_id(format!("ssh-recover-{tab_id}-{ready}")),
+                    status_indicator_animation_id(format!("session-recover-{tab_id}-{ready}")),
                     list_enter_animation(),
                     move |this, t| this.opacity(opacity * t).bottom(space(14. + 6. * t)),
                 )

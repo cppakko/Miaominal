@@ -262,11 +262,6 @@ impl AppView {
 
         let tab_id = self.workspace.allocate_tab_id();
 
-        if profile.is_local() {
-            let (tab, session) = SessionController::build_local_tab(tab_id, profile, terminal);
-            return (tab.into(), session);
-        }
-
         let (tab, session) = SessionController::build_pending_tab(
             tab_id,
             profile,
@@ -448,15 +443,14 @@ impl AppView {
         self.rebind_terminal_focus_reporting(window, cx);
 
         self.restore_active_topbar_sidebar_section(cx);
-        // SSH publishes a live stage in the footer. Keep its context on the
-        // selected host, even after the shell is ready.
-        self.shell.status_message = if profile.is_ssh() {
-            String::new()
-        } else {
+        // Remote terminals publish their live connection stage in the footer.
+        self.shell.status_message = if profile.is_local() {
             i18n::string_args(
                 "session.messages.opening_tab_for",
                 &[("profile", &profile.name)],
             )
+        } else {
+            String::new()
         };
         window.focus(&self.workspace.workspace.active_pane.terminal_focus, cx);
         self.sync_terminal_focus_reporting(window, cx);
@@ -1190,7 +1184,7 @@ impl AppView {
         }
 
         if let Some(notification) = notification {
-            // Tests and opening SSH panes render their own result. Preserve history without a toast.
+            // Tests and opening terminal panes render their own result. Preserve history without a toast.
             if test_history_only
                 || matches!(notification.tone, SessionNotificationTone::Error)
                     && self.workspace.workspace.active_tab == Some(tab_id)
@@ -1198,7 +1192,7 @@ impl AppView {
                         .controllers
                         .session
                         .read(cx)
-                        .shows_ssh_error_inline(tab_id)
+                        .shows_terminal_error_inline(tab_id)
             {
                 let entry = match notification.tone {
                     SessionNotificationTone::Success => {

@@ -164,7 +164,7 @@ impl SessionController {
         cx.notify();
     }
 
-    pub(in crate::ui::features::session) fn cancel_ssh_reconnect(
+    pub(in crate::ui::features::session) fn cancel_terminal_reconnect(
         &self,
         tab_id: TabId,
         cx: &mut Context<Self>,
@@ -172,7 +172,7 @@ impl SessionController {
         let Some(mut session) = self.tab_mut(tab_id) else {
             return;
         };
-        if !session.ssh_reconnect_in_progress() {
+        if !session.terminal_reconnect_in_progress() {
             return;
         }
         session.reconnect_task = None;
@@ -226,7 +226,7 @@ impl SessionController {
                 session.commands = None;
                 session.pending_profile = Some(profile);
                 session.set_connection_state(SessionConnectionState::Connecting);
-                if !session.is_ssh_reconnect() {
+                if !session.progress.reconnecting {
                     session.terminal.push_text(&i18n::string_args(
                         "session.terminal.reconnecting_attempt_marker",
                         &[("attempt", &next_attempt.to_string())],
@@ -238,7 +238,7 @@ impl SessionController {
                     status: None,
                 });
                 session.reconnect_attempt = 0;
-                if session.is_ssh_reconnect() {
+                if session.progress.reconnecting {
                     cx.emit(AppCommand::TabStatusChanged {
                         tab_id,
                         status: i18n::string("session.workspace.reconnect_failed"),
@@ -330,7 +330,7 @@ mod tests {
                     let closed = controller.apply_session_event(id, SessionEvent::Closed, false, "studio").unwrap();
                     assert_eq!(closed.tab_status, Some(i18n::string("session.workspace.reconnecting")));
                     let session = controller.tab(id).unwrap();
-                    assert!(session.ssh_reconnect_in_progress());
+                    assert!(session.terminal_reconnect_in_progress());
                     assert!(session.is_terminal_read_only());
                     assert!(!session.uses_blocking_placeholder());
                     assert_eq!(session.reconnect_attempt, attempt);
@@ -343,8 +343,8 @@ mod tests {
                 let session = controller.tab(id).unwrap();
                 assert!(matches!(&session.connection_state, SessionConnectionState::Failed { error, .. } if error == "last error"));
                 assert!(session.reconnect_task.is_none());
-                assert!(session.is_ssh_reconnect());
-                assert_eq!(session.ssh_progress.as_ref().unwrap().label(), i18n::string("session.workspace.reconnect_failed"));
+                assert!(session.progress.reconnecting);
+                assert_eq!(session.progress.label(), i18n::string("session.workspace.reconnect_failed"));
                 drop(session);
                 controller.reconnect_session_tab(id, "studio", true, cx);
                 assert!(!controller.is_opening_terminal(id));
@@ -352,7 +352,7 @@ mod tests {
                 let session = controller.tab(id).unwrap();
                 assert!(!session.is_terminal_read_only());
                 assert_eq!(session.reconnect_attempt, 0);
-                let progress = session.ssh_progress.as_ref().unwrap();
+                let progress = &session.progress;
                 assert_eq!(progress.stage.phase, SessionPhase::Ready);
                 assert!(progress.reconnecting);
             });
@@ -375,7 +375,7 @@ mod tests {
                         session.pending_profile = None;
                         session.commands = Some(channel.connection.commands);
                     }
-                    controller.cancel_ssh_reconnect(id, cx);
+                    controller.cancel_terminal_reconnect(id, cx);
                     controller.handle_reconnect_timer(id, 1, "stale".into(), cx);
                     let session = controller.tab(id).unwrap();
                     assert_eq!(

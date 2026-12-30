@@ -1,4 +1,4 @@
-//! The exhausted SSH retry stays over the terminal, in the same position as the countdown.
+//! The exhausted terminal retry stays over the terminal, in the same position as the countdown.
 use super::{SessionController, connection, copy_error_button, opening_error_lines};
 use crate::ui::{
     assets::AppIcon,
@@ -243,7 +243,7 @@ impl Notice {
             move |_, cx| {
                 if let Some(profile) = &profile_id {
                     let _ = owner.update(cx, |controller, cx| {
-                        if controller.shows_ssh_failure(tab_id) {
+                        if controller.shows_terminal_failure(tab_id) {
                             controller.reconnect_session_tab(tab_id, profile, true, cx);
                         }
                     });
