@@ -60,6 +60,7 @@ pub struct Desktop {
     actual: bool,
     screen: Option<Screen>,
     pointer: desktop::RemotePointer,
+    remote_clipboard: Option<Zeroizing<String>>,
     metrics: Option<Rc<std::cell::RefCell<surface::Metrics>>>,
     pan: ScrollHandle,
     pan_focus: FocusHandle,
@@ -99,6 +100,7 @@ impl Desktop {
             cx.observe_window_bounds(window, Self::sync_fullscreen),
             cx.on_release(|this, cx| {
                 this.session.take();
+                this.remote_clipboard = None;
                 this.pointer.drop_app(cx);
                 if let Some(mut screen) = this.screen.take() {
                     screen.drop_all_app(cx);
@@ -139,6 +141,7 @@ impl Desktop {
             actual: false,
             screen: None,
             pointer: desktop::RemotePointer::default(),
+            remote_clipboard: None,
             metrics: None,
             pan: ScrollHandle::new(),
             pan_focus: cx.focus_handle().tab_stop(true),
@@ -252,6 +255,7 @@ impl Desktop {
         self.viewport.set(None);
         self.pan = ScrollHandle::new();
         self.metrics = None;
+        self.remote_clipboard = None;
         self.pointer.clear_window(window);
         if let Some(mut old) = self.screen.take() {
             old.drop_all_window(window);

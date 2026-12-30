@@ -37,6 +37,7 @@ impl Client {
             X11Event::KeyEvent(_) => 8,
             X11Event::PointerEvent(_) => 6,
             X11Event::Refresh | X11Event::FullRefresh => 10,
+            X11Event::CopyText(ref text) => 8 + text.len() as u64,
             _ => return Err(Failure::InputStalled),
         };
         self.inner

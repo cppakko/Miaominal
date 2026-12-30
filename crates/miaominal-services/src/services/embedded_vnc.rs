@@ -10,8 +10,8 @@ use zeroize::Zeroizing;
 
 pub use miaominal_core::profile::VncConnectionMode;
 pub use miaominal_vnc::{
-    Cursor, Failure, Frame, Frames, Input, Media, Session, SessionOptions, Status, TILE_SIZE,
-    TilePatch, Update, Updates,
+    Cursor, Failure, Frame, Frames, Input, MAX_CLIPBOARD_BYTES, Media, Session, SessionOptions,
+    Status, TILE_SIZE, TilePatch, Update, Updates,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +127,7 @@ pub enum Event {
     RequestExpired(u64),
     Image(Frame),
     Cursor(Cursor),
+    Clipboard(Zeroizing<String>),
     Failed(ConnectionFailure),
     Closed,
 }
@@ -162,6 +163,7 @@ impl Events {
                         return Some(match media {
                             Media::Image(image) => Event::Image(image),
                             Media::Cursor(cursor) => Event::Cursor(cursor),
+                            Media::Clipboard(text) => Event::Clipboard(text),
                         });
                     }
                     self.frames = None;

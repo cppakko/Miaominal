@@ -51,6 +51,7 @@ async fn state(updates: &mut Updates) -> Status {
         Update::State(status) => status,
         Update::Image(_) => panic!("unexpected frame"),
         Update::Cursor(_) => panic!("unexpected cursor"),
+        Update::Clipboard(_) => panic!("unexpected clipboard"),
     }
 }
 
@@ -301,6 +302,7 @@ async fn next_frame(updates: &mut Updates) -> Frame {
     match updates.next().await {
         Some(Update::Image(frame)) => frame,
         Some(Update::Cursor(_)) => panic!("unexpected cursor"),
+        Some(Update::Clipboard(_)) => panic!("unexpected clipboard"),
         Some(Update::State(state)) => panic!("unexpected state {state:?}"),
         None => panic!("connection closed without pixels"),
     }
@@ -645,6 +647,40 @@ async fn cursor_pseudo_encoding_decodes_bitmap_hotspot_and_empty_cursor() {
         assert_eq!((hidden.width, hidden.height), (0, 0));
         assert!(hidden.bgra.is_empty());
         expect(&mut peer, INCREMENTAL).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn clipboard_text_transfers_both_ways_and_respects_view_only() {
+    timeout(Duration::from_secs(3), async {
+        let (mut session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+        // ClientCutText -> wire message type 6.
+        session
+            .send(Input::Clipboard(Zeroizing::new("hello".into())))
+            .unwrap();
+        expect(&mut peer, &[6, 0, 0, 0, 0, 0, 0, 5, b'h', b'e', b'l', b'l', b'o']).await;
+
+        // ServerCutText (message type 3) -> Update::Clipboard.
+        peer.write_all(&[3, 0, 0, 0, 0, 0, 0, 4, b'p', b'o', b'n', b'g'])
+            .await
+            .unwrap();
+        let Some(Update::Clipboard(received)) = updates.next().await else {
+            panic!("missing server clipboard text")
+        };
+        assert_eq!(received.as_str(), "pong");
+
+        // View-only mode blocks ClientCutText.
+        session.set_view_only(true).unwrap();
+        session
+            .send(Input::Clipboard(Zeroizing::new("blocked".into())))
+            .unwrap();
+        assert!(
+            timeout(Duration::from_millis(50), peer.read_u8())
+                .await
+                .is_err()
+        );
     })
     .await
     .unwrap();

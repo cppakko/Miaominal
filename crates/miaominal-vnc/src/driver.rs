@@ -34,12 +34,14 @@ pub enum Status {
 pub enum Media {
     Image(Frame),
     Cursor(Cursor),
+    Clipboard(Zeroizing<String>),
 }
 
 pub enum Update {
     State(Status),
     Image(Frame),
     Cursor(Cursor),
+    Clipboard(Zeroizing<String>),
 }
 
 pub struct Updates {
@@ -47,21 +49,24 @@ pub struct Updates {
     frames: Frames,
 }
 
-/// A single-consumer, latest-frame and latest-cursor stream. A slow renderer
-/// cannot block status or input, and dirty tiles from unread frames are merged.
+/// A single-consumer, latest-frame, latest-cursor and latest-clipboard stream.
+/// A slow renderer cannot block status or input, and dirty tiles are merged.
 pub struct Frames {
     ready: mpsc::Receiver<()>,
     latest: Latest,
     cursor: LatestCursor,
+    clipboard: LatestClipboard,
 }
 
 type Latest = Arc<Mutex<Option<Frame>>>;
 type LatestCursor = Arc<Mutex<Option<Cursor>>>;
+type LatestClipboard = Arc<Mutex<Option<Zeroizing<String>>>>;
 
 struct Images {
     ready: mpsc::Sender<()>,
     latest: Latest,
     cursor: LatestCursor,
+    clipboard: LatestClipboard,
 }
 
 impl Images {
@@ -95,11 +100,20 @@ impl Images {
         drop(old);
         let _ = self.ready.try_send(());
     }
+
+    fn publish_clipboard(&self, text: Zeroizing<String>) {
+        let old = self.clipboard.lock().unwrap().replace(text);
+        drop(old);
+        let _ = self.ready.try_send(());
+    }
 }
 
 impl Frames {
     pub async fn next_media(&mut self) -> Option<Media> {
         loop {
+            if let Some(text) = self.clipboard.lock().unwrap().take() {
+                return Some(Media::Clipboard(text));
+            }
             if let Some(cursor) = self.cursor.lock().unwrap().take() {
                 return Some(Media::Cursor(cursor));
             }
@@ -132,6 +146,7 @@ impl Updates {
             Some(media) = self.frames.next_media() => Some(match media {
                 Media::Image(frame) => Update::Image(frame),
                 Media::Cursor(cursor) => Update::Cursor(cursor),
+                Media::Clipboard(text) => Update::Clipboard(text),
             }),
         }
     }
@@ -338,10 +353,12 @@ impl Session {
         let (notify, ready) = mpsc::channel(1);
         let latest = Latest::default();
         let cursor = LatestCursor::default();
+        let clipboard = LatestClipboard::default();
         let images = Images {
             ready: notify,
             latest: latest.clone(),
             cursor: cursor.clone(),
+            clipboard: clipboard.clone(),
         };
         runtime.spawn(async move {
             let connect = async {
@@ -409,6 +426,7 @@ impl Session {
                     ready,
                     latest,
                     cursor,
+                    clipboard,
                 },
             },
         ))
@@ -483,7 +501,13 @@ fn apply_event(
             refresh.get_or_insert(X11Event::Refresh);
             return Ok(EventOutcome::ImmediateRefresh);
         }
-        VncEvent::Bell | VncEvent::Text(_) => return Ok(EventOutcome::None),
+        VncEvent::Text(text) => {
+            if !text.is_empty() && text.len() <= crate::MAX_CLIPBOARD_BYTES {
+                images.publish_clipboard(Zeroizing::new(text));
+            }
+            return Ok(EventOutcome::None);
+        }
+        VncEvent::Bell => return Ok(EventOutcome::None),
         VncEvent::Error(reason) => {
             let lower = reason.to_ascii_lowercase();
             if lower.contains("io")

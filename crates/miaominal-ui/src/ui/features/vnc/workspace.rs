@@ -51,6 +51,7 @@ impl Incoming {
             Update::State(Status::Closed) => Event::Closed,
             Update::Image(frame) => Event::Image(frame),
             Update::Cursor(cursor) => Event::Cursor(cursor),
+            Update::Clipboard(text) => Event::Clipboard(text),
         })
     }
 }
@@ -284,6 +285,9 @@ impl Desktop {
                     cursor.bgra,
                     window,
                 );
+            }
+            Event::Clipboard(text) => {
+                self.remote_clipboard = Some(text);
             }
         }
         cx.notify();

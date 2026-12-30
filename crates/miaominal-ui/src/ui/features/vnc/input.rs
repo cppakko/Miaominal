@@ -1,7 +1,30 @@
 use super::*;
+use miaominal_core::rdp::RdpShortcuts;
 use xkeysym::{Keysym, key};
 
+fn redirect_shortcuts(mode: RdpShortcuts, fullscreen: bool) -> bool {
+    match mode {
+        RdpShortcuts::Remote => true,
+        RdpShortcuts::Local => false,
+        RdpShortcuts::Fullscreen => fullscreen,
+    }
+}
+
 impl Desktop {
+    fn redirects_shortcuts(&self) -> bool {
+        redirect_shortcuts(
+            miaominal_settings::current_settings().vnc_shortcuts,
+            self.is_immersive(),
+        )
+    }
+
+    fn local_shortcut(&self, key: &Keystroke) -> bool {
+        let m = key.modifiers;
+        !self.redirects_shortcuts()
+            && (m.control || m.alt || m.platform)
+            && !desktop::release_key(key)
+    }
+
     pub(super) fn bind_input(
         &self,
         mut area: Stateful<Div>,
@@ -54,6 +77,7 @@ impl Desktop {
         if !self.captured
             || !self.focus.is_focused(window)
             || key.is_modifier_key()
+            || self.local_shortcut(key)
             || !self.ime_marked.is_empty()
         {
             return false;
@@ -118,6 +142,14 @@ impl Desktop {
         if !self.captured {
             return;
         }
+        let m = if self.redirects_shortcuts() {
+            m
+        } else {
+            Modifiers {
+                shift: m.shift,
+                ..Default::default()
+            }
+        };
         let old = std::mem::replace(&mut self.modifiers, m);
         for (keysym, was, down) in [
             (key::Shift_L, old.shift, m.shift),
@@ -155,7 +187,7 @@ impl Desktop {
             self.leave_control(window, cx);
             return;
         }
-        if k.is_modifier_key() || (down && !self.ime_marked.is_empty()) {
+        if k.is_modifier_key() || (down && (!self.ime_marked.is_empty() || self.local_shortcut(k))) {
             return;
         }
         let id = key_identity(&k.key);
@@ -497,7 +529,22 @@ fn keysym(k: &Keystroke) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Keystroke, Modifiers, ScrollDelta, key, key_identity, keysym, point, px, wheel_steps};
+    use super::{
+        Keystroke, Modifiers, RdpShortcuts, ScrollDelta, key, key_identity, keysym, point, px,
+        redirect_shortcuts, wheel_steps,
+    };
+
+    #[test]
+    fn shortcut_routing_obeys_window_state() {
+        for fullscreen in [true, false] {
+            assert!(redirect_shortcuts(RdpShortcuts::Remote, fullscreen));
+            assert!(!redirect_shortcuts(RdpShortcuts::Local, fullscreen));
+            assert_eq!(
+                redirect_shortcuts(RdpShortcuts::Fullscreen, fullscreen),
+                fullscreen
+            );
+        }
+    }
     #[test]
     fn shifted_releases_and_high_resolution_wheels() {
         for (press, release) in [("!", "1"), ("A", "a"), ("?", "/"), (":", ";"), ("~", "`")] {

@@ -375,6 +375,7 @@ pub fn changed(a: &AppSettings, b: &AppSettings) -> bool {
         || a.embed_rdp != b.embed_rdp
         || a.vnc_actual_size != b.vnc_actual_size
         || a.vnc_view_only != b.vnc_view_only
+        || a.vnc_shortcuts != b.vnc_shortcuts
         || a.language != b.language
         || a.font_family != b.font_family
         || a.terminal_font_family != b.terminal_font_family
@@ -777,15 +778,21 @@ mod vnc_tests {
     fn desktop_defaults_are_local_and_preserved_by_sync() {
         let base: AppSettings = toml::from_str("").unwrap();
         assert!(!base.vnc_actual_size && !base.vnc_view_only);
+        assert_eq!(base.vnc_shortcuts, miaominal_core::rdp::RdpShortcuts::Remote);
         let mut local = base.clone();
         local.vnc_actual_size = true;
         assert!(changed(&base, &local));
         local.vnc_view_only = true;
+        local.vnc_shortcuts = miaominal_core::rdp::RdpShortcuts::Fullscreen;
         let synced = base.synced_settings();
         assert_eq!(local.synced_settings(), synced);
         assert!(!serde_json::to_string(&synced).unwrap().contains("vnc_"));
         let mut restored: AppSettings = toml::from_str(&toml::to_string(&local).unwrap()).unwrap();
         restored.apply_synced_settings(&synced);
         assert!(restored.vnc_actual_size && restored.vnc_view_only);
+        assert_eq!(
+            restored.vnc_shortcuts,
+            miaominal_core::rdp::RdpShortcuts::Fullscreen
+        );
     }
 }

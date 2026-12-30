@@ -634,6 +634,44 @@ fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
                             cx.notify();
                         },
                     ),
+                    SettingItem::new(
+                        i18n::string("rdp.desktop.shortcuts"),
+                        SettingField::render({
+                            let controller = settings.clone();
+                            move |options, _, cx| {
+                                use gpui_kit::component::Selectable as _;
+                                use miaominal_core::rdp::RdpShortcuts;
+                                let current = controller.read(cx).settings().vnc_shortcuts;
+                                let mut row = h_flex().gap_2().flex_wrap();
+                                for (mode, label) in [
+                                    (RdpShortcuts::Local, "rdp.desktop.on_device"),
+                                    (RdpShortcuts::Remote, "rdp.desktop.on_remote"),
+                                    (RdpShortcuts::Fullscreen, "rdp.desktop.only_fullscreen"),
+                                ] {
+                                    let controller = controller.clone();
+                                    row = row.child(
+                                        Button::new(SharedString::from(format!(
+                                            "vnc-shortcuts-{mode:?}"
+                                        )))
+                                        .label(i18n::string(label))
+                                        .ghost()
+                                        .selected(current == mode)
+                                        .disabled(options.is_disabled())
+                                        .on_click(move |_, _, cx| {
+                                            controller.update(cx, |owner, cx| {
+                                                owner
+                                                    .settings_store
+                                                    .update(|s| s.vnc_shortcuts = mode);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    );
+                                }
+                                row.into_any_element()
+                            }
+                        }),
+                    )
+                    .description(i18n::string("rdp.desktop.shortcut_hint")),
                 ]),
         );
         (ids, groups)

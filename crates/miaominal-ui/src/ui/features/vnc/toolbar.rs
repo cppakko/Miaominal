@@ -6,7 +6,12 @@ use crate::ui::{
         shell_tokens::{ShellColors, ShellMetrics, space},
     },
 };
-use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{
+    WindowExt as _,
+    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+    notification::Notification,
+};
+use miaominal_services::embedded_vnc::MAX_CLIPBOARD_BYTES;
 
 pub(super) struct Fullscreen {
     was_fullscreen: bool,
@@ -20,6 +25,8 @@ enum Action {
     Fit,
     Actual,
     CtrlAltDel,
+    SendText,
+    ReceiveText,
     Refresh,
     Disconnect,
     Reconnect,
@@ -38,6 +45,8 @@ impl Desktop {
                 cx.notify();
             }
             Action::CtrlAltDel => self.ctrl_alt_del(window, cx),
+            Action::SendText => self.send_clipboard_text(window, cx),
+            Action::ReceiveText => self.receive_clipboard_text(window, cx),
             Action::Refresh => self.send(RemoteInput::Refresh, window, cx),
             Action::Reconnect if self.profile.is_some() => {
                 self.release(window, cx);
@@ -45,6 +54,54 @@ impl Desktop {
             }
             Action::Reconnect | Action::Disconnect => self.disconnect(window, cx),
         }
+    }
+
+    fn send_clipboard_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.active || self.view_only || self.screen.is_none() {
+            return;
+        }
+        let mut entries = cx
+            .read_from_clipboard()
+            .into_iter()
+            .flat_map(ClipboardItem::into_entries);
+        let (Some(ClipboardEntry::String(text)), None) = (entries.next(), entries.next()) else {
+            window.push_notification(
+                Notification::warning(tr("rdp.desktop.local_text_only")),
+                cx,
+            );
+            return;
+        };
+        let payload = Zeroizing::new(text.into_text());
+        if payload.is_empty() {
+            window.push_notification(
+                Notification::warning(tr("rdp.desktop.local_text_only")),
+                cx,
+            );
+            return;
+        }
+        if payload.len() > MAX_CLIPBOARD_BYTES {
+            window.push_notification(Notification::warning(tr("rdp.desktop.text_too_large")), cx);
+            return;
+        }
+        self.send(RemoteInput::Clipboard(payload), window, cx);
+        if self.session.is_some() {
+            window.push_notification(Notification::info(tr("rdp.desktop.sent")), cx);
+        }
+    }
+
+    fn receive_clipboard_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.active || self.screen.is_none() {
+            return;
+        }
+        let Some(text) = self.remote_clipboard.as_ref().filter(|s| !s.is_empty()) else {
+            window.push_notification(
+                Notification::warning(tr("rdp.desktop.remote_text_only")),
+                cx,
+            );
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string((**text).clone()));
+        window.push_notification(Notification::info(tr("rdp.desktop.received")), cx);
     }
 
     pub(super) fn sync_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,6 +322,12 @@ impl Desktop {
                             .when(!view_only, |m| {
                                 m.item(item("rdp.desktop.send_ctrl_alt_del", Action::CtrlAltDel))
                             })
+                            .separator()
+                            .label(tr("rdp.desktop.clipboard_once"))
+                            .when(!view_only, |m| {
+                                m.item(item("rdp.desktop.send_text", Action::SendText))
+                            })
+                            .item(item("rdp.desktop.receive_text", Action::ReceiveText))
                             .separator()
                             .when(has_profile, |m| {
                                 m.item(item("rdp.reconnect", Action::Reconnect))

@@ -869,6 +869,8 @@ pub struct AppSettings {
     pub vnc_actual_size: bool,
     #[serde(default)]
     pub vnc_view_only: bool,
+    #[serde(default)]
+    pub vnc_shortcuts: miaominal_core::rdp::RdpShortcuts,
     #[serde(default = "default_language")]
     pub language: AppLanguage,
     #[serde(default = "default_interface_font_family")]
@@ -1140,6 +1142,7 @@ impl Default for AppSettings {
             embed_rdp: None,
             vnc_actual_size: false,
             vnc_view_only: false,
+            vnc_shortcuts: miaominal_core::rdp::RdpShortcuts::default(),
             managed_open_ssh_integration_enabled: false,
         }
     }

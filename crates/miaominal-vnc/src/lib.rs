@@ -9,4 +9,4 @@ mod metrics;
 pub use driver::{Frames, Media, Session, SessionOptions, Status, Update, Updates};
 pub use error::Failure;
 pub use framebuffer::{Cursor, Frame, TILE_SIZE, TilePatch};
-pub use input::Input;
+pub use input::{Input, MAX_CLIPBOARD_BYTES};
