@@ -1,5 +1,6 @@
 //! Serialized mutation of the application-owned proxy catalog.
 
+use crate::ui::application::persistence::Commit;
 use anyhow::Result;
 use gpui_kit::App;
 use miaominal_core::profile::SessionProfile;
@@ -7,10 +8,10 @@ use miaominal_core::proxy::ProxyProfile;
 use std::rc::Rc;
 
 pub(in crate::ui) type ProxyCommitOperation =
-    Box<dyn FnOnce(Vec<ProxyProfile>, Vec<SessionProfile>) -> Result<Vec<ProxyProfile>>>;
+    Box<dyn FnOnce(Vec<ProxyProfile>, Vec<SessionProfile>) -> Result<Vec<ProxyProfile>> + Send>;
 
 pub(in crate::ui) trait ProxyCommitter {
-    fn commit(&self, cx: &mut App, operation: ProxyCommitOperation) -> Result<Vec<ProxyProfile>>;
+    fn commit(&self, cx: &mut App, operation: ProxyCommitOperation) -> Commit<Vec<ProxyProfile>>;
 }
 
 #[derive(Clone)]
@@ -25,8 +26,9 @@ impl ProxyCommitPort {
         &self,
         cx: &mut App,
         operation: impl FnOnce(Vec<ProxyProfile>, Vec<SessionProfile>) -> Result<Vec<ProxyProfile>>
+        + Send
         + 'static,
-    ) -> Result<Vec<ProxyProfile>> {
+    ) -> Commit<Vec<ProxyProfile>> {
         self.0.commit(cx, Box::new(operation))
     }
 }

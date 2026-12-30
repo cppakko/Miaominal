@@ -87,9 +87,15 @@ mod tests {
             self.records.clone()
         }
 
-        fn commit(&self, _: &mut App, _: SnippetCommitOperation) -> Result<Vec<SnippetRecord>> {
-            self.writes.set(self.writes.get() + 1);
-            anyhow::bail!("workspace filtering must not persist snippet records")
+        fn commit(
+            &self,
+            _: &mut App,
+            _: SnippetCommitOperation,
+        ) -> crate::ui::application::persistence::Commit<Vec<SnippetRecord>> {
+            crate::ui::application::persistence::Commit::ready((|| {
+                self.writes.set(self.writes.get() + 1);
+                anyhow::bail!("workspace filtering must not persist snippet records")
+            })())
         }
     }
 

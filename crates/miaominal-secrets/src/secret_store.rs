@@ -204,6 +204,29 @@ impl SecretStore {
             .with_context(|| format!("failed to read secret for {profile_id}:{}", kind.suffix()))
     }
 
+    /// Query presence in one backend read without returning passwords to catalog callers.
+    pub fn proxy_password_flags<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<Vec<bool>> {
+        let accounts = ids
+            .map(|id| self.account(id, SecretKind::ProxyPassword))
+            .collect::<Vec<_>>();
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let refs = accounts.iter().map(String::as_str).collect::<Vec<_>>();
+        let values = self
+            .credentials
+            .get_many(&refs)
+            .map_err(Self::normalize_read_error)?;
+        anyhow::ensure!(
+            values.len() == accounts.len(),
+            "invalid credential response length"
+        );
+        Ok(values.into_iter().map(|v| v.is_some()).collect())
+    }
+
     pub fn get_profile_secrets(&self, profile_id: &str) -> Result<StoredProfileSecrets> {
         let password_account = self.account(profile_id, SecretKind::Password);
         let passphrase_account = self.account(profile_id, SecretKind::Passphrase);

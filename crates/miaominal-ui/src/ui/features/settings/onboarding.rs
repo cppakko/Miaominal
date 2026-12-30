@@ -1194,8 +1194,10 @@ mod tests {
             &self,
             _: &mut App,
             _: ProxyCommitOperation,
-        ) -> anyhow::Result<Vec<ProxyProfile>> {
-            anyhow::bail!("unused in onboarding test")
+        ) -> crate::ui::application::persistence::Commit<Vec<ProxyProfile>> {
+            crate::ui::application::persistence::Commit::ready((|| {
+                anyhow::bail!("unused in onboarding test")
+            })())
         }
     }
 

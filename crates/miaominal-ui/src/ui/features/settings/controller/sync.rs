@@ -18,6 +18,7 @@ enum ManualSyncGate {
     Ready,
 }
 
+#[derive(Default)]
 pub(in crate::ui) struct LocalVaultSyncSecretInputs {
     pub(in crate::ui) github_token: String,
     pub(in crate::ui) webdav_password: String,
@@ -771,6 +772,15 @@ impl SettingsController {
         let popup = PendingSyncProviderConfigPopupState { provider };
         self.overlay_revisions.begin("sync-provider-config");
         self.sync_provider_config_popup = Some(popup);
+        match provider {
+            SyncProvider::GithubGist => {
+                self.fetch_secret(SecretRevealTarget::SyncGithubToken, false, window, cx)
+            }
+            SyncProvider::WebDav => {
+                self.fetch_secret(SecretRevealTarget::SyncWebdavPassword, false, window, cx)
+            }
+            SyncProvider::None => {}
+        }
         match provider {
             SyncProvider::GithubGist => self
                 .forms
@@ -1564,7 +1574,7 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let inputs = Self::load_sync_secret_inputs(&self.sync.sync_engine);
+        let inputs = LocalVaultSyncSecretInputs::default();
         self.apply_sync_secret_inputs(inputs, window, cx);
     }
 

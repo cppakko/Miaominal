@@ -226,33 +226,49 @@ impl SettingsController {
 
         let service = ProxyService::new(self.proxy_store.clone(), self.secrets.clone());
         let saved_proxy_id = draft.proxy().id.clone();
-        let matches_editor = draft.editor_revision()
-            == self.overlay_revisions.current("proxy-config")
-            && self.proxy_config_popup.is_some();
-        let (proxy, password_update, requires_existing_target) = draft.into_parts();
-        match self.proxy_commit.commit(cx, move |mut proxies, _| {
-            if requires_existing_target && !proxies.iter().any(|current| current.id == proxy.id) {
-                anyhow::bail!("proxy was deleted while its editor was waiting for vault unlock");
-            }
-            service.upsert(&mut proxies, proxy, password_update)?;
-            Ok(proxies)
-        }) {
-            Ok(proxies) => {
-                self.proxies = proxies;
-                if matches_editor {
-                    self.refresh_proxy_management_select(Some(&saved_proxy_id), window, cx);
-                    self.close_proxy_config_popup(window, cx);
-                } else {
-                    self.refresh_proxy_management_select(None, window, cx);
-                }
-                cx.emit(AppCommand::ProxiesChanged);
-                cx.emit(AppCommand::Feedback(i18n::string(
-                    "settings.proxies.messages.saved",
-                )));
-            }
-            Err(error) => self.notify_proxy_save_failure(&error, window, cx),
+        if self.proxy_saving {
+            return;
         }
-        cx.notify();
+        self.proxy_saving = true;
+        let revision = draft.editor_revision();
+        let (proxy, password_update, requires_existing_target) = draft.into_parts();
+        self.proxy_commit
+            .commit(cx, move |mut proxies, _| {
+                if requires_existing_target && !proxies.iter().any(|current| current.id == proxy.id)
+                {
+                    anyhow::bail!(
+                        "proxy was deleted while its editor was waiting for vault unlock"
+                    );
+                }
+                service.upsert(&mut proxies, proxy, password_update)?;
+                Ok(proxies)
+            })
+            .in_window(self, window, cx, move |owner, result, window, cx| {
+                owner.proxy_saving = false;
+                let matches_editor = revision == owner.overlay_revisions.current("proxy-config")
+                    && owner.proxy_config_popup.is_some();
+                match result {
+                    Ok(proxies) => {
+                        owner.proxies = proxies;
+                        if matches_editor {
+                            owner.refresh_proxy_management_select(
+                                Some(&saved_proxy_id),
+                                window,
+                                cx,
+                            );
+                            owner.close_proxy_config_popup(window, cx);
+                        } else {
+                            owner.refresh_proxy_management_select(None, window, cx);
+                        }
+                        cx.emit(AppCommand::ProxiesChanged);
+                        cx.emit(AppCommand::Feedback(i18n::string(
+                            "settings.proxies.messages.saved",
+                        )));
+                    }
+                    Err(error) => owner.notify_proxy_save_failure(&error, window, cx),
+                }
+                cx.notify();
+            });
     }
 
     fn proxy_save_draft(
@@ -427,24 +443,28 @@ impl SettingsController {
     ) {
         let service = ProxyService::new(self.proxy_store.clone(), self.secrets.clone());
         let proxy_id = proxy_id.to_string();
-        match self.proxy_commit.commit(cx, move |mut proxies, profiles| {
-            service.delete(&mut proxies, &proxy_id, &profiles)?;
-            Ok(proxies)
-        }) {
-            Ok(proxies) => {
-                self.proxies = proxies;
-                self.refresh_proxy_management_select(None, window, cx);
-                cx.emit(AppCommand::ProxiesChanged);
-                cx.emit(AppCommand::Feedback(i18n::string(
-                    "settings.proxies.messages.deleted",
-                )));
-            }
-            Err(error) => cx.emit(AppCommand::Feedback(format!(
-                "{}: {error:#}",
-                i18n::string("settings.proxies.messages.delete_failed")
-            ))),
-        }
-        cx.notify();
+        self.proxy_commit
+            .commit(cx, move |mut proxies, profiles| {
+                service.delete(&mut proxies, &proxy_id, &profiles)?;
+                Ok(proxies)
+            })
+            .in_window(self, window, cx, move |owner, result, window, cx| {
+                match result {
+                    Ok(proxies) => {
+                        owner.proxies = proxies;
+                        owner.refresh_proxy_management_select(None, window, cx);
+                        cx.emit(AppCommand::ProxiesChanged);
+                        cx.emit(AppCommand::Feedback(i18n::string(
+                            "settings.proxies.messages.deleted",
+                        )));
+                    }
+                    Err(error) => cx.emit(AppCommand::Feedback(format!(
+                        "{}: {error:#}",
+                        i18n::string("settings.proxies.messages.delete_failed")
+                    ))),
+                }
+                cx.notify();
+            });
     }
 }
 

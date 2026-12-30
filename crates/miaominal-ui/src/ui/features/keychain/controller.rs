@@ -101,7 +101,7 @@ pub(in crate::ui) struct KeychainController {
     managed_key_query: ManagedKeyQueryPort,
     managed_key_commit: ManagedKeyCommitPort,
     pub(super) generation_task: Option<gpui_kit::Task<()>>,
-    pub(super) import_task: Option<gpui_kit::Task<()>>,
+    pub(super) import_in_progress: bool,
     pub(super) deploy_task: Option<gpui_kit::Task<()>>,
     overlay_revisions: OverlayRevisionState,
 }
@@ -368,7 +368,7 @@ impl KeychainController {
             managed_key_query: args.managed_key_query,
             managed_key_commit: args.managed_key_commit,
             generation_task: None,
-            import_task: None,
+            import_in_progress: false,
             deploy_task: None,
             overlay_revisions: OverlayRevisionState::default(),
         }

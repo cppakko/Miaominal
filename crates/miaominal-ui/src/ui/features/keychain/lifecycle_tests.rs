@@ -54,17 +54,19 @@ impl ManagedKeyCommitter for Rc<CatalogFixture> {
         &self,
         _: &mut App,
         operation: ManagedKeyCommitOperation,
-    ) -> Result<Vec<ManagedKeyRecord>> {
-        if self.fail.get() {
-            anyhow::bail!("catalog persistence unavailable");
-        }
-        let current = self.store.borrow().as_ref().unwrap().load()?;
-        let keys = operation(current)?;
-        if keys != *self.keys.borrow() {
-            self.keys.replace(keys.clone());
-            self.commits.set(self.commits.get() + 1);
-        }
-        Ok(keys)
+    ) -> crate::ui::application::persistence::Commit<Vec<ManagedKeyRecord>> {
+        crate::ui::application::persistence::Commit::ready((|| {
+            if self.fail.get() {
+                anyhow::bail!("catalog persistence unavailable");
+            }
+            let current = self.store.borrow().as_ref().unwrap().load()?;
+            let keys = operation(current)?;
+            if keys != *self.keys.borrow() {
+                self.keys.replace(keys.clone());
+                self.commits.set(self.commits.get() + 1);
+            }
+            Ok(keys)
+        })())
     }
 }
 

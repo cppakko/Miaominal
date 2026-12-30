@@ -37,6 +37,10 @@ impl<T: 'static> Commit<T> {
     pub fn map<U: 'static>(self, f: impl FnOnce(T) -> Result<U> + 'static) -> Commit<U> {
         Commit(async move { self.0.await.and_then(f) }.boxed_local())
     }
+    #[cfg(test)]
+    pub fn immediate_for_test(self) -> Result<T> {
+        self.0.now_or_never().expect("fixture is synchronous")
+    }
     pub async fn result(self) -> Result<T> {
         self.0.await
     }

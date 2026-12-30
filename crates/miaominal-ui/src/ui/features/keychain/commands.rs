@@ -139,11 +139,6 @@ fn managed_key_generation_result_for_editor(
     result.map(Some)
 }
 
-struct PreparedManagedKeyImport {
-    private_key_material: String,
-    public_key_material: String,
-}
-
 impl KeychainController {
     fn keychain_service(&self) -> Option<KeychainService> {
         self.keychain_store.clone().map(|store| {
@@ -420,86 +415,102 @@ impl KeychainController {
 
     pub(in crate::ui) fn refresh_keychain_data(&mut self, cx: &mut Context<Self>) {
         if let Some(service) = self.keychain_service() {
-            match service.refresh_data() {
-                Ok(snapshot) => {
-                    self.managed_keys = snapshot.managed_keys;
-                    self.agent_identities = snapshot.agent_identities;
-                    if let Some(error) = snapshot.agent_scan_error {
-                        let managed_count = self.managed_keys.len().to_string();
-                        let managed_keys_label = keychain_managed_key_noun(self.managed_keys.len());
-                        self.status_message = i18n::string_args(
-                            "keychain.messages.loaded_agent_scan_failed",
-                            &[
-                                ("managed_count", &managed_count),
-                                ("managed_keys_label", &managed_keys_label),
-                                ("error", &error),
-                            ],
-                        );
-                    } else {
-                        let managed_count = self.managed_keys.len().to_string();
-                        let managed_keys_label = keychain_managed_key_noun(self.managed_keys.len());
-                        let agent_count = self.agent_identities.len().to_string();
+            crate::ui::application::persistence::read(cx, move || service.refresh_data()).on_mut(
+                self,
+                cx,
+                |owner, result, cx| {
+                    match result {
+                        Ok(snapshot) => {
+                            owner.managed_keys = snapshot.managed_keys;
+                            owner.agent_identities = snapshot.agent_identities;
+                            if let Some(error) = snapshot.agent_scan_error {
+                                let managed_count = owner.managed_keys.len().to_string();
+                                let managed_keys_label =
+                                    keychain_managed_key_noun(owner.managed_keys.len());
+                                owner.status_message = i18n::string_args(
+                                    "keychain.messages.loaded_agent_scan_failed",
+                                    &[
+                                        ("managed_count", &managed_count),
+                                        ("managed_keys_label", &managed_keys_label),
+                                        ("error", &error),
+                                    ],
+                                );
+                            } else {
+                                let managed_count = owner.managed_keys.len().to_string();
+                                let managed_keys_label =
+                                    keychain_managed_key_noun(owner.managed_keys.len());
+                                let agent_count = owner.agent_identities.len().to_string();
+                                let agent_identities_label =
+                                    keychain_agent_identity_noun(owner.agent_identities.len());
+                                owner.status_message = i18n::string_args(
+                                    "keychain.messages.loaded",
+                                    &[
+                                        ("managed_count", &managed_count),
+                                        ("managed_keys_label", &managed_keys_label),
+                                        ("agent_count", &agent_count),
+                                        ("agent_identities_label", &agent_identities_label),
+                                    ],
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            owner.managed_keys.clear();
+                            owner.agent_identities.clear();
+                            let error = error.to_string();
+                            owner.status_message = i18n::string_args(
+                                "keychain.messages.load_failed",
+                                &[("error", &error)],
+                            );
+                            cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
+                            cx.notify();
+                            return;
+                        }
+                    }
+
+                    cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
+                    cx.notify();
+                },
+            );
+        } else {
+            let rt = self.runtime.clone();
+            crate::ui::application::persistence::read(cx, move || {
+                Ok(rt.block_on(miaominal_ssh::list_local_agent_identities())?)
+            })
+            .on_mut(self, cx, |owner, result, cx| {
+                owner.managed_keys.clear();
+                match result {
+                    Ok(identities) => {
+                        owner.agent_identities = identities;
+                        let agent_count = owner.agent_identities.len().to_string();
                         let agent_identities_label =
-                            keychain_agent_identity_noun(self.agent_identities.len());
-                        self.status_message = i18n::string_args(
+                            keychain_agent_identity_noun(owner.agent_identities.len());
+                        owner.status_message = i18n::string_args(
                             "keychain.messages.loaded",
                             &[
-                                ("managed_count", &managed_count),
-                                ("managed_keys_label", &managed_keys_label),
+                                ("managed_count", "0"),
+                                ("managed_keys_label", &keychain_managed_key_noun(0)),
                                 ("agent_count", &agent_count),
                                 ("agent_identities_label", &agent_identities_label),
                             ],
                         );
                     }
+                    Err(error) => {
+                        owner.agent_identities.clear();
+                        owner.status_message = i18n::string_args(
+                            "keychain.messages.loaded_agent_scan_failed",
+                            &[
+                                ("managed_count", "0"),
+                                ("managed_keys_label", &keychain_managed_key_noun(0)),
+                                ("error", &error.to_string()),
+                            ],
+                        );
+                    }
                 }
-                Err(error) => {
-                    self.managed_keys.clear();
-                    self.agent_identities.clear();
-                    let error = error.to_string();
-                    self.status_message =
-                        i18n::string_args("keychain.messages.load_failed", &[("error", &error)]);
-                    cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            self.managed_keys.clear();
-            match self
-                .runtime
-                .block_on(miaominal_ssh::list_local_agent_identities())
-            {
-                Ok(identities) => {
-                    self.agent_identities = identities;
-                    let agent_count = self.agent_identities.len().to_string();
-                    let agent_identities_label =
-                        keychain_agent_identity_noun(self.agent_identities.len());
-                    self.status_message = i18n::string_args(
-                        "keychain.messages.loaded",
-                        &[
-                            ("managed_count", "0"),
-                            ("managed_keys_label", &keychain_managed_key_noun(0)),
-                            ("agent_count", &agent_count),
-                            ("agent_identities_label", &agent_identities_label),
-                        ],
-                    );
-                }
-                Err(error) => {
-                    self.agent_identities.clear();
-                    self.status_message = i18n::string_args(
-                        "keychain.messages.loaded_agent_scan_failed",
-                        &[
-                            ("managed_count", "0"),
-                            ("managed_keys_label", &keychain_managed_key_noun(0)),
-                            ("error", &error.to_string()),
-                        ],
-                    );
-                }
-            }
-        }
 
-        cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
-        cx.notify();
+                cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
+                cx.notify();
+            });
+        }
     }
 
     pub(in crate::ui) fn request_managed_key_delete(
@@ -610,38 +621,42 @@ impl KeychainController {
         };
         let key_id = pending.key_id.clone();
         let new_name_for_commit = new_name.clone();
-        match self.managed_key_commit.commit(cx, move |mut keys| {
-            apply_managed_key_rename(&mut keys, &key_id, &new_name_for_commit)
-                .ok_or_else(|| anyhow!("managed key not found"))?;
-            service.persist_keys(&keys)?;
-            Ok(keys)
-        }) {
-            Ok(keys) => self.managed_keys = keys,
-            Err(error) => {
-                let message = i18n::string_args(
-                    "keychain.messages.rename_failed",
-                    &[("error", &error.to_string())],
-                );
-                self.notify_validation_failure_in_window(
-                    window,
-                    ValidationNotificationKind::InvalidInput,
-                    message,
-                    cx,
-                );
-                return;
-            }
-        }
+        self.managed_key_commit
+            .commit(cx, move |mut keys| {
+                apply_managed_key_rename(&mut keys, &key_id, &new_name_for_commit)
+                    .ok_or_else(|| anyhow!("managed key not found"))?;
+                service.persist_keys(&keys)?;
+                Ok(keys)
+            })
+            .in_window(self, window, cx, move |owner, result, window, cx| {
+                match result {
+                    Ok(keys) => owner.managed_keys = keys,
+                    Err(error) => {
+                        let message = i18n::string_args(
+                            "keychain.messages.rename_failed",
+                            &[("error", &error.to_string())],
+                        );
+                        owner.notify_validation_failure_in_window(
+                            window,
+                            ValidationNotificationKind::InvalidInput,
+                            message,
+                            cx,
+                        );
+                        return;
+                    }
+                }
 
-        self.pending_managed_key_rename = None;
-        cx.emit(AppCommand::OverlayDismissed(self.overlay_snapshot(
-            KeychainOverlay::ManagedKeyRename(pending),
-            cx.entity(),
-            cx,
-        )));
-        self.status_message =
-            i18n::string_args("keychain.messages.renamed", &[("name", &new_name)]);
-        cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
-        cx.notify();
+                owner.pending_managed_key_rename = None;
+                cx.emit(AppCommand::OverlayDismissed(owner.overlay_snapshot(
+                    KeychainOverlay::ManagedKeyRename(pending),
+                    cx.entity(),
+                    cx,
+                )));
+                owner.status_message =
+                    i18n::string_args("keychain.messages.renamed", &[("name", &new_name)]);
+                cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Reloaded));
+                cx.notify();
+            });
     }
 
     pub(in crate::ui) fn generate_managed_key(
@@ -838,7 +853,7 @@ impl KeychainController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.import_task.is_some() {
+        if self.import_in_progress {
             return;
         }
         let Some(request) = self.build_managed_key_import_request(cx) else {
@@ -914,7 +929,7 @@ impl KeychainController {
         cx: &mut Context<Self>,
     ) {
         if !self.editor_matches_revision(request.editor_revision(), KeychainEditorMode::Import)
-            || self.import_task.is_some()
+            || self.import_in_progress
         {
             return;
         }
@@ -938,135 +953,103 @@ impl KeychainController {
             cx.notify();
             return;
         };
+        let Some(service) = self.keychain_service() else {
+            return;
+        };
+        self.import_in_progress = true;
         let request_for_worker = request.clone();
-        // The worker only reads and normalizes. Durable writes run against the
-        // application's current catalog on the GPUI commit path.
-        let worker = cx.background_executor().spawn(async move {
-            let material = match request_for_worker.private_key_material() {
-                Some(material) => material.to_string(),
-                None => fs::read_to_string(request_for_worker.import_path().unwrap_or_default())?,
-            };
-            let (record, private_key_material) = store.import_private_key(
-                &[],
-                "",
-                request_for_worker.source(),
-                &material,
-                request_for_worker.public_key_material(),
-                request_for_worker.passphrase(),
-            )?;
-            Ok(PreparedManagedKeyImport {
-                private_key_material,
-                public_key_material: record.public_key,
-            })
-        });
-        let notification_window = window.window_handle();
-        self.import_task = Some(cx.spawn(async move |this, cx| {
-            let result: Result<PreparedManagedKeyImport> = worker.await;
-            let result = std::rc::Rc::new(std::cell::RefCell::new(Some(result)));
-            let result_for_window = result.clone();
-            let request_without_window = request.clone();
-            let this_for_window = this.clone();
-            let update_result = notification_window.update(cx, move |_, window, cx| {
-                if let Some(result) = result_for_window.borrow_mut().take() {
-                    let _ = this_for_window.update(cx, |this, cx| {
-                        this.finish_managed_key_import(request, result, Some(window), cx);
-                    });
-                }
-            });
-            if update_result.is_err()
-                && let Some(result) = result.borrow_mut().take()
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.finish_managed_key_import(request_without_window, result, None, cx);
-                });
-            }
-        }));
-    }
-
-    fn finish_managed_key_import(
-        &mut self,
-        request: ManagedKeyImportRequest,
-        result: Result<PreparedManagedKeyImport>,
-        window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) {
-        self.import_task = None;
-        let result = result.and_then(|prepared| {
-            let service = self
-                .keychain_service()
-                .ok_or_else(|| anyhow!("managed key storage unavailable"))?;
-            let imported_record = std::rc::Rc::new(std::cell::RefCell::new(None));
-            let record_for_commit = imported_record.clone();
-            let request_for_commit = request.clone();
-            let next = self.managed_key_commit.commit(cx, move |mut keys| {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        self.managed_key_commit
+            .commit(cx, move |mut keys| {
+                let material = match request_for_worker.private_key_material() {
+                    Some(material) => material.to_string(),
+                    None => {
+                        fs::read_to_string(request_for_worker.import_path().unwrap_or_default())?
+                    }
+                };
+                let (record, private_key_material) = store.import_private_key(
+                    &[],
+                    "",
+                    request_for_worker.source(),
+                    &material,
+                    request_for_worker.public_key_material(),
+                    request_for_worker.passphrase(),
+                )?;
                 let name = resolve_managed_key_import_name(
                     &keys,
-                    request_for_commit.requested_name(),
-                    request_for_commit.import_path().unwrap_or_default(),
-                    request_for_commit.private_key_material().is_some(),
-                    request_for_commit.source(),
-                    request_for_commit.default_import_name(),
-                    request_for_commit.default_generated_name(),
+                    request_for_worker.requested_name(),
+                    request_for_worker.import_path().unwrap_or_default(),
+                    request_for_worker.private_key_material().is_some(),
+                    request_for_worker.source(),
+                    request_for_worker.default_import_name(),
+                    request_for_worker.default_generated_name(),
                 );
                 let imported = service.import_and_persist_key(
                     &keys,
                     name,
-                    request_for_commit.source(),
-                    &prepared.private_key_material,
-                    Some(&prepared.public_key_material),
+                    request_for_worker.source(),
+                    &private_key_material,
+                    Some(&record.public_key),
                     None,
                 )?;
-                *record_for_commit.borrow_mut() = Some(imported.record.clone());
+                let _ = tx.send(imported.record.clone());
                 keys.push(imported.record);
                 Ok(keys)
-            })?;
-            self.managed_keys = next;
-            let record = imported_record
-                .borrow_mut()
-                .take()
-                .ok_or_else(|| anyhow!("managed key import returned no record"))?;
-            Ok(record)
-        });
-        match result {
-            Ok(record) => {
-                if self
-                    .editor_matches_revision(request.editor_revision(), KeychainEditorMode::Import)
-                {
-                    if let Some(window) = window {
-                        self.clear_keychain_inputs(window, cx);
+            })
+            .in_window(self, window, cx, move |owner, result, window, cx| {
+                let window = Some(window);
+                owner.import_in_progress = false;
+                let result = result.and_then(|keys| {
+                    owner.managed_keys = keys;
+                    Ok(rx.try_recv()?)
+                });
+                match result {
+                    Ok(record) => {
+                        if owner.editor_matches_revision(
+                            request.editor_revision(),
+                            KeychainEditorMode::Import,
+                        ) {
+                            if let Some(window) = window {
+                                owner.clear_keychain_inputs(window, cx);
+                            }
+                            owner.editor_open = false;
+                            cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                        }
+                        owner.status_message = i18n::string_args(
+                            "keychain.messages.imported",
+                            &[("summary", &record.summary())],
+                        );
+                        cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Added));
                     }
-                    self.editor_open = false;
-                    cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                    Err(error) => {
+                        let message = i18n::string_args(
+                            "keychain.messages.import_failed",
+                            &[("error", &error.to_string())],
+                        );
+                        if owner.editor_matches_revision(
+                            request.editor_revision(),
+                            KeychainEditorMode::Import,
+                        ) {
+                            owner.report_editor_error(
+                                ValidationNotificationKind::InvalidInput,
+                                message,
+                                cx,
+                            );
+                        } else if let Some(window) = window {
+                            owner.notify_validation_failure_in_window(
+                                window,
+                                ValidationNotificationKind::InvalidInput,
+                                message,
+                                cx,
+                            );
+                        } else {
+                            owner.status_message = message.clone();
+                            cx.emit(AppCommand::Feedback(message));
+                        }
+                    }
                 }
-                self.status_message = i18n::string_args(
-                    "keychain.messages.imported",
-                    &[("summary", &record.summary())],
-                );
-                cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Added));
-            }
-            Err(error) => {
-                let message = i18n::string_args(
-                    "keychain.messages.import_failed",
-                    &[("error", &error.to_string())],
-                );
-                if self
-                    .editor_matches_revision(request.editor_revision(), KeychainEditorMode::Import)
-                {
-                    self.report_editor_error(ValidationNotificationKind::InvalidInput, message, cx);
-                } else if let Some(window) = window {
-                    self.notify_validation_failure_in_window(
-                        window,
-                        ValidationNotificationKind::InvalidInput,
-                        message,
-                        cx,
-                    );
-                } else {
-                    self.status_message = message.clone();
-                    cx.emit(AppCommand::Feedback(message));
-                }
-            }
-        }
-        cx.notify();
+                cx.notify();
+            });
     }
 
     pub(in crate::ui) fn deploy_managed_key(&mut self, cx: &mut Context<Self>) {
@@ -1319,7 +1302,7 @@ impl KeychainController {
     pub(in crate::ui) fn delete_managed_key(
         &mut self,
         key_id: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(service) = self.keychain_service() else {
@@ -1328,49 +1311,52 @@ impl KeychainController {
             return;
         };
 
-        let removed_record = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let removed_for_commit = removed_record.clone();
+        let (removed_for_commit, mut removed_record) = tokio::sync::oneshot::channel();
         let key_id = key_id.to_string();
-        match self.managed_key_commit.commit(cx, move |mut keys| {
-            *removed_for_commit.borrow_mut() =
-                service.delete_and_persist_key(&mut keys, &key_id)?;
-            Ok(keys)
-        }) {
-            Ok(keys) => self.managed_keys = keys,
-            Err(error) => {
-                self.status_message = i18n::string_args(
-                    "keychain.messages.removed_locally_save_failed",
-                    &[("error", &error.to_string())],
-                );
+        self.managed_key_commit
+            .commit(cx, move |mut keys| {
+                let _ =
+                    removed_for_commit.send(service.delete_and_persist_key(&mut keys, &key_id)?);
+                Ok(keys)
+            })
+            .in_window(self, window, cx, move |owner, result, _window, cx| {
+                match result {
+                    Ok(keys) => owner.managed_keys = keys,
+                    Err(error) => {
+                        owner.status_message = i18n::string_args(
+                            "keychain.messages.removed_locally_save_failed",
+                            &[("error", &error.to_string())],
+                        );
+                        cx.notify();
+                        return;
+                    }
+                }
+                let Some(removed) = removed_record.try_recv().ok().flatten() else {
+                    owner.status_message = i18n::string("keychain.messages.not_found");
+                    cx.notify();
+                    return;
+                };
+                let removed_id = removed.id.clone();
+
+                if matches!(
+                    owner.editor_mode,
+                    KeychainEditorMode::ManagedDetails | KeychainEditorMode::Deploy
+                ) && owner.editor_item_id.as_deref() == Some(removed.id.as_str())
+                {
+                    owner.editor_item_id = None;
+                    owner.editor_mode = KeychainEditorMode::Import;
+                    owner.editor_open = false;
+                    cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                }
+
+                let summary = removed.summary();
+                owner.status_message =
+                    i18n::string_args("keychain.messages.removed", &[("summary", &summary)]);
+                cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Removed {
+                    key_id: removed_id,
+                }));
                 cx.notify();
-                return;
-            }
-        }
-        let Some(removed) = removed_record.borrow_mut().take() else {
-            self.status_message = i18n::string("keychain.messages.not_found");
-            cx.notify();
-            return;
-        };
-        let removed_id = removed.id.clone();
-
-        if matches!(
-            self.editor_mode,
-            KeychainEditorMode::ManagedDetails | KeychainEditorMode::Deploy
-        ) && self.editor_item_id.as_deref() == Some(removed.id.as_str())
-        {
-            self.editor_item_id = None;
-            self.editor_mode = KeychainEditorMode::Import;
-            self.editor_open = false;
-            cx.emit(AppCommand::SidebarEditorStateChanged(None));
-        }
-
-        let summary = removed.summary();
-        self.status_message =
-            i18n::string_args("keychain.messages.removed", &[("summary", &summary)]);
-        cx.emit(AppCommand::ManagedKeysChanged(ManagedKeysChange::Removed {
-            key_id: removed_id,
-        }));
-        cx.notify();
+            });
     }
 }
 

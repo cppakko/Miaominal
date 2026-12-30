@@ -1,3 +1,4 @@
+use crate::ui::application::persistence::Commit;
 use std::rc::Rc;
 
 use gpui_kit::App;
@@ -45,16 +46,13 @@ impl std::fmt::Debug for SnippetSaveSubmission {
 }
 
 pub(crate) type SnippetCommitOperation =
-    Box<dyn FnOnce(Vec<SnippetRecord>) -> anyhow::Result<Vec<SnippetRecord>>>;
+    Box<dyn FnOnce(Vec<SnippetRecord>) -> anyhow::Result<Vec<SnippetRecord>> + Send>;
 
 /// Access to committed snippet data; mutations persist before source adoption.
 pub(crate) trait SnippetCatalog {
     fn snapshot(&self, cx: &App) -> Vec<SnippetRecord>;
-    fn commit(
-        &self,
-        cx: &mut App,
-        operation: SnippetCommitOperation,
-    ) -> anyhow::Result<Vec<SnippetRecord>>;
+    fn commit(&self, cx: &mut App, operation: SnippetCommitOperation)
+    -> Commit<Vec<SnippetRecord>>;
 }
 
 #[derive(Clone)]
@@ -70,8 +68,10 @@ impl SnippetCatalogPort {
     pub(crate) fn commit(
         &self,
         cx: &mut App,
-        operation: impl FnOnce(Vec<SnippetRecord>) -> anyhow::Result<Vec<SnippetRecord>> + 'static,
-    ) -> anyhow::Result<Vec<SnippetRecord>> {
+        operation: impl FnOnce(Vec<SnippetRecord>) -> anyhow::Result<Vec<SnippetRecord>>
+        + Send
+        + 'static,
+    ) -> Commit<Vec<SnippetRecord>> {
         self.0.commit(cx, Box::new(operation))
     }
 }

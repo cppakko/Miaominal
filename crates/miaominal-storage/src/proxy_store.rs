@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use miaominal_core::proxy::ProxyProfile;
 use miaominal_paths::{self as paths, atomic_write};
-use miaominal_secrets::{SecretKind, SecretStore};
+use miaominal_secrets::SecretStore;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
@@ -49,16 +49,14 @@ impl ProxyStore {
             .map(|content| self.parse(&content))
             .transpose()?
             .unwrap_or_default();
-        for proxy in &mut proxies {
-            match secrets.get(&proxy.id, SecretKind::ProxyPassword) {
-                Ok(password) => proxy.has_stored_password = password.is_some(),
-                Err(error) if SecretStore::is_locked_error(&error) => {
-                    // Keep the serialized last-known state while the vault is unavailable.
-                    // Proxy metadata must remain usable and must never disappear merely because
-                    // its separately stored credential cannot currently be inspected.
+        match secrets.proxy_password_flags(proxies.iter().map(|p| p.id.as_str())) {
+            Ok(flags) => {
+                for (proxy, stored) in proxies.iter_mut().zip(flags) {
+                    proxy.has_stored_password = stored;
                 }
-                Err(error) => return Err(error),
             }
+            Err(error) if SecretStore::is_locked_error(&error) => {} // Keep serialized flags.
+            Err(error) => return Err(error),
         }
         Ok(proxies)
     }

@@ -725,6 +725,7 @@ pub(in crate::ui) struct SettingsController {
     ai_provider_popup: Option<PendingAiProviderPopupState>,
     web_search_config_popup: Option<PendingWebSearchConfigPopupState>,
     sync_provider_config_popup: Option<PendingSyncProviderConfigPopupState>,
+    proxy_saving: bool,
     proxy_config_popup: Option<PendingProxyConfigPopupState>,
     local_vault_passphrase_popup: Option<LocalVaultPassphrasePopupMode>,
     ai_provider_save_in_progress: bool,
@@ -780,16 +781,9 @@ impl SettingsController {
         if show_onboarding {
             onboarding::preload_artwork(cx);
         }
-        let sync_secrets = sync_engine
-            .config_store
-            .get_secrets()
-            .unwrap_or_else(|error| {
-                log::warn!("failed to load sync secrets from credential store: {error:?}");
-                Default::default()
-            });
-        let sync_github_token = sync_secrets.github_token.unwrap_or_default();
-        let sync_webdav_password = sync_secrets.webdav_password.unwrap_or_default();
-        let sync_passphrase = sync_secrets.passphrase.unwrap_or_default();
+        let sync_github_token = String::new();
+        let sync_webdav_password = String::new();
+        let sync_passphrase = String::new();
         let sync_passphrase_configured = sync_engine.config_store.config.has_passphrase;
 
         let language_options = language_select_options();
@@ -2105,6 +2099,7 @@ impl SettingsController {
             web_search_config_popup: None,
             sync_provider_config_popup: None,
             proxy_config_popup: None,
+            proxy_saving: false,
             local_vault_passphrase_popup: None,
             ai_provider_save_in_progress: false,
             ai_provider_test_in_progress: false,
@@ -3971,18 +3966,6 @@ impl SettingsController {
         self.ssh_bridge_service
             .replace_secrets(self.secrets.clone());
         self.local_vault_status = local_vault_status;
-        if let Some(proxy_store) = &self.proxy_store {
-            match proxy_store.load(&self.secrets) {
-                Ok(proxies) if proxies != self.proxies => {
-                    self.proxies = proxies.clone();
-                    cx.emit(AppCommand::ProxiesChanged);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    log::warn!("failed to refresh proxies after credentials changed: {error:?}");
-                }
-            }
-        }
         cx.notify();
     }
 }

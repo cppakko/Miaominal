@@ -393,40 +393,18 @@ impl SettingsController {
             }
         };
         let (mut provider, mut api_key, _, _, _) = draft.into_parts();
-        if api_key.is_empty() && provider.has_api_key {
-            match self.secrets.get(&provider.id, SecretKind::AiProviderApiKey) {
-                Ok(stored) => api_key = stored.unwrap_or_default(),
-                Err(error) => {
-                    self.ai_provider_test_status = Some((
-                        false,
-                        i18n::string_args(
-                            "settings.ai_providers.test_connection.failed",
-                            &[("error", &error.to_string())],
-                        ),
-                    ));
-                    cx.notify();
-                    return;
-                }
+        let secrets = self.secrets.clone();
+        let client = crate::ui::application::persistence::read(cx, move || {
+            if api_key.is_empty() && provider.has_api_key {
+                api_key = secrets
+                    .get(&provider.id, SecretKind::AiProviderApiKey)?
+                    .unwrap_or_default();
             }
-        }
-        provider.max_tokens = Some(1);
-        let client = match miaominal_agent::model::ModelProfile::from_provider(&provider, api_key)
-            .and_then(miaominal_agent::model::client_for)
-        {
-            Ok(client) => client,
-            Err(error) => {
-                self.ai_provider_test_status = Some((
-                    false,
-                    i18n::string_args(
-                        "settings.ai_providers.test_connection.failed",
-                        &[("error", &error.to_string())],
-                    ),
-                ));
-                cx.notify();
-                return;
-            }
-        };
-
+            provider.max_tokens = Some(1);
+            miaominal_agent::model::ModelProfile::from_provider(&provider, api_key)
+                .and_then(miaominal_agent::model::client_for)
+                .map_err(Into::into)
+        });
         self.ai_provider_test_in_progress = true;
         self.ai_provider_test_status = None;
         let revision = self.ai_provider_editor_revision;
@@ -435,32 +413,39 @@ impl SettingsController {
 
         let task = cx.spawn(async move |this, cx| {
             let started = std::time::Instant::now();
-            let result: anyhow::Result<u128> = runtime
-                .spawn(async move {
-                    use futures::StreamExt as _;
-                    let request = miaominal_agent::model::ModelRequest {
-                        system: String::new(),
-                        messages: vec![miaominal_agent::model::WireMessage::User(vec![
-                            miaominal_agent::model::UserPart::Text("ping".to_string()),
-                        ])],
-                        tools: Vec::new(),
-                    };
-                    let mut stream = tokio::time::timeout(
-                        std::time::Duration::from_secs(15),
-                        client.stream(request),
-                    )
-                    .await
-                    .map_err(|_| anyhow::anyhow!("connection timed out after 15s"))??;
-                    match tokio::time::timeout(std::time::Duration::from_secs(15), stream.next())
+            let result: anyhow::Result<u128> = async {
+                let client = client.result().await?;
+                runtime
+                    .spawn(async move {
+                        use futures::StreamExt as _;
+                        let request = miaominal_agent::model::ModelRequest {
+                            system: String::new(),
+                            messages: vec![miaominal_agent::model::WireMessage::User(vec![
+                                miaominal_agent::model::UserPart::Text("ping".to_string()),
+                            ])],
+                            tools: Vec::new(),
+                        };
+                        let mut stream = tokio::time::timeout(
+                            std::time::Duration::from_secs(15),
+                            client.stream(request),
+                        )
                         .await
-                    {
-                        Ok(Some(Ok(_))) | Ok(None) => Ok(started.elapsed().as_millis()),
-                        Ok(Some(Err(err))) => Err(anyhow::anyhow!(err.to_string())),
-                        Err(_) => Err(anyhow::anyhow!("response timed out after 15s")),
-                    }
-                })
-                .await
-                .unwrap_or_else(|err| Err(anyhow::anyhow!(err.to_string())));
+                        .map_err(|_| anyhow::anyhow!("connection timed out after 15s"))??;
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(15),
+                            stream.next(),
+                        )
+                        .await
+                        {
+                            Ok(Some(Ok(_))) | Ok(None) => Ok(started.elapsed().as_millis()),
+                            Ok(Some(Err(err))) => Err(anyhow::anyhow!(err.to_string())),
+                            Err(_) => Err(anyhow::anyhow!("response timed out after 15s")),
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|err| Err(anyhow::anyhow!(err.to_string())))
+            }
+            .await;
 
             let _ = this.update(cx, |controller, cx| {
                 if controller.ai_provider_editor_revision != revision {
@@ -859,53 +844,25 @@ impl SettingsController {
         let notification_window = cx.active_window();
         let secrets = self.secrets.clone();
         let provider_id_for_worker = provider_id.clone();
-        let provider_id_for_cancel = provider_id.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         self.ai_provider_api_key_load_in_progress = Some(provider_id.clone());
         cx.notify();
-
-        let spawn_result = std::thread::Builder::new()
-            .name("ai-provider-api-key-load".to_string())
-            .spawn(move || {
-                let result = AiProviderApiKeyLoadTaskResult {
-                    editor_revision,
-                    api_key: secrets.get(&provider_id_for_worker, SecretKind::AiProviderApiKey),
-                    provider_id: provider_id_for_worker,
-                };
-                tx.send(result).ok();
-            });
-
-        if let Err(error) = spawn_result {
-            self.finish_ai_provider_api_key_load(
-                None,
-                AiProviderApiKeyLoadTaskResult {
-                    editor_revision,
-                    provider_id,
-                    api_key: Err(
-                        anyhow::anyhow!(error).context("failed to spawn AI provider key loader")
-                    ),
-                },
-                cx,
-            );
-            return;
-        }
-
+        let load = crate::ui::application::persistence::read(cx, move || {
+            secrets
+                .get(&provider_id_for_worker, SecretKind::AiProviderApiKey)
+                .map(|v| v.map(zeroize::Zeroizing::new))
+        });
         let task_id = self.next_ai_provider_api_key_load_task_id;
         self.next_ai_provider_api_key_load_task_id =
             self.next_ai_provider_api_key_load_task_id.wrapping_add(1);
         let task = cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| AiProviderApiKeyLoadTaskResult {
-                            editor_revision,
-                            provider_id: provider_id_for_cancel,
-                            api_key: Err(anyhow::anyhow!("AI provider key load task cancelled")),
-                        })
-                })
-                .await;
-
+            let result = AiProviderApiKeyLoadTaskResult {
+                editor_revision,
+                provider_id,
+                api_key: load
+                    .result()
+                    .await
+                    .map(|v| v.map(|mut key| std::mem::take(&mut *key))),
+            };
             if let Some(window_handle) = notification_window {
                 let result = std::rc::Rc::new(std::cell::RefCell::new(Some(result)));
                 let result_for_window = result.clone();
@@ -1222,8 +1179,10 @@ mod tests {
             &self,
             _: &mut App,
             _: ProxyCommitOperation,
-        ) -> anyhow::Result<Vec<ProxyProfile>> {
-            anyhow::bail!("the AI editor must not write proxy data")
+        ) -> crate::ui::application::persistence::Commit<Vec<ProxyProfile>> {
+            crate::ui::application::persistence::Commit::ready((|| {
+                anyhow::bail!("the AI editor must not write proxy data")
+            })())
         }
     }
 

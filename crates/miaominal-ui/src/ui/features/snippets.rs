@@ -70,6 +70,7 @@ pub(in crate::ui) struct SnippetsController {
     forms: RefCell<SnippetsForms>,
     editor_id: RefCell<Option<String>>,
     editor_open: Cell<bool>,
+    saving: Cell<bool>,
     pending_save: RefCell<Option<SnippetSaveSubmission>>,
     editor_revision: Cell<u64>,
     baseline: DraftBaseline,
@@ -209,6 +210,7 @@ impl SnippetsController {
             forms: RefCell::new(forms),
             editor_id: RefCell::new(editor_id),
             editor_open: Cell::new(false),
+            saving: Cell::new(false),
             pending_save: RefCell::new(None),
             editor_revision: Cell::new(0),
             baseline: DraftBaseline::default(),
@@ -710,14 +712,13 @@ impl SnippetsController {
     fn save_prepared_snippet(
         &self,
         submission: SnippetSaveSubmission,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<SnippetRecord> {
+    ) -> crate::ui::application::persistence::Commit<Vec<SnippetRecord>> {
         let is_edit = submission.is_edit();
         let snippet = submission.into_snippet();
         let desired = snippet.clone();
         let store = self.store.clone();
-        let next = self.catalog.commit(cx, move |mut latest| {
+        self.catalog.commit(cx, move |mut latest| {
             if let Some(index) = latest.iter().position(|entry| entry.id == desired.id) {
                 latest[index] = desired;
             } else if is_edit {
@@ -730,10 +731,7 @@ impl SnippetsController {
                 .ok_or_else(|| anyhow!("snippet store unavailable"))?;
             store.save(&latest)?;
             Ok(latest)
-        })?;
-        self.replace_snippets(next);
-        self.populate_snippet_inputs(&snippet, window, cx);
-        Ok(snippet)
+        })
     }
 
     fn next_snippet_id(&self) -> String {
@@ -805,30 +803,47 @@ impl SnippetsController {
         if !self.submission_is_current(&submission) {
             return;
         }
-        match self.save_prepared_snippet(submission.clone(), window, cx) {
-            Ok(snippet) => {
-                self.set_snippets_editor_open(false);
-                self.set_selected_snippet(None);
-                cx.emit(AppCommand::SidebarEditorStateChanged(None));
-                let message = if self.store.is_some() {
-                    i18n::string_args(
-                        "snippets.messages.saved",
-                        &[("description", &snippet.description)],
-                    )
-                } else {
-                    i18n::string_args(
-                        "snippets.messages.saved_memory_only",
-                        &[("description", &snippet.description)],
-                    )
-                };
-                cx.emit(AppCommand::Feedback(message));
-                cx.notify();
-            }
-            Err(error) => {
-                self.pending_save.replace(Some(submission));
-                self.report_snippet_save_error(error, window, cx);
-            }
+        if self.saving.replace(true) {
+            return;
         }
+        let stamp = self.draft_stamp(cx);
+        self.save_prepared_snippet(submission.clone(), cx)
+            .with_window(self, window, cx, move |owner, result, window, cx| {
+                owner.saving.set(false);
+                if !owner.submission_is_current(&submission) {
+                    return;
+                }
+                match result {
+                    Ok(next) => {
+                        owner.replace_snippets(next);
+                        if stamp != owner.draft_stamp(cx) {
+                            return;
+                        }
+                        let snippet = submission.into_snippet();
+                        owner.populate_snippet_inputs(&snippet, window, cx);
+                        owner.set_snippets_editor_open(false);
+                        owner.set_selected_snippet(None);
+                        cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                        let message = if owner.store.is_some() {
+                            i18n::string_args(
+                                "snippets.messages.saved",
+                                &[("description", &snippet.description)],
+                            )
+                        } else {
+                            i18n::string_args(
+                                "snippets.messages.saved_memory_only",
+                                &[("description", &snippet.description)],
+                            )
+                        };
+                        cx.emit(AppCommand::Feedback(message));
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        owner.pending_save.replace(Some(submission));
+                        owner.report_snippet_save_error(error, window, cx);
+                    }
+                }
+            });
     }
 
     pub(in crate::ui) fn defer_save(&self, submission: SnippetSaveSubmission) -> bool {
@@ -858,8 +873,7 @@ impl SnippetsController {
     ) {
         let target = snippet_id.to_string();
         let store = self.store.clone();
-        let removed_result = std::rc::Rc::new(RefCell::new(None));
-        let capture = removed_result.clone();
+        let (capture, mut removed_result) = tokio::sync::oneshot::channel();
         let result = self.catalog.commit(cx, move |mut latest| {
             let Some(index) = latest.iter().position(|snippet| snippet.id == target) else {
                 return Ok(latest);
@@ -869,60 +883,66 @@ impl SnippetsController {
                 .as_ref()
                 .ok_or_else(|| anyhow!("snippet store unavailable"))?;
             store.save(&latest)?;
-            capture.replace(Some(removed));
+            let _ = capture.send(removed);
             Ok(latest)
         });
-        let next = match result {
-            Ok(next) => next,
-            Err(error) => {
+        let id = snippet_id.to_owned();
+        let description = snippet_description.to_owned();
+        result.on(self, cx, move |owner, result, cx| {
+            let snippet_id = id.as_str();
+            let snippet_description = description.as_str();
+            let next = match result {
+                Ok(next) => next,
+                Err(error) => {
+                    cx.emit(AppCommand::Feedback(i18n::string_args(
+                        "snippets.messages.deleted_save_failed",
+                        &[
+                            ("description", snippet_description),
+                            ("error", &error.to_string()),
+                        ],
+                    )));
+                    cx.notify();
+                    return;
+                }
+            };
+            owner.replace_snippets(next);
+            let Some(removed) = removed_result.try_recv().ok() else {
+                owner.cancel_snippet_delete(cx);
                 cx.emit(AppCommand::Feedback(i18n::string_args(
-                    "snippets.messages.deleted_save_failed",
-                    &[
-                        ("description", snippet_description),
-                        ("error", &error.to_string()),
-                    ],
+                    "snippets.messages.already_removed",
+                    &[("description", snippet_description)],
                 )));
                 cx.notify();
                 return;
+            };
+            owner.cancel_snippet_delete(cx);
+            if owner.editor_id.borrow().as_deref() == Some(snippet_id) {
+                owner.set_selected_snippet(None);
+                owner.set_snippets_editor_open(false);
+                cx.emit(AppCommand::SidebarEditorStateChanged(None));
             }
-        };
-        self.replace_snippets(next);
-        let Some(removed) = removed_result.take() else {
-            self.cancel_snippet_delete(cx);
-            cx.emit(AppCommand::Feedback(i18n::string_args(
-                "snippets.messages.already_removed",
-                &[("description", snippet_description)],
-            )));
+
+            if owner
+                .catalog_view()
+                .snippets_package_filter
+                .as_deref()
+                .is_some_and(|filter| filter.eq_ignore_ascii_case(removed.package.as_str()))
+                && owner.snippets.borrow().iter().all(|snippet| {
+                    !snippet
+                        .package
+                        .eq_ignore_ascii_case(removed.package.as_str())
+                })
+            {
+                owner.clear_snippets_package_filter();
+            }
+
+            let message = i18n::string_args(
+                "snippets.messages.deleted",
+                &[("description", &removed.description)],
+            );
+            cx.emit(AppCommand::Feedback(message));
             cx.notify();
-            return;
-        };
-        self.cancel_snippet_delete(cx);
-        if self.editor_id.borrow().as_deref() == Some(snippet_id) {
-            self.set_selected_snippet(None);
-            self.set_snippets_editor_open(false);
-            cx.emit(AppCommand::SidebarEditorStateChanged(None));
-        }
-
-        if self
-            .catalog_view()
-            .snippets_package_filter
-            .as_deref()
-            .is_some_and(|filter| filter.eq_ignore_ascii_case(removed.package.as_str()))
-            && self.snippets.borrow().iter().all(|snippet| {
-                !snippet
-                    .package
-                    .eq_ignore_ascii_case(removed.package.as_str())
-            })
-        {
-            self.clear_snippets_package_filter();
-        }
-
-        let message = i18n::string_args(
-            "snippets.messages.deleted",
-            &[("description", &removed.description)],
-        );
-        cx.emit(AppCommand::Feedback(message));
-        cx.notify();
+        });
     }
 }
 
@@ -991,13 +1011,15 @@ mod tests {
             &self,
             _: &mut App,
             operation: SnippetCommitOperation,
-        ) -> anyhow::Result<Vec<SnippetRecord>> {
-            let next = operation(self.0.borrow().clone())?;
-            if next != *self.0.borrow() {
-                self.0.replace(next.clone());
-                self.1.set(self.1.get() + 1);
-            }
-            Ok(next)
+        ) -> crate::ui::application::persistence::Commit<Vec<SnippetRecord>> {
+            crate::ui::application::persistence::Commit::ready((|| {
+                let next = operation(self.0.borrow().clone())?;
+                if next != *self.0.borrow() {
+                    self.0.replace(next.clone());
+                    self.1.set(self.1.get() + 1);
+                }
+                Ok(next)
+            })())
         }
     }
 
@@ -1144,11 +1166,8 @@ mod tests {
                 controller.replace_snippets(vec![original[1].clone()]);
                 assert!(
                     controller
-                        .save_prepared_snippet(
-                            controller.capture_submission(submitted.clone()),
-                            window,
-                            cx
-                        )
+                        .save_prepared_snippet(controller.capture_submission(submitted.clone()), cx)
+                        .immediate_for_test()
                         .is_err()
                 );
                 assert_eq!(controller.current_snippet_id(), "alpha");

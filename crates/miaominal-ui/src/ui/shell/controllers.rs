@@ -39,21 +39,9 @@ pub(in crate::ui::shell) use settings::{
 };
 pub(in crate::ui::shell) use sftp::{SftpController, SftpControllerArgs};
 
+#[cfg(test)]
+use crate::ui::application::clear_managed_key_profile_references;
 pub(in crate::ui::shell) use crate::ui::contracts::commands::*;
-fn clear_managed_key_profile_references(profiles: &mut [SessionProfile], key_id: &str) -> bool {
-    let mut changed = false;
-    for profile in profiles {
-        if profile.managed_key_id == key_id {
-            profile.managed_key_id.clear();
-            if profile.auth_method == Some(AuthMethod::ManagedKey) {
-                profile.auth_method = Some(AuthMethod::Password);
-            }
-            changed = true;
-        }
-    }
-    changed
-}
-
 fn terminal_metrics_changed(previous: &AppSettings, next: &AppSettings) -> bool {
     previous.terminal_font_family != next.terminal_font_family
         || previous.font_fallbacks != next.font_fallbacks

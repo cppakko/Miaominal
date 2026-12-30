@@ -1448,13 +1448,22 @@ pub(crate) fn rdp_service(cx: &App) -> miaominal_services::RdpService {
     application_state(cx).read(cx).services.rdp_service.clone()
 }
 
-pub(crate) fn profile_service(cx: &App) -> miaominal_services::ProfileService {
-    let application = application_state(cx);
-    let application = application.read(cx);
-    miaominal_services::ProfileService::new(
-        application.services.session_store.clone(),
-        application.services.secrets.clone(),
-    )
+pub(crate) fn clear_managed_key_profile_references(
+    profiles: &mut [SessionProfile],
+    key_id: &str,
+) -> bool {
+    use miaominal_core::profile::AuthMethod;
+    let mut changed = false;
+    for profile in profiles {
+        if profile.managed_key_id == key_id {
+            profile.managed_key_id.clear();
+            if profile.auth_method == Some(AuthMethod::ManagedKey) {
+                profile.auth_method = Some(AuthMethod::Password);
+            }
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

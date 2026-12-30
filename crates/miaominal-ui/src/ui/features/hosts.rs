@@ -225,6 +225,7 @@ pub(in crate::ui) struct HostsController {
     deleting: Cell<bool>,
     original_profile: RefCell<Option<SessionProfile>>,
     editor_revision: Cell<u64>,
+    loaded_password: Cell<Option<u64>>,
     baseline: DraftBaseline,
     editor_profile_id: RefCell<Option<String>>,
     profiles: RefCell<Vec<SessionProfile>>,
@@ -1063,6 +1064,7 @@ impl HostsController {
             deleting: Cell::new(false),
             original_profile: RefCell::new(None),
             editor_revision: Cell::new(0),
+            loaded_password: Cell::new(None),
             baseline: DraftBaseline::default(),
             editor_profile_id: RefCell::new(None),
             services: HostsServices {
@@ -2301,28 +2303,10 @@ impl HostsController {
             });
     }
 
-    pub(in crate::ui) fn load_selected_profile_password_input(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        let Some(profile) = self
-            .credential_profile(cx)
+    fn password_source(&self, cx: &App) -> Option<String> {
+        self.credential_profile(cx)
             .filter(|p| p.has_stored_password)
-        else {
-            return Ok(());
-        };
-        let password_input = self.host_editor_forms().password_input;
-        if !password_input.read(cx).value().is_empty() {
-            return Ok(());
-        }
-        let password = self
-            .services
-            .secrets
-            .get(&profile.id, SecretKind::Password)?
-            .unwrap_or_default();
-        set_input_value(&password_input, password, window, cx);
-        Ok(())
+            .map(|p| p.id)
     }
 
     pub(in crate::ui) fn prepare_host_password_for_lock(
@@ -2331,32 +2315,11 @@ impl HostsController {
         cx: &mut Context<Self>,
     ) {
         self.set_host_password_visibility(false, false, window, cx);
-        let password_input = self.host_editor_forms().password_input;
-        if !self.editor_state().host_editor_open {
-            set_input_value(&password_input, "", window, cx);
-            return;
-        }
-        let Some(profile) = self
-            .credential_profile(cx)
-            .filter(|p| p.has_stored_password)
-        else {
-            return;
-        };
-        let current_password = password_input.read(cx).value().to_string();
-        if current_password.is_empty() {
-            return;
-        }
-
-        match self.services.secrets.get(&profile.id, SecretKind::Password) {
-            Ok(Some(stored_password)) if stored_password == current_password => {
-                set_input_value(&password_input, "", window, cx);
-            }
-            Ok(_) => {}
-            Err(error) => {
-                log::warn!(
-                    "failed to compare stored host password before locking local vault: {error:?}"
-                );
-            }
+        let input = self.host_editor_forms().password_input;
+        if !self.editor_state().host_editor_open
+            || self.loaded_password.take() == Some(self.baseline.stamp(input.read(cx).value()))
+        {
+            set_input_value(&input, "", window, cx);
         }
     }
 
@@ -2365,21 +2328,55 @@ impl HostsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.load_selected_profile_password_input(window, cx) {
-            let message = error.to_string();
-            cx.emit(AppCommand::Feedback(message.clone()));
-            crate::ui::components::notifications::push_app_notification(
-                window,
-                error_notification(
-                    i18n::string("settings.sync.vault.notifications.failed_title"),
-                    message,
-                ),
-                cx,
-            );
-            cx.notify();
+        let input = self.host_editor_forms().password_input;
+        if let Some(id) = self
+            .password_source(cx)
+            .filter(|_| input.read(cx).value().is_empty())
+        {
+            let secrets = self.services.secrets.clone();
+            let revision = self.editor_revision.get();
+            let stamp = self.draft_stamp(cx);
+            let source = id.clone();
+            crate::ui::application::persistence::read(cx, move || {
+                Ok(zeroize::Zeroizing::new(
+                    secrets
+                        .get(&source, SecretKind::Password)?
+                        .unwrap_or_default(),
+                ))
+            })
+            .in_window(self, window, cx, move |owner, r, window, cx| {
+                if owner.editor_revision.get() != revision
+                    || !owner.editor_state().host_editor_open
+                    || owner.draft_stamp(cx) != stamp
+                    || owner.password_source(cx) != Some(id)
+                {
+                    return;
+                }
+                match r {
+                    Ok(mut password) => {
+                        set_input_value(&input, std::mem::take(&mut *password), window, cx);
+                        owner
+                            .loaded_password
+                            .set(Some(owner.baseline.stamp(input.read(cx).value())));
+                        owner.set_host_password_visibility(true, true, window, cx);
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        cx.emit(AppCommand::Feedback(message.clone()));
+                        crate::ui::components::notifications::push_app_notification(
+                            window,
+                            error_notification(
+                                i18n::string("settings.sync.vault.notifications.failed_title"),
+                                message,
+                            ),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
             return;
         }
-
         self.set_host_password_visibility(true, true, window, cx);
         cx.notify();
     }
@@ -4793,11 +4790,8 @@ mod tests {
                 owner.open_profile_editor(0, vec![], window, cx);
                 let forms = owner.host_editor_forms();
                 let revision = owner.editor_revision.get();
-                assert!(
-                    owner
-                        .load_selected_profile_password_input(window, cx)
-                        .is_err()
-                );
+                assert!(owner.password_source(cx).is_some());
+                owner.reveal_host_password_input(window, cx);
                 set_input_value(&forms.password_input, "ssh-draft", window, cx);
                 set_input_value(&forms.passphrase_input, "key-draft", window, cx);
                 owner.set_host_password_visibility(true, false, window, cx);
@@ -4806,9 +4800,10 @@ mod tests {
                 assert!(!owner.host_password_visible());
                 assert!(forms.password_input.read(cx).value().is_empty());
                 assert!(forms.passphrase_input.read(cx).value().is_empty());
-                owner
-                    .load_selected_profile_password_input(window, cx)
-                    .expect("must not read the locked SSH slot");
+                assert!(
+                    owner.password_source(cx).is_none(),
+                    "must not read the locked SSH slot"
+                );
                 set_input_value(&forms.rdp_domain_input, " LAB ", window, cx);
                 let draft = owner.read_profile_save_draft(cx).unwrap();
                 assert!(draft.is_rdp());

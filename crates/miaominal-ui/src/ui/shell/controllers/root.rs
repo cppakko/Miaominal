@@ -1277,31 +1277,11 @@ impl AppView {
 
     fn handle_managed_keys_change(&mut self, change: &ManagedKeysChange, cx: &mut Context<Self>) {
         if let ManagedKeysChange::Removed { key_id } = change {
-            let key_id_for_commit = key_id.clone();
-            let service = crate::ui::application::profile_service(cx);
-            let result =
-                crate::ui::application::profile_commit_port(cx).commit(cx, move |mut latest| {
-                    if super::clear_managed_key_profile_references(&mut latest, &key_id_for_commit)
-                    {
-                        service.persist_sessions(&latest)?;
-                    }
-                    Ok(latest)
-                });
             self.controllers
                 .hosts
                 .read(cx)
                 .remove_managed_key_from_editor(key_id, cx);
-            result.on_mut(self, cx, |owner, result, cx| {
-                if let Err(error) = result {
-                    cx.notify();
-                    owner.shell.status_message = i18n::string_args(
-                        "keychain.messages.removed_locally_session_save_failed",
-                        &[("error", &error.to_string())],
-                    );
-                }
-            });
         }
-
         let managed_key_options =
             ManagedKeySelectItem::sorted_items(self.controllers.keychain.read(cx).managed_keys());
         self.controllers.hosts.update(cx, |controller, cx| {

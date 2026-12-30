@@ -142,60 +142,86 @@ impl SettingsController {
         }
     }
 
-    fn load_secret_input_for_reveal(
-        &mut self,
-        target: &SecretRevealTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        match target {
-            SecretRevealTarget::SyncGithubToken | SecretRevealTarget::SyncWebdavPassword => {
-                self.refresh_sync_secret_inputs(window, cx);
-            }
-            SecretRevealTarget::AiProviderApiKey(provider_id) => {
-                let api_key = self
-                    .secrets
-                    .get(provider_id, SecretKind::AiProviderApiKey)?
-                    .unwrap_or_default();
-                set_input_value(&self.forms.ai_provider_api_key_input, api_key, window, cx);
-            }
-            SecretRevealTarget::WebSearchApiKey => {
-                let api_key = self
-                    .secrets
-                    .get("web_search", SecretKind::WebSearchApiKey)?
-                    .unwrap_or_default();
-                set_input_value(&self.forms.web_search_api_key_input, api_key, window, cx);
-            }
-            SecretRevealTarget::SyncPassphrase
-            | SecretRevealTarget::SyncPassphraseConfirmation
-            | SecretRevealTarget::LocalVaultCurrentPassphrase
-            | SecretRevealTarget::LocalVaultPassphrase
-            | SecretRevealTarget::LocalVaultPassphraseConfirmation => {}
-        }
-        Ok(())
-    }
-
     fn reveal_secret_input(
         &mut self,
         target: SecretRevealTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.load_secret_input_for_reveal(&target, window, cx) {
-            let message = error.to_string();
-            crate::ui::components::notifications::push_app_notification(
-                window,
-                error_notification(
-                    i18n::string("settings.sync.vault.notifications.failed_title"),
-                    message.clone(),
-                ),
-                cx,
-            );
-            cx.emit(AppCommand::Feedback(message));
-            cx.notify();
+        self.fetch_secret(target, true, window, cx)
+    }
+
+    pub(super) fn fetch_secret(
+        &mut self,
+        target: SecretRevealTarget,
+        reveal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.local_vault_status == LocalVaultStatus::Locked
+            || !self.secret_target_has_stored_value(&target)
+        {
             return;
         }
-
-        self.set_secret_visibility(target, true, true, window, cx);
+        let Some(input) = self.secret_input(&target) else {
+            return;
+        };
+        let key = match &target {
+            SecretRevealTarget::AiProviderApiKey(_) => "ai-provider",
+            SecretRevealTarget::WebSearchApiKey => "web-search-config",
+            SecretRevealTarget::SyncGithubToken | SecretRevealTarget::SyncWebdavPassword => {
+                "sync-provider-config"
+            }
+            _ => return,
+        };
+        let revision = self.overlay_revisions.current(key);
+        let store = self.sync.sync_engine.config_store.clone();
+        let secrets = self.secrets.clone();
+        let request = target.clone();
+        crate::ui::application::persistence::read(cx, move || {
+            let value = match request {
+                SecretRevealTarget::AiProviderApiKey(id) => {
+                    secrets.get(&id, SecretKind::AiProviderApiKey)?
+                }
+                SecretRevealTarget::WebSearchApiKey => {
+                    secrets.get("web_search", SecretKind::WebSearchApiKey)?
+                }
+                SecretRevealTarget::SyncGithubToken => store.get_github_token()?,
+                SecretRevealTarget::SyncWebdavPassword => store.get_webdav_password()?,
+                _ => None,
+            };
+            Ok(zeroize::Zeroizing::new(value.unwrap_or_default()))
+        })
+        .in_window(self, window, cx, move |owner, result, window, cx| {
+            if owner.local_vault_status == LocalVaultStatus::Locked
+                || owner.overlay_revisions.current(key) != revision
+                || !owner.secret_reveal_surface_is_active(key)
+                || !input.read(cx).value().is_empty()
+                || owner.secret_input(&target) != Some(input.clone())
+            {
+                return;
+            }
+            match result {
+                Ok(mut value) => {
+                    set_input_value(&input, std::mem::take(&mut *value), window, cx);
+                    if reveal {
+                        owner.set_secret_visibility(target, true, true, window, cx);
+                    }
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    crate::ui::components::notifications::push_app_notification(
+                        window,
+                        error_notification(
+                            i18n::string("settings.sync.vault.notifications.failed_title"),
+                            message.clone(),
+                        ),
+                        cx,
+                    );
+                    cx.emit(AppCommand::Feedback(message));
+                }
+            }
+            cx.notify();
+        });
     }
 }

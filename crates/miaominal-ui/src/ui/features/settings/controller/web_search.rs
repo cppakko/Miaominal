@@ -1,7 +1,6 @@
 use super::*;
 use crate::ui::components::forms::set_input_masked;
 use gpui_kit::App;
-use miaominal_secrets::SecretKind;
 use miaominal_settings::{WebSearchConfig, WebSearchProviderKind};
 
 struct WebSearchSaveTaskResult {
@@ -54,6 +53,7 @@ impl SettingsController {
         let popup = PendingWebSearchConfigPopupState;
         self.overlay_revisions.begin("web-search-config");
         self.web_search_config_popup = Some(popup);
+        self.fetch_secret(SecretRevealTarget::WebSearchApiKey, false, window, cx);
         self.forms
             .web_search_api_key_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -71,18 +71,7 @@ impl SettingsController {
             select.set_selected_value(&config.kind, window, cx);
         });
 
-        let api_key = if config.has_api_key && self.local_vault_status != LocalVaultStatus::Locked {
-            match self.secrets.get("web_search", SecretKind::WebSearchApiKey) {
-                Ok(api_key) => api_key.unwrap_or_default(),
-                Err(error) => {
-                    self.notify_web_search_secret_load_failed(window, &error, cx);
-                    String::new()
-                }
-            }
-        } else {
-            String::new()
-        };
-
+        let api_key = String::new();
         set_input_value(&self.forms.web_search_api_key_input, api_key, window, cx);
         set_input_value(
             &self.forms.web_search_endpoint_input,
@@ -320,25 +309,6 @@ impl SettingsController {
         crate::ui::components::notifications::push_app_notification(
             window,
             validation_notification(failure.kind, message.clone()),
-            cx,
-        );
-        cx.emit(AppCommand::Feedback(message));
-        cx.notify();
-    }
-
-    fn notify_web_search_secret_load_failed(
-        &mut self,
-        window: &mut Window,
-        error: &anyhow::Error,
-        cx: &mut Context<Self>,
-    ) {
-        let message = error.to_string();
-        crate::ui::components::notifications::push_app_notification(
-            window,
-            error_notification(
-                i18n::string("settings.sync.vault.notifications.failed_title"),
-                message.clone(),
-            ),
             cx,
         );
         cx.emit(AppCommand::Feedback(message));

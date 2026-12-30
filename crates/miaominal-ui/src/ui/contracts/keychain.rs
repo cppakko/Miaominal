@@ -1,5 +1,6 @@
 //! Application-owned managed-key catalog access and serialized commit contract.
 
+use crate::ui::application::persistence::Commit;
 use anyhow::Result;
 use gpui_kit::App;
 use miaominal_core::keychain::ManagedKeyRecord;
@@ -158,14 +159,14 @@ impl ManagedKeyQueryPort {
 }
 
 pub(in crate::ui) type ManagedKeyCommitOperation =
-    Box<dyn FnOnce(Vec<ManagedKeyRecord>) -> Result<Vec<ManagedKeyRecord>>>;
+    Box<dyn FnOnce(Vec<ManagedKeyRecord>) -> Result<Vec<ManagedKeyRecord>> + Send>;
 
 pub(in crate::ui) trait ManagedKeyCommitter {
     fn commit(
         &self,
         cx: &mut App,
         operation: ManagedKeyCommitOperation,
-    ) -> Result<Vec<ManagedKeyRecord>>;
+    ) -> Commit<Vec<ManagedKeyRecord>>;
 }
 
 #[derive(Clone)]
@@ -179,8 +180,8 @@ impl ManagedKeyCommitPort {
     pub(in crate::ui) fn commit(
         &self,
         cx: &mut App,
-        operation: impl FnOnce(Vec<ManagedKeyRecord>) -> Result<Vec<ManagedKeyRecord>> + 'static,
-    ) -> Result<Vec<ManagedKeyRecord>> {
+        operation: impl FnOnce(Vec<ManagedKeyRecord>) -> Result<Vec<ManagedKeyRecord>> + Send + 'static,
+    ) -> Commit<Vec<ManagedKeyRecord>> {
         self.0.commit(cx, Box::new(operation))
     }
 }
