@@ -165,6 +165,17 @@ impl PersistenceCoordinator {
         if self.closing() {
             return Commit::ready(Err(anyhow!("persistence suspended")));
         }
+        self.follow_up(cx, sensitive, operation, publish)
+    }
+
+    /// Work belonging to an already accepted transaction must drain even during quit.
+    pub(super) fn follow_up<T: Send + 'static, U: 'static>(
+        &self,
+        cx: &mut App,
+        sensitive: bool,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
+        publish: impl FnOnce(Result<T>, &mut App) -> Result<U> + 'static,
+    ) -> Commit<U> {
         let epoch = self.0.epoch.get();
         let id = self.0.serial.get().wrapping_add(1);
         self.0.serial.set(id);
@@ -328,5 +339,55 @@ mod tests {
         }
         assert_eq!(*events.borrow(), [0, 1, 2]);
         assert_eq!(q.errors(), 1);
+    }
+}
+
+/// Standalone controller harnesses have no ApplicationState.
+pub(crate) fn write<T: Send + 'static>(
+    cx: &mut App,
+    sensitive: bool,
+    operation: impl FnOnce() -> Result<T> + Send + 'static,
+    publish: impl FnOnce(&T, &mut App) + 'static,
+) -> Commit<T> {
+    match PersistenceCoordinator::current(cx) {
+        Some(q) => q.submit(cx, sensitive, operation, move |result, cx| {
+            let value = result?;
+            publish(&value, cx);
+            Ok(value)
+        }),
+        None => {
+            let task = cx.background_executor().spawn(async move { operation() });
+            let (tx, rx) = oneshot::channel();
+            cx.spawn(async move |cx| {
+                let result = task.await;
+                if let Ok(v) = &result {
+                    cx.update(|cx| publish(v, cx));
+                }
+                let _ = tx.send(result);
+            })
+            .detach();
+            Commit(async move { rx.await? }.boxed_local())
+        }
+    }
+}
+pub(crate) fn publish_store(store: &SettingsStore, cx: &mut App) {
+    if let Some(entity) = cx
+        .try_global::<GlobalApplicationState>()
+        .map(|a| a.0.clone())
+    {
+        entity.update(cx, |app, cx| {
+            app.publish_settings(
+                store.clone(),
+                app.catalog.proxies(),
+                app.sync_engine.clone(),
+                cx,
+            );
+            miaominal_settings::install(
+                app.preferences
+                    .effective(&app.settings_store)
+                    .settings()
+                    .clone(),
+            );
+        })
     }
 }

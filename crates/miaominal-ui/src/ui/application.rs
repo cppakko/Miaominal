@@ -25,6 +25,8 @@ use super::contracts::{
 use super::i18n;
 
 mod catalog;
+mod refresh;
+use refresh::Refresh;
 mod metadata;
 pub(crate) use metadata::ProfileMutation;
 pub(crate) mod persistence;
@@ -168,6 +170,8 @@ pub(crate) struct ApplicationState {
     port_forward_snapshot: PortForwardManagerSnapshot,
     runtime_observer_task: Option<gpui_kit::Task<()>>,
     runtime_persistence: PendingRuntimePersistence,
+    runtime_persisting: bool,
+    projection_version: std::sync::Arc<std::sync::atomic::AtomicU64>,
     runtime_persistence_retry_task: Option<gpui_kit::Task<()>>,
     bridge_observer_task: Option<gpui_kit::Task<()>>,
     auto_sync_observer_task: Option<gpui_kit::Task<()>>,
@@ -324,7 +328,9 @@ impl ApplicationState {
             vault_auto_lock_task: None,
             port_forward_snapshot,
             runtime_observer_task: None,
-            runtime_persistence: PendingRuntimePersistence::default(),
+            runtime_persistence: Default::default(),
+            runtime_persisting: false,
+            projection_version: Default::default(),
             runtime_persistence_retry_task: None,
             bridge_observer_task: None,
             auto_sync_observer_task: None,
@@ -405,10 +411,11 @@ impl ApplicationState {
         profiles: Vec<SessionProfile>,
         cx: &mut Context<Self>,
     ) {
+        let changes = Refresh::between(self.catalog.profiles(), &profiles);
         if !self.catalog.set_profiles(profiles) {
             return;
         }
-        self.refresh_connection_catalog_services();
+        self.refresh_connection_catalog_services(changes, cx);
         self.generations.catalogs = next_generation(self.generations.catalogs);
         cx.notify();
     }
@@ -422,7 +429,6 @@ impl ApplicationState {
             return;
         }
         self.snippets = snippets;
-        self.refresh_connection_catalog_services();
         self.generations.catalogs = next_generation(self.generations.catalogs);
         cx.notify();
     }
@@ -452,26 +458,25 @@ impl ApplicationState {
             return;
         };
         let secrets = self.services.secrets.clone();
-        let write = cx.background_executor().spawn(async move {
-            persist_connection_time(&store, &secrets, &id, at).map(|saved| saved.then_some(id))
-        });
-        cx.spawn(async move |this, cx| {
-            match write.await {
-                Ok(None) => (),
-                Ok(Some(id)) => {
-                    let _ = this.update(cx, |app, cx| {
-                        // Recency affects the host list and search, not OpenSSH config
-                        // or the running forwarding and remote desktop services.
+        let state = cx.entity().downgrade();
+        self.persistence.submit(
+            cx,
+            false,
+            move || {
+                persist_connection_time(&store, &secrets, &id, at).map(|saved| saved.then_some(id))
+            },
+            move |r, cx| {
+                if let Some(id) = r? {
+                    state.update(cx, |app, cx| {
                         if app.catalog.record_connection(&id, at) {
                             app.generations.catalogs = next_generation(app.generations.catalogs);
                             cx.notify();
                         }
-                    });
+                    })?;
                 }
-                Err(error) => log::warn!("failed to persist connection metadata: {error:?}"),
-            }
-        })
-        .detach();
+                Ok(())
+            },
+        );
     }
 
     pub(crate) fn publish_known_hosts(
@@ -512,7 +517,7 @@ impl ApplicationState {
         self.generations.settings = next_generation(self.generations.settings);
         if proxies_changed {
             self.generations.catalogs = next_generation(self.generations.catalogs);
-            self.refresh_connection_catalog_services();
+            self.refresh_connection_catalog_services(Refresh::all(), cx);
         }
         if auto_lock_duration_changed {
             self.sync_vault_auto_lock_task(cx);
@@ -545,7 +550,7 @@ impl ApplicationState {
         cx: &mut Context<Self>,
     ) {
         if self.catalog.set_proxies(proxies) {
-            self.refresh_connection_catalog_services();
+            self.refresh_connection_catalog_services(Refresh::all(), cx);
             self.generations.catalogs = next_generation(self.generations.catalogs);
             cx.notify();
         }
@@ -742,11 +747,7 @@ impl ApplicationState {
                     catalogs_changed = true;
                     routes_changed = true;
                 }
-                if self.reconcile_runtime_persistence(cx) {
-                    catalogs_changed = true;
-                    routes_changed = true;
-                }
-                self.ensure_runtime_persistence_retry(cx);
+                self.reconcile_runtime_persistence(cx);
             } else if let Err(error) = &reload.sessions {
                 log::warn!("failed to reload sessions after sync: {error}");
             }
@@ -776,7 +777,7 @@ impl ApplicationState {
             }
         }
         if routes_changed {
-            self.refresh_connection_catalog_services();
+            self.refresh_connection_catalog_services(Refresh::all(), cx);
         }
         if catalogs_changed {
             self.generations.catalogs = next_generation(self.generations.catalogs);
@@ -826,26 +827,6 @@ impl ApplicationState {
                 .ok_or_else(unavailable)
                 .and_then(|store| store.load().map_err(|error| error.to_string())),
         }
-    }
-
-    fn refresh_connection_catalog_services(&self) {
-        #[cfg(feature = "embedded-vnc")]
-        self.services
-            .vnc_service
-            .replace_catalogs(self.catalog.profiles(), self.catalog.proxies());
-        self.services
-            .rdp_service
-            .replace_catalogs(self.catalog.profiles(), self.catalog.proxies());
-        if let Err(error) = self
-            .services
-            .open_ssh_integration_service
-            .refresh(self.catalog.profiles(), self.catalog.proxies())
-        {
-            log::warn!("failed to refresh managed OpenSSH config: {error:?}");
-        }
-        self.services
-            .port_forward_manager
-            .replace_catalogs(self.catalog.profiles(), self.catalog.proxies());
     }
 
     pub(crate) fn apply_manual_sync_result(
@@ -988,43 +969,48 @@ impl ApplicationState {
         cx.notify();
     }
 
-    fn reconcile_runtime_persistence(&mut self, cx: &mut Context<Self>) -> bool {
-        let _sync_guard = miaominal_secrets::lock_sync_data();
-        let result = (|| -> anyhow::Result<_> {
-            let store = self
-                .services
-                .session_store
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("session storage unavailable"))?;
-            runtime_persistence::durable_runtime_candidate(
-                store,
-                &self.services.secrets,
-                &self.port_forward_snapshot,
-            )
-            .map(Some)
-        })();
-        match result {
-            Ok(candidate) => {
-                self.runtime_persistence.resolved();
-                candidate.is_some_and(|profiles| self.catalog.set_profiles(profiles))
-            }
-            Err(error) => {
-                log::warn!("failed to persist port-forward runtime state: {error:?}");
-                if self.runtime_persistence.failed() {
-                    crate::ui::components::notifications::publish_app_notification(
-                        crate::ui::components::notifications::AppNotification::new(
-                            crate::ui::components::notifications::AppNotificationTone::Warning,
-                            crate::ui::components::notifications::AppNotificationPriority::High,
-                            i18n::string("forwarding.messages.persistence_pending"),
-                            i18n::string("forwarding.messages.persistence_retry"),
-                        )
-                        .stable_id("port-forward-persistence"),
-                        cx,
-                    );
-                }
-                false
-            }
+    fn reconcile_runtime_persistence(&mut self, cx: &mut Context<Self>) {
+        if self.runtime_persisting || self.persistence.closing() {
+            return;
         }
+        self.runtime_persisting = true;
+        let snapshot = self.port_forward_snapshot.clone();
+        let revision = snapshot.revision;
+        let store = self.services.session_store.clone();
+        let secrets = self.services.secrets.clone();
+        let state = cx.entity().downgrade();
+        self.persistence.submit(
+            cx,
+            false,
+            move || {
+                let _guard = miaominal_secrets::lock_sync_data();
+                let store = store.ok_or_else(|| anyhow::anyhow!("session storage unavailable"))?;
+                runtime_persistence::durable_runtime_candidate(&store, &secrets, &snapshot)
+            },
+            move |result, cx| {
+                state.update(cx, |app, cx| {
+                    app.runtime_persisting = false;
+                    let r = match result {
+                        Ok(profiles) => {
+                            app.runtime_persistence.resolved();
+                            app.publish_profiles(profiles, cx);
+                            Ok(())
+                        }
+                        Err(e) => {
+                            if app.runtime_persistence.failed() {
+                                persistence::warning("forwarding.messages.persistence_pending", cx);
+                            }
+                            Err(e)
+                        }
+                    };
+                    if app.port_forward_snapshot.revision != revision {
+                        app.reconcile_runtime_persistence(cx);
+                    }
+                    app.ensure_runtime_persistence_retry(cx);
+                    r
+                })?
+            },
+        );
     }
 
     fn ensure_runtime_persistence_retry(&mut self, cx: &mut Context<Self>) {
@@ -1042,11 +1028,8 @@ impl ApplicationState {
                     .timer(runtime_persistence::retry_delay(attempt))
                     .await;
                 let resolved = this.update(cx, |state, cx| {
-                    if state.runtime_persistence.pending && state.reconcile_runtime_persistence(cx)
-                    {
-                        state.refresh_connection_catalog_services();
-                        state.generations.catalogs = next_generation(state.generations.catalogs);
-                        cx.notify();
+                    if state.runtime_persistence.pending {
+                        state.reconcile_runtime_persistence(cx);
                     }
                     let resolved = !state.runtime_persistence.pending;
                     if resolved {
@@ -1079,12 +1062,7 @@ impl ApplicationState {
                             return;
                         }
                         state.port_forward_snapshot = snapshot;
-                        if state.reconcile_runtime_persistence(cx) {
-                            state.generations.catalogs =
-                                next_generation(state.generations.catalogs);
-                            state.refresh_connection_catalog_services();
-                        }
-                        state.ensure_runtime_persistence_retry(cx);
+                        state.reconcile_runtime_persistence(cx);
                         state.generations.port_forwards =
                             next_generation(state.generations.port_forwards);
                         cx.notify();

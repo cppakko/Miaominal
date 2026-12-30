@@ -132,9 +132,9 @@ fn apply_open_ssh_integration_mode_change(
     } else {
         integration_service.set_mode(mode)?
     };
-    let mut next = settings_store.settings().clone();
-    next.open_ssh_integration_mode = mode;
-    if let Err(error) = settings_store.replace(next) {
+    if let Err(error) =
+        settings_store.update_unpublished(|next| next.open_ssh_integration_mode = mode)
+    {
         return match integration_service.set_mode(previous) {
             Ok(_) => Err(anyhow!(
                 "failed to persist OpenSSH integration mode; restored {previous:?}: {error}"
@@ -2246,20 +2246,34 @@ impl SettingsController {
         level: BridgeSecurityLevel,
         cx: &mut Context<Self>,
     ) {
-        match self.ssh_bridge_service.set_security_policy(level) {
-            Ok(_) => {
-                self.ssh_bridge_security = self.ssh_bridge_service.security_snapshot();
-                self.sync_ssh_bridge_security_level_select_via_active_window(cx);
-                cx.emit(AppCommand::Feedback(i18n::string(
-                    "settings.openssh_integration.security.policy_saved",
-                )));
+        let bridge = self.ssh_bridge_service.clone();
+        let mut store = self.settings_store.clone();
+        crate::ui::application::persistence::write(
+            cx,
+            false,
+            move || {
+                bridge.set_security_policy(level)?;
+                store.reload_from_disk()?;
+                Ok(store)
+            },
+            crate::ui::application::persistence::publish_store,
+        )
+        .on_mut(self, cx, |owner, r, cx| {
+            match r {
+                Ok(_) => {
+                    owner.ssh_bridge_security = owner.ssh_bridge_service.security_snapshot();
+                    owner.sync_ssh_bridge_security_level_select_via_active_window(cx);
+                    cx.emit(AppCommand::Feedback(i18n::string(
+                        "settings.openssh_integration.security.policy_saved",
+                    )));
+                }
+                Err(error) => cx.emit(AppCommand::Feedback(i18n::string_args(
+                    "settings.openssh_integration.security.policy_failed",
+                    &[("error", &error.to_string())],
+                ))),
             }
-            Err(error) => cx.emit(AppCommand::Feedback(i18n::string_args(
-                "settings.openssh_integration.security.policy_failed",
-                &[("error", &error.to_string())],
-            ))),
-        }
-        cx.notify();
+            cx.notify();
+        });
     }
 
     fn sync_ssh_bridge_security_level_select(&mut self, window: &mut Window, cx: &mut App) {
@@ -2453,58 +2467,73 @@ impl SettingsController {
         if previous == mode {
             return;
         }
-        let result = match apply_open_ssh_integration_mode_change(
-            &mut self.settings_store,
-            &self.open_ssh_integration_service,
-            mode,
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                self.ssh_bridge_sync_result = self.open_ssh_integration_service.last_sync_result();
-                let message = error.to_string();
-                cx.emit(AppCommand::Feedback(i18n::string_args(
-                    "settings.openssh_integration.notifications.sync_failed",
-                    &[("error", &message)],
-                )));
-                if let Some(window_handle) = cx.active_window() {
-                    let select = self.forms.open_ssh_integration_mode_select.clone();
-                    let _ = window_handle.update(cx, move |_, window, cx| {
-                        select.update(cx, |select, cx| {
-                            select.set_selected_value(&previous, window, cx);
-                        });
-                    });
-                }
-                cx.notify();
-                return;
-            }
-        };
-
-        self.ssh_bridge_sync_result = Some(result);
-        let bridge = self.ssh_bridge_service.clone();
+        let mut store = self.settings_store.clone();
         let integration = self.open_ssh_integration_service.clone();
-        bridge.set_desired_enabled(matches!(
-            ssh_bridge_lifecycle_action(mode),
-            SshBridgeLifecycleAction::Enable
-        ));
-        self.runtime.spawn(async move {
+        let bridge = self.ssh_bridge_service.clone();
+        let bridge_integration = integration.clone();
+        let runtime = self.runtime.clone();
+        crate::ui::application::persistence::write(
+            cx,
+            false,
+            move || {
+                store.reload_from_disk()?;
+                let result =
+                    apply_open_ssh_integration_mode_change(&mut store, &integration, mode)?;
+                Ok((store, result))
+            },
+            move |(store, _), cx| {
+                crate::ui::application::persistence::publish_store(store, cx);
+                bridge.set_desired_enabled(matches!(
+                    ssh_bridge_lifecycle_action(mode),
+                    SshBridgeLifecycleAction::Enable
+                ));
+                runtime.spawn(async move {
             if let Err(error) = bridge.reconcile_desired_state().await {
                 log::warn!("failed to reconcile SSH Bridge lifecycle: {error:?}");
                 return;
             }
             if mode == OpenSshIntegrationMode::Bridge
                 && matches!(bridge.status(), SshBridgeStatus::Running { .. })
-                && let Err(error) = integration.set_mode(OpenSshIntegrationMode::Bridge)
+                && let Err(error) = bridge_integration.set_mode(OpenSshIntegrationMode::Bridge)
             {
                 log::warn!(
                     "failed to activate managed OpenSSH Bridge config after startup: {error:?}"
                 );
             }
         });
-        cx.emit(AppCommand::Feedback(i18n::string_args(
-            "settings.openssh_integration.notifications.mode_changed",
-            &[("mode", &open_ssh_integration_mode_label(mode))],
-        )));
-        cx.notify();
+            },
+        )
+        .on_mut(self, cx, move |owner, r, cx| {
+            let result = match r {
+                Ok((_, result)) => result,
+                Err(error) => {
+                    owner.ssh_bridge_sync_result =
+                        owner.open_ssh_integration_service.last_sync_result();
+                    let message = error.to_string();
+                    cx.emit(AppCommand::Feedback(i18n::string_args(
+                        "settings.openssh_integration.notifications.sync_failed",
+                        &[("error", &message)],
+                    )));
+                    if let Some(window_handle) = cx.active_window() {
+                        let select = owner.forms.open_ssh_integration_mode_select.clone();
+                        let _ = window_handle.update(cx, move |_, window, cx| {
+                            select.update(cx, |select, cx| {
+                                select.set_selected_value(&previous, window, cx);
+                            });
+                        });
+                    }
+                    cx.notify();
+                    return;
+                }
+            };
+
+            owner.ssh_bridge_sync_result = Some(result);
+            cx.emit(AppCommand::Feedback(i18n::string_args(
+                "settings.openssh_integration.notifications.mode_changed",
+                &[("mode", &open_ssh_integration_mode_label(mode))],
+            )));
+            cx.notify();
+        });
     }
 
     pub(in crate::ui) fn replace_proxies(
