@@ -9,6 +9,8 @@ pub(crate) use catalog::{
 pub(crate) use forwarding::{ForwardingRuntime, ForwardingRuntimePort};
 
 pub(in crate::ui) mod commands;
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+pub(in crate::ui) mod desktop;
 pub(in crate::ui) mod security;
 pub(in crate::ui) mod session;
 pub(in crate::ui) mod sftp;

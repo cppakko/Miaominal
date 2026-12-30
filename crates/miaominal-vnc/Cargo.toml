@@ -15,3 +15,6 @@ zeroize.workspace = true
 [dev-dependencies]
 flate2.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true

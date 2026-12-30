@@ -327,12 +327,44 @@ async fn mixed_encodings_keep_wire_order_and_channels() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_layout_only_reply_to_a_full_request_keeps_the_pixel_stream_moving() {
+    timeout(Duration::from_secs(3), async {
+        let (mut session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+        for retry in [false, true] {
+            if retry {
+                session.send(Input::Refresh).unwrap();
+                expect(&mut peer, FULL).await;
+            }
+            // TigerVNC separates ExtendedDesktopSize and the first pixels
+            // into two responses, even when the layout has not changed.
+            let layout = [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 5, 0, 1, 0, 0, 0, 0];
+            update(&mut peer, &[rectangle(0, 5, 1, -308, &layout)]).await;
+            expect(&mut peer, INCREMENTAL).await;
+            assert!(
+                timeout(Duration::from_millis(100), updates.next())
+                    .await
+                    .is_err()
+            );
+            update(&mut peer, &[rectangle(0, 5, 1, 0, &[9; 20])]).await;
+            assert_eq!(
+                next_frame(&mut updates).await.bgra,
+                [9, 9, 9, 255].repeat(5)
+            );
+            expect(&mut peer, INCREMENTAL).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn resizing_invalidates_stale_snapshots_but_same_size_preserves_pixels() {
     timeout(Duration::from_secs(3), async {
         let (_session, mut updates, mut peer) = connected(SessionOptions::default()).await;
         update(&mut peer, &[rectangle(0, 1, 1, 0, &[4, 5, 6, 0])]).await;
         expect(&mut peer, INCREMENTAL).await;
         update(&mut peer, &[rectangle(0, 5, 1, -308, &[0; 4])]).await;
+        expect(&mut peer, INCREMENTAL).await;
         assert!(
             timeout(Duration::from_millis(100), peer.read_u8())
                 .await

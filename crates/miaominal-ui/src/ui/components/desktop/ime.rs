@@ -3,16 +3,16 @@
 use gpui_kit::*;
 use std::ops::Range;
 
-pub(in crate::ui::features) trait ImeTarget: Sized + 'static {
+pub(in crate::ui) trait ImeTarget: Sized + 'static {
     fn composing(&self, generation: u64, window: Option<&Window>) -> Option<&str>;
-    fn marked_mut(&mut self) -> &mut String;
+    fn set_preedit(&mut self, text: String);
     fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>);
 }
 
-pub(in crate::ui::features) struct Ime<T: 'static> {
-    pub(in crate::ui::features) owner: WeakEntity<T>,
-    pub(in crate::ui::features) generation: u64,
-    pub(in crate::ui::features) bounds: Bounds<Pixels>,
+pub(in crate::ui) struct Ime<T: 'static> {
+    pub(in crate::ui) owner: WeakEntity<T>,
+    pub(in crate::ui) generation: u64,
+    pub(in crate::ui) bounds: Bounds<Pixels>,
 }
 
 fn utf16_len(text: &str) -> usize {
@@ -106,7 +106,7 @@ impl<T: ImeTarget> InputHandler for Ime<T> {
             if this.composing(self.generation, Some(window)).is_none() {
                 return;
             }
-            this.marked_mut().clear();
+            this.set_preedit(String::new());
             for ch in text.chars().filter(|c| !c.is_control()) {
                 if this.composing(self.generation, Some(window)).is_none() {
                     break;
@@ -124,15 +124,17 @@ impl<T: ImeTarget> InputHandler for Ime<T> {
         cx: &mut App,
     ) {
         let _ = self.owner.update(cx, |this, _| {
-            if this.composing(self.generation, Some(window)).is_some() {
-                replace_utf16_range(this.marked_mut(), range_utf16, new_text);
+            if let Some(marked) = this.composing(self.generation, Some(window)) {
+                let mut text = marked.to_owned();
+                replace_utf16_range(&mut text, range_utf16, new_text);
+                this.set_preedit(text);
             }
         });
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut App) {
         let _ = self.owner.update(cx, |this, _| {
             if this.composing(self.generation, None).is_some() {
-                this.marked_mut().clear();
+                this.set_preedit(String::new());
             }
         });
     }

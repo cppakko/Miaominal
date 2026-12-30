@@ -2478,9 +2478,9 @@ impl HostsController {
                 .ok()
                 .filter(|&p| p > 0)
                 .ok_or_else(|| ValidationFailure::invalid(i18n::string("vnc.invalid_target")))?;
-            if host.chars().any(|c| c.is_control() || c.is_whitespace()) {
-                return Err(ValidationFailure::invalid(i18n::string("vnc.invalid_target")).into());
-            }
+            let host = miaominal_core::profile::normalize_vnc_host(&host)
+                .ok_or_else(|| ValidationFailure::invalid(i18n::string("vnc.invalid_target")))?
+                .to_owned();
             if password.len() > 8 {
                 return Err(
                     ValidationFailure::invalid(i18n::string("vnc.invalid_password")).into(),

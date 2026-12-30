@@ -122,25 +122,56 @@ async fn four_sessions_two_hours() {
 #[ignore = "wall-clock throughput and input feedback benchmark"]
 async fn synthetic_frame_rate() {
     for (width, height) in [(1920, 1080), (3840, 2160)] {
-        timeout(Duration::from_secs(90),async {
-            let mut desktop = Desktop::new(width,height).await;
+        timeout(Duration::from_secs(90), async {
+            let mut desktop = Desktop::new(width, height).await;
             let first = Instant::now();
-            desktop.draw(0,true).await;
+            desktop.draw(0, true).await;
             let first = first.elapsed();
             let mut samples = Vec::new();
             let start = Instant::now();
             for marker in 1..=240 {
                 let sent = Instant::now();
-                desktop.session.send(Input::Key{keysym:97,down:true}).unwrap();
-                desktop.session.send(Input::Key{keysym:97,down:false}).unwrap();
-                expect(&mut desktop.peer,&[4,1,0,0,0,0,0,97,4,0,0,0,0,0,0,97]).await;
-                desktop.draw(marker,true).await;
+                for down in [true, false] {
+                    desktop.session.send(Input::Key { keysym: 97, down }).unwrap();
+                }
+                expect(
+                    &mut desktop.peer,
+                    &[4, 1, 0, 0, 0, 0, 0, 97, 4, 0, 0, 0, 0, 0, 0, 97],
+                )
+                .await;
+                desktop.draw(marker, true).await;
                 samples.push(sent.elapsed());
             }
             let elapsed = start.elapsed();
             samples.sort_unstable();
-            eprintln!("{width}x{height} Tight fill: first {first:?}, {:.2} snapshots/s, key to snapshot + request p50 {:?}, p95 {:?}, p99 {:?}",240. / elapsed.as_secs_f64(),samples[119],samples[227],samples[237]);
+            eprintln!(
+                "{width}x{height} Tight fill, first {first:?}, {:.2} snapshots/s, key to snapshot + request p50 {:?}, p95 {:?}, p99 {:?}",
+                240. / elapsed.as_secs_f64(),
+                samples[119],
+                samples[227],
+                samples[237],
+            );
             desktop.close().await;
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "repeated 4K framebuffer allocation and release"]
+async fn reopen_4k_fifty_times() {
+    for round in 1..=50 {
+        timeout(Duration::from_secs(15), async {
+            let mut desktop = Desktop::new(3840, 2160).await;
+            desktop.draw(round, true).await;
+            desktop.draw(round + 1, false).await;
+            desktop.close().await;
+        })
+        .await
+        .unwrap();
+        // Leave an idle window for external memory and descriptor sampling.
+        eprintln!("closed 4K desktop {round}");
+        sleep(Duration::from_millis(150)).await;
     }
 }

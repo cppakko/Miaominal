@@ -241,6 +241,7 @@ impl Desktop {
                 self.stage = stage;
                 self.status = match stage {
                     Stage::Connected => {
+                        self.metrics = surface::Metrics::configured();
                         // A shortcut borrows the SSH route without editing its host.
                         if self
                             .profile

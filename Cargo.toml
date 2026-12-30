@@ -107,7 +107,7 @@ zeroize = "1.9.1"
 winresource = "0.1"
 
 [features]
-default = ["embedded-rdp"]
+default = ["embedded-rdp", "embedded-vnc"]
 embedded-rdp = ["miaominal-ui/embedded-rdp"]
 embedded-vnc = ["miaominal-ui/embedded-vnc"]
 

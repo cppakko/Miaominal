@@ -1,8 +1,7 @@
 //! Each embedded desktop belongs to one window and one top-level tab.
 use super::*;
 use crate::ui::{
-    contracts::{overlay::OverlaySnapshot, workspace::DesktopSource},
-    features::desktop::DesktopEvent,
+    contracts::{desktop::DesktopEvent, overlay::OverlaySnapshot, workspace::DesktopSource},
     i18n,
 };
 use gpui_kit::{Keystroke, component::WindowExt as _};

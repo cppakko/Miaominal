@@ -25,7 +25,7 @@
 - **SFTP file transfer:** Browse local and remote files side by side, upload and download, save path favorites, and pause, resume, or cancel transfers.
 - **Session Agent:** Ask questions using terminal context, read files, run commands, and edit files under the selected approval mode, with attachments and background tasks.
 - **Forwarding and monitoring:** Manage local and remote port forwarding, and view CPU, memory, disk, network, and load metrics for SSH hosts.
-- **Remote desktop:** Open RDP in a tab or an external client, directly or through SSH tunnels.
+- **Remote desktop:** Open RDP or [VNC](#embedded-vnc) in a tab, directly or through SSH. RDP also supports external clients.
 - **OpenSSH integration:** Use saved SSH hosts from external clients through exported configuration or Bridge connections.
 - **Configuration sync:** Sync manually or automatically through GitHub Gist or WebDAV, with sensitive fields encrypted before upload.
 
@@ -125,7 +125,17 @@ Each RDP host has its own resolution, scaling, full screen, shortcuts, clipboard
 
 Change the device default in **Settings → Connections → Remote desktop client** or override it with **Open with** in the host editor. Existing hosts set to **Default** follow the current device setting. If a connection fails, choose **Open externally…** on the error screen. Supported clients include `mstsc` on Windows, Windows App / Microsoft Remote Desktop on macOS, and Remmina / SDL3 FreeRDP on Linux.
 
-For a temporary connection, choose **Remote desktop…** from an SSH host's context menu. The embedded tab asks for Windows credentials separately. Keep Miaominal running while using a tunnel. Manage connections in the footer **Status** center.
+For a temporary connection, choose **Open RDP desktop…** from an SSH host's context menu. The embedded tab asks for Windows credentials separately. Keep Miaominal running while using a tunnel. Manage connections in the footer **Status** center.
+
+### Embedded VNC
+
+Desktop builds include VNC and RDP by default. To [run from source](#building-from-source), use `cargo run --locked -p miaominal` from the repository root.
+
+- **Save a desktop.** Add a **VNC** host, enter the address and TCP port separately and choose an SSH tunnel or a direct connection. The default port is `5900`. Display `:1` usually uses port `5901`. Leave the password empty to enter it on connection. VNC hosts, their credentials and display preferences stay on this device.
+- **Connect once.** Right-click an SSH host or its tab and choose **Open VNC over SSH…**. The default target `127.0.0.1:5900` is on the final SSH host. Verify the SSH host key and enter the separate VNC password when prompted. This leaves the SSH profile unchanged.
+- **Control the session.** Click the image to capture input. Press `Ctrl+Alt+Esc` to release it and leave full screen. Desktop actions include fit, actual size, view-only mode, refresh and sending `Ctrl+Alt+Del`. Sharing is on by default. Disabling it may disconnect other viewers. Use the tab or the **Status** center to manage connections. Reconnect manually after a disconnect.
+
+Only standard VNC password authentication (1–8 UTF-8 bytes) is supported. **VNC leaves screen and input traffic unencrypted.** Prefer SSH and run VNC on the SSH exit host. Any further network segment needs its own protection. A direct connection to a non-loopback address requires confirmation. If a tunnel fails, check the destination from the SSH host and its forwarding permissions. For other security modes, use a compatible client and keep server protections enabled. See [compatibility, troubleshooting and rollback](../crates/miaominal-vnc/README.md).
 
 ### OpenSSH Integration
 

@@ -104,7 +104,7 @@ impl SessionStore {
 // Profiles share credential slots by ID. Fail closed on ambiguous documents,
 // including ID aliases on platforms with case-insensitive keyring accounts.
 fn validate_desktop_isolation(sessions: &[SessionProfile]) -> Result<()> {
-    use miaominal_core::profile::VncConnectionMode;
+    use miaominal_core::profile::{VncConnectionMode, normalize_vnc_host};
 
     let desktop_ids: std::collections::HashSet<_> = sessions
         .iter()
@@ -144,7 +144,7 @@ fn validate_desktop_isolation(sessions: &[SessionProfile]) -> Result<()> {
                             .all(|p| p.is_ssh() && p.id == *id)
                 }),
             };
-            if !valid_route || profile.host.trim().is_empty() || profile.port == 0 {
+            if !valid_route || normalize_vnc_host(&profile.host).is_none() || profile.port == 0 {
                 anyhow::bail!("invalid VNC address or SSH route");
             }
         }
@@ -415,6 +415,10 @@ passphrase = "legacy-phrase"
     #[test]
     fn vnc_rejects_ambiguous_slots_invalid_routes_and_cross_protocol_blocks() {
         let mut vnc = SessionProfile::blank_vnc("vnc-1", 1);
+        for host in ["desktop:1", "vnc://desktop", "[::1]:5900"] {
+            vnc.host = host.into();
+            assert!(validate_desktop_isolation(std::slice::from_ref(&vnc)).is_err());
+        }
         vnc.host = "desktop".into();
         let mut ssh = SessionProfile::blank("VNC-1", 2);
         assert!(validate_desktop_isolation(&[vnc.clone(), ssh.clone()]).is_err());

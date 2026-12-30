@@ -1,36 +1,14 @@
 //! Device-pixel aligned desktop surfaces shared by the embedded viewers.
 mod ime;
 use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
-pub(super) use ime::{Ime, ImeTarget};
+pub(in crate::ui) use ime::{Ime, ImeTarget};
 use std::sync::Arc;
 
-pub(in crate::ui) enum DesktopEvent {
-    Status(String),
-    Connected,
-    Interrupted(String),
-    ChromeChanged,
-    Close,
-    #[cfg(feature = "embedded-rdp")]
-    Feedback(String),
-    #[cfg(feature = "embedded-rdp")]
-    OverlayDismissed(crate::ui::contracts::overlay::OverlaySnapshot),
-    #[cfg(feature = "embedded-rdp")]
-    Reconnect,
-    #[cfg(feature = "embedded-rdp")]
-    External,
-    #[cfg(feature = "embedded-vnc")]
-    ConnectVnc {
-        generation: u64,
-        destination: Option<(String, u16)>,
-        ask_password: bool,
-    },
-}
-
 #[derive(Clone)]
-pub(super) struct DesktopImage(Arc<RenderImage>);
+pub(in crate::ui) struct DesktopImage(Arc<RenderImage>);
 
 impl DesktopImage {
-    pub(super) fn new(width: u16, height: u16, bgra: Vec<u8>) -> Option<Self> {
+    pub(in crate::ui) fn new(width: u16, height: u16, bgra: Vec<u8>) -> Option<Self> {
         if width == 0
             || height == 0
             || usize::from(width)
@@ -44,7 +22,7 @@ impl DesktopImage {
         let data = image::RgbaImage::from_raw(width.into(), height.into(), bgra)?;
         Some(Self(Arc::new(RenderImage::new([image::Frame::new(data)]))))
     }
-    pub(super) fn paint(
+    pub(in crate::ui) fn paint(
         &self,
         clip: Bounds<Pixels>,
         bounds: Bounds<Pixels>,
@@ -54,16 +32,16 @@ impl DesktopImage {
             .paint_image(clip, bounds, Default::default(), self.0.clone(), 0, false)
             .is_ok()
     }
-    pub(super) fn drop_window(self, window: &mut Window) {
+    pub(in crate::ui) fn drop_window(self, window: &mut Window) {
         let _ = window.drop_image(self.0);
     }
-    pub(super) fn drop_app(self, cx: &mut App) {
+    pub(in crate::ui) fn drop_app(self, cx: &mut App) {
         cx.drop_image(self.0, None);
     }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(super) enum Scale {
+pub(in crate::ui) enum Scale {
     #[default]
     Fit,
     Actual,
@@ -72,9 +50,9 @@ pub(super) enum Scale {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Viewport {
-    pub(super) bounds: Bounds<Pixels>,
-    pub(super) visible: Bounds<Pixels>,
+pub(in crate::ui) struct Viewport {
+    pub(in crate::ui) bounds: Bounds<Pixels>,
+    pub(in crate::ui) visible: Bounds<Pixels>,
     origin_device_x: f32,
     origin_device_y: f32,
     image_device_w: f32,
@@ -83,10 +61,10 @@ pub(super) struct Viewport {
     width: u16,
     height: u16,
     #[cfg(feature = "embedded-rdp")]
-    pub(super) target: Option<(u16, u16)>,
+    pub(in crate::ui) target: Option<(u16, u16)>,
 }
 impl Viewport {
-    pub(super) fn new(
+    pub(in crate::ui) fn new(
         area: Bounds<Pixels>,
         width: u16,
         height: u16,
@@ -155,7 +133,7 @@ impl Viewport {
 
     /// Maps a desktop rectangle to device-pixel-snapped logical bounds so adjacent
     /// tiles share the exact same boundary coordinates without 1px seams.
-    pub(super) fn rect_bounds(self, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+    pub(in crate::ui) fn rect_bounds(self, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         let sx = self.image_device_w / f32::from(self.width);
         let sy = self.image_device_h / f32::from(self.height);
         let left = self.origin_device_x + (x * sx).round();
@@ -171,7 +149,7 @@ impl Viewport {
         )
     }
 
-    pub(super) fn remote(self, position: Point<Pixels>, clamp: bool) -> Option<(u16, u16)> {
+    pub(in crate::ui) fn remote(self, position: Point<Pixels>, clamp: bool) -> Option<(u16, u16)> {
         if !clamp && !self.visible.contains(&position) {
             return None;
         }
@@ -183,7 +161,11 @@ impl Viewport {
     }
 }
 
-pub(super) fn scroll_surface(area: Stateful<Div>, actual: bool, pan: &ScrollHandle) -> AnyElement {
+pub(in crate::ui) fn scroll_surface(
+    area: Stateful<Div>,
+    actual: bool,
+    pan: &ScrollHandle,
+) -> AnyElement {
     let area = area.test_support();
     if !actual {
         return area.into_any_element();
@@ -206,7 +188,7 @@ pub(super) fn scroll_surface(area: Stateful<Div>, actual: bool, pan: &ScrollHand
         .into_any_element()
 }
 
-pub(super) fn pan_key<T: 'static>(
+pub(in crate::ui) fn pan_key<T: 'static>(
     pan: &ScrollHandle,
     event: &KeyDownEvent,
     window: &mut Window,
@@ -227,12 +209,12 @@ pub(super) fn pan_key<T: 'static>(
     cx.notify();
 }
 
-pub(super) fn release_key(key: &Keystroke) -> bool {
+pub(in crate::ui) fn release_key(key: &Keystroke) -> bool {
     key.modifiers.control && key.modifiers.alt && key.key == "escape"
 }
 
 /// Release input when focus or visibility changes. Reactivation alone never captures.
-pub(super) fn observe_capture<T: 'static>(
+pub(in crate::ui) fn observe_capture<T: 'static>(
     focus: &FocusHandle,
     window: &mut Window,
     cx: &mut Context<T>,

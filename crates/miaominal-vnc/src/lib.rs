@@ -4,6 +4,7 @@ mod driver;
 mod error;
 mod framebuffer;
 mod input;
+mod metrics;
 
 pub use driver::{Frames, Session, SessionOptions, Status, Update, Updates};
 pub use error::Failure;

@@ -7,8 +7,11 @@ mod tests;
 mod toolbar;
 mod workspace;
 
-use super::desktop::{self, DesktopEvent, Viewport};
 use crate::ui::i18n::{string as tr, string_args};
+use crate::ui::{
+    components::desktop::{self, Viewport},
+    contracts::desktop::DesktopEvent,
+};
 use authentication::Challenge;
 use gpui_kit::{
     component::{
@@ -56,6 +59,7 @@ pub struct Desktop {
     view_only: bool,
     actual: bool,
     screen: Option<Screen>,
+    metrics: Option<Rc<std::cell::RefCell<surface::Metrics>>>,
     pan: ScrollHandle,
     pan_focus: FocusHandle,
     fullscreen: Option<Fullscreen>,
@@ -130,6 +134,7 @@ impl Desktop {
             view_only: false,
             actual: false,
             screen: None,
+            metrics: None,
             pan: ScrollHandle::new(),
             pan_focus: cx.focus_handle().tab_stop(true),
             fullscreen: None,
@@ -160,13 +165,14 @@ impl Desktop {
             .trim()
             .parse::<u16>()
             .unwrap_or(0);
-        if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) || port == 0
-        {
+        let Some(host) = miaominal_core::profile::normalize_vnc_host(&host).filter(|_| port != 0)
+        else {
+            self.confirm = None;
             self.status = Status::Failed(Failure::InvalidTarget);
             cx.notify();
             return;
-        }
-        let target = (host, port);
+        };
+        let target = (host.to_owned(), port);
         if self.editing_shortcut {
             self.request_connection(Some(target), false, cx);
             return;
@@ -238,6 +244,7 @@ impl Desktop {
         self.release(window, cx);
         self.viewport.set(None);
         self.pan = ScrollHandle::new();
+        self.metrics = None;
         if let Some(old) = self.screen.take() {
             old.image.drop_window(window);
         }

@@ -11,8 +11,11 @@ mod surface;
 mod toolbar;
 mod tunnel;
 
-use super::desktop::{self, DesktopEvent, Viewport};
 use crate::ui::i18n::{string as tr, string_args};
+use crate::ui::{
+    components::desktop::{self, Viewport},
+    contracts::desktop::DesktopEvent,
+};
 use authentication::Prompt;
 use gpui_kit::{
     component::{

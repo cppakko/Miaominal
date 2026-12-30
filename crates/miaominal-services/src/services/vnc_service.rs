@@ -92,13 +92,13 @@ impl Catalog {
         let profile = self.profile(&source.profile_id).ok_or(Error::Changed)?;
         let (host, port, options, stored) = match &source.shortcut {
             None if profile.is_vnc() && profile.rdp.is_none() => (
-                profile.host.trim().to_owned(),
+                profile.host.as_str(),
                 profile.port,
                 profile.vnc.clone().ok_or(Error::Changed)?,
                 profile.has_stored_password,
             ),
             Some((host, port)) if profile.is_ssh() => (
-                host.trim().to_owned(),
+                host.as_str(),
                 *port,
                 VncProfile {
                     connection_mode: VncConnectionMode::SshTunnel,
@@ -109,10 +109,10 @@ impl Catalog {
             ),
             _ => return Err(Error::Changed),
         };
-        if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) || port == 0
-        {
-            return Err(Failure::InvalidTarget.into());
-        }
+        let host = miaominal_core::profile::normalize_vnc_host(host)
+            .filter(|_| port != 0)
+            .ok_or(Failure::InvalidTarget)?
+            .to_owned();
         let mut route = Vec::new();
         match (options.connection_mode, options.ssh_profile_id.as_deref()) {
             (VncConnectionMode::Direct, None) => {}

@@ -1,81 +1,243 @@
 # Embedded VNC
 
-Start the standalone desktop from the workspace root.
+The default desktop build includes both VNC and RDP. Start Miaominal
+from the repository root.
 
 ```sh
-cargo run --locked -p miaominal-ui --features embedded-vnc --example vnc
+cargo run --locked -p miaominal
 ```
 
-Enter a host, TCP port (default 5900) and VNC password in the window. The
-example accepts 1–8 UTF-8 bytes. It requests a shared desktop and keeps no
-saved profiles. Click the image to control it. Ctrl+Alt+Esc releases input.
-Refresh requests the full screen. Disconnect also cancels a pending handshake.
+For local testing, a separate
+`cargo run --locked -p miaominal-ui --features embedded-vnc --example vnc`
+opens a direct, shared connection without a saved profile. It can connect to
+an existing local tunnel. Enter the password in the window.
 
-Direct VNC leaves desktop and input traffic unencrypted. The example asks
-for confirmation before connecting to any address except a literal loopback
-IP. Prefer an SSH tunnel. The example can use an existing local tunnel.
-In-app SSH routing and saved hosts are outside this prototype.
+## Connecting
 
-## Protocol boundaries
+1. Create a **VNC** host and enter a DNS name or IP address and a separate
+   TCP port. Port `5900` is the default. For display `:1` the port is usually
+   `5901`. Leave the password blank to enter it at connection time.
+2. Prefer an **SSH tunnel**. Select the saved SSH host that can reach the
+   desktop. Its jump chain, entry proxy, host-key checks and interactive
+   authentication apply. The last SSH host resolves the VNC address.
+   Use `127.0.0.1` if the server runs there. A failed tunnel stops the
+   connection. The application never opens a local forwarding port.
+3. For a one-off connection, right-click an SSH host or SSH tab and choose
+   **Open VNC over SSH…**. The initial destination is `127.0.0.1:5900`.
+   Verify SSH first, then enter a separate VNC password. The SSH profile
+   and its saved password remain unchanged.
 
-- The crate accepts a Tokio stream or opens TCP. It has no GPUI or SSH dependency.
-- The locked vnc-rs 0.6.1 connector prefers None on mixed offers. The adapter
-  negotiates RFB 3.3, 3.7 or 3.8 on the original stream and permits only
-  VncAuth. It presents the checked offer to the connector and consumes its
-  duplicate version echo. No upstream fork or local listener is required.
+Only standard VNC password authentication (VncAuth) is supported. Enter
+**1–8 UTF-8 bytes**. Multibyte characters count toward the limit. Longer
+passwords are rejected. VNC password authentication leaves the desktop
+and input traffic unencrypted. See [RFC 6143 §7.2.2](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.2.2).
+Direct connections require confirmation except for literal loopback IPs.
+SSH encryption ends at the last SSH host. Protect any remaining network
+segment separately. Verify the host key before accepting a new SSH host.
+
+## In a tab
+
+- Click the image to capture input. Press `Ctrl+Alt+Esc` to release input
+  and leave full screen. Use the desktop menu to send `Ctrl+Alt+Del`.
+  Command on macOS maps to Super. IME composition stays local until text
+  is committed. The remote keyboard and fonts determine which characters
+  can be displayed.
+- Switch between fit and actual size, toggle full screen or view-only
+  mode, or request a full refresh. In actual size, release input to scroll
+  locally or hold Alt while scrolling. The server controls resolution.
+- Shared connections are requested by default. Disabling sharing can
+  disconnect other clients. The server decides whether to honor the request.
+  Device defaults for actual size and view-only mode are under **Settings →
+  Connections**. A host saved as view-only always starts in that mode.
+- Switch among independent desktop tabs or use the footer **Status** center.
+  Switching away, losing focus or entering view-only mode releases held
+  inputs. Closing the tab cancels any pending prompt and disconnects.
+  A disconnected tab stays open for manual reconnect.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| VNC unavailable | Check that you are using the standard desktop build. |
+| Invalid address or handshake | Enter only the address in the host field. Check that the TCP port serves RFB. TCP setup times out after 15 seconds and RFB negotiation after 20 seconds. |
+| SSH channel refused | Check the jump chain, host keys, forwarding permissions and whether the final hop can reach the requested host and port. |
+| Authentication failed | Unlock the credential store if needed. Retry with the VNC password. A change to the target can clear a saved password. |
+| Unsupported security | Use a client compatible with the server's security policy. None-only, Apple ARD account authentication, VeNCrypt/TLS and proprietary security modes are unsupported. Keep server protections enabled. |
+| Missing or stale pixels | Request a refresh. Check the size and encoding limits below. |
+| Host, route or credential source changed | Reopen the host from the current list to resolve it again. |
+
+Clipboard transfer, a remote cursor shape, active resolution changes,
+automatic reconnect, external VNC clients and file transfers are outside
+this version.
+
+## Local data and rollback
+
+VNC hosts, password slots and device preferences are excluded from sync.
+Passwords use the selected credential backend. A VNC host cannot be used
+as a terminal or an SSH hop. Copying a host or switching protocols creates
+a new identity. Recheck credentials after changing the destination.
+
+For a rollback, first try the current build without `embedded-vnc`. It
+retains the profile format and reports the viewer as unavailable. Before
+the first VNC write to an existing nonempty, VNC-free `sessions.toml`,
+Miaominal saves a one-time `sessions.pre-vnc.toml` alongside it. The
+snapshot omits legacy inline passwords and key passphrases.
+
+Before running an older version that cannot parse VNC records, close all
+windows and make a separate backup of the current data directory. Copy
+`sessions.pre-vnc.toml` over `sessions.toml` in that directory. This
+restores the earlier host list and omits changes made since the snapshot.
+A new installation may have no snapshot. In that case use a known
+compatible backup or remove VNC hosts in the current version before
+downgrading. This procedure restores host records only. Re-enter missing
+credentials. A fixture with SSH and RDP records completed this round
+trip against the pre-VNC parser at `71231f8`.
+
+## Protocol and resource limits
+
+- The crate accepts Tokio streams or opens TCP. The service layer supplies
+  a russh `direct-tcpip` stream for SSH. The driver has no SSH or GPUI
+  dependency. Application code cancels and checks connection generations.
+- The locked crates.io `vnc-rs` 0.6.1 connector prefers None when offered
+  alongside VncAuth. The stream adapter negotiates RFB 3.3, 3.7 or 3.8,
+  allows only VncAuth and replays only the accepted offer to the connector.
+  It consumes the duplicate client banner. An Apple `003.889` banner is
+  handled as a request for standard 3.8. There is no upstream fork.
 - Raw, CopyRect, ZRLE and Tight (including JPEG) update an opaque BGRA
-  framebuffer in wire order. A screen can be up to 8192 pixels on either
-  side and 8,294,400 pixels total. JPEG dimensions must match the rectangle.
-  Legacy and extended server resizes are accepted. Same-size announcements
-  preserve pixels. The client never requests a resolution change.
-- The driver publishes the latest changed snapshot at up to 30 Hz and
-  throttles refresh requests. Hidden sessions retain the framebuffer and
-  stop publishing. Read-only mode blocks input at the protocol boundary.
-  Hiding, enabling read-only mode or disconnecting releases held inputs.
-- The application filters the upstream `vnc` log target because the decoder
-  can log server-controlled content. The example installs no logger. The
-  connector and input widget may hold temporary password allocations.
-- The feature is opt-in. The normal desktop build still defaults to RDP.
+  framebuffer in wire order. The maximum is 8192 pixels per side and
+  8,294,400 pixels overall. The upstream compressed-data limit is 64 MiB.
+  The viewer checks JPEG payloads against a 4 MiB limit and requires
+  dimensions matching the rectangle. The client accepts DesktopSize and
+  ExtendedDesktopSize. A same-size layout preserves pixels and requests
+  pending changes incrementally, including when TigerVNC sends the
+  layout alone in response to a full refresh.
+- The driver publishes the latest changed snapshot at up to 30 Hz. Hidden
+  sessions retain the framebuffer and stop publishing. Each input queue
+  holds 256 commands. A stalled queue ends the session. View-only mode
+  blocks remote input in both the UI and the driver.
+- The app filters upstream VNC log messages that could contain remote
+  data. The example installs no logger. The connector and input widget
+  may hold temporary password allocations.
 
 ## Verification
 
 ```sh
 cargo test --locked -p miaominal-vnc
-cargo test --locked -p miaominal-services --features embedded-vnc --test forward_desktop vnc_over_direct_tcpip
+cargo test --locked -p miaominal-services --features embedded-rdp,embedded-vnc
+cargo test --locked -p miaominal-ui --features embedded-rdp,embedded-vnc
 cargo test --locked -p miaominal-ui --features embedded-vnc --example vnc
+python3 scripts/check_ui_boundaries.py
+python3 scripts/generate_desktop_third_party_notices.py --check
 ```
 
-The SSH test opens a real russh direct-tcpip channel to a loopback RFB
-fixture with a pinned test host key. It checks password selection, pixels,
-key release and channel EOF on an idle screen.
+The service suite opens real russh channels to loopback fixtures. It covers
+host-key confirmation, interactive authentication, multiple hops, forwarding
+refusal, cancellation, idle input and EOF. The workspace tests exercise
+tabs, credential prompts, stale events and independent input capture.
 
-On Intel macOS, a loopback LibVNCServer 0.9.15 test desktop (64 × 48,
-RFB 3.8, VncAuth, Raw) delivered the first frame. Its input callbacks
-confirmed key and pointer press/release pairs and the server observed
-disconnect. The protocol crate cross-built for Windows x64/ARM64, macOS
-ARM64 and Linux x86_64/ARM64. Native builds and interactive verification
-on those release targets remain pending.
+For a separate Linux display, install TigerVNC server and password tools,
+`xauth`, `xrandr`, `xsetroot`, `xev` and `xdotool`. The test creates a temporary
+Xauthority file and a loopback-only server with a fresh password. It checks
+two shared viewers, keyboard and pointer events in X11, a server resize,
+disconnect and reconnect. It does not use the user's display.
 
-## Local profiles and rollback
+```sh
+cargo test --locked -p miaominal-vnc --test tigervnc -- --ignored
+```
 
-VNC records and password slots stay on the device. Disabling the feature
-keeps the profile format readable. The first VNC write makes a sanitized
-`sessions.pre-vnc.toml` next to an existing `sessions.toml`. It preserves the
-previous profiles without copying legacy plaintext passwords or passphrases.
-A new installation with no previous profiles needs no backup.
+### Interoperability evidence
 
-Before launching a version that predates VNC, close all windows, keep a
-separate copy of the current configuration directory and restore
-`sessions.pre-vnc.toml` as `sessions.toml`. Changes since the snapshot
-will be absent. This restores configuration only. Re-enter credentials
-that were removed during a protocol change.
+These runs used isolated test displays and VncAuth. Loopback and local
+QEMU networking omit real LAN latency.
 
-Two ignored release-mode checks exercise full-screen Tight fills and four
-simulated desktops. The latter runs for two hours. Both use in-memory
-duplex streams. Timing covers protocol processing and delivery of CPU
-snapshots, excluding GPU presentation and real network latency.
+| Client and route | Server | Observed behavior |
+| --- | --- | --- |
+| Intel macOS, direct | LibVNCServer 0.9.15 | RFB 3.8 Raw, 64 × 48, display, key and pointer transitions, disconnect |
+| Intel macOS, direct and SSH | TigerVNC Xvnc 1.15.0 on Alpine Linux x86_64 | First pixels, Tight and ZRLE, X11 input, 640 × 480 to 800 × 600, SSH channel cleanup |
+| Intel macOS, direct | x11vnc 0.9.17 on an isolated X display | ZRLE, shared clients, input, resize and disconnect |
+| Intel macOS, direct | QEMU 9.2.4 console | 720 × 400, two shared clients, refresh and disconnect |
+| Linux x86_64 and ARM64 under QEMU TCG, direct | TigerVNC Xvnc 1.15.0 | Protocol tests and the isolated Linux display test above |
+
+Windows TightVNC and macOS Screen Sharing in standard password mode
+still need real servers. The simulated Apple banner test covers only
+negotiation. ARD account authentication is unsupported. UltraVNC and
+RealVNC interoperability has not been established.
+
+### Builds and release checks
+
+The normal desktop packaging commands include both viewers by default.
+Run the verification commands above locally. The table separates build
+and startup evidence from native interaction checks.
+
+| Local build or guest | Evidence | Remaining checks |
+| --- | --- | --- |
+| macOS x86_64 | Native release, ad hoc signed app, DMG checksum, Portable ZIP extraction and isolated startup, Metal viewer exercise at 1× | Physical LAN and full screen, keyboard layout and IME checks |
+| macOS ARM64 | Cross-linked release, bundle metadata, ad hoc signature, DMG checksum and ZIP contents | Apple Silicon launch, Retina scaling, Command, full screen and IME |
+| Linux x86_64 | GNU release, Portable ZIP, Debian dependency scan and local deb, RPM and AppImage generation | Package validation stopped at the guest's BusyBox `dpkg-deb`. The X11 window opened but its captured contents were blank. Verify rendering and input on a native desktop. |
+| Linux ARM64 | GNU debug application linked and protocol tests ran in a guest | Release packages, native X11 and Wayland display, input and fractional scaling |
+| Windows x64 and ARM64 | MSVC protocol library builds and LLVM-MinGW debug application links | Cross-host debug builds have placeholder D3D11 shaders. A working renderer requires compiled shaders. Run the native release build with the Windows SDK and test installer, Portable ZIP, 125% and 150% scaling and shortcuts. |
+
+Both Linux debug clients initialized portable data and created X11 windows
+under QEMU TCG. Nested Weston also received Wayland surface buffers and
+commits with Mesa llvmpipe. These are startup checks. Full desktop interaction,
+SSH, reconnect and resource release still need native checks on the release
+targets.
+
+### Local timings
+
+Set `MIAOMINAL_VNC_METRICS=1` to print timings locally. Protocol timings
+start after RFB initialization. Rectangle processing includes JPEG decoding
+and excludes upstream decompression. UI timings start when the view
+receives Connected and count one submission per new image. Paint submission
+ends when GPUI accepts the image. GPU completion and visible feedback on
+a physical monitor require separate measurement.
 
 ```sh
 cargo test --locked --release -p miaominal-vnc --test rfb synthetic_frame_rate -- --ignored --nocapture
+cargo test --locked --release -p miaominal-vnc --test rfb reopen_4k_fifty_times -- --ignored --nocapture
 cargo test --locked --release -p miaominal-vnc --test rfb four_sessions_two_hours -- --ignored --nocapture
 ```
+
+The first test sends keys and full-screen Tight fills at 1080p and 4K
+over in-memory duplex streams. Its feedback samples end when the CPU
+snapshot and next update request arrive. The second test checks a full
+4K image and a one-pixel update, closes the connection and waits briefly
+for resource sampling. The two-hour test switches between four 1080p
+sessions, verifies held-input release and checks that hidden sessions
+stop publishing.
+
+On Intel macOS, the release protocol test delivered 30.00 snapshots/s
+at both sizes. Over 240 samples per size, key-to-snapshot and request
+times (p50 / p95 / p99) were 33.34 / 34.64 / 35.30 ms at 1080p and
+33.35 / 34.77 / 35.17 ms at 4K. Across 50 open/close cycles, idle RSS
+was 66,964–67,108 KiB with nine descriptors open. A separate 1,000-cycle
+run stayed within 66,912–67,132 KiB.
+
+### Local window measurements
+
+A separate instrumented release viewer ran on Intel macOS 26.7.4 with
+Metal on a Radeon RX 7900 GRE. A loopback RFB fixture sent full-screen
+Tight fills into a 960 × 600 window at 1× using Fit. It echoed a changing
+pixel marker on key release. The harness injected a key about every 100 ms
+and timed the first GPUI submission carrying the corresponding marker.
+First submission starts at the UI's Connected event.
+
+| Remote size | New images/s | First submission | Matched inputs | Key to submission p50 / p95 / p99 | Mean process CPU | Peak RSS | System GPU median / peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1920 × 1080 | 29.57 | 45.8 ms | 574 / 574 | 63.0 / 77.6 / 87.8 ms | 20.0% | 80.4 MiB | 3% / 6% |
+| 3840 × 2160 | 29.71 | 54.4 ms | 1,140 / 1,140 | 64.4 / 86.0 / 99.4 ms | 71.4% | 175.2 MiB | 2% / 6% |
+
+The runs supplied 1,800 and 3,600 frames respectively. CPU and GPU
+were sampled about once a second. CPU is relative to one core and GPU
+is system-wide. These synthetic results exclude physical scanout, real
+desktop workloads and LAN latency. An earlier 4K run continued painting
+but stopped echoing markers after 580 keys. The cause is unresolved.
+The repeat above tracked capture and required no recapture. A separate
+50-cycle 4K window test observed keyboard, pointer and stream closure
+on every cycle with peak RSS of 177.1 MiB.
+
+The four-session protocol run completed 2,768 switches and 30,448
+post-warm-up snapshots in two hours before the TigerVNC layout fix.
+The follow-up run with the fix was stopped after 1 h 51 min. It logged
+2,500 switches and a final sampled RSS of 41,752 KiB. The second run
+did not complete the two-hour check.

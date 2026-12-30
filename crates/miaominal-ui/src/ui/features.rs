@@ -1,5 +1,3 @@
-#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
-pub(in crate::ui) mod desktop;
 #[cfg(feature = "embedded-rdp")]
 pub mod rdp;
 pub(in crate::ui) mod session;

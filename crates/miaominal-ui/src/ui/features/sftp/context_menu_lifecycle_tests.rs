@@ -284,6 +284,9 @@ fn check_interruption(cx: &mut TestAppContext, split: bool) {
         _directory,
     } = panel_fixture(cx, split);
     controller.update(cx, |owner, cx| {
+        // Queuing transfers opens the progress panel. Finish its layout before
+        // pointer hit testing so the error actions stay under the cursor.
+        cx.set_reduce_motion(true);
         let mut profile = owner.session_profiles().remove(0);
         profile.entry_proxy_id = Some("missing-proxy".into());
         owner.catalog_query = CatalogQueryPort::new(Rc::new(Sources(profile.clone())));
@@ -341,7 +344,10 @@ fn check_interruption(cx: &mut TestAppContext, split: bool) {
         } else {
             i18n::string("sftp.messages.session_closed")
         };
-        assert_eq!(cx.read_from_clipboard().unwrap().text(), Some(expected));
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(expected)
+        );
         window.click("sftp-retry-1", cx);
         let owner = controller.read(cx);
         let tab = owner.tab(TAB).unwrap();

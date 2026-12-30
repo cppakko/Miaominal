@@ -479,7 +479,9 @@ fn prepare_vnc_profile(
     sessions: &[SessionProfile],
 ) -> Result<SessionProfile> {
     let mut vnc = profile.vnc.ok_or_else(|| anyhow!("missing VNC settings"))?;
-    if profile.host.trim().is_empty() || profile.port == 0 || profile.password.len() > 8 {
+    let host = miaominal_core::profile::normalize_vnc_host(&profile.host)
+        .ok_or_else(|| anyhow!("invalid VNC host"))?;
+    if profile.port == 0 || profile.password.len() > 8 {
         return Err(anyhow!("invalid VNC address, port or password length"));
     }
     if sessions.iter().any(|host| {
@@ -511,7 +513,7 @@ fn prepare_vnc_profile(
         name: profile.name,
         group: profile.group,
         tags: profile.tags,
-        host: profile.host.trim().to_owned(),
+        host: host.to_owned(),
         port: profile.port,
         password: profile.password,
         vnc: Some(vnc),
@@ -944,7 +946,7 @@ mod tests {
                     .save_profile(&mut sessions, &mut selected, draft.clone())
                     .is_err()
             );
-            assert_eq!(sessions, [old.clone()]);
+            assert_eq!(sessions.as_slice(), std::slice::from_ref(&old));
             assert_eq!(selected, Some(0));
             service
                 .save_profile(&mut sessions, &mut selected, draft.clone())

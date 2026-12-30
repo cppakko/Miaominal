@@ -2,7 +2,7 @@ use crate::{Failure, Frame, Input, connect, input};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -287,6 +287,7 @@ async fn drive(
     images: Images,
     mut options: SessionOptions,
 ) -> Result<(), Failure> {
+    let mut metrics = crate::metrics::Metrics::configured();
     let mut frame = Frame::default();
     let mut dirty = false;
     let mut refresh = None;
@@ -298,37 +299,45 @@ async fn drive(
         // input, refresh or close, including when the server sends nothing.
         tokio::select! {
             event = client.inner.recv_event() => {
-                let mut changed = true;
-                match event.map_err(|_| Failure::Disconnected)? {
-                    VncEvent::RawImage(rect, bytes) => frame.raw(rect, &bytes)?,
-                    VncEvent::Copy(dst, src) => frame.copy(dst, src)?,
-                    VncEvent::JpegImage(rect, bytes) => frame.jpeg(rect, &bytes)?,
-                    VncEvent::SetResolution(screen) => {
-                        let first = frame.width == 0;
-                        if frame.resize(screen)? && !first {
-                            dirty = false;
-                            images.publish(None);
-                            refresh = Some(X11Event::FullRefresh);
-                        }
-                        changed = false;
-                    }
+                let event = event.map_err(|_| Failure::Disconnected)?;
+                let started = metrics.as_ref().map(|_| Instant::now());
+                let resize = match event {
+                    VncEvent::RawImage(rect, bytes) => { frame.raw(rect, &bytes)?; None }
+                    VncEvent::Copy(dst, src) => { frame.copy(dst, src)?; None }
+                    VncEvent::JpegImage(rect, bytes) => { frame.jpeg(rect, &bytes)?; None }
+                    VncEvent::SetResolution(screen) => Some(screen),
                     VncEvent::DesktopUpdate(update) => {
-                        if let Some(layout) = update.layout
-                            && frame.resize((layout.width, layout.height).into())?
-                        {
-                            dirty = false;
-                            images.publish(None);
-                            refresh = Some(X11Event::FullRefresh);
-                        }
-                        changed = false;
+                        let Some(layout) = update.layout else { continue };
+                        Some((layout.width, layout.height).into())
                     }
                     VncEvent::Bell | VncEvent::Text(_) => continue,
                     _ => return Err(Failure::Display),
+                };
+                if let Some(screen) = resize {
+                    let initial = frame.width == 0;
+                    let resized = frame.resize(screen)?;
+                    if initial {
+                        // ServerInit already triggered the first full request.
+                        continue;
+                    }
+                    if resized {
+                        dirty = false;
+                        images.publish(None);
+                        refresh = Some(X11Event::FullRefresh);
+                    } else {
+                        // TigerVNC can answer a full request with just the
+                        // current layout. That consumes the request. Ask
+                        // for the queued pixels incrementally, or another
+                        // full request will elicit the same layout again.
+                        refresh.get_or_insert(X11Event::Refresh);
+                    }
+                    continue;
                 }
-                if changed {
-                    dirty = true;
-                    refresh.get_or_insert(X11Event::Refresh);
+                if let (Some(metrics), Some(start)) = (&mut metrics, started) {
+                    metrics.applied(start.elapsed());
                 }
+                dirty = true;
+                refresh.get_or_insert(X11Event::Refresh);
             },
             command = input.recv() => {
                 let action = match command {
@@ -367,7 +376,12 @@ async fn drive(
                 // Merge only full display snapshots. Never skip an incremental
                 // rectangle or stall the decoder behind a slow/hidden view.
                 if dirty {
-                    images.publish(Some(frame.clone()));
+                    let start = metrics.as_ref().map(|_| Instant::now());
+                    let snapshot = frame.clone();
+                    if let (Some(metrics), Some(start)) = (&mut metrics, start) {
+                        metrics.copied(start.elapsed());
+                    }
+                    images.publish(Some(snapshot));
                     dirty = false;
                 }
                 if let Some(request) = refresh.take() {

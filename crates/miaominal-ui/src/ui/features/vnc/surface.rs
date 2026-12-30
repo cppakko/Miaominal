@@ -1,11 +1,61 @@
 use super::*;
 use desktop::{DesktopImage, Scale};
 use miaominal_services::embedded_vnc::Frame;
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
+
+/// Wall clock to first submission after the UI receives Connected. Count
+/// each image once, including when the window repaints a stationary image.
+pub(super) struct Metrics {
+    start: Instant,
+    first: bool,
+    frames: u32,
+    submission: Duration,
+}
+
+impl Metrics {
+    pub(super) fn configured() -> Option<Rc<RefCell<Self>>> {
+        (std::env::var_os("MIAOMINAL_VNC_METRICS").as_deref() == Some("1".as_ref())).then(|| {
+            Rc::new(RefCell::new(Self {
+                start: Instant::now(),
+                first: true,
+                frames: 0,
+                submission: Duration::ZERO,
+            }))
+        })
+    }
+
+    fn submitted(&mut self, time: Duration) {
+        let elapsed = self.start.elapsed();
+        self.frames += 1;
+        self.submission += time;
+        if self.first {
+            eprintln!(
+                "VNC first GPUI frame after Connected {elapsed:?}, paint submission {time:?}"
+            );
+            self.first = false;
+        } else if elapsed >= Duration::from_secs(5) {
+            eprintln!(
+                "VNC {:.1} new images/s, mean paint submission {:?}",
+                f64::from(self.frames) / elapsed.as_secs_f64(),
+                self.submission / self.frames
+            );
+        } else {
+            return;
+        }
+        self.frames = 0;
+        self.submission = Duration::ZERO;
+        self.start = Instant::now();
+    }
+}
 
 pub(super) struct Screen {
     pub(super) width: u16,
     pub(super) height: u16,
     pub(super) image: DesktopImage,
+    first_paint: Option<Rc<Cell<bool>>>,
 }
 
 impl Desktop {
@@ -27,6 +77,7 @@ impl Desktop {
             width,
             height,
             image,
+            first_paint: self.metrics.as_ref().map(|_| Rc::new(Cell::new(true))),
         }) {
             old.image.drop_window(window);
             if (old.width, old.height) != (width, height) {
@@ -55,6 +106,7 @@ impl Desktop {
         let viewport = self.viewport.clone();
         let (width, height) = (screen.width, screen.height);
         let image = screen.image.clone();
+        let timing = self.metrics.clone().zip(screen.first_paint.clone());
         let dpi = window.scale_factor();
         let mode = if self.actual {
             Scale::Actual
@@ -91,6 +143,9 @@ impl Desktop {
                     );
                 }
                 let bounds = view.rect_bounds(0., 0., f32::from(width), f32::from(height));
+                let measurement = timing.and_then(|(metrics, first)| {
+                    first.replace(false).then(|| (metrics, Instant::now()))
+                });
                 if !image.paint(view.visible, bounds, window) {
                     window.defer(cx, move |window, cx| {
                         let _ = owner.update(cx, |this, cx| {
@@ -99,6 +154,8 @@ impl Desktop {
                             }
                         });
                     });
+                } else if let Some((metrics, start)) = measurement {
+                    metrics.borrow_mut().submitted(start.elapsed());
                 }
             },
         )

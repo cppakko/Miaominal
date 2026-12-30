@@ -154,18 +154,14 @@ impl Screen {
     }
 
     pub(super) fn drop_all_window(&mut self, window: &mut Window) {
-        for slot in self.tiles.drain(..) {
-            if let Some(slot) = slot {
-                slot.image.drop_window(window);
-            }
+        for slot in self.tiles.drain(..).flatten() {
+            slot.image.drop_window(window);
         }
     }
 
     pub(super) fn drop_all_app(&mut self, cx: &mut App) {
-        for slot in self.tiles.drain(..) {
-            if let Some(slot) = slot {
-                slot.image.drop_app(cx);
-            }
+        for slot in self.tiles.drain(..).flatten() {
+            slot.image.drop_app(cx);
         }
     }
 }

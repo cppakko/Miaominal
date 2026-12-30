@@ -290,8 +290,8 @@ impl desktop::ImeTarget for Desktop {
             && window.is_none_or(|w| self.focus.is_focused(w) && w.is_window_active()))
         .then_some(&self.ime_marked)
     }
-    fn marked_mut(&mut self) -> &mut String {
-        &mut self.ime_marked
+    fn set_preedit(&mut self, text: String) {
+        self.ime_marked = text;
     }
     fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>) {
         let keysym = Keysym::from_char(ch).raw();

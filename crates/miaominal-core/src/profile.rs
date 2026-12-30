@@ -24,6 +24,34 @@ pub type RdpConnectionMode = DesktopConnectionMode;
 pub type VncConnectionMode = DesktopConnectionMode;
 pub const DEFAULT_VNC_PORT: u16 = 5900;
 
+/// VNC has a separate TCP port field. Keep DNS resolution on the chosen
+/// route, but unwrap bracketed IPv6 and reject display numbers and URLs.
+pub fn normalize_vnc_host(input: &str) -> Option<&str> {
+    let host = input.trim();
+    if host.is_empty()
+        || host.chars().any(|c| c.is_control() || c.is_whitespace())
+        || host.contains(['/', '\\', '@', '#', '?'])
+    {
+        return None;
+    }
+    if host.contains([':', '[', ']']) {
+        let address = match host.strip_prefix('[') {
+            Some(rest) => rest.strip_suffix(']')?,
+            None => host,
+        };
+        let literal = match address.split_once('%') {
+            Some((literal, zone)) if !zone.is_empty() && !zone.contains(['%', '[', ']', ':']) => {
+                literal
+            }
+            Some(_) => return None,
+            None => address,
+        };
+        literal.parse::<std::net::Ipv6Addr>().ok()?;
+        return Some(address);
+    }
+    Some(host)
+}
+
 /// Other mechanisms are deliberately rejected on deserialization.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -655,6 +683,32 @@ impl ImportedBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vnc_hosts_keep_the_port_separate_and_preserve_ssh_exit_names() {
+        for (input, host) in [
+            (" desktop.lan ", "desktop.lan"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("[::1]", "::1"),
+            ("2001:db8::2", "2001:db8::2"),
+            ("[fe80::1%en0]", "fe80::1%en0"),
+        ] {
+            assert_eq!(normalize_vnc_host(input), Some(host));
+        }
+        for input in [
+            "",
+            ":1",
+            "host:1",
+            "vnc://host",
+            "a b",
+            "[host]",
+            "[::1]:5900",
+            "::1%",
+            "user@host",
+        ] {
+            assert!(normalize_vnc_host(input).is_none());
+        }
+    }
 
     #[test]
     fn connection_label_prefers_profile_name() {

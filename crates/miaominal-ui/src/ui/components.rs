@@ -1,6 +1,8 @@
 pub(crate) mod animation;
 pub(in crate::ui) mod button;
 pub(in crate::ui) mod connection;
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
+pub(in crate::ui) mod desktop;
 pub(crate) mod host_key_prompt;
 pub(in crate::ui) mod profile_icon;
 pub(in crate::ui) mod prompt;
