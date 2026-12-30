@@ -223,6 +223,8 @@ impl Desktop {
         let captured = self.captured;
         let focus = self.focus.clone();
         let last_pointer = self.last_pointer;
+        let cursor_style = self.pointer.cursor_style(captured);
+        let custom_pointer = captured.then(|| self.pointer.custom_overlay()).flatten();
         let owner = cx.weak_entity();
         let generation = self.generation;
         let bitmap = canvas(
@@ -269,6 +271,18 @@ impl Desktop {
                         break;
                     }
                 }
+                if !failed && let Some((pointer, (px_x, px_y))) = custom_pointer {
+                    let pointer_bounds = view.rect_bounds(
+                        f32::from(px_x) - f32::from(pointer.hotspot_x),
+                        f32::from(px_y) - f32::from(pointer.hotspot_y),
+                        f32::from(pointer.width),
+                        f32::from(pointer.height),
+                    );
+                    let clipped = pointer_bounds.intersect(&view.visible);
+                    if clipped.size.width > Pixels::ZERO && clipped.size.height > Pixels::ZERO {
+                        pointer.image.paint(clipped, pointer_bounds, window);
+                    }
+                }
                 if failed {
                     window.defer(cx, move |window, cx| {
                         let _ = owner.update(cx, |this, cx| {
@@ -286,6 +300,7 @@ impl Desktop {
         let surface = div()
             .id(("vnc-display", cx.entity_id()))
             .size_full()
+            .cursor(cursor_style)
             .when(self.actual, |el| {
                 el.flex_none()
                     .w(px(f32::from(width) / dpi))

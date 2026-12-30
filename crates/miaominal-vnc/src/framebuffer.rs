@@ -1,14 +1,53 @@
 use crate::Failure;
 use image::{ColorType, ImageDecoder, Limits, codecs::jpeg::JpegDecoder};
-use std::{
-    io::Cursor,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use vnc::{Rect, Screen};
 
 const MAX_PIXELS: usize = 8_294_400;
 const MAX_SIDE: u16 = 8192;
 const MAX_JPEG: usize = 4 * 1024 * 1024;
+const MAX_CURSOR_SIDE: u16 = 256;
+
+/// Decoded remote cursor shape in BGRA pixel order (alpha derived from RFB bitmask).
+/// Zero dimensions indicate an empty/hidden remote cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub width: u16,
+    pub height: u16,
+    pub hotspot_x: u16,
+    pub hotspot_y: u16,
+    pub bgra: Vec<u8>,
+}
+
+impl Cursor {
+    pub(crate) fn from_rfb(rect: Rect, bgra: Vec<u8>) -> Option<Self> {
+        if rect.width == 0 || rect.height == 0 {
+            return Some(Self {
+                width: 0,
+                height: 0,
+                hotspot_x: 0,
+                hotspot_y: 0,
+                bgra: Vec::new(),
+            });
+        }
+        if rect.width > MAX_CURSOR_SIDE || rect.height > MAX_CURSOR_SIDE {
+            return None;
+        }
+        let expected = usize::from(rect.width)
+            .checked_mul(usize::from(rect.height))?
+            .checked_mul(4)?;
+        if bgra.len() != expected {
+            return None;
+        }
+        Some(Self {
+            width: rect.width,
+            height: rect.height,
+            hotspot_x: rect.x.min(rect.width - 1),
+            hotspot_y: rect.y.min(rect.height - 1),
+            bgra,
+        })
+    }
+}
 
 /// Fixed tile edge length (in pixels) used for partial dirty-region uploads.
 pub const TILE_SIZE: u16 = 256;
@@ -286,7 +325,8 @@ impl Framebuffer {
         if bytes.len() > MAX_JPEG {
             return Err(Failure::Display);
         }
-        let mut decoder = JpegDecoder::new(Cursor::new(bytes)).map_err(|_| Failure::Display)?;
+        let mut decoder =
+            JpegDecoder::new(std::io::Cursor::new(bytes)).map_err(|_| Failure::Display)?;
         let dimensions = (u32::from(rect.width), u32::from(rect.height));
         if decoder.dimensions() != dimensions {
             return Err(Failure::Display);

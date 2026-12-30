@@ -1,7 +1,9 @@
 //! Device-pixel aligned desktop surfaces shared by the embedded viewers.
 mod ime;
+mod pointer;
 use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
 pub(in crate::ui) use ime::{Ime, ImeTarget};
+pub(in crate::ui) use pointer::{CustomPointer, RemotePointer};
 use std::sync::Arc;
 
 #[derive(Clone)]

@@ -50,6 +50,7 @@ impl Incoming {
             Update::State(Status::Failed(e)) => Event::Failed(e.into()),
             Update::State(Status::Closed) => Event::Closed,
             Update::Image(frame) => Event::Image(frame),
+            Update::Cursor(cursor) => Event::Cursor(cursor),
         })
     }
 }
@@ -270,6 +271,19 @@ impl Desktop {
                 if !self.update_screen(frame, window, cx) {
                     self.fail(Failure::Display.into(), window, cx);
                 }
+            }
+            Event::Cursor(cursor) => {
+                if !self.active || window.visibility() == WindowVisibility::Hidden {
+                    return;
+                }
+                self.pointer.set_bitmap(
+                    cursor.width,
+                    cursor.height,
+                    cursor.hotspot_x,
+                    cursor.hotspot_y,
+                    cursor.bgra,
+                    window,
+                );
             }
         }
         cx.notify();

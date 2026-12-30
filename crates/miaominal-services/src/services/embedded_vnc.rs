@@ -10,8 +10,8 @@ use zeroize::Zeroizing;
 
 pub use miaominal_core::profile::VncConnectionMode;
 pub use miaominal_vnc::{
-    Failure, Frame, Frames, Input, Session, SessionOptions, Status, TILE_SIZE, TilePatch, Update,
-    Updates,
+    Cursor, Failure, Frame, Frames, Input, Media, Session, SessionOptions, Status, TILE_SIZE,
+    TilePatch, Update, Updates,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +126,7 @@ pub enum Event {
     Prompt(Prompt),
     RequestExpired(u64),
     Image(Frame),
+    Cursor(Cursor),
     Failed(ConnectionFailure),
     Closed,
 }
@@ -155,10 +156,13 @@ impl Events {
                     },
                     Signal::Frames(frames) => self.frames = Some(frames),
                 },
-                image = async { self.frames.as_mut()?.next().await },
+                media = async { self.frames.as_mut()?.next_media().await },
                     if self.connected && self.frames.is_some() => {
-                    if let Some(image) = image {
-                        return Some(Event::Image(image));
+                    if let Some(media) = media {
+                        return Some(match media {
+                            Media::Image(image) => Event::Image(image),
+                            Media::Cursor(cursor) => Event::Cursor(cursor),
+                        });
                     }
                     self.frames = None;
                 }

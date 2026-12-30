@@ -249,6 +249,9 @@ impl Desktop {
             && let Some((x, y)) = self.viewport.get().and_then(|v| v.remote(p, clamp))
         {
             self.last_pointer = Some(p);
+            if self.pointer.set_local_position((x, y)) {
+                cx.notify();
+            }
             let next = (x, y, self.buttons);
             if self.last_remote_pointer == Some(next) {
                 return;

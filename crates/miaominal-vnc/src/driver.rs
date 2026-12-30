@@ -1,5 +1,5 @@
 use crate::{
-    Failure, Frame, Input, connect,
+    Cursor, Failure, Frame, Input, connect,
     framebuffer::Framebuffer,
     input,
 };
@@ -31,9 +31,15 @@ pub enum Status {
     Failed(Failure),
 }
 
+pub enum Media {
+    Image(Frame),
+    Cursor(Cursor),
+}
+
 pub enum Update {
     State(Status),
     Image(Frame),
+    Cursor(Cursor),
 }
 
 pub struct Updates {
@@ -41,18 +47,21 @@ pub struct Updates {
     frames: Frames,
 }
 
-/// A single-consumer, latest-frame stream. A slow renderer cannot block status
-/// or input, and dirty tiles from unread frames are merged rather than dropped.
+/// A single-consumer, latest-frame and latest-cursor stream. A slow renderer
+/// cannot block status or input, and dirty tiles from unread frames are merged.
 pub struct Frames {
     ready: mpsc::Receiver<()>,
     latest: Latest,
+    cursor: LatestCursor,
 }
 
 type Latest = Arc<Mutex<Option<Frame>>>;
+type LatestCursor = Arc<Mutex<Option<Cursor>>>;
 
 struct Images {
     ready: mpsc::Sender<()>,
     latest: Latest,
+    cursor: LatestCursor,
 }
 
 impl Images {
@@ -80,16 +89,34 @@ impl Images {
         }
         discarded
     }
+
+    fn publish_cursor(&self, cursor: Cursor) {
+        let old = self.cursor.lock().unwrap().replace(cursor);
+        drop(old);
+        let _ = self.ready.try_send(());
+    }
 }
 
 impl Frames {
+    pub async fn next_media(&mut self) -> Option<Media> {
+        loop {
+            if let Some(cursor) = self.cursor.lock().unwrap().take() {
+                return Some(Media::Cursor(cursor));
+            }
+            if let Some(frame) = self.latest.lock().unwrap().take() {
+                return Some(Media::Image(frame));
+            }
+            self.ready.recv().await?;
+        }
+    }
+
     pub async fn next(&mut self) -> Option<Frame> {
-        while self.ready.recv().await.is_some() {
+        loop {
             if let Some(frame) = self.latest.lock().unwrap().take() {
                 return Some(frame);
             }
+            self.ready.recv().await?;
         }
-        None
     }
 }
 
@@ -102,7 +129,10 @@ impl Updates {
         tokio::select! {
             biased;
             status = self.status.recv() => status.map(Update::State),
-            Some(frame) = self.frames.next() => Some(Update::Image(frame)),
+            Some(media) = self.frames.next_media() => Some(match media {
+                Media::Image(frame) => Update::Image(frame),
+                Media::Cursor(cursor) => Update::Cursor(cursor),
+            }),
         }
     }
 }
@@ -307,9 +337,11 @@ impl Session {
         let (states, status) = mpsc::unbounded_channel();
         let (notify, ready) = mpsc::channel(1);
         let latest = Latest::default();
+        let cursor = LatestCursor::default();
         let images = Images {
             ready: notify,
             latest: latest.clone(),
+            cursor: cursor.clone(),
         };
         runtime.spawn(async move {
             let connect = async {
@@ -373,7 +405,11 @@ impl Session {
             },
             Updates {
                 status,
-                frames: Frames { ready, latest },
+                frames: Frames {
+                    ready,
+                    latest,
+                    cursor,
+                },
             },
         ))
     }
@@ -439,6 +475,13 @@ fn apply_event(
                 return Ok(EventOutcome::None);
             };
             Some((layout.width, layout.height).into())
+        }
+        VncEvent::SetCursor(rect, bytes) => {
+            if let Some(cursor) = Cursor::from_rfb(rect, bytes) {
+                images.publish_cursor(cursor);
+            }
+            refresh.get_or_insert(X11Event::Refresh);
+            return Ok(EventOutcome::ImmediateRefresh);
         }
         VncEvent::Bell | VncEvent::Text(_) => return Ok(EventOutcome::None),
         VncEvent::Error(reason) => {
@@ -548,7 +591,7 @@ async fn drive(
                         None => break,
                     }
                 }
-                if immediate && options.visible {
+                if immediate && options.visible && publish_deadline.is_none() {
                     send_refresh(client, &mut refresh).await?;
                 }
             },

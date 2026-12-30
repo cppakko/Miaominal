@@ -50,6 +50,7 @@ async fn state(updates: &mut Updates) -> Status {
     match updates.next().await.unwrap() {
         Update::State(status) => status,
         Update::Image(_) => panic!("unexpected frame"),
+        Update::Cursor(_) => panic!("unexpected cursor"),
     }
 }
 
@@ -73,7 +74,10 @@ async fn password_only_fragmented_handshakes_and_idle_input() {
             .await
             .unwrap();
             peer.read_exact(&mut [0; 20]).await.unwrap();
-            assert_eq!(encodings(&mut peer).await, [1, 7, 16, 0, -223, -308, -224]);
+            assert_eq!(
+                encodings(&mut peer).await,
+                [1, 7, 16, 0, -239, -223, -308, -224]
+            );
             expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 2, 0, 1]).await;
             assert_eq!(state(&mut updates).await, Status::Connected);
             peer.write_all(&[
@@ -284,7 +288,10 @@ async fn connected(options: SessionOptions) -> (Session, Updates, DuplexStream) 
     .await
     .unwrap();
     peer.read_exact(&mut [0; 20]).await.unwrap();
-    assert_eq!(encodings(&mut peer).await, [1, 7, 16, 0, -223, -308, -224]);
+    assert_eq!(
+        encodings(&mut peer).await,
+        [1, 7, 16, 0, -239, -223, -308, -224]
+    );
     expect(&mut peer, &[3, 0, 0, 0, 0, 0, 0, 5, 0, 1]).await;
     assert_eq!(state(&mut updates).await, Status::Connected);
     (session, updates, peer)
@@ -293,6 +300,7 @@ async fn connected(options: SessionOptions) -> (Session, Updates, DuplexStream) 
 async fn next_frame(updates: &mut Updates) -> Frame {
     match updates.next().await {
         Some(Update::Image(frame)) => frame,
+        Some(Update::Cursor(_)) => panic!("unexpected cursor"),
         Some(Update::State(state)) => panic!("unexpected state {state:?}"),
         None => panic!("connection closed without pixels"),
     }
@@ -601,6 +609,45 @@ async fn pointer_motion_coalesces_without_stalling_queue() {
     drop(session);
     expect(&mut peer, &[5, 0, 0, 4, 0, 0]).await;
     assert_eq!(state(&mut updates).await, Status::Closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cursor_pseudo_encoding_decodes_bitmap_hotspot_and_empty_cursor() {
+    timeout(Duration::from_secs(3), async {
+        let (_session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+        // 2x1 cursor at hotspot (1, 0): first pixel opaque (mask bit 7 = 1),
+        // second pixel transparent (mask bit 6 = 0).
+        let mut cursor_rect = Vec::new();
+        for n in [1_u16, 0, 2, 1] {
+            cursor_rect.extend(n.to_be_bytes());
+        }
+        cursor_rect.extend((-239_i32).to_be_bytes());
+        cursor_rect.extend([10, 20, 30, 0, 40, 50, 60, 0, 0x80]);
+        update(&mut peer, &[cursor_rect]).await;
+        let Some(Update::Cursor(cursor)) = updates.next().await else {
+            panic!("missing cursor update")
+        };
+        assert_eq!((cursor.width, cursor.height), (2, 1));
+        assert_eq!((cursor.hotspot_x, cursor.hotspot_y), (1, 0));
+        assert_eq!(cursor.bgra, [10, 20, 30, 255, 40, 50, 60, 0]);
+        expect(&mut peer, INCREMENTAL).await;
+
+        // 0x0 cursor signals hidden cursor.
+        let mut empty = Vec::new();
+        for n in [0_u16, 0, 0, 0] {
+            empty.extend(n.to_be_bytes());
+        }
+        empty.extend((-239_i32).to_be_bytes());
+        update(&mut peer, &[empty]).await;
+        let Some(Update::Cursor(hidden)) = updates.next().await else {
+            panic!("missing empty cursor update")
+        };
+        assert_eq!((hidden.width, hidden.height), (0, 0));
+        assert!(hidden.bgra.is_empty());
+        expect(&mut peer, INCREMENTAL).await;
+    })
+    .await
+    .unwrap();
 }
 
 #[path = "rfb/endurance.rs"]

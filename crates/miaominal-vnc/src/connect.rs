@@ -11,11 +11,12 @@ use vnc::{PixelFormat, VncClient, VncConnector, VncEncoding, VncError};
 use zeroize::Zeroizing;
 
 const VNC_AUTH: u8 = 2;
-const ENCODINGS: [VncEncoding; 7] = [
+const ENCODINGS: [VncEncoding; 8] = [
     VncEncoding::CopyRect,
     VncEncoding::Tight,
     VncEncoding::Zrle,
     VncEncoding::Raw,
+    VncEncoding::CursorPseudo,
     VncEncoding::DesktopSizePseudo,
     VncEncoding::ExtendedDesktopSizePseudo,
     VncEncoding::LastRectPseudo,
