@@ -262,41 +262,42 @@ fn result(
                             ))
                         })
                         .when(extra.len() > 0, |this| {
-                            this.child(
-                                Button::new("onboarding-import-details")
-                                    .ghost()
-                                    .compact()
-                                    .rounded(px(999.0))
-                                    .label(i18n::string(if expanded {
-                                        "onboarding.import.collapse"
-                                    } else {
-                                        "onboarding.import.expand"
-                                    }))
-                                    .on_click(move |_, _, cx| {
-                                        details.update(cx, |open, cx| {
-                                            *open = !*open;
-                                            cx.notify();
-                                        })
-                                    }),
-                            )
-                            .when(expanded, |this| {
-                                this.child(
-                                    div()
+                            let toggle = Button::new("onboarding-import-details")
+                                .ghost()
+                                .compact()
+                                .rounded(px(999.0))
+                                .label(i18n::string(if expanded {
+                                    "onboarding.import.collapse"
+                                } else {
+                                    "onboarding.import.expand"
+                                }))
+                                .on_click(move |_, _, cx| {
+                                    details.update(cx, |open, cx| {
+                                        *open = !*open;
+                                        cx.notify();
+                                    })
+                                });
+                            let issues = div()
+                                .w_full()
+                                .max_h(space(128.0))
+                                .overflow_y_scrollbar()
+                                .child(
+                                    v_flex()
                                         .w_full()
-                                        .max_h(space(128.0))
-                                        .overflow_y_scrollbar()
-                                        .child(
-                                            v_flex()
-                                                .w_full()
-                                                .gap_1()
-                                                .text_size(space(13.0))
-                                                .text_color(colors.muted)
-                                                .children(extra.map(|issue| {
-                                                    div().w_full().child(issue.clone())
-                                                })),
+                                        .gap_1()
+                                        .text_size(space(13.0))
+                                        .text_color(colors.muted)
+                                        .children(
+                                            extra.map(|issue| div().w_full().child(issue.clone())),
                                         ),
-                                )
-                            })
+                                );
+                            this.child(v_flex().w_full().items_start().child(toggle).child(
+                                crate::ui::components::Disclosure::new(
+                                    "import-issues",
+                                    expanded,
+                                    div().pt(space(6.)).w_full().child(issues),
+                                ),
+                            ))
                         }),
                 ),
         )

@@ -123,6 +123,8 @@ pub(in crate::ui) struct SftpBrowserTableDelegate {
     source_rows: Vec<SftpBrowserTableRow>,
     children_source: HashMap<String, Vec<SftpBrowserTableRow>>,
     expanded_paths: HashSet<String>,
+    // Virtual rows retain their final hitboxes. Animate only the exposed range.
+    tree_reveal: Option<(std::ops::Range<usize>, std::time::Instant)>,
     loading_paths: HashSet<String>,
     rows: Vec<SftpBrowserTableRow>,
     selected_row: Option<usize>,
@@ -154,6 +156,7 @@ impl SftpBrowserTableDelegate {
             source_rows: Vec::new(),
             children_source: HashMap::new(),
             expanded_paths: HashSet::new(),
+            tree_reveal: None,
             loading_paths: HashSet::new(),
             rows: Vec::new(),
             selected_row: None,
@@ -309,8 +312,7 @@ impl SftpBrowserTableDelegate {
     ) {
         self.loading_paths.remove(&path);
         self.children_source.insert(path.clone(), children);
-        self.expanded_paths.insert(path);
-        self.apply_sort();
+        self.set_directory_expanded(path, true, cx);
         cx.notify();
     }
 
@@ -346,6 +348,7 @@ impl SftpBrowserTableDelegate {
     }
 
     fn apply_sort(&mut self) {
+        self.tree_reveal = None;
         self.rows = Vec::new();
         let source = self.source_rows.clone();
         self.flatten_into_visible(&source, 0);
@@ -435,14 +438,28 @@ impl SftpBrowserTableDelegate {
         }
     }
 
-    fn collapse_directory(&mut self, path: String) {
-        self.expanded_paths.remove(&path);
+    fn set_directory_expanded(&mut self, path: String, expanded: bool, cx: &App) {
+        let parent = self.row_index_by_path(&path);
+        let before = self.rows.len();
+        if expanded {
+            self.expanded_paths.insert(path);
+        } else {
+            self.expanded_paths.remove(&path);
+        }
         self.apply_sort();
-    }
-
-    fn expand_cached_directory(&mut self, path: String) {
-        self.expanded_paths.insert(path);
-        self.apply_sort();
+        if !cx.reduce_motion()
+            && let Some(parent) = parent
+            && before != self.rows.len()
+        {
+            let first = parent + 1;
+            // On collapse, soften the rows which filled the removed subtree.
+            let end = if expanded {
+                first + self.rows.len().saturating_sub(before)
+            } else {
+                self.rows.len()
+            };
+            self.tree_reveal = Some((first..end, cx.background_executor().now()));
+        }
     }
 
     pub(in crate::ui) fn set_available_width(&mut self, width: Pixels) -> bool {
@@ -676,7 +693,7 @@ impl TableDelegate for SftpBrowserTableDelegate {
     fn render_tr(
         &mut self,
         row_ix: usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
         if row_ix >= self.rows.len() {
@@ -699,8 +716,24 @@ impl TableDelegate for SftpBrowserTableDelegate {
             row_path.as_str()
         ));
 
+        let mut opacity = 1.;
+        if let Some((range, start)) = &self.tree_reveal {
+            let progress = crate::ui::components::animation::transition_progress(
+                *start,
+                crate::ui::components::animation::CONTAINER_TRANSITION_DURATION,
+                cx.background_executor().now(),
+                cx.reduce_motion(),
+            );
+            if progress >= 1. {
+                self.tree_reveal = None;
+            } else if range.contains(&row_ix) {
+                opacity = 0.24 + 0.76 * progress;
+                window.request_animation_frame();
+            }
+        }
         div()
             .id(row_id)
+            .opacity(opacity)
             .when(is_selected, |this| {
                 this.relative()
                     .text_color(rgb(roles.on_secondary_container))
@@ -774,13 +807,24 @@ impl TableDelegate for SftpBrowserTableDelegate {
                 let is_directory = row.is_directory;
                 let is_expanded = row.is_expanded;
                 let is_loading = row.is_loading_children;
-                let collapse_path = row.path.clone();
                 let expand_path = row.path.clone();
                 let disclosure_id = SharedString::from(format!(
                     "sftp-disclosure-{}-{}",
                     self.side.id_segment(),
                     row.path.as_str()
                 ));
+                let angle = if is_directory {
+                    let t = gpui_kit::base::motion::transition(
+                        (disclosure_id.clone(), "rotation"),
+                        if is_expanded { 1f32 } else { 0. },
+                        crate::ui::components::animation::indicator_motion(cx),
+                        window,
+                        cx,
+                    );
+                    gpui_kit::radians(t * std::f32::consts::FRAC_PI_2)
+                } else {
+                    gpui_kit::radians(0.)
+                };
                 let icon = if row.kind == miaominal_sftp::SftpEntryKind::Symlink {
                     AppIcon::FolderSymlink
                 } else if row.is_directory {
@@ -897,34 +941,14 @@ impl TableDelegate for SftpBrowserTableDelegate {
                                         .text_color(rgb(text_muted)),
                                 )
                             })
-                            .when(is_directory && !is_loading && is_expanded, |this| {
-                                this.child(
-                                    div()
-                                        .id(disclosure_id.clone())
-                                        .cursor_pointer()
-                                        .child(
-                                            Icon::new(IconName::ChevronDown)
-                                                .small()
-                                                .text_color(rgb(text_muted)),
-                                        )
-                                        .on_click(cx.listener(
-                                            move |table, _event, _window, cx| {
-                                                cx.stop_propagation();
-                                                table
-                                                    .delegate_mut()
-                                                    .collapse_directory(collapse_path.clone());
-                                                cx.notify();
-                                            },
-                                        )),
-                                )
-                            })
-                            .when(is_directory && !is_loading && !is_expanded, |this| {
+                            .when(is_directory && !is_loading, |this| {
                                 this.child(
                                     div()
                                         .id(disclosure_id)
                                         .cursor_pointer()
                                         .child(
                                             Icon::new(IconName::ChevronRight)
+                                                .rotate(angle)
                                                 .small()
                                                 .text_color(rgb(text_muted)),
                                         )
@@ -932,15 +956,21 @@ impl TableDelegate for SftpBrowserTableDelegate {
                                             move |table, _event, _window, cx| {
                                                 cx.stop_propagation();
                                                 let delegate = table.delegate_mut();
-                                                let controller = delegate.controller.clone();
-                                                let side = delegate.side;
-                                                let Some(tab_id) = delegate.tab_id else {
-                                                    return;
-                                                };
                                                 let path = expand_path.clone();
-                                                if delegate.children_source.contains_key(&path) {
-                                                    delegate.expand_cached_directory(path);
+                                                if is_expanded
+                                                    || delegate.children_source.contains_key(&path)
+                                                {
+                                                    delegate.set_directory_expanded(
+                                                        path,
+                                                        !is_expanded,
+                                                        cx,
+                                                    );
                                                 } else {
+                                                    let Some(tab_id) = delegate.tab_id else {
+                                                        return;
+                                                    };
+                                                    let controller = delegate.controller.clone();
+                                                    let side = delegate.side;
                                                     delegate.loading_paths.insert(path.clone());
                                                     delegate.apply_sort();
                                                     // Defer via spawn so the current TableState

@@ -146,7 +146,13 @@ pub(in crate::ui::shell::layout) fn render_session_workspace_side_panel(
             v_flex()
                 .size_full()
                 .overflow_hidden()
-                .child(div().flex_1().min_h(px(0.0)).child(content)),
+                .child(div().flex_1().min_h(px(0.0)).child(
+                    crate::ui::components::ContentMotion::panel(
+                        ("session-panel-content", session_tab_id.raw()),
+                        selected_index,
+                        content,
+                    ),
+                )),
         )
         .when(!is_local_terminal, |this| {
             this.child(

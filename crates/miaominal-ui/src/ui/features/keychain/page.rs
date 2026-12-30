@@ -294,57 +294,49 @@ impl KeychainController {
                     .gap(space(gap)),
             );
 
-        if show_managed_keys && self.managed_keys.is_empty() {
-            return v_flex()
+        let body = |content: AnyElement, empty: bool| {
+            v_flex()
                 .size_full()
                 .min_h_0()
-                .pb(space(layout.nav_clearance))
-                .gap(space(8.0))
+                .gap(space(if empty { 8. } else { 14. }))
+                .when(empty, |column| column.pb(space(layout.nav_clearance)))
                 .child(header)
-                .child(
-                    div()
-                        .id("keychain-empty-region")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            EmptyState::new(
-                                AppIcon::Key,
-                                i18n::string("keychain.empty.no_managed_keys_title"),
-                            )
-                            .side_icons(AppIcon::Lock, gpui_kit::assets::IconName::ShieldCheck)
-                            .description(i18n::string("keychain.empty.no_managed_keys_copy"))
-                            .size(layout.empty_state_size)
-                            .build_page(),
-                        ),
+                .child(div().flex_1().w_full().min_h_0().child(
+                    crate::ui::components::ContentMotion::panel(
+                        "keychain-content",
+                        selected_keychain_page_view_index,
+                        content,
+                    ),
+                ))
+                .into_any_element()
+        };
+        if (show_managed_keys && self.managed_keys.is_empty())
+            || (show_agent_identities && self.agent_identities.is_empty())
+        {
+            let empty = if show_managed_keys {
+                EmptyState::new(
+                    AppIcon::Key,
+                    i18n::string("keychain.empty.no_managed_keys_title"),
                 )
-                .into_any_element();
-        }
-        if show_agent_identities && self.agent_identities.is_empty() {
-            return v_flex()
-                .size_full()
-                .min_h_0()
-                .pb(space(layout.nav_clearance))
-                .gap(space(8.0))
-                .child(header)
-                .child(
-                    div()
-                        .id("keychain-empty-region")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            EmptyState::new(
-                                gpui_kit::assets::IconName::User,
-                                i18n::string("keychain.empty.no_agent_identities_title"),
-                            )
-                            .side_icons(AppIcon::Key, gpui_kit::assets::IconName::SquareTerminal)
-                            .description(i18n::string("keychain.empty.no_agent_identities_copy"))
-                            .size(layout.empty_state_size)
-                            .build_page(),
-                        ),
+                .side_icons(AppIcon::Lock, gpui_kit::assets::IconName::ShieldCheck)
+                .description(i18n::string("keychain.empty.no_managed_keys_copy"))
+            } else {
+                EmptyState::new(
+                    gpui_kit::assets::IconName::User,
+                    i18n::string("keychain.empty.no_agent_identities_title"),
                 )
-                .into_any_element();
+                .side_icons(AppIcon::Key, gpui_kit::assets::IconName::SquareTerminal)
+                .description(i18n::string("keychain.empty.no_agent_identities_copy"))
+            };
+            return body(
+                div()
+                    .id("keychain-empty-region")
+                    .test_support()
+                    .size_full()
+                    .child(empty.size(layout.empty_state_size).build_page())
+                    .into_any_element(),
+                true,
+            );
         }
 
         let controller = entity.clone();
@@ -393,19 +385,14 @@ impl KeychainController {
             .pb(space(12.0 + layout.nav_clearance))
             .child(cards);
 
-        div()
-            .size_full()
-            .child(
-                v_flex().size_full().gap(space(14.)).child(header).child(
-                    div().flex_1().w_full().min_h_0().child(
-                        div()
-                            .size_full()
-                            .overflow_y_scrollbar()
-                            .child(div().px(space(ShellMetrics::CATALOG_INSET)).child(content)),
-                    ),
-                ),
-            )
-            .into_any_element()
+        body(
+            div()
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(div().px(space(ShellMetrics::CATALOG_INSET)).child(content))
+                .into_any_element(),
+            false,
+        )
     }
 
     /// Refresh and create commands, docked into the bottom navigation bar.

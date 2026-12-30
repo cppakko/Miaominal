@@ -11,7 +11,7 @@ use gpui_kit::component::{
     select::SelectItem as _,
     setting::{
         RenderOptions, SelectIndex, SettingField, SettingFieldElement, SettingGroup, SettingItem,
-        SettingPage, Settings,
+        SettingPage, Settings, SettingsState,
     },
 };
 use gpui_kit::{Axis, KeyDownEvent};
@@ -156,10 +156,10 @@ pub(in crate::ui) fn render_settings_page(
     settings: Entity<SettingsController>,
     settings_instance_generation: u64,
     destination: Option<SettingsDestination>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> gpui_kit::AnyElement {
-    let pages = setting_pages(settings);
-    let initial_selection =
-        destination.and_then(|destination| settings_destination_index(&pages, destination));
+    let mut initial_pages = None;
     let settings_id = format!("app-settings-{settings_instance_generation}");
     // Blend the built-in settings sidebar into the shell canvas: drop its own
     // panel background and right border so it reads as a continuation of the
@@ -168,50 +168,84 @@ pub(in crate::ui) fn render_settings_page(
         .bg(gpui_kit::transparent_black())
         .border_0();
     let header_style = gpui_kit::StyleRefinement::default().pt_2().pb_1();
+    let state = window.use_keyed_state(settings_id.clone(), cx, |window, cx| {
+        let mut state = SettingsState::new(window, cx);
+        if let Some(destination) = destination {
+            let pages = setting_pages(settings.clone(), PageMotion(1.));
+            if let Some(selection) = settings_destination_index(&pages, destination) {
+                state.set_selected_index(selection, cx);
+            }
+            initial_pages = Some(pages);
+        }
+        state
+    });
+    let page = state.read(cx).selected_index().page_ix;
+    let motion = PageMotion(crate::ui::components::ContentMotion::progress(
+        ("settings-page", settings_instance_generation),
+        page,
+        window,
+        cx,
+    ));
+    let pages = initial_pages.unwrap_or_else(|| setting_pages(settings, motion));
     let settings = Settings::new(settings_id)
+        .state(&state)
         .with_size(Size::Large)
         .with_group_variant(GroupBoxVariant::Outline)
         .sidebar_width(px(220.0))
         .sidebar_style(&sidebar_style)
         .header_style(&header_style);
-    let settings = match initial_selection {
-        Some(index) => settings.default_selected_index(index),
-        None => settings,
-    };
-    let settings = settings
-        .pages(pages.into_iter().map(|page| page.page))
-        .into_any_element();
-
-    div()
-        .size_full()
-        .min_h_0()
-        .child(settings)
+    settings
+        .pages(pages.into_iter().map(|page| {
+            page.page
+                .header_style(&motion.style(gpui_kit::StyleRefinement::default()))
+        }))
         .into_any_element()
 }
 
-fn setting_pages(settings: Entity<SettingsController>) -> Vec<NamedSettingPage> {
+// Keep the sidebar, its search field and the scroll state stationary. Only a
+// page selection changes this timeline, not group selection while scrolling.
+#[derive(Clone, Copy)]
+struct PageMotion(f32);
+
+impl PageMotion {
+    fn style<T: Styled>(self, element: T) -> T {
+        element
+            .relative()
+            .top(px(8. * (1. - self.0)))
+            .opacity(0.24 + 0.76 * self.0)
+    }
+
+    fn groups(self, groups: Vec<SettingGroup>) -> impl Iterator<Item = SettingGroup> {
+        groups.into_iter().map(move |group| self.style(group))
+    }
+}
+
+fn setting_pages(
+    settings: Entity<SettingsController>,
+    motion: PageMotion,
+) -> Vec<NamedSettingPage> {
     vec![
         NamedSettingPage::new(
             SettingsPageId::Appearance,
-            appearance_page(settings.clone()),
+            appearance_page(settings.clone(), motion),
         ),
-        connections_page(settings.clone()),
-        openssh_page(settings.clone()),
+        connections_page(settings.clone(), motion),
+        openssh_page(settings.clone(), motion),
         NamedSettingPage::new(
             SettingsPageId::KeyBindings,
-            key_bindings_page(settings.clone()),
+            key_bindings_page(settings.clone(), motion),
         ),
         NamedSettingPage::new(
             SettingsPageId::AiProviders,
-            ai_providers_page(settings.clone()),
+            ai_providers_page(settings.clone(), motion),
         ),
-        NamedSettingPage::new(SettingsPageId::Sync, sync_page(settings.clone())),
-        NamedSettingPage::new(SettingsPageId::Vault, vault_page(settings.clone())),
-        NamedSettingPage::new(SettingsPageId::About, about_page(settings)),
+        NamedSettingPage::new(SettingsPageId::Sync, sync_page(settings.clone(), motion)),
+        NamedSettingPage::new(SettingsPageId::Vault, vault_page(settings.clone(), motion)),
+        NamedSettingPage::new(SettingsPageId::About, about_page(settings, motion)),
     ]
 }
 
-fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
+fn appearance_page(entity: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
     let default_font_family = miaominal_settings::default_font_family();
     let font_size_min = format!("{:.1}", miaominal_settings::FONT_SIZE_MIN);
     let font_size_max = format!("{:.1}", miaominal_settings::FONT_SIZE_MAX);
@@ -222,7 +256,7 @@ fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
         .description(i18n::string("settings.pages.appearance.description"))
         .default_open(true)
         .resettable(false)
-        .groups(vec![
+        .groups(motion.groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.appearance.language_group.title"))
                 .description(i18n::string(
@@ -382,7 +416,7 @@ fn appearance_page(entity: Entity<SettingsController>) -> SettingPage {
                         "settings.appearance.terminal_cursor_style.description",
                     )),
                 ]),
-        ])
+        ]))
 }
 
 macro_rules! settings_select_field {
@@ -478,7 +512,7 @@ settings_select_field!(
     super::controller::ssh_connect_timeout_select_options
 );
 
-fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
+fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) -> NamedSettingPage {
     let (group_ids, groups) = named_setting_groups![
         SettingsGroupId::RecentConnections => SettingGroup::new()
             .title(i18n::string("settings.connections.recent_group.title"))
@@ -649,23 +683,24 @@ fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
                                     (RdpShortcuts::Fullscreen, "rdp.desktop.only_fullscreen"),
                                 ] {
                                     let controller = controller.clone();
-                                    row = row.child(
-                                        Button::new(SharedString::from(format!(
-                                            "vnc-shortcuts-{mode:?}"
-                                        )))
-                                        .label(i18n::string(label))
-                                        .ghost()
-                                        .selected(current == mode)
-                                        .disabled(options.is_disabled())
-                                        .on_click(move |_, _, cx| {
-                                            controller.update(cx, |owner, cx| {
-                                                owner
-                                                    .settings_store
-                                                    .update(|s| s.vnc_shortcuts = mode);
-                                                cx.notify();
-                                            });
-                                        }),
-                                    );
+                                    row =
+                                        row.child(
+                                            Button::new(SharedString::from(format!(
+                                                "vnc-shortcuts-{mode:?}"
+                                            )))
+                                            .label(i18n::string(label))
+                                            .ghost()
+                                            .selected(current == mode)
+                                            .disabled(options.is_disabled())
+                                            .on_click(move |_, _, cx| {
+                                                controller.update(cx, |owner, cx| {
+                                                    owner
+                                                        .settings_store
+                                                        .update(|s| s.vnc_shortcuts = mode);
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        );
                                 }
                                 row.into_any_element()
                             }
@@ -679,7 +714,7 @@ fn connections_page(settings: Entity<SettingsController>) -> NamedSettingPage {
     let page = SettingPage::new(i18n::string("settings.pages.connections.title"))
         .description(i18n::string("settings.pages.connections.description"))
         .resettable(false)
-        .groups(groups);
+        .groups(motion.groups(groups));
     NamedSettingPage {
         id: SettingsPageId::Connections,
         group_ids,
@@ -714,7 +749,7 @@ fn closing_behavior_items(settings: Entity<SettingsController>) -> Vec<SettingIt
     }
 }
 
-fn openssh_page(settings: Entity<SettingsController>) -> NamedSettingPage {
+fn openssh_page(settings: Entity<SettingsController>, motion: PageMotion) -> NamedSettingPage {
     let (group_ids, groups) = named_setting_groups![
         SettingsGroupId::SshBridgeIntegration => SettingGroup::new()
             .title(i18n::string("settings.openssh_integration.group.title"))
@@ -884,7 +919,7 @@ fn openssh_page(settings: Entity<SettingsController>) -> NamedSettingPage {
             "settings.pages.openssh_integration.description",
         ))
         .resettable(false)
-        .groups(groups);
+        .groups(motion.groups(groups));
     NamedSettingPage {
         id: SettingsPageId::OpenSshIntegration,
         group_ids,
@@ -1806,14 +1841,14 @@ impl SettingFieldElement for ProxyManagementField {
     }
 }
 
-fn about_page(settings: Entity<SettingsController>) -> SettingPage {
+fn about_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
     let settings_onboarding = settings.clone();
     let settings_reset_local = settings.clone();
 
     SettingPage::new(i18n::string("settings.pages.about.title"))
         .description(i18n::string("settings.pages.about.description"))
         .resettable(false)
-        .groups(vec![
+        .groups(motion.groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.about.overview.title"))
                 .item(SettingItem::render(|_, _, _| {
@@ -1911,7 +1946,7 @@ fn about_page(settings: Entity<SettingsController>) -> SettingPage {
                     )
                     .description(i18n::string("settings.about.reset_local.description")),
                 ),
-        ])
+        ]))
 }
 
 #[derive(Clone)]
@@ -2838,11 +2873,11 @@ fn theme_swatch(label_key: &'static str, color: u32) -> impl IntoElement {
         )
 }
 
-fn ai_providers_page(settings: Entity<SettingsController>) -> SettingPage {
+fn ai_providers_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.ai_providers.title"))
         .description(i18n::string("settings.pages.ai_providers.description"))
         .resettable(false)
-        .groups(vec![
+        .groups(motion.groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.ai_providers.providers_group.title"))
                 .description(i18n::string(
@@ -2863,7 +2898,7 @@ fn ai_providers_page(settings: Entity<SettingsController>) -> SettingPage {
                 ),
             web_search_settings_group(settings.clone()),
             agent_safety_settings_group(settings),
-        ])
+        ]))
 }
 
 fn agent_safety_settings_group(settings: Entity<SettingsController>) -> SettingGroup {
@@ -3031,7 +3066,7 @@ fn render_ai_provider_selector(
         .into_any_element()
 }
 
-fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
+fn key_bindings_page(entity: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
     let workspace_slots = [
         KeyBindingSlot::NextTab,
         KeyBindingSlot::CloseTab,
@@ -3055,7 +3090,7 @@ fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.key_bindings.title"))
         .description(i18n::string("settings.pages.key_bindings.description"))
         .resettable(false)
-        .groups(vec![
+        .groups(motion.groups(vec![
             SettingGroup::new()
                 .title(i18n::string("settings.key_bindings.workspace_group.title"))
                 .description(i18n::string(
@@ -3100,7 +3135,7 @@ fn key_bindings_page(entity: Entity<SettingsController>) -> SettingPage {
                         "settings.key_bindings.shift_right_click.description",
                     )),
                 ]),
-        ])
+        ]))
 }
 
 fn key_binding_items(
@@ -3275,7 +3310,7 @@ impl SettingFieldElement for KeyBindingCaptureField {
         let controller_for_change = self.controller.clone();
         let controller_for_reset = self.controller.clone();
 
-        h_flex()
+        let field = h_flex()
             .w_full()
             .gap_3()
             .items_center()
@@ -3429,7 +3464,14 @@ impl SettingFieldElement for KeyBindingCaptureField {
                     },
                 ))
             })
-            .into_any_element()
+            .into_any_element();
+        crate::ui::components::ContentMotion::fields(
+            ("key-binding-motion", slot as usize),
+            usize::from(is_recording),
+            field,
+        )
+        .duration(crate::ui::components::animation::CONTAINER_TRANSITION_DURATION)
+        .into_any_element()
     }
 }
 
@@ -3464,11 +3506,11 @@ fn format_keystroke_preview(ks: &gpui_kit::Keystroke) -> String {
     parts
 }
 
-fn sync_page(settings: Entity<SettingsController>) -> SettingPage {
+fn sync_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.sync.title"))
         .description(i18n::string("settings.pages.sync.description"))
         .resettable(false)
-        .groups(sync_groups(settings))
+        .groups(motion.groups(sync_groups(settings)))
 }
 
 /// The local-only group has no items and is never shown, so the nav clearance
@@ -3490,11 +3532,11 @@ fn sync_local_only_group() -> SettingGroup {
         .description(i18n::string("settings.sync.local_only_hint"))
 }
 
-fn vault_page(settings: Entity<SettingsController>) -> SettingPage {
+fn vault_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
     SettingPage::new(i18n::string("settings.pages.vault.title"))
         .description(i18n::string("settings.pages.vault.description"))
         .resettable(false)
-        .groups(vec![sync_vault_group(settings)])
+        .groups(motion.groups(vec![sync_vault_group(settings)]))
 }
 
 fn sync_vault_group(settings: Entity<SettingsController>) -> SettingGroup {

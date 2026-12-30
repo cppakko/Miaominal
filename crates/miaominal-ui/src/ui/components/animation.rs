@@ -76,6 +76,32 @@ pub(in crate::ui) fn drawer_presentation<T: Clone + 'static>(
     })
 }
 
+/// A reversible transient layer. Only a small presentation key survives dismissal.
+/// Re-resolve it against the current model before painting the exit.
+pub(in crate::ui) fn transient_layer<K: Copy + 'static>(
+    id: impl Into<gpui_kit::ElementId>,
+    active: Option<K>,
+    duration: Duration,
+    window: &mut Window,
+    cx: &App,
+) -> Option<(K, f32)> {
+    let now = cx.background_executor().now();
+    window.with_global_id(id.into(), |id, window| {
+        window.with_element_state(
+            id,
+            |state: Option<(Option<K>, VisibilityMotion)>, window| {
+                let (old, mut motion) = state.unwrap_or_default();
+                let p = motion.sample(active.is_some(), duration, now, cx.reduce_motion());
+                if motion.is_animating() {
+                    window.request_animation_frame();
+                }
+                let key = active.or_else(|| old.filter(|_| p > 0.));
+                (key.map(|key| (key, p)), (key, motion))
+            },
+        )
+    })
+}
+
 pub(in crate::ui) fn indicator_motion(cx: &App) -> Transition {
     Transition::new(CONTAINER_TRANSITION_DURATION)
         .easing(cx.theme().motion_tokens().easing_move.clone())

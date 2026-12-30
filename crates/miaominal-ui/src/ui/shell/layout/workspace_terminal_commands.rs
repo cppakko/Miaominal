@@ -101,7 +101,7 @@ pub(in crate::ui::shell::layout) fn render_terminal_command_overlay(
     focused: bool,
     cursor_visible: bool,
     line_height: f32,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> Option<gpui_kit::AnyElement> {
     let snapshot = app
@@ -283,7 +283,22 @@ pub(in crate::ui::shell::layout) fn render_terminal_command_overlay(
         overlay = overlay.child(dot_container);
     }
 
-    if let Some(marker) = action_marker {
+    let exiting = action_marker.is_none();
+    if interactive
+        && let Some((id, visibility)) = crate::ui::components::animation::transient_layer(
+            format!("command-bar-{}-{}", pane_id.raw(), tab_id.raw()),
+            action_marker.map(|marker| marker.id),
+            crate::ui::components::animation::SHORT_FEEDBACK_DURATION,
+            window,
+            cx,
+        )
+        && let Some(marker) = action_marker.or_else(|| {
+            snapshot
+                .command_markers
+                .iter()
+                .find(|marker| marker.id == id)
+        })
+    {
         let extended = theme.material.extended;
         let marker_id = marker.id;
         let is_pinned = pinned_id == Some(marker_id);
@@ -301,7 +316,8 @@ pub(in crate::ui::shell::layout) fn render_terminal_command_overlay(
             )))
             .absolute()
             .right(space(16.0))
-            .top(px(bar_top))
+            .top(px(bar_top + (1. - visibility) * 4.))
+            .opacity(visibility)
             .h(space(COMMAND_BAR_HEIGHT))
             .px(space(4.0))
             .gap(space(4.0))
@@ -316,6 +332,9 @@ pub(in crate::ui::shell::layout) fn render_terminal_command_overlay(
             })
             .shadow_md()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if exiting {
+                    return;
+                }
                 let target = Some((tab_id, marker_id));
                 let pane = &mut this.workspace.workspace.active_pane;
                 if *hovered {
@@ -407,7 +426,7 @@ pub(in crate::ui::shell::layout) fn render_terminal_command_overlay(
                 .tab_stop(false)
                 .accessibility_label(copy_label.clone())
                 .tooltip(copy_label)
-                .disabled(!marker.has_output)
+                .disabled(exiting || !marker.has_output)
                 .custom(
                     ButtonCustomVariant::new(cx)
                         .color(bar_surface.opacity(0.0))
@@ -456,6 +475,7 @@ pub(in crate::ui::shell::layout) fn render_terminal_command_overlay(
                 .py_0()
                 .rounded_full()
                 .tab_stop(false)
+                .disabled(exiting)
                 .accessibility_label(diagnose_label.clone())
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(miaominal_settings::FontSize::Body.scaled())

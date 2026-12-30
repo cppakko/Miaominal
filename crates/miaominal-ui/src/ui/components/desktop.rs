@@ -10,6 +10,46 @@ pub(in crate::ui) use pointer::CustomPointer;
 pub(in crate::ui) use pointer::RemotePointer;
 use std::sync::Arc;
 
+/// Fullscreen toolbars slide below the native menu and title bars. AppKit
+/// can report a zero safe area while both bars are still overlaid.
+pub(in crate::ui) struct ToolbarMotion {
+    pub top: Pixels,
+    pub hit_height: Pixels,
+    pub opacity: f32,
+    pub mounted: bool,
+}
+
+pub(in crate::ui) fn toolbar_motion(
+    id: &'static str,
+    shown: bool,
+    height: Pixels,
+    window: &mut Window,
+    cx: &App,
+) -> ToolbarMotion {
+    use super::{
+        animation::{OVERLAY_ENTER_DURATION, transient_layer},
+        shell_tokens::space,
+    };
+    let progress = transient_layer(id, shown.then_some(()), OVERLAY_ENTER_DURATION, window, cx)
+        .map_or(0., |(_, p)| p);
+    let inset = window
+        .insets()
+        .safe_area
+        .top
+        .max(px(if cfg!(target_os = "macos") { 72. } else { 6. }));
+    let top = inset + space(8.).to_pixels(window.rem_size()) * progress;
+    ToolbarMotion {
+        top,
+        hit_height: if shown { top + height } else { inset + px(6.) },
+        opacity: if shown {
+            0.16 + 0.84 * progress
+        } else {
+            progress
+        },
+        mounted: shown || progress > 0.,
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::ui) struct DesktopImage(Arc<RenderImage>);
 

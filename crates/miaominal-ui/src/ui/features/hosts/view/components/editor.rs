@@ -514,70 +514,80 @@ impl HostsController {
                             .child(i18n::string("hosts.editor.telnet.auto_login_hint")),
                     )
                 })
-                .when(credential_auth_method == AuthMethod::Password, |this| {
-                    this.child(surface_secret_text_input_stack(
-                        i18n::string(if kind_layout.is_vnc() && !vnc_ard {
-                            "vnc.password"
-                        } else {
-                            "hosts.editor.fields.password"
-                        }),
-                        host_editor.password_input.clone(),
-                        crate::ui::components::SecretTextInputStackOptions {
-                            surface: TextInputSurface::Editor,
-                            size: Size::Large,
-                            required: false,
-                            disabled: false,
-                            trailing: None,
-                            reveal_icon: self.host_password_reveal_icon(),
-                        },
-                        on_toggle_password,
-                    ))
-                })
-                .when(
-                    credential_auth_method == AuthMethod::ManagedKey
-                        || credential_auth_method == AuthMethod::KeyFile,
-                    |this| {
-                        this.child(
-                            v_flex()
-                                .w_full()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_size(miaominal_settings::FontSize::Body.scaled())
-                                        .text_color(rgb(roles.on_surface_variant))
-                                        .child(i18n::string("hosts.editor.fields.managed_key_id")),
-                                )
-                                .child(
-                                    md3_select(&host_editor.managed_key_select)
-                                        .large()
+                .child(crate::ui::components::ContentMotion::fields(
+                    ("host-auth-method", draft_id),
+                    auth_method_selected_index,
+                    v_flex()
+                        .gap_3()
+                        .when(credential_auth_method == AuthMethod::Password, |this| {
+                            this.child(surface_secret_text_input_stack(
+                                i18n::string(if kind_layout.is_vnc() && !vnc_ard {
+                                    "vnc.password"
+                                } else {
+                                    "hosts.editor.fields.password"
+                                }),
+                                host_editor.password_input.clone(),
+                                crate::ui::components::SecretTextInputStackOptions {
+                                    surface: TextInputSurface::Editor,
+                                    size: Size::Large,
+                                    required: false,
+                                    disabled: false,
+                                    trailing: None,
+                                    reveal_icon: self.host_password_reveal_icon(),
+                                },
+                                on_toggle_password,
+                            ))
+                        })
+                        .when(
+                            credential_auth_method == AuthMethod::ManagedKey
+                                || credential_auth_method == AuthMethod::KeyFile,
+                            |this| {
+                                this.child(
+                                    v_flex()
                                         .w_full()
-                                        .rounded(px(14.0))
-                                        .border_0()
-                                        .bg(rgb(TextInputSurface::Editor.background()))
-                                        .cleanable(true)
-                                        .placeholder(i18n::string(
-                                            "placeholders.host_editor.managed_key_id",
-                                        )),
-                                ),
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(
+                                                    miaominal_settings::FontSize::Body.scaled(),
+                                                )
+                                                .text_color(rgb(roles.on_surface_variant))
+                                                .child(i18n::string(
+                                                    "hosts.editor.fields.managed_key_id",
+                                                )),
+                                        )
+                                        .child(
+                                            md3_select(&host_editor.managed_key_select)
+                                                .large()
+                                                .w_full()
+                                                .rounded(px(14.0))
+                                                .border_0()
+                                                .bg(rgb(TextInputSurface::Editor.background()))
+                                                .cleanable(true)
+                                                .placeholder(i18n::string(
+                                                    "placeholders.host_editor.managed_key_id",
+                                                )),
+                                        ),
+                                )
+                            },
                         )
-                    },
-                )
-                .when(credential_auth_method == AuthMethod::Agent, |this| {
-                    this.child(surface_text_input_stack(
-                        i18n::string("hosts.editor.fields.agent_identity"),
-                        host_editor.agent_identity_input.clone(),
-                        TextInputSurface::Editor,
-                        false,
-                    ))
-                })
-                .when(credential_auth_method != AuthMethod::Password, |this| {
-                    this.child(surface_text_input_stack(
-                        i18n::string("hosts.editor.fields.certificate"),
-                        host_editor.certificate_input.clone(),
-                        TextInputSurface::Editor,
-                        false,
-                    ))
-                })
+                        .when(credential_auth_method == AuthMethod::Agent, |this| {
+                            this.child(surface_text_input_stack(
+                                i18n::string("hosts.editor.fields.agent_identity"),
+                                host_editor.agent_identity_input.clone(),
+                                TextInputSurface::Editor,
+                                false,
+                            ))
+                        })
+                        .when(credential_auth_method != AuthMethod::Password, |this| {
+                            this.child(surface_text_input_stack(
+                                i18n::string("hosts.editor.fields.certificate"),
+                                host_editor.certificate_input.clone(),
+                                TextInputSurface::Editor,
+                                false,
+                            ))
+                        }),
+                ))
         };
 
         let telnet_options = || {
@@ -1307,7 +1317,11 @@ impl HostsController {
                 ))
             })
             .when(kind_layout.shows_credentials(), |body| {
-                body.child(credentials_section())
+                body.child(crate::ui::components::ContentMotion::fields(
+                    ("host-login", draft_id),
+                    usize::from(vnc_ard),
+                    credentials_section(),
+                ))
             })
             .when(kind_layout.is_vnc(), |body| {
                 body.child(

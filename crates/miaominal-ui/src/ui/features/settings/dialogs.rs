@@ -1464,7 +1464,7 @@ impl SettingsController {
         let controller_submit = settings_controller.clone();
         let controller_dismiss = settings_controller.clone();
 
-        let mut popup_body = v_flex()
+        let fixed_fields = v_flex()
             .w_full()
             .gap_5()
             .child(surface_text_input_stack(
@@ -1499,25 +1499,25 @@ impl SettingsController {
                 settings_forms.proxy_port_input.clone(),
                 TextInputSurface::Low,
                 true,
-            ))
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(field_label(
-                        i18n::string("settings.proxies.fields.auth_mode"),
-                        true,
-                    ))
-                    .child(
-                        md3_select(&settings_forms.proxy_auth_mode_select)
-                            .large()
-                            .w_full()
-                            .bg(rgb(roles.surface_container_low)),
-                    ),
-            );
+            ));
+        let mut options = v_flex().w_full().gap_5().child(
+            v_flex()
+                .w_full()
+                .gap_2()
+                .child(field_label(
+                    i18n::string("settings.proxies.fields.auth_mode"),
+                    true,
+                ))
+                .child(
+                    md3_select(&settings_forms.proxy_auth_mode_select)
+                        .large()
+                        .w_full()
+                        .bg(rgb(roles.surface_container_low)),
+                ),
+        );
 
         if protocol == ProxyProtocol::Socks5 {
-            popup_body = popup_body.child(
+            options = options.child(
                 h_flex()
                     .w_full()
                     .items_center()
@@ -1557,7 +1557,7 @@ impl SettingsController {
         }
 
         if auth_mode == ProxyAuthMode::UsernamePassword {
-            popup_body = popup_body
+            options = options
                 .child(surface_text_input_stack(
                     i18n::string("settings.proxies.fields.username"),
                     settings_forms.proxy_username_input.clone(),
@@ -1577,7 +1577,7 @@ impl SettingsController {
                         .child(password_status),
                 );
             if has_saved_password && !password_clear_requested {
-                popup_body = popup_body.child(
+                options = options.child(
                     Button::new("proxy-config-popup-clear-password")
                         .ghost()
                         .border_0()
@@ -1593,6 +1593,14 @@ impl SettingsController {
                 );
             }
         }
+
+        let mode = usize::from(protocol == ProxyProtocol::Socks5)
+            + 2 * usize::from(auth_mode == ProxyAuthMode::UsernamePassword);
+        let popup_body = fixed_fields.child(crate::ui::components::ContentMotion::fields(
+            "proxy-config-fields",
+            mode,
+            options,
+        ));
 
         let actions = h_flex()
             .w_full()

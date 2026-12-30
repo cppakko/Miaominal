@@ -149,26 +149,38 @@ pub(super) fn vnc_options(
             row.child(hint("vnc.unavailable"))
         })
         .child(hint("vnc.port_hint"))
-        .child(drawer::field(
-            i18n::string("settings.proxies.fields.auth_mode"),
-            auth_control,
+        .child(crate::ui::components::ContentMotion::fields(
+            "vnc-auth-options",
+            usize::from(ard),
+            v_flex()
+                .gap_3()
+                .child(drawer::field(
+                    i18n::string("settings.proxies.fields.auth_mode"),
+                    auth_control,
+                ))
+                .when(ard, |body| body.child(hint("vnc.ard_hint"))),
         ))
-        .when(ard, |body| body.child(hint("vnc.ard_hint")))
         .child(drawer::field(i18n::string("rdp.mode_label"), control))
-        .when(tunnel, |body| {
-            body.child(ssh_picker(
-                owner,
-                profiles,
-                editing,
-                ProfileKind::Vnc,
-                route.ssh_profile_id.clone(),
-            ))
-        })
-        .child(hint(if tunnel {
-            "vnc.tunnel_hint"
-        } else {
-            "vnc.direct_notice"
-        }))
+        .child(crate::ui::components::ContentMotion::fields(
+            "vnc-route-options",
+            usize::from(tunnel),
+            v_flex()
+                .gap_3()
+                .when(tunnel, |body| {
+                    body.child(ssh_picker(
+                        owner,
+                        profiles,
+                        editing,
+                        ProfileKind::Vnc,
+                        route.ssh_profile_id.clone(),
+                    ))
+                })
+                .child(hint(if tunnel {
+                    "vnc.tunnel_hint"
+                } else {
+                    "vnc.direct_notice"
+                })),
+        ))
         .child(toggle(owner, "vnc.view_only", route.view_only, |r, v| {
             r.view_only = v
         }))

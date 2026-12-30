@@ -359,18 +359,25 @@ impl ForwardingController {
                 true,
                 false,
             ))
-            .child(route_stop(host, false, is_dynamic))
-            .when_some(destination_title, |row, title| {
-                row.child(route_stop(
-                    render_forward_endpoint_editor(
-                        i18n::string(title),
-                        forms.target_host_input.clone(),
-                        forms.target_port_input.clone(),
-                    ),
-                    false,
-                    true,
-                ))
-            })
+            .child(crate::ui::components::ContentMotion::fields(
+                "forward-route",
+                forward_kind_selected_index,
+                v_flex()
+                    .w_full()
+                    .gap(space(14.))
+                    .child(route_stop(host, false, is_dynamic))
+                    .when_some(destination_title, |row, title| {
+                        row.child(route_stop(
+                            render_forward_endpoint_editor(
+                                i18n::string(title),
+                                forms.target_host_input.clone(),
+                                forms.target_port_input.clone(),
+                            ),
+                            false,
+                            true,
+                        ))
+                    }),
+            ))
             .into_any_element()
     }
 

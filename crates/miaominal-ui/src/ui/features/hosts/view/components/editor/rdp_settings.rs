@@ -186,12 +186,17 @@ pub(super) fn display(owner: &Entity<HostsController>, s: RdpPreferences) -> Sec
             ],
             |s, v| s.display = v,
         ))
-        .when(s.display != RdpDisplayMode::Dynamic, |body| {
-            body.child(resolution(owner, s.resolution))
-        })
-        .when(s.display == RdpDisplayMode::Dynamic, |body| {
-            body.child(hint("rdp.desktop.resize_hint"))
-        })
+        .child(crate::ui::components::ContentMotion::fields(
+            "rdp-resolution",
+            usize::from(s.display == RdpDisplayMode::Dynamic),
+            v_flex()
+                .when(s.display != RdpDisplayMode::Dynamic, |body| {
+                    body.child(resolution(owner, s.resolution))
+                })
+                .when(s.display == RdpDisplayMode::Dynamic, |body| {
+                    body.child(hint("rdp.desktop.resize_hint"))
+                }),
+        ))
         .child(toggle(
             owner,
             "rdp.desktop.start_fullscreen",
@@ -208,16 +213,22 @@ pub(super) fn devices(
 ) -> SectionFields {
     let camera_available = cfg!(any(windows, target_os = "macos"));
     SectionFields::default()
-        .child(toggle(
-            owner,
-            "rdp.desktop.clipboard",
-            s.clipboard,
-            false,
-            |s, v| s.clipboard = v,
+        .child(crate::ui::components::ContentMotion::fields(
+            "rdp-clipboard-hint",
+            usize::from(embedded && s.clipboard),
+            v_flex()
+                .gap_3()
+                .child(toggle(
+                    owner,
+                    "rdp.desktop.clipboard",
+                    s.clipboard,
+                    false,
+                    |s, v| s.clipboard = v,
+                ))
+                .when(embedded && s.clipboard, |body| {
+                    body.child(hint("rdp.desktop.manual_text"))
+                }),
         ))
-        .when(embedded && s.clipboard, |body| {
-            body.child(hint("rdp.desktop.manual_text"))
-        })
         .child(choice(
             owner,
             "rdp.desktop.audio",

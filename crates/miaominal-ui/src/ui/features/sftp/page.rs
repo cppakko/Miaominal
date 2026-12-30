@@ -921,6 +921,18 @@ impl SftpController {
             SftpBrowserSide::Local => self.local_path_editing(),
             SftpBrowserSide::Remote => self.remote_path_editing(),
         };
+        let region = match side {
+            SftpBrowserSide::Local => "sftp-local-location",
+            SftpBrowserSide::Remote => "sftp-remote-location",
+        };
+        let path_content = |content: AnyElement| {
+            crate::ui::components::ContentMotion::row(
+                (region, tab_id.raw()),
+                usize::from(editing),
+                content,
+            )
+            .into_any_element()
+        };
         if editing {
             let (input, table) = match side {
                 SftpBrowserSide::Local => (self.local_path_input(), self.local_table()),
@@ -932,8 +944,8 @@ impl SftpController {
             };
             let cancel_outside = cancel.clone();
             let outside_input = input.clone();
-            return bar
-                .on_mouse_down_out(move |_, window, cx| {
+            return path_content(
+                bar.on_mouse_down_out(move |_, window, cx| {
                     // Blank space in the table does not take focus on its own.
                     if outside_input.focus_handle(cx).is_focused(window)
                         || !outside_input.read(cx).has_selection_focus(window, cx)
@@ -973,7 +985,8 @@ impl SftpController {
                         cx.stop_propagation();
                     }
                 })
-                .into_any_element();
+                .into_any_element(),
+            );
         }
 
         let navigation = controller.clone();
@@ -1018,44 +1031,48 @@ impl SftpController {
         let resize = controller.clone();
         let edit = controller.clone();
         let refresh_label = i18n::string(refresh_label);
-        bar.pr(space((SFTP_PATH_HEIGHT - SFTP_PATH_CONTROL_SIZE) / 2.0))
-            .child(
-                h_flex()
-                    .id((id, tab_id.raw()))
-                    .role(gpui_kit::Role::Navigation)
-                    .aria_label(path.clone())
-                    .test_support()
-                    .tooltip(sftp_path_tooltip(path))
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .pl(space(SFTP_PATH_TEXT_INSET - SFTP_CRUMB_PADDING))
-                    .pr(space(SFTP_PATH_TEXT_INSET))
-                    .cursor_text()
-                    .overflow_hidden()
-                    .on_click(move |_, window, cx| {
-                        edit.update(cx, |owner, cx| {
-                            owner.begin_path_editing(tab_id, side, window, cx)
-                        });
-                    })
-                    .child(crumbs.on_prepaint(move |bounds, window, cx| {
-                        // The width estimate uses the same 14px reference scale as space().
-                        let width = px(bounds.size.width / space(1.0).to_pixels(window.rem_size()));
-                        resize.update(cx, |owner, cx| {
-                            owner.cache_sftp_breadcrumb_width(tab_id, side, width, cx)
-                        });
-                    })),
-            )
-            .child(
-                sftp_path_button("sftp-refresh", AppIcon::Rotate)
-                    .tab_stop(false)
-                    .accessibility_label(refresh_label.clone())
-                    .tooltip(refresh_label)
-                    .on_click(move |_, _, cx| {
-                        controller.update(cx, |owner, cx| owner.refresh_sftp_side(tab_id, side, cx))
-                    }),
-            )
-            .into_any_element()
+        path_content(
+            bar.pr(space((SFTP_PATH_HEIGHT - SFTP_PATH_CONTROL_SIZE) / 2.0))
+                .child(
+                    h_flex()
+                        .id((id, tab_id.raw()))
+                        .role(gpui_kit::Role::Navigation)
+                        .aria_label(path.clone())
+                        .test_support()
+                        .tooltip(sftp_path_tooltip(path))
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .pl(space(SFTP_PATH_TEXT_INSET - SFTP_CRUMB_PADDING))
+                        .pr(space(SFTP_PATH_TEXT_INSET))
+                        .cursor_text()
+                        .overflow_hidden()
+                        .on_click(move |_, window, cx| {
+                            edit.update(cx, |owner, cx| {
+                                owner.begin_path_editing(tab_id, side, window, cx)
+                            });
+                        })
+                        .child(crumbs.on_prepaint(move |bounds, window, cx| {
+                            // The width estimate uses the same 14px reference scale as space().
+                            let width =
+                                px(bounds.size.width / space(1.0).to_pixels(window.rem_size()));
+                            resize.update(cx, |owner, cx| {
+                                owner.cache_sftp_breadcrumb_width(tab_id, side, width, cx)
+                            });
+                        })),
+                )
+                .child(
+                    sftp_path_button("sftp-refresh", AppIcon::Rotate)
+                        .tab_stop(false)
+                        .accessibility_label(refresh_label.clone())
+                        .tooltip(refresh_label)
+                        .on_click(move |_, _, cx| {
+                            controller
+                                .update(cx, |owner, cx| owner.refresh_sftp_side(tab_id, side, cx))
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -2464,9 +2481,13 @@ impl SftpController {
                         .w_full()
                         .text_size(miaominal_settings::FontSize::Body.scaled())
                         .text_color(rgb(roles.on_surface_variant))
-                        .child(progress_details),
-                )
-                .when(expanded, |this| this.child(child_rows)),
+                        .child(progress_details)
+                        .child(crate::ui::components::Disclosure::new(
+                            "transfer-files",
+                            expanded,
+                            div().pt_2().w_full().child(child_rows),
+                        )),
+                ),
         )
         .into_any_element()
     }

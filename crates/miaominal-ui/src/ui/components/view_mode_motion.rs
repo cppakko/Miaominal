@@ -65,15 +65,84 @@ struct AnimatedCardCollection<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement
     render_item: F,
 }
 
+#[derive(Clone, Copy)]
+struct CardPosition {
+    left: f32,
+    top: f32,
+    alpha: f32,
+}
+
 #[derive(Default)]
-struct FocusedCard(Option<SharedString>);
+struct CardState {
+    focused: Option<SharedString>,
+    order: Vec<SharedString>,
+    // Only retain coordinates of mounted cards. A deleted record must never
+    // be resolved by its former index or remain clickable under a new filter.
+    painted: std::collections::HashMap<SharedString, CardPosition>,
+    from: std::collections::HashMap<SharedString, CardPosition>,
+    start: Option<std::time::Instant>,
+}
+
+impl CardState {
+    fn advance<T>(
+        &mut self,
+        items: &[(SharedString, T)],
+        now: std::time::Instant,
+        reduced: bool,
+    ) -> f32 {
+        if self.order.iter().ne(items.iter().map(|(id, _)| id)) {
+            self.start = (!self.order.is_empty() && !items.is_empty() && !reduced).then_some(now);
+            std::mem::swap(&mut self.from, &mut self.painted);
+            self.order.clear();
+            self.order.extend(items.iter().map(|(id, _)| id.clone()));
+        }
+        self.painted.clear();
+        let Some(start) = self.start else {
+            self.from.clear();
+            return 1.;
+        };
+        let t = super::animation::transition_progress(
+            start,
+            super::animation::CONTAINER_TRANSITION_DURATION,
+            now,
+            reduced,
+        );
+        if t >= 1. {
+            self.start = None;
+            self.from.clear();
+        }
+        t
+    }
+
+    fn position(&self, id: &SharedString, left: f32, top: f32, progress: f32) -> CardPosition {
+        let target = CardPosition {
+            left,
+            top,
+            alpha: 1.,
+        };
+        if progress >= 1. {
+            return target;
+        }
+        let old = self.from.get(id).copied().unwrap_or(CardPosition {
+            left,
+            top: top + 8.,
+            alpha: 0.24,
+        });
+        let remaining = 1. - progress;
+        CardPosition {
+            left: left + (old.left - left) * remaining,
+            top: top + (old.top - top) * remaining,
+            alpha: 1. - (1. - old.alpha) * remaining,
+        }
+    }
+}
 
 impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> AnimatedCardCollection<T, F> {
     fn prepaint_cards(
         self,
         layout: CardLayout,
         bounds: Bounds<Pixels>,
-        focus: &mut FocusedCard,
+        state: &mut CardState,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
@@ -81,27 +150,39 @@ impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> AnimatedCardC
         let overscan = layout.overscan();
         let top = f32::from(clip.top() - bounds.top()) - overscan;
         let bottom = f32::from(clip.bottom() - bounds.top()) + overscan;
-        let focused = focus
-            .0
+        let progress = state.advance(
+            &self.items,
+            cx.background_executor().now(),
+            cx.reduce_motion(),
+        );
+        if progress < 1. {
+            window.request_animation_frame();
+        }
+        let focused = state
+            .focused
             .take()
             .and_then(|id| self.items.iter().position(|(key, _)| *key == id));
         let count = self.items.len();
         let mut visible = Vec::new();
         for (index, (id, data)) in self.items.into_iter().enumerate() {
-            let opacity = layout.opacity(index);
-            let y = layout.top(index);
+            let target_y = layout.top(index);
             // Keep small groups intact. Preserve both Tab entry points and
             // the focused card's neighbours even after a long wheel scroll.
             if count > 8
                 && index != 0
                 && index + 1 != count
-                && (y + layout.card_height <= top || y >= bottom)
+                && (target_y + layout.card_height <= top || target_y >= bottom)
                 && focused.is_none_or(|i| i.abs_diff(index) > 1)
+                // A card moving out of the viewport still needs painting.
+                && (progress >= 1. || !state.from.contains_key(&id))
             {
                 continue;
             }
             let (left, right) = layout.horizontal_bounds(index, bounds.size.width.into());
+            let position = state.position(&id, left, target_y, progress);
             let width = px((right - left).max(1.0));
+            state.painted.insert(id.clone(), position);
+            let opacity = layout.opacity(index) * position.alpha;
             let height = px(layout.card_height);
             let scale = f32::from(window.rem_size()) / 14.0;
             let mut item = div()
@@ -123,7 +204,7 @@ impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> AnimatedCardC
             let mask = (opacity == 0.0).then(Default::default);
             let focused_child = window.with_content_mask(mask, |window| {
                 item.prepaint_as_root(
-                    bounds.origin + point(px(left), px(y)),
+                    bounds.origin + point(px(position.left), px(position.top)),
                     size(
                         AvailableSpace::Definite(width),
                         AvailableSpace::Definite(height),
@@ -133,7 +214,7 @@ impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> AnimatedCardC
                 )
             });
             if focused_child.is_some() {
-                focus.0 = Some(id);
+                state.focused = Some(id);
             }
             visible.push(item);
         }
@@ -165,11 +246,11 @@ impl<T: 'static, F: Fn(T, f32, f32, &App) -> AnyElement + 'static> RenderOnce
                 canvas(
                     move |bounds, window, cx| {
                         let id = window.with_global_id("card-focus".into(), |id, _| id.clone());
-                        window.with_element_state(&id, |focus: Option<FocusedCard>, window| {
-                            let mut focus = focus.unwrap_or_default();
+                        window.with_element_state(&id, |state: Option<CardState>, window| {
+                            let mut state = state.unwrap_or_default();
                             let visible =
-                                self.prepaint_cards(layout, bounds, &mut focus, window, cx);
-                            (visible, focus)
+                                self.prepaint_cards(layout, bounds, &mut state, window, cx);
+                            (visible, state)
                         })
                     },
                     |_, mut items, window, cx| {
@@ -193,6 +274,33 @@ mod tests {
         test::TestWindowExt as _,
     };
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn filtering_retargets_visible_cards_and_skips_motion_when_reduced() {
+        let mut state = CardState::default();
+        let now = std::time::Instant::now();
+        let half = super::super::animation::CONTAINER_TRANSITION_DURATION / 2;
+        let first = SharedString::from("first");
+        let second = SharedString::from("second");
+        let all = [(first.clone(), ()), (second.clone(), ())];
+        let filtered = &all[1..];
+        assert_eq!(state.advance(&all, now, false), 1.);
+        state
+            .painted
+            .insert(second.clone(), state.position(&second, 100., 0., 1.));
+        let p = state.advance(filtered, now, false);
+        assert_eq!(state.position(&second, 0., 0., p).left, 100.);
+        let p = state.advance(filtered, now + half, false);
+        let mid = state.position(&second, 0., 0., p);
+        assert_eq!(mid.left, 50.);
+        state.painted.insert(second.clone(), mid);
+        let p = state.advance(&all, now + half, false);
+        assert_eq!(state.position(&second, 100., 0., p).left, mid.left);
+        let alpha = state.position(&first, 0., 0., p).alpha;
+        assert!(alpha > 0. && alpha < 1.);
+        assert_eq!(state.advance(&all, now + half, true), 1.);
+        assert!(state.from.is_empty());
+    }
 
     #[gpui_kit::test]
     fn wrapping_card_keeps_focus_and_does_not_capture_clicks_while_hidden(cx: &mut TestAppContext) {

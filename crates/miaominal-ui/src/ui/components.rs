@@ -1,4 +1,6 @@
 pub(crate) mod animation;
+mod content_motion;
+pub(in crate::ui) use content_motion::{ContentMotion, Disclosure};
 pub(in crate::ui) mod button;
 pub(in crate::ui) mod connection;
 #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]

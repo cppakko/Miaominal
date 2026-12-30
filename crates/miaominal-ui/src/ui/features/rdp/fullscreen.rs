@@ -92,21 +92,21 @@ impl Desktop {
     pub(super) fn fullscreen_controls(
         &self,
         screen: &Screen,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let shown = self
             .fullscreen
             .as_ref()
             .is_some_and(|state| state.hovered || state.menu_open || self.transfer.is_some());
-        // AppKit overlays both the menu bar and native title bar on top of
-        // fullscreen content. GPUI's safe area alone can be zero on macOS.
-        let inset = window
-            .insets()
-            .safe_area
-            .top
-            .max(px(if cfg!(target_os = "macos") { 72. } else { 6. }));
         let height = space(32.).to_pixels(window.rem_size());
+        let motion = crate::ui::components::desktop::toolbar_motion(
+            "rdp-fullscreen-motion",
+            shown,
+            height,
+            window,
+            cx,
+        );
         let width = space(416.)
             .to_pixels(window.rem_size())
             .min(window.viewport_size().width);
@@ -121,8 +121,8 @@ impl Desktop {
                 div()
                     .relative()
                     .w(width)
-                    .h(inset + if shown { height } else { px(6.) })
-                    .when(shown, |layer| {
+                    .h(motion.hit_height)
+                    .when(motion.mounted, |layer| {
                         let colors = ShellColors::current();
                         let name = self
                             .profile
@@ -135,7 +135,12 @@ impl Desktop {
                                 .id("rdp-fullscreen-toolbar")
                                 .test_support()
                                 .absolute()
-                                .top(inset)
+                                .top(motion.top)
+                                .opacity(motion.opacity)
+                                .when(!shown, |bar| {
+                                    bar.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                                        .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
+                                })
                                 .w_full()
                                 .h(height)
                                 .px(space(6.))

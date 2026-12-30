@@ -337,6 +337,22 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
             .as_ref()
             .is_some_and(|provider| !supports_vision(provider.kind, &provider.model));
 
+    let badges = crate::ui::components::ContentMotion::badges(
+        "session-agent-badges",
+        selected_at_targets.len() + pending_attachments.len(),
+        div().w_full().when(has_targets || has_attachments, |row| {
+            row.child(render_composer_badge_row(
+                badge_controller,
+                roles,
+                has_targets,
+                has_attachments,
+                target_candidates.clone(),
+                selected_at_targets,
+                pending_attachments,
+            ))
+        }),
+    );
+
     div()
         .flex_shrink_0()
         .p_2()
@@ -381,19 +397,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                 .relative()
                                 .overflow_hidden()
                                 .id("session-agent-prompt-input-menu")
-                                .when(has_targets || has_attachments, |this| {
-                                    this.child(div().flex_shrink_0().child(
-                                        render_composer_badge_row(
-                                            badge_controller.clone(),
-                                            roles,
-                                            has_targets,
-                                            has_attachments,
-                                            target_candidates.clone(),
-                                            selected_at_targets.clone(),
-                                            pending_attachments.clone(),
-                                        ),
-                                    ))
-                                })
+                                .child(badges)
                                 .when(image_text_fallback, |this| {
                                     this.child(
                                         h_flex()

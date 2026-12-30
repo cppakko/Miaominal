@@ -75,18 +75,12 @@ impl Desktop {
             .into_iter()
             .flat_map(ClipboardItem::into_entries);
         let (Some(ClipboardEntry::String(text)), None) = (entries.next(), entries.next()) else {
-            window.push_notification(
-                Notification::warning(tr("rdp.desktop.local_text_only")),
-                cx,
-            );
+            window.push_notification(Notification::warning(tr("rdp.desktop.local_text_only")), cx);
             return;
         };
         let payload = Zeroizing::new(text.into_text());
         if payload.is_empty() {
-            window.push_notification(
-                Notification::warning(tr("rdp.desktop.local_text_only")),
-                cx,
-            );
+            window.push_notification(Notification::warning(tr("rdp.desktop.local_text_only")), cx);
             return;
         }
         if payload.len() > MAX_CLIPBOARD_BYTES {
@@ -196,16 +190,18 @@ impl Desktop {
 
     pub(super) fn fullscreen_controls(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let shown = self.fullscreen.as_ref().is_some_and(|f| f.hover || f.menu);
-        let inset = window
-            .insets()
-            .safe_area
-            .top
-            .max(px(if cfg!(target_os = "macos") { 72. } else { 6. }));
         let height = space(ShellMetrics::FOOTER_HEIGHT).to_pixels(window.rem_size());
+        let motion = crate::ui::components::desktop::toolbar_motion(
+            "vnc-fullscreen-motion",
+            shown,
+            height,
+            window,
+            cx,
+        );
         div()
             .absolute()
             .top_0()
@@ -218,12 +214,17 @@ impl Desktop {
                     .relative()
                     .w(space(480.))
                     .max_w_full()
-                    .h(inset + if shown { height } else { px(6.) })
-                    .when(shown, |el| {
+                    .h(motion.hit_height)
+                    .when(motion.mounted, |el| {
                         el.child(
                             div()
                                 .absolute()
-                                .top(inset)
+                                .top(motion.top)
+                                .opacity(motion.opacity)
+                                .when(!shown, |bar| {
+                                    bar.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                                        .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
+                                })
                                 .w_full()
                                 .h(height)
                                 .rounded(space(8.))

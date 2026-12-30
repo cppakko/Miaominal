@@ -703,7 +703,7 @@ impl AppView {
         &mut self,
         section: SidebarSection,
         editor_sidebar_visibility: Option<f32>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let reference_scale = f32::from(window.rem_size()) / 14.0;
@@ -795,7 +795,13 @@ impl AppView {
                 let settings = self.controllers.settings.clone();
                 let (settings_instance_generation, destination) =
                     settings.read(cx).settings_render_request();
-                pages::render_settings_page(settings, settings_instance_generation, destination)
+                pages::render_settings_page(
+                    settings,
+                    settings_instance_generation,
+                    destination,
+                    window,
+                    cx,
+                )
             }
             SidebarSection::Snippets => {
                 let controller = self.controllers.snippets.clone();
