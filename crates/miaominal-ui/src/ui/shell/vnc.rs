@@ -97,7 +97,7 @@ impl AppView {
             .read(cx)
             .vnc_requires_unlock(&target, ask_password);
         let generation = view.update(cx, |view, cx| {
-            view.prepare(target, mode == VncOpen::Shortcut, window, cx)
+            view.prepare(id, target, mode == VncOpen::Shortcut, window, cx)
         });
         if mode == VncOpen::Shortcut {
             return;

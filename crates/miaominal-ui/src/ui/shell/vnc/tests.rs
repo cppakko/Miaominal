@@ -101,6 +101,17 @@ fn isolated_vnc_workspace(cx: &mut TestAppContext) {
             prompt
         })
         .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(("desktop-opening", first.raw()));
+        window.find("vnc-cancel");
+        assert!(
+            window
+                .try_find(("connection-opening-failure", first.raw()))
+                .is_none()
+        );
+    })
+    .unwrap();
     let mut peer = runtime.block_on(async {
         timeout(Duration::from_secs(4), async {
             let (peer, _) = listener.accept().await.unwrap();
@@ -128,6 +139,7 @@ fn isolated_vnc_workspace(cx: &mut TestAppContext) {
                     .last_connected_at
                     .is_some()
             );
+            assert!(window.try_find(("desktop-opening", first.raw())).is_none());
             assert!(window.try_find("vnc-toolbar").is_none());
             window.click(("vnc-display", view.entity_id()), cx);
             window.key_down("a", false, cx);
@@ -334,6 +346,14 @@ fn isolated_vnc_workspace(cx: &mut TestAppContext) {
     tick(&runtime, cx);
     cx.update_window(handle, |_, window, cx| {
         warning.dismiss(window, cx);
+        window.render_frame(cx);
+        window.find(("connection-opening-failure", consent.raw()));
+        assert!(window.try_find("vnc-reconnect").is_none());
+        window.click("vnc-copy-error", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|entry| entry.text()),
+            Some(i18n::string("vnc.changed")),
+        );
         app.update(cx, |app, cx| {
             let desktop = &app.shell.desktops[&consent].desktop;
             assert_eq!(
@@ -389,7 +409,22 @@ fn isolated_vnc_workspace(cx: &mut TestAppContext) {
             let tab = &app.shell.desktops[&id];
             assert!(tab.desktop.can_reconnect(cx));
             assert_eq!(service.active_count(), 0);
-            app.open_desktop_source(tab.source.clone(), Some(id), window, cx);
+        });
+        window.render_frame(cx);
+        window.find("vnc-ask");
+        assert!(window.try_find("vnc-copy-error").is_none());
+        window.click("vnc-reconnect", cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(("desktop-opening", id.raw()));
+        assert!(
+            window
+                .try_find(("connection-opening-failure", id.raw()))
+                .is_none()
+        );
+        app.update(cx, |app, cx| {
             assert!(app.shell.deferred_app_command.is_some());
             app.close_tab(app.workspace.tabs.index_of(id).unwrap(), window, cx);
             assert!(app.shell.deferred_app_command.is_none());

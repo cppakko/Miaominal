@@ -1,8 +1,10 @@
 //! Device-pixel aligned desktop surfaces shared by the embedded viewers.
 mod ime;
+mod opening;
 mod pointer;
 use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
 pub(in crate::ui) use ime::{Ime, ImeTarget};
+pub(in crate::ui) use opening::{opening_error, opening_layer};
 #[cfg(feature = "embedded-rdp")]
 pub(in crate::ui) use pointer::CustomPointer;
 pub(in crate::ui) use pointer::RemotePointer;

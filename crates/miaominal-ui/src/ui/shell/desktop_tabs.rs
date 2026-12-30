@@ -189,7 +189,6 @@ impl AppView {
                     );
                 }
             }
-            #[cfg(feature = "embedded-rdp")]
             DesktopEvent::Feedback(message) => {
                 self.shell.status_message.clone_from(message);
                 cx.notify();

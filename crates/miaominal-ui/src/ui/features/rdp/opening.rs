@@ -2,10 +2,7 @@
 use super::*;
 use crate::ui::{
     assets::AppIcon,
-    components::{
-        EditorFooterActionTone, connection, editor_footer_button,
-        shell_tokens::{ShellMetrics, space},
-    },
+    components::{EditorFooterActionTone, connection, editor_footer_button},
     contracts::TabId,
 };
 use std::time::Instant;
@@ -158,66 +155,38 @@ impl Desktop {
             self.opening.retry,
         )?;
         let details = if let Status::Failed(error) = self.status {
-            let error = error_text(error);
-            let owner = cx.weak_entity();
-            let copy = connection::copy_error_action(
-                "rdp-copy-error".into(),
-                error.clone().into(),
-                move |cx| {
-                    let _ = owner.update(cx, |_, cx| {
-                        cx.emit(DesktopEvent::Feedback(tr("session.workspace.error_copied")))
-                    });
-                },
-            );
-            Some(connection::opening_error_details(
+            Some(desktop::opening_error(
                 id,
-                &error,
-                copy,
+                "rdp-copy-error",
+                error_text(error),
                 self.retry_actions(cx),
+                cx,
             ))
         } else {
             None
         };
-        let content = connection::render(
+        desktop::opening_layer(
             id,
             &progress,
             || self.summary(cx),
             details,
-            connection::Mask::Framed,
-            window,
-            cx,
-        )?;
-        let cancel = self.is_running() && self.screen.is_none() && self.prompt.is_none();
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .mx(space(ShellMetrics::WORKSPACE_MARGIN))
-                .occlude()
-                .child(content)
-                .when(cancel, |layer| {
+            || {
+                (self.is_running() && self.screen.is_none() && self.prompt.is_none()).then(|| {
                     let owner = cx.weak_entity();
-                    layer.child(
-                        div()
-                            .absolute()
-                            .bottom_4()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .child(editor_footer_button(
-                                "rdp-cancel",
-                                tr("dialogs.common.cancel"),
-                                None,
-                                EditorFooterActionTone::Text,
-                                cx,
-                                move |window, cx| {
-                                    let _ = owner
-                                        .update(cx, |desktop, cx| desktop.disconnect(window, cx));
-                                },
-                            )),
+                    editor_footer_button(
+                        "rdp-cancel",
+                        tr("dialogs.common.cancel"),
+                        None,
+                        EditorFooterActionTone::Text,
+                        cx,
+                        move |window, cx| {
+                            let _ = owner.update(cx, |desktop, cx| desktop.disconnect(window, cx));
+                        },
                     )
                 })
-                .into_any_element(),
+            },
+            window,
+            cx,
         )
     }
 }

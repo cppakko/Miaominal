@@ -4,13 +4,13 @@ use crate::ui::{assets::AppIcon, contracts::TabId};
 use gpui_kit::component::{IconNamed, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, FontWeight, Hsla, IntoElement,
-    PathBuilder, Pixels, Point, SharedString, Styled, Task, TransformationMatrix, Window, canvas,
-    div, fill, point, prelude::*, px, rgb, size,
+    PathBuilder, Pixels, Point, SharedString, Styled, Task, TestSupportExt as _,
+    TransformationMatrix, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use std::time::{Duration, Instant};
 
 mod error;
-#[cfg(feature = "embedded-rdp")]
+#[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
 pub(in crate::ui) use error::copy_error_action;
 pub(in crate::ui) use error::{copy_error_button, opening_error_details, opening_error_lines};
 
@@ -346,6 +346,7 @@ pub(in crate::ui) fn render(
                 .occlude()
                 .when(mask != Mask::Framed, |layer| layer.bg(progress.surface))
                 .child(canvas.min_h(window.rem_size() * 21.).flex_shrink_0())
+                .test_support()
                 .into_any_element(),
         );
     }

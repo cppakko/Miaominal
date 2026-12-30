@@ -1,6 +1,7 @@
 //! The tab owns its control channel, display and connection generation.
 mod authentication;
 mod input;
+mod opening;
 mod surface;
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ impl EventEmitter<DesktopEvent> for Desktop {}
 pub struct Desktop {
     profile: Option<DesktopTarget>,
     editing_shortcut: bool,
+    opening: opening::Opening,
     stage: Stage,
     failure: Option<ConnectionFailure>,
     prompt: Option<Challenge>,
@@ -122,6 +124,7 @@ impl Desktop {
         Self {
             profile: None,
             editing_shortcut: false,
+            opening: opening::Opening::default(),
             stage: Stage::Preparing,
             failure: None,
             prompt: None,
@@ -223,6 +226,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.opening = opening::Opening::default();
         self.receive(
             Control::Direct(session),
             Incoming::Direct(updates),
@@ -265,10 +269,13 @@ impl Desktop {
         } else {
             status
         };
+        self.opening.finished = Some(std::time::Instant::now());
         self.failure = error;
         if self.profile.is_some() {
             self.update_status(cx);
-            if let Some(message) = self.failure_message() {
+            if (!self.active || !window.is_window_active())
+                && let Some(message) = self.failure_message()
+            {
                 cx.emit(DesktopEvent::Interrupted(message));
             }
         } else if self.active {
@@ -400,11 +407,7 @@ impl Render for Desktop {
         if self.editing_shortcut || (self.session.is_none() && self.profile.is_none()) {
             return self.login(cx).into_any_element();
         }
-        if self.screen.is_none()
-            && let Some(target) = &self.profile
-        {
-            return self.connection_state(target, cx);
-        }
+        let opening = self.opening_layer(window, cx);
         let immersive = self.fullscreen.is_some();
         let mut col = v_flex()
             .relative()
@@ -420,25 +423,9 @@ impl Render for Desktop {
             } else if self.profile.is_none() {
                 col = col.child(self.toolbar(cx));
             }
-        } else {
-            let message = match self.status {
-                Status::Connecting => tr("rdp.desktop.transport"),
-                Status::Handshaking => tr("vnc.handshaking"),
-                _ => tr("rdp.desktop.waiting"),
-            };
-            col = col.child(
-                v_flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(message)
-                    .child(Button::new("disconnect").label(tr("vnc.cancel")).on_click(
-                        cx.listener(|this, _, window, cx| this.end(Status::Closed, window, cx)),
-                    )),
-            );
         }
-        col.track_focus(&self.pan_focus)
+        col.children(opening)
+            .track_focus(&self.pan_focus)
             .on_key_down(cx.listener(Self::pan_key))
             .into_any_element()
     }

@@ -5,7 +5,6 @@ pub(in crate::ui) enum DesktopEvent {
     Interrupted(String),
     ChromeChanged,
     Close,
-    #[cfg(feature = "embedded-rdp")]
     Feedback(String),
     #[cfg(feature = "embedded-rdp")]
     OverlayDismissed(crate::ui::contracts::overlay::OverlaySnapshot),

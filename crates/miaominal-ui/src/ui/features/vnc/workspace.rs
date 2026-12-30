@@ -1,6 +1,7 @@
 //! The example and workspace share one receive loop. The service resolves
 //! credentials and SSH routes. Only the workspace receives interactive prompts.
 use super::*;
+use crate::ui::contracts::TabId;
 use miaominal_services::{
     VncService,
     embedded_vnc::{Connection, Events},
@@ -107,6 +108,7 @@ impl Desktop {
 
     pub(in crate::ui) fn prepare(
         &mut self,
+        id: TabId,
         target: DesktopTarget,
         editing: bool,
         window: &mut Window,
@@ -139,6 +141,7 @@ impl Desktop {
                 window.focus(&self.host.focus_handle(cx), cx);
             }
         }
+        self.opening = opening::Opening::new(id, retry);
         self.profile = Some(target);
         self.status = if editing {
             Status::Closed
@@ -157,6 +160,7 @@ impl Desktop {
         if self.current(generation) && !self.is_running() && self.status == Status::Connecting {
             self.generation += 1;
             self.status = Status::Closed;
+            self.opening.finished = Some(std::time::Instant::now());
             self.update_status(cx);
             cx.notify();
         }
@@ -387,7 +391,7 @@ impl Desktop {
         self.failure.map(connection_error)
     }
 
-    fn status_text(&self) -> String {
+    pub(super) fn status_text(&self) -> String {
         if self.editing_shortcut {
             return tr("vnc.shortcut");
         }
@@ -416,81 +420,5 @@ impl Desktop {
         if self.profile.is_some() {
             cx.emit(DesktopEvent::Status(self.status_text()));
         }
-    }
-
-    pub(super) fn connection_state(
-        &self,
-        target: &DesktopTarget,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let endpoint = target.endpoint();
-        let message = self.failure_message().unwrap_or_else(|| self.status_text());
-        let generation = self.generation;
-        let running = self.is_running();
-        let cancel = Button::new("vnc-cancel")
-            .label(tr(if running {
-                "vnc.cancel"
-            } else {
-                "dialogs.common.close"
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.generation != generation || !this.active {
-                    return;
-                }
-                if running {
-                    this.disconnect(window, cx);
-                } else {
-                    cx.emit(DesktopEvent::Close);
-                }
-            }));
-        let retry = |id, label, ask| {
-            Button::new(id)
-                .label(tr(label))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.active && this.generation == generation && this.can_reconnect() {
-                        this.request_connection(None, ask, cx);
-                    }
-                }))
-        };
-        let actions = h_flex()
-            .gap_2()
-            .flex_wrap()
-            .justify_center()
-            .child(cancel)
-            .when(self.can_reconnect(), |row| {
-                row.when(target.has_stored_password, |row| {
-                    row.child(retry("vnc-ask", "vnc.enter_password", true))
-                })
-                .child(retry("vnc-reconnect", "rdp.reconnect", false).primary())
-            });
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_4()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(target.name.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("VNC · {endpoint}")),
-            )
-            .child(
-                div()
-                    .max_w(rems(34.))
-                    .text_sm()
-                    .when(self.failure.is_some(), |e| e.text_color(cx.theme().danger))
-                    .child(message),
-            )
-            .child(actions)
-            .into_any_element()
     }
 }

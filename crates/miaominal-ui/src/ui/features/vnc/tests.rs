@@ -95,13 +95,21 @@ fn running(
         });
     cx.update_window(handle, |_, window, cx| {
         window.activate_window();
+        // Input tests start on the revealed desktop, after the first frame.
+        cx.set_reduce_motion(true);
         view.update(cx, |this, cx| this.attach(session, updates, window, cx));
+        window.render_frame(cx);
+        window.find((
+            "desktop-opening",
+            crate::ui::contracts::TabId::default().raw(),
+        ));
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(view.read(cx).status, Status::Connected);
+        assert!(view.read(cx).opening.finished.is_some());
         assert!(view.read(cx).viewport.get().is_some());
     })
     .unwrap();

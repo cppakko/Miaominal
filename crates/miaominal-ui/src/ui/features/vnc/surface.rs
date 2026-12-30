@@ -194,6 +194,7 @@ impl Desktop {
             return false;
         };
         self.screen = Some(screen);
+        self.opening.finished = Some(std::time::Instant::now());
         // In the workspace the overlay manager owns focus restoration.
         if self.profile.is_none() && self.active {
             window.focus(&self.pan_focus, cx);
