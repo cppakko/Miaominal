@@ -463,6 +463,37 @@ fn stop_all_and_receiver_drop_cancel_separate_connect_attempts() {
     });
 }
 
+#[test]
+fn cancelling_vnc_password_after_ssh_auth_disconnects_ssh_route_cleanly() {
+    run(async |runtime| {
+        let exit = TestForwardServer::start(runtime).await;
+        let ssh = password_profile("exit", "exit", exit.port);
+        let (service, _dir) = fixture(runtime, memory_secrets());
+        service.replace_catalogs(vec![ssh], vec![]);
+        let source = DesktopSource::ssh("exit");
+        let target = service.resolve(&source).unwrap();
+        let (conn, mut events) = service.connect(&target, true, false).unwrap();
+        let Prompt::HostKey(_, answer) = prompt(&mut events).await else {
+            panic!("missing host key")
+        };
+        answer.send(HostKeyDecision::AcceptOnce).unwrap();
+        let Prompt::Password(password_reply) = prompt(&mut events).await else {
+            panic!("missing VNC password after SSH auth")
+        };
+        assert_eq!(
+            exit.state
+                .authentications
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        // Dropping the password reply simulates cancelling the prompt after SSH connected.
+        drop(password_reply);
+        drop(conn);
+        assert_eq!(finish(&mut events).await, None);
+        assert_eq!(service.active_count(), 0);
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn unanswered_prompts_expire_without_connecting() {
     let directory = tempfile::tempdir().unwrap();

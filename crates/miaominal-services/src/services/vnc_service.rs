@@ -306,8 +306,6 @@ impl VncService {
 
 struct Prepared {
     status: mpsc::UnboundedReceiver<Status>,
-    route: Option<ConnectedSshRoute>,
-    drain: Option<route::Drain>,
 }
 
 struct Attempt {
@@ -393,20 +391,24 @@ impl Attempt {
         Ok(password)
     }
 
-    async fn prepare(&self, ask: bool) -> Result<Prepared, Error> {
+    async fn prepare(
+        &self,
+        ask: bool,
+        route_slot: &mut Option<ConnectedSshRoute>,
+        drain_slot: &mut Option<route::Drain>,
+    ) -> Result<Prepared, Error> {
         self.event(Event::Stage(Stage::Preparing)).await?;
         if self.target.needs_consent() && !self.ask(Prompt::Confirm).await? {
             return Err(Error::Cancelled);
         }
         self.check()?;
-        let route = if self.target.options.connection_mode == VncConnectionMode::SshTunnel {
-            Some(self.ssh().await?)
-        } else {
-            None
-        };
+        if self.target.options.connection_mode == VncConnectionMode::SshTunnel {
+            *route_slot = Some(self.ssh().await?);
+        }
         // A temporary SSH shortcut always asks separately, after SSH authentication.
         let password = self.password(ask).await?;
-        let (stream, drain) = self.transport(route.as_ref()).await?;
+        let (stream, drain) = self.transport(route_slot.as_ref()).await?;
+        *drain_slot = drain;
         self.check()?;
         let updates = {
             let mut inner = self.control.lock().unwrap();
@@ -424,11 +426,7 @@ impl Attempt {
             .send(Signal::Frames(frames))
             .await
             .map_err(|_| Error::Cancelled)?;
-        Ok(Prepared {
-            status,
-            route,
-            drain,
-        })
+        Ok(Prepared { status })
     }
 
     async fn drive(&self, status: &mut mpsc::UnboundedReceiver<Status>) -> Result<(), Error> {
@@ -456,18 +454,16 @@ impl Attempt {
             (*cancel.borrow()).unwrap_or(Error::Cancelled)
         };
         tokio::pin!(cancelled);
+        let mut route = None;
+        let mut drain = None;
         let prepared = tokio::select! {
             biased;
             reason = &mut cancelled => Err(reason),
             _ = self.sender.closed() => Err(Error::Cancelled),
-            result = self.prepare(ask) => result,
+            result = self.prepare(ask, &mut route, &mut drain) => result,
         };
         let result = match prepared {
-            Ok(Prepared {
-                mut status,
-                route,
-                drain,
-            }) => {
+            Ok(Prepared { mut status }) => {
                 let result = tokio::select! {
                     biased;
                     reason = &mut cancelled => Err(reason),
@@ -480,17 +476,19 @@ impl Attempt {
                     while status.recv().await.is_some() {}
                 })
                 .await;
-                if let Some(drain) = drain {
-                    drain.finish().await;
-                }
-                if let Some(route) = route {
-                    let _ = timeout(Duration::from_secs(1), route.disconnect()).await;
-                }
                 result
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.control.lock().unwrap().session.take();
+                Err(error)
+            }
         };
-        self.control.lock().unwrap().session.take();
+        if let Some(drain) = drain.take() {
+            drain.finish().await;
+        }
+        if let Some(route) = route.take() {
+            let _ = timeout(Duration::from_secs(1), route.disconnect()).await;
+        }
         self.service.state.lock().unwrap().active.remove(&self.id);
         let event = match result {
             Ok(()) | Err(Error::Cancelled) => Event::Closed,

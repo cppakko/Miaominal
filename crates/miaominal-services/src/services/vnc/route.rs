@@ -97,8 +97,14 @@ impl Attempt {
                     ),
                 )
                 .await
-                .map_err(|_| Error::RouteTimeout)?
-                .map_err(|_| Error::ForwardDenied)?;
+                .map_err(|_| {
+                    log::debug!("VNC SSH direct-tcpip channel open timed out");
+                    Error::RouteTimeout
+                })?
+                .map_err(|err| {
+                    log::debug!("VNC SSH direct-tcpip channel open failed: {err:?}");
+                    Error::ForwardDenied
+                })?;
                 Box::new(channel.into_stream())
             }
             (VncConnectionMode::Direct, None) => {
@@ -108,9 +114,18 @@ impl Attempt {
                     TcpStream::connect((target.host.as_str(), target.port)),
                 )
                 .await
-                .map_err(|_| Failure::ConnectTimeout)?
-                .map_err(|_| Failure::Connect)?;
-                stream.set_nodelay(true).map_err(|_| Failure::Connect)?;
+                .map_err(|_| {
+                    log::debug!("VNC direct TCP connect timed out");
+                    Failure::ConnectTimeout
+                })?
+                .map_err(|err| {
+                    log::debug!("VNC direct TCP connect failed: {:?}", err.kind());
+                    Failure::Connect
+                })?;
+                stream.set_nodelay(true).map_err(|err| {
+                    log::debug!("VNC direct TCP set_nodelay failed: {:?}", err.kind());
+                    Failure::Connect
+                })?;
                 Box::new(stream)
             }
             _ => return Err(Error::MissingRoute),
@@ -170,8 +185,14 @@ impl Attempt {
         let mut deadline = tokio::time::Instant::now() + NETWORK_TIMEOUT;
         loop {
             let event = tokio::select! {
-                result = &mut route => return result.map_err(|_| Error::Ssh),
-                _ = tokio::time::sleep_until(deadline) => return Err(Error::RouteTimeout),
+                result = &mut route => return result.map_err(|err| {
+                    log::debug!("VNC SSH route connect failed: {err:?}");
+                    Error::Ssh
+                }),
+                _ = tokio::time::sleep_until(deadline) => {
+                    log::debug!("VNC SSH route negotiation timed out");
+                    return Err(Error::RouteTimeout);
+                }
                 event = connection.events.recv() => event.ok_or(Error::Ssh)?,
             };
             match event {
@@ -213,7 +234,14 @@ impl Attempt {
                     self.event(Event::Stage(stage)).await?;
                     deadline = tokio::time::Instant::now() + NETWORK_TIMEOUT;
                 }
-                SessionEvent::Closed | SessionEvent::Error(_) => return Err(Error::Ssh),
+                SessionEvent::Closed => {
+                    log::debug!("VNC SSH route closed during negotiation");
+                    return Err(Error::Ssh);
+                }
+                SessionEvent::Error(_) => {
+                    log::debug!("VNC SSH route reported an error during negotiation");
+                    return Err(Error::Ssh);
+                }
                 _ => {}
             }
         }
