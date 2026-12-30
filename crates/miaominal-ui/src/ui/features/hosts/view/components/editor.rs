@@ -61,10 +61,10 @@ impl HostsController {
         let profiles = self.profiles();
         let auth_method = host_editor.editing_auth_method;
         let state = self.editor_state();
-        let (host_editor_is_new, revision) = drawer_presentation(
+        let (host_editor_is_new, draft_id) = drawer_presentation(
             "host-editor-mode",
             state.host_editor_open,
-            (state.host_editor_is_new, self.editor_revision.get()),
+            (state.host_editor_is_new, state.draft_id),
             window,
         );
         let connection_test_in_progress = connection_test.in_progress
@@ -368,7 +368,7 @@ impl HostsController {
             mark: self.draft_emblem(favorite, cx),
             original_favorite: favorite,
             edit_label: "hosts.icon.edit",
-            motion_id: ("host-icon-motion", revision as usize).into(),
+            motion_id: ("host-icon-motion", draft_id).into(),
         };
         let mut organization_summary = std::iter::once(group.as_str())
             .chain(tags.iter().map(String::as_str))
@@ -1058,7 +1058,7 @@ impl HostsController {
         };
 
         let frames = section_frames(
-            revision,
+            draft_id,
             kind_layout.kind_index(),
             state.expanded,
             &scroll_handle,
@@ -1442,7 +1442,7 @@ impl HostsController {
                 )
             })
             .child(editor_footer_actions(footer_actions));
-        drawer::frame(("host-draft", revision as usize), header, body, footer)
+        drawer::frame(("host-draft", draft_id), header, body, footer)
             .id("host-editor-sidebar")
             .role(gpui_kit::Role::Group)
             .aria_label(title)

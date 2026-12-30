@@ -156,14 +156,14 @@ impl SectionMotion {
 }
 
 pub(super) fn section_frames(
-    revision: u64,
+    draft_id: u64,
     protocol: usize,
     expanded: Option<EditorSection>,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &App,
 ) -> [SectionFrame; EditorSection::COUNT] {
-    window.with_id(("host-editor-sections", revision), |window| {
+    window.with_id(("host-editor-sections", draft_id), |window| {
         window.with_global_id(("protocol", protocol).into(), |id, window| {
             window.with_element_state(id, |motion: Option<SectionMotion>, window| {
                 let mut motion = motion.unwrap_or_default();

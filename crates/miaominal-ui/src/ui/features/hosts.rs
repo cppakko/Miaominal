@@ -143,6 +143,7 @@ fn is_valid_environment_variable_name(name: &str) -> bool {
 pub(in crate::ui) struct HostEditorState {
     pub(in crate::ui) host_editor_open: bool,
     pub(in crate::ui) host_editor_is_new: bool,
+    draft_id: u64,
     expanded: Option<EditorSection>,
 }
 
@@ -1005,6 +1006,7 @@ impl HostsController {
             panel_forms,
             test_feedback: RefCell::default(),
             editor_state: RefCell::new(HostEditorState {
+                draft_id: 0,
                 expanded: None,
                 host_editor_open: false,
                 host_editor_is_new: false,
@@ -3330,6 +3332,11 @@ impl HostsController {
         });
         let mut state = self.editor_state.borrow_mut();
         self.clear_test_feedback();
+        // Snapshot the opening revision. Edits invalidate deferred actions without
+        // restarting the drawer and section animations for this draft.
+        if open {
+            state.draft_id = self.editor_revision.get();
+        }
         state.expanded = None;
         state.host_editor_open = open;
         state.host_editor_is_new = is_new;
@@ -3946,6 +3953,69 @@ mod tests {
         });
         assert_eq!(catalog.commits.get(), 1);
         std::fs::remove_file(store_path).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn desktop_options_keep_expanded_sections_visible(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let catalog = Rc::new(CatalogFixture::default());
+        let (handle, harness) = crate::ui::windowing::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(480.), px(1600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let profiles = vec![
+                    SessionProfile::blank_rdp("rdp", 1),
+                    SessionProfile::blank_vnc("vnc", 2),
+                ];
+                let controller =
+                    cx.new(|cx| HostsController::new(test_args(&catalog, profiles), window, cx));
+                cx.new(|_| Harness { controller })
+            },
+        );
+        let controller = cx.update(|cx| harness.read(cx).controller.clone());
+        for (index, section, toggle, field) in [
+            (
+                0,
+                "host-editor-rdp-display",
+                "rdp.desktop.start_fullscreen",
+                "rdp.desktop.start_fullscreen",
+            ),
+            (
+                1,
+                "host-editor-organization",
+                "vnc.view_only",
+                "host-tag-input",
+            ),
+        ] {
+            cx.update_window(handle, |_, window, cx| {
+                controller.update(cx, |owner, cx| {
+                    owner.open_profile_editor(index, vec![], window, cx)
+                });
+                window.render_frame(cx);
+                window.click(section, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_millis(240));
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                let before = window.find(field).bounds();
+                let revision = controller.read(cx).editor_revision.get();
+                window.click(toggle, cx);
+                window.render_frame(cx);
+                assert_ne!(controller.read(cx).editor_revision.get(), revision);
+                // The very first frame must still contain the fully expanded fields.
+                assert_eq!(window.find(field).bounds(), before);
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]
