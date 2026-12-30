@@ -258,6 +258,7 @@ impl Desktop {
                         };
                         let item = |key, action| Self::menu_item(&entity, key, action, cx);
                         let view_only = entity.read(cx).view_only;
+                        let has_profile = entity.read(cx).profile.is_some();
                         Self::display_menu(&entity, menu, cx)
                             .separator()
                             .item(item("vnc.refresh", Action::Refresh))
@@ -265,7 +266,9 @@ impl Desktop {
                                 m.item(item("rdp.desktop.send_ctrl_alt_del", Action::CtrlAltDel))
                             })
                             .separator()
-                            .item(item("rdp.reconnect", Action::Reconnect))
+                            .when(has_profile, |m| {
+                                m.item(item("rdp.reconnect", Action::Reconnect))
+                            })
                             .item(item("rdp.disconnect", Action::Disconnect))
                     })
                     .on_open_change(move |open, window, cx| {

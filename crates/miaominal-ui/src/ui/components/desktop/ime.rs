@@ -7,6 +7,14 @@ pub(in crate::ui) trait ImeTarget: Sized + 'static {
     fn composing(&self, generation: u64, window: Option<&Window>) -> Option<&str>;
     fn set_preedit(&mut self, text: String);
     fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>);
+    fn commit_text(&mut self, text: &str, generation: u64, window: &mut Window, cx: &mut Context<Self>) {
+        for ch in text.chars().filter(|c| !c.is_control()) {
+            if self.composing(generation, Some(window)).is_none() {
+                break;
+            }
+            self.type_char(ch, window, cx);
+        }
+    }
 }
 
 pub(in crate::ui) struct Ime<T: 'static> {
@@ -107,12 +115,7 @@ impl<T: ImeTarget> InputHandler for Ime<T> {
                 return;
             }
             this.set_preedit(String::new());
-            for ch in text.chars().filter(|c| !c.is_control()) {
-                if this.composing(self.generation, Some(window)).is_none() {
-                    break;
-                }
-                this.type_char(ch, window, cx);
-            }
+            this.commit_text(text, self.generation, window, cx);
         });
     }
     fn replace_and_mark_text_in_range(

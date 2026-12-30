@@ -64,6 +64,7 @@ impl Desktop {
 
     pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ime_marked.clear();
+        self.ime_pending = None;
         if !self.captured {
             return;
         }
@@ -73,6 +74,7 @@ impl Desktop {
         self.modifiers = Modifiers::default();
         self.keys.clear();
         self.last_pointer = None;
+        self.last_remote_pointer = None;
         self.wheel = point(0., 0.);
         self.send(RemoteInput::Release, window, cx);
         if self.focus.is_focused(window) {
@@ -160,7 +162,21 @@ impl Desktop {
         let code = if down {
             keysym(k).map(|sym| *self.keys.entry(id).or_insert(sym))
         } else {
-            self.keys.remove(&id)
+            self.keys
+                .remove(&id)
+                .or_else(|| {
+                    k.key_char
+                        .as_deref()
+                        .and_then(|s| self.keys.remove(&key_identity(s)))
+                })
+                .or_else(|| {
+                    let sym = keysym(k)?;
+                    let matched = self
+                        .keys
+                        .iter()
+                        .find_map(|(key, &stored)| (stored == sym).then(|| key.clone()))?;
+                    self.keys.remove(&matched)
+                })
         };
         if let Some(keysym) = code {
             window.prevent_default();
@@ -233,6 +249,11 @@ impl Desktop {
             && let Some((x, y)) = self.viewport.get().and_then(|v| v.remote(p, clamp))
         {
             self.last_pointer = Some(p);
+            let next = (x, y, self.buttons);
+            if self.last_remote_pointer == Some(next) {
+                return;
+            }
+            self.last_remote_pointer = Some(next);
             self.send(
                 RemoteInput::Pointer {
                     x,
@@ -295,9 +316,65 @@ impl desktop::ImeTarget for Desktop {
     }
     fn type_char(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>) {
         let keysym = Keysym::from_char(ch).raw();
+        if keysym == key::NoSymbol {
+            return;
+        }
         for down in [true, false] {
             self.send(RemoteInput::Key { keysym, down }, window, cx);
         }
+    }
+
+    fn commit_text(
+        &mut self,
+        text: &str,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const SYNC_BURST_LIMIT: usize = 64;
+        const CHUNK_SIZE: usize = 32;
+        let chars: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+        if chars.len() <= SYNC_BURST_LIMIT {
+            for ch in chars {
+                if self.composing(generation, Some(window)).is_none() {
+                    break;
+                }
+                self.type_char(ch, window, cx);
+            }
+            return;
+        }
+        let (head, tail) = chars.split_at(SYNC_BURST_LIMIT);
+        for &ch in head {
+            if self.composing(generation, Some(window)).is_none() {
+                return;
+            }
+            self.type_char(ch, window, cx);
+        }
+        let remaining = tail.to_vec();
+        self.ime_pending = Some(cx.spawn_in(window, async move |view, cx| {
+            for chunk in remaining.chunks(CHUNK_SIZE) {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(10))
+                    .await;
+                let keep = view
+                    .update_in(cx, |this, window, cx| {
+                        if this.composing(generation, Some(window)).is_none() {
+                            return false;
+                        }
+                        for &ch in chunk {
+                            if this.composing(generation, Some(window)).is_none() {
+                                return false;
+                            }
+                            this.type_char(ch, window, cx);
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
     }
 }
 
@@ -307,6 +384,9 @@ fn wheel_steps(remainder: &mut Point<f32>, delta: ScrollDelta) -> (i8, i8) {
         ScrollDelta::Lines(p) => p,
     };
     let axis = |rest: &mut f32, n: f32| {
+        if n != 0. && *rest * n < 0. {
+            *rest = 0.;
+        }
         let total = *rest + n;
         *rest = total.fract();
         total.trunc().clamp(-12., 12.) as i8
@@ -351,7 +431,7 @@ fn keysym(k: &Keystroke) -> Option<u32> {
         "scrolllock" => key::Scroll_Lock,
         "printscreen" => key::Print,
         "pause" => key::Pause,
-        "menu" => key::Menu,
+        "menu" | "contextmenu" | "apps" => key::Menu,
         "insert" => key::Insert,
         "left" => key::Left,
         "right" => key::Right,
@@ -361,6 +441,22 @@ fn keysym(k: &Keystroke) -> Option<u32> {
         "end" => key::End,
         "pageup" => key::Page_Up,
         "pagedown" => key::Page_Down,
+        "numpad0" => key::KP_0,
+        "numpad1" => key::KP_1,
+        "numpad2" => key::KP_2,
+        "numpad3" => key::KP_3,
+        "numpad4" => key::KP_4,
+        "numpad5" => key::KP_5,
+        "numpad6" => key::KP_6,
+        "numpad7" => key::KP_7,
+        "numpad8" => key::KP_8,
+        "numpad9" => key::KP_9,
+        "numpadenter" => key::KP_Enter,
+        "numpaddecimal" => key::KP_Decimal,
+        "numpadadd" => key::KP_Add,
+        "numpadsubtract" => key::KP_Subtract,
+        "numpadmultiply" => key::KP_Multiply,
+        "numpaddivide" => key::KP_Divide,
         name => {
             if let Some(n) = name
                 .strip_prefix('f')
@@ -374,19 +470,31 @@ fn keysym(k: &Keystroke) -> Option<u32> {
                 let ch = chars.next()?;
                 (chars.next().is_none() && !ch.is_control()).then_some(ch)
             };
-            let ch = k
-                .key_char
-                .as_deref()
-                .and_then(single_char)
-                .or_else(|| single_char(name))?;
-            Keysym::from_char(ch).raw()
+            // On macOS, Option/Alt+letter sets `key_char` to composed Unicode
+            // glyphs (e.g. Alt+f -> 'ƒ'). When shortcut modifiers are active,
+            // prefer the logical key name so remote shortcuts work reliably.
+            let shortcut_mod = k.modifiers.control || k.modifiers.alt || k.modifiers.platform;
+            let mut ch = if shortcut_mod {
+                single_char(name)?
+            } else {
+                k.key_char
+                    .as_deref()
+                    .and_then(single_char)
+                    .or_else(|| single_char(name))?
+            };
+            if k.modifiers.shift && (shortcut_mod || k.key_char.is_none()) && ch.is_ascii_alphabetic()
+            {
+                ch = ch.to_ascii_uppercase();
+            }
+            let raw = Keysym::from_char(ch).raw();
+            return (raw != key::NoSymbol).then_some(raw);
         }
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Keystroke, ScrollDelta, key, key_identity, keysym, point, px, wheel_steps};
+    use super::{Keystroke, Modifiers, ScrollDelta, key, key_identity, keysym, point, px, wheel_steps};
     #[test]
     fn shifted_releases_and_high_resolution_wheels() {
         for (press, release) in [("!", "1"), ("A", "a"), ("?", "/"), (":", ";"), ("~", "`")] {
@@ -403,6 +511,16 @@ mod tests {
             wheel_steps(&mut rest, ScrollDelta::Lines(point(2., -3.))),
             (-3, 2)
         );
+        // Reversing direction clears stale fractional accumulation.
+        let mut rev = point(0., 0.);
+        assert_eq!(
+            wheel_steps(&mut rev, ScrollDelta::Pixels(point(px(0.), px(35.)))),
+            (0, 0)
+        );
+        assert_eq!(
+            wheel_steps(&mut rev, ScrollDelta::Pixels(point(px(0.), px(-40.)))),
+            (-1, 0)
+        );
     }
     #[test]
     fn special_and_printable_keys() {
@@ -411,11 +529,31 @@ mod tests {
             ("left", key::Left),
             ("f12", key::F12),
             ("enter", key::Return),
+            ("numpadenter", key::KP_Enter),
+            ("numpad7", key::KP_7),
+            ("apps", key::Menu),
+            ("contextmenu", key::Menu),
         ] {
             assert_eq!(keysym(&Keystroke::parse(name).unwrap()), Some(expected));
         }
         let mut k = Keystroke::parse("a").unwrap();
         k.key_char = Some("ä".into());
         assert_eq!(keysym(&k), Some(key::adiaeresis));
+
+        // macOS Option+f produces key_char "ƒ" but must send 'f' when Alt is held.
+        let mut alt_f = Keystroke::parse("alt-f").unwrap();
+        alt_f.key_char = Some("ƒ".into());
+        assert_eq!(keysym(&alt_f), Some(key::f));
+
+        let ctrl_shift_a = Keystroke {
+            modifiers: Modifiers {
+                control: true,
+                shift: true,
+                ..Default::default()
+            },
+            key: "a".into(),
+            key_char: None,
+        };
+        assert_eq!(keysym(&ctrl_shift_a), Some(key::A));
     }
 }
