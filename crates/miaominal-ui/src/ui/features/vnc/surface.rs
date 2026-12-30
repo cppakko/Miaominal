@@ -203,6 +203,19 @@ impl Desktop {
         true
     }
 
+    pub(super) fn set_resolution(
+        &mut self,
+        size: Option<(u16, u16)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = &mut self.session
+            && let Err(error) = session.set_resolution(size)
+        {
+            self.end(Status::Failed(error), window, cx);
+        }
+    }
+
     pub(super) fn surface(
         &self,
         screen: &Screen,
@@ -215,22 +228,30 @@ impl Desktop {
         let timing = self.metrics.clone();
         let first_paint = screen.first_paint.clone();
         let dpi = window.scale_factor();
-        let mode = if self.actual {
-            Scale::Actual
-        } else {
-            Scale::Fit
-        };
+        let mode = self.display;
+        let actual = mode == Scale::Actual;
         let captured = self.captured;
         let focus = self.focus.clone();
         let last_pointer = self.last_pointer;
         let cursor_style = self.pointer.cursor_style(captured);
         let custom_pointer = captured.then(|| self.pointer.custom_overlay()).flatten();
         let owner = cx.weak_entity();
+        let resize_owner = owner.clone();
         let generation = self.generation;
         let bitmap = canvas(
-            move |area, window, _| {
+            move |area, window, cx| {
                 let view = Viewport::new(area, width, height, mode, window);
-                viewport.set(view);
+                let previous = viewport.replace(view);
+                let target = view.and_then(|v| v.target);
+                if target != previous.and_then(|v| v.target) {
+                    window.defer(cx, move |window, cx| {
+                        let _ = resize_owner.update(cx, |this, cx| {
+                            if this.generation == generation && this.display == mode {
+                                this.set_resolution(target, window, cx);
+                            }
+                        });
+                    });
+                }
                 view
             },
             move |area, view, window, cx| {
@@ -301,7 +322,7 @@ impl Desktop {
             .id(("vnc-display", cx.entity_id()))
             .size_full()
             .cursor(cursor_style)
-            .when(self.actual, |el| {
+            .when(actual, |el| {
                 el.flex_none()
                     .w(px(f32::from(width) / dpi))
                     .h(px(f32::from(height) / dpi))
@@ -322,6 +343,6 @@ impl Desktop {
             })
             .overflow_hidden()
             .child(self.bind_input(surface, cx).test_support());
-        desktop::scroll_surface(area, self.actual, &self.pan)
+        desktop::scroll_surface(area, actual, &self.pan)
     }
 }

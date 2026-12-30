@@ -3,8 +3,8 @@ use image::{ColorType, ImageDecoder, Limits, codecs::jpeg::JpegDecoder};
 use std::time::{Duration, Instant};
 use vnc::{Rect, Screen};
 
-const MAX_PIXELS: usize = 8_294_400;
-const MAX_SIDE: u16 = 8192;
+pub(crate) const MAX_PIXELS: usize = 8_294_400;
+pub(crate) const MAX_SIDE: u16 = 8192;
 const MAX_JPEG: usize = 4 * 1024 * 1024;
 const MAX_CURSOR_SIDE: u16 = 256;
 

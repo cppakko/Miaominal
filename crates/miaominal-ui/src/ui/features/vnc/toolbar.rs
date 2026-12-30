@@ -24,6 +24,7 @@ pub(super) struct Fullscreen {
 enum Action {
     Fit,
     Actual,
+    Dynamic,
     CtrlAltDel,
     SendText,
     ReceiveText,
@@ -35,9 +36,18 @@ enum Action {
 impl Desktop {
     fn run(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Action::Fit | Action::Actual => {
+            Action::Fit | Action::Actual | Action::Dynamic => {
                 self.release(window, cx);
-                self.actual = matches!(action, Action::Actual);
+                let next = match action {
+                    Action::Fit => desktop::Scale::Fit,
+                    Action::Actual => desktop::Scale::Actual,
+                    Action::Dynamic => desktop::Scale::Dynamic,
+                    _ => unreachable!(),
+                };
+                self.display = next;
+                if next != desktop::Scale::Dynamic {
+                    self.set_resolution(None, window, cx);
+                }
                 cx.emit(DesktopEvent::ChromeChanged);
                 self.pan.set_offset(Point::default());
                 self.viewport.set(None);
@@ -257,9 +267,19 @@ impl Desktop {
         menu: PopupMenu,
         cx: &App,
     ) -> PopupMenu {
-        let actual = entity.read(cx).actual;
-        menu.item(Self::menu_item(entity, "rdp.desktop.fit", Action::Fit, cx).checked(!actual))
-            .item(Self::menu_item(entity, "rdp.desktop.actual", Action::Actual, cx).checked(actual))
+        let mode = entity.read(cx).display;
+        menu.item(
+            Self::menu_item(entity, "rdp.desktop.fit", Action::Fit, cx)
+                .checked(mode == desktop::Scale::Fit),
+        )
+        .item(
+            Self::menu_item(entity, "rdp.desktop.actual", Action::Actual, cx)
+                .checked(mode == desktop::Scale::Actual),
+        )
+        .item(
+            Self::menu_item(entity, "rdp.desktop.dynamic", Action::Dynamic, cx)
+                .checked(mode == desktop::Scale::Dynamic),
+        )
     }
 
     pub(in crate::ui) fn footer_tools(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {

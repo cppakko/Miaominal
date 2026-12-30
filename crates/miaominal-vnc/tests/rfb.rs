@@ -686,5 +686,68 @@ async fn clipboard_text_transfers_both_ways_and_respects_view_only() {
     .unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn dynamic_resize_sends_set_desktop_size_after_extended_layout_announcement() {
+    timeout(Duration::from_secs(3), async {
+        let (mut session, mut updates, mut peer) = connected(SessionOptions::default()).await;
+        // Announce ExtendedDesktopSize support with 1 screen (5x1).
+        let layout = [
+            1, 0, 0, 0, // 1 screen + 3 padding
+            0, 0, 0, 7, // screen id = 7
+            0, 0, 0, 0, // x=0, y=0
+            0, 5, 0, 1, // w=5, h=1
+            0, 0, 0, 0, // flags
+        ];
+        update(&mut peer, &[rectangle(0, 5, 1, -308, &layout)]).await;
+        expect(&mut peer, INCREMENTAL).await;
+
+        // Request dynamic resize to 800x600; debounced by 250ms.
+        session.set_resolution(Some((800, 600))).unwrap();
+        // Expect SetDesktopSize (msg 251): [251, 0, w(800), h(600), 1, 0, id(7), 0,0, 800,600, 0]
+        // plus trailing 1x1 incremental FramebufferUpdateRequest.
+        let mut expected = vec![251, 0];
+        expected.extend(800_u16.to_be_bytes());
+        expected.extend(600_u16.to_be_bytes());
+        expected.extend([1, 0]);
+        expected.extend(7_u32.to_be_bytes());
+        expected.extend(0_u16.to_be_bytes());
+        expected.extend(0_u16.to_be_bytes());
+        expected.extend(800_u16.to_be_bytes());
+        expected.extend(600_u16.to_be_bytes());
+        expected.extend(0_u32.to_be_bytes());
+        expected.extend([3, 1, 0, 0, 0, 0, 0, 1, 0, 1]);
+        expect(&mut peer, &expected).await;
+
+        // Server confirms the 800x600 layout (reason=1 ThisClient, status=0).
+        let mut reply_rect = Vec::new();
+        reply_rect.extend(1_u16.to_be_bytes()); // reason = ThisClient
+        reply_rect.extend(0_u16.to_be_bytes()); // status = Success
+        reply_rect.extend(800_u16.to_be_bytes());
+        reply_rect.extend(600_u16.to_be_bytes());
+        reply_rect.extend((-308_i32).to_be_bytes());
+        reply_rect.extend([1, 0, 0, 0]);
+        reply_rect.extend(7_u32.to_be_bytes());
+        reply_rect.extend(0_u16.to_be_bytes());
+        reply_rect.extend(0_u16.to_be_bytes());
+        reply_rect.extend(800_u16.to_be_bytes());
+        reply_rect.extend(600_u16.to_be_bytes());
+        reply_rect.extend(0_u32.to_be_bytes());
+        update(&mut peer, &[reply_rect]).await;
+        // FullRefresh for the new 800x600 screen.
+        let mut full_800 = vec![3, 0, 0, 0, 0, 0];
+        full_800.extend(800_u16.to_be_bytes());
+        full_800.extend(600_u16.to_be_bytes());
+        expect(&mut peer, &full_800).await;
+
+        // Tight solid fill for 800x600 confirms the resized framebuffer works.
+        update(&mut peer, &[rectangle(0, 800, 600, 7, &[0x80, 1, 2, 3])]).await;
+        let frame = next_frame(&mut updates).await;
+        assert_eq!(frame.size(), (800, 600));
+        assert_eq!(&frame.tiles()[0].bgra()[..4], &[3, 2, 1, 255]);
+    })
+    .await
+    .unwrap();
+}
+
 #[path = "rfb/endurance.rs"]
 mod endurance;

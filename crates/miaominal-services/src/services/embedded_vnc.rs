@@ -217,6 +217,13 @@ impl Connection {
         }
         Ok(())
     }
+    pub fn set_resolution(&mut self, size: Option<(u16, u16)>) -> Result<(), Failure> {
+        let mut inner = self.control.lock().unwrap();
+        if let Some(session) = &mut inner.session {
+            session.set_resolution(size)?;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Connection {

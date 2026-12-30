@@ -30,6 +30,12 @@ impl Control {
             Self::Managed(s) => s.set_view_only(value),
         }
     }
+    pub(super) fn set_resolution(&mut self, size: Option<(u16, u16)>) -> Result<(), Failure> {
+        match self {
+            Self::Direct(s) => s.set_resolution(size),
+            Self::Managed(s) => s.set_resolution(size),
+        }
+    }
 }
 
 pub(super) enum Incoming {
@@ -114,7 +120,11 @@ impl Desktop {
         }
         let settings = miaominal_settings::current_settings();
         if !retry {
-            self.actual = settings.vnc_actual_size;
+            self.display = if settings.vnc_actual_size {
+                desktop::Scale::Actual
+            } else {
+                desktop::Scale::Fit
+            };
         }
         // A manual reconnect never turns off a user's live read-only choice.
         self.view_only =
@@ -355,10 +365,10 @@ impl Desktop {
     }
 
     pub(in crate::ui) fn display_hint(&self) -> String {
-        let mode = tr(if self.actual {
-            "rdp.desktop.pan_hint"
-        } else {
-            "rdp.desktop.fit_hint"
+        let mode = tr(match self.display {
+            desktop::Scale::Fit => "rdp.desktop.fit_hint",
+            desktop::Scale::Actual => "rdp.desktop.pan_hint",
+            desktop::Scale::Dynamic => "rdp.desktop.dynamic_hint",
         });
         format!("{mode} · {}", self.input_hint())
     }

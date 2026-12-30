@@ -54,6 +54,11 @@ impl Client {
             .wait_for(|written| *written >= self.queued)
             .await;
     }
+
+    pub fn account_resize(&mut self, screens: usize) {
+        // SetDesktopSize header (8) + 16 bytes per screen + 10-byte trailing 1x1 update request.
+        self.queued += 8 + 16 * screens as u64 + 10;
+    }
 }
 
 pub(crate) async fn handshake<S>(

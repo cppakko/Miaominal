@@ -47,7 +47,7 @@ pub(in crate::ui) enum Scale {
     #[default]
     Fit,
     Actual,
-    #[cfg(feature = "embedded-rdp")]
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     Dynamic,
 }
 
@@ -62,7 +62,7 @@ pub(in crate::ui) struct Viewport {
     dpi: f32,
     width: u16,
     height: u16,
-    #[cfg(feature = "embedded-rdp")]
+    #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     pub(in crate::ui) target: Option<(u16, u16)>,
 }
 impl Viewport {
@@ -128,7 +128,7 @@ impl Viewport {
             dpi,
             width,
             height,
-            #[cfg(feature = "embedded-rdp")]
+            #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             target: (mode == Scale::Dynamic).then_some((w as u16, h as u16)),
         })
     }

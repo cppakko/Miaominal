@@ -228,7 +228,10 @@ impl Desktop {
             self.leave_control(window, cx);
             return;
         }
-        if self.captured || !self.actual || !self.pan_focus.is_focused(window) {
+        if self.captured
+            || self.display != desktop::Scale::Actual
+            || !self.pan_focus.is_focused(window)
+        {
             return;
         }
         desktop::pan_key(&self.pan, e, window, cx);
@@ -302,7 +305,7 @@ impl Desktop {
     }
 
     fn scroll(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.actual && (!self.captured || e.modifiers.alt) {
+        if self.display == desktop::Scale::Actual && (!self.captured || e.modifiers.alt) {
             let delta = e.delta.pixel_delta(window.line_height());
             if e.modifiers.shift && delta.x == Pixels::ZERO {
                 self.pan

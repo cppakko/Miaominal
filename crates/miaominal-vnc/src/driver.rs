@@ -173,6 +173,7 @@ enum Command {
     Input(Input),
     ViewOnly(bool),
     Visible(bool),
+    Resize(Option<(u16, u16)>),
 }
 
 struct InputQueueState {
@@ -203,6 +204,12 @@ impl InputQueue {
         let mut state = self.state.lock().unwrap();
         if state.closed {
             return Err(Failure::Disconnected);
+        }
+        if let Command::Resize(size) = command
+            && let Some(Command::Resize(prev)) = state.items.back_mut()
+        {
+            *prev = size;
+            return Ok(());
         }
         if let Command::Input(Input::Pointer { x, y, buttons }) = command
             && (buttons & 0b1111_1000) == 0
@@ -444,6 +451,12 @@ impl Session {
         self.enqueue(Command::Visible(visible))
     }
 
+    /// Request dynamic desktop resize via RFB ExtendedDesktopSize (`SetDesktopSize`).
+    /// Ignored silently when the server does not advertise ExtendedDesktopSize or in view-only mode.
+    pub fn set_resolution(&mut self, size: Option<(u16, u16)>) -> Result<(), Failure> {
+        self.enqueue(Command::Resize(size))
+    }
+
     fn enqueue(&mut self, command: Command) -> Result<(), Failure> {
         self.input.try_push(command).map_err(|err| {
             if err == Failure::InputStalled
@@ -458,6 +471,25 @@ impl Session {
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const BATCH_WINDOW: Duration = Duration::from_millis(1);
+const RESIZE_DEBOUNCE: Duration = Duration::from_millis(250);
+const MIN_RESIZE_WIDTH: u16 = 320;
+const MIN_RESIZE_HEIGHT: u16 = 240;
+
+fn normalize_resize((width, height): (u16, u16)) -> Option<(u16, u16)> {
+    let w = width.clamp(MIN_RESIZE_WIDTH, crate::framebuffer::MAX_SIDE);
+    let h = height.clamp(MIN_RESIZE_HEIGHT, crate::framebuffer::MAX_SIDE);
+    if usize::from(w) * usize::from(h) > crate::framebuffer::MAX_PIXELS {
+        // Scale down proportionally to fit within MAX_PIXELS while preserving aspect ratio.
+        let scale = (crate::framebuffer::MAX_PIXELS as f64 / (f64::from(w) * f64::from(h))).sqrt();
+        let sw = ((f64::from(w) * scale).floor() as u16).max(MIN_RESIZE_WIDTH);
+        let sh = ((f64::from(h) * scale).floor() as u16).max(MIN_RESIZE_HEIGHT);
+        if usize::from(sw) * usize::from(sh) > crate::framebuffer::MAX_PIXELS {
+            return None;
+        }
+        return Some((sw, sh));
+    }
+    Some((w, h))
+}
 
 enum EventOutcome {
     None,
@@ -586,8 +618,19 @@ async fn drive(
     let mut refresh = None;
     let mut last_publish: Option<TokioInstant> = None;
     let mut publish_deadline: Option<TokioInstant> = None;
+    let mut pending_resize: Option<(u16, u16)> = None;
+    let mut resize_deadline: Option<TokioInstant> = None;
+    let mut resize_task: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         let next_publish = publish_deadline.unwrap_or_else(TokioInstant::now);
+        let next_resize = resize_deadline.unwrap_or_else(TokioInstant::now);
+        if resize_task.as_ref().is_some_and(|task| task.is_finished()) {
+            resize_task = None;
+        }
+        let can_dispatch_resize = options.visible
+            && !options.view_only
+            && resize_deadline.is_some()
+            && resize_task.is_none();
         // recv_event holds the client's lock. Drop that future before any
         // input, refresh or close, including when the server sends nothing.
         // Bias toward draining ready server events and user input before
@@ -630,9 +673,13 @@ async fn drive(
                             if frame.has_dirty() {
                                 schedule_publish(&mut publish_deadline, last_publish);
                             }
+                            if pending_resize.is_some() {
+                                resize_deadline = Some(TokioInstant::now() + RESIZE_DEBOUNCE);
+                            }
                             continue;
                         }
                         publish_deadline = None;
+                        resize_deadline = None;
                         if images.publish(None) {
                             frame.mark_all_dirty(false);
                         }
@@ -640,8 +687,19 @@ async fn drive(
                     }
                     Some(Command::ViewOnly(value)) => {
                         options.view_only = value;
-                        if !value { continue; }
+                        if !value {
+                            if pending_resize.is_some() && options.visible {
+                                resize_deadline = Some(TokioInstant::now() + RESIZE_DEBOUNCE);
+                            }
+                            continue;
+                        }
+                        resize_deadline = None;
                         Input::Release
+                    }
+                    Some(Command::Resize(size)) => {
+                        pending_resize = size.and_then(normalize_resize);
+                        resize_deadline = pending_resize.map(|_| TokioInstant::now() + RESIZE_DEBOUNCE);
+                        continue;
                     }
                     Some(Command::Input(Input::Refresh)) => {
                         refresh = Some(X11Event::FullRefresh);
@@ -657,7 +715,12 @@ async fn drive(
                         Input::Pointer { x: x.min(frame.width - 1), y: y.min(frame.height - 1), buttons }
                     }
                     Some(Command::Input(action)) => action,
-                    None => return Ok(()),
+                    None => {
+                        if let Some(task) = resize_task.take() {
+                            task.abort();
+                        }
+                        return Ok(());
+                    }
                 };
                 timeout(Duration::from_secs(2), held.send(client, action))
                     .await.map_err(|_| Failure::InputStalled)??;
@@ -673,7 +736,27 @@ async fn drive(
                 }
                 send_refresh(client, &mut refresh).await?;
             }
-            _ = images.ready.closed() => return Ok(()),
+            _ = sleep_until(next_resize), if can_dispatch_resize => {
+                resize_deadline = None;
+                if let Some((w, h)) = pending_resize
+                    && (w, h) != (frame.width, frame.height)
+                    && let Some(layout) = client.inner.desktop_layout()
+                {
+                    client.account_resize(layout.screens.len());
+                    let inner = client.inner.clone();
+                    resize_task = Some(tokio::spawn(async move {
+                        if let Err(err) = inner.resize_desktop(w, h).await {
+                            log::debug!("VNC dynamic resize request rejected or timed out: {err:?}");
+                        }
+                    }));
+                }
+            }
+            _ = images.ready.closed() => {
+                if let Some(task) = resize_task.take() {
+                    task.abort();
+                }
+                return Ok(());
+            }
         }
     }
 }
