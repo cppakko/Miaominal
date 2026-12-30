@@ -25,6 +25,8 @@ use super::contracts::{
 use super::i18n;
 
 mod catalog;
+mod metadata;
+pub(crate) use metadata::ProfileMutation;
 pub(crate) mod persistence;
 pub(crate) mod preferences;
 use persistence::PersistenceCoordinator;
@@ -144,6 +146,7 @@ pub(crate) struct ApplicationBootstrapSnapshot {
 pub(crate) struct ApplicationState {
     persistence: PersistenceCoordinator,
     preferences: preferences::Preferences,
+    metadata: metadata::PendingMetadata,
     services: AppServices,
     settings_store: SettingsStore,
     catalog: Rc<ConnectionCatalog>,
@@ -299,6 +302,7 @@ impl ApplicationState {
 
         Self {
             preferences: Default::default(),
+            metadata: Default::default(),
             persistence: PersistenceCoordinator::new(runtime.clone()),
             services,
             settings_store,
@@ -368,7 +372,7 @@ impl ApplicationState {
         ApplicationBootstrapSnapshot {
             services: self.services.clone(),
             settings_store: self.preferences.effective(&self.settings_store),
-            profiles: self.catalog.profiles(),
+            profiles: self.preview_profiles(),
             proxies: self.catalog.proxies(),
             selected_profile: self.selected_profile,
             known_hosts_entries: self.known_hosts_entries.clone(),
@@ -1346,18 +1350,31 @@ impl ProfileCommitter for ApplicationProfileCommitter {
         &self,
         cx: &mut App,
         operation: ProfileCommitOperation,
-    ) -> anyhow::Result<Vec<SessionProfile>> {
-        self.state.update(cx, |application, cx| {
-            let _sync_guard = miaominal_secrets::lock_sync_data();
-            let store = application
-                .services
-                .session_store
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("session storage unavailable"))?;
-            let profiles = operation(store.load(&application.services.secrets)?)?;
-            application.publish_profiles(profiles.clone(), cx);
-            Ok(profiles)
-        })?
+    ) -> persistence::Commit<Vec<SessionProfile>> {
+        let state = self.state.clone();
+        let Some(app) = state.upgrade() else {
+            return persistence::Commit::ready(Err(anyhow::anyhow!("application unavailable")));
+        };
+        let app = app.read(cx);
+        let queue = app.persistence.clone();
+        let store = app.services.session_store.clone();
+        let secrets = app.services.secrets.clone();
+        queue.submit(
+            cx,
+            true,
+            move || {
+                let _guard = miaominal_secrets::lock_sync_data();
+                let store = store.ok_or_else(|| anyhow::anyhow!("session storage unavailable"))?;
+                operation(store.load(&secrets)?)
+            },
+            move |result, cx| {
+                let profiles = result?;
+                state.update(cx, |app, cx| {
+                    app.publish_profiles(profiles, cx);
+                    app.preview_profiles()
+                })
+            },
+        )
     }
 }
 

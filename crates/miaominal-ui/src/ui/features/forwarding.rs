@@ -997,19 +997,15 @@ impl ForwardingController {
         &self,
         change: ForwardingChange,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<ForwardingChangeOutcome> {
+    ) -> crate::ui::application::persistence::Commit<ForwardingChangeOutcome> {
         let service = ProfileService::new(self.store.clone(), self.secrets.clone());
-        let result = std::rc::Rc::new(RefCell::new(None));
-        let capture = result.clone();
-        self.profile_commit.commit(cx, move |mut profiles| {
-            let outcome = apply_forwarding_change(&mut profiles, change)?;
-            service.persist_sessions(&profiles)?;
-            capture.replace(Some(outcome));
-            Ok(profiles)
-        })?;
-        result
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("forwarding commit produced no outcome"))
+        self.profile_commit
+            .mutate(cx, move |profiles| {
+                let outcome = apply_forwarding_change(profiles, change)?;
+                service.persist_sessions(profiles)?;
+                Ok(outcome)
+            })
+            .map(|(_, result)| Ok(result))
     }
 
     fn operation_failed(&self, error: anyhow::Error, cx: &mut Context<Self>) {
@@ -1025,34 +1021,40 @@ impl ForwardingController {
             return;
         }
         let is_edit = draft.rule_id.is_some();
-        let outcome = match self.commit_rule_change(ForwardingChange::Save(draft.clone()), cx) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.pending_save.replace(Some(draft));
-                self.report_port_forward_rule_save_error(error, window, cx);
-                return;
-            }
-        };
-        let synced_suffix = Self::synced_sessions_suffix(self.runtime.sync_rules(
-            &outcome.profile_id,
-            &outcome.rules,
-            cx,
-        ));
-        self.clear_port_forward_editor();
-        cx.emit(AppCommand::SidebarEditorStateChanged(None));
-        cx.emit(AppCommand::Feedback(i18n::string_args(
-            if is_edit {
-                "forwarding.messages.saved"
-            } else {
-                "forwarding.messages.added"
-            },
-            &[
-                ("rule", &outcome.rule.label),
-                ("profile", &outcome.profile_name),
-                ("synced_suffix", &synced_suffix),
-            ],
-        )));
-        cx.notify();
+        self.commit_rule_change(ForwardingChange::Save(draft.clone()), cx)
+            .with_window(self, window, cx, move |owner, result, window, cx| {
+                if draft.editor_revision != owner.editor_revision.get() || !owner.editor_open() {
+                    return;
+                }
+                let outcome = match result {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        owner.pending_save.replace(Some(draft));
+                        owner.report_port_forward_rule_save_error(error, window, cx);
+                        return;
+                    }
+                };
+                let synced_suffix = Self::synced_sessions_suffix(owner.runtime.sync_rules(
+                    &outcome.profile_id,
+                    &outcome.rules,
+                    cx,
+                ));
+                owner.clear_port_forward_editor();
+                cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                cx.emit(AppCommand::Feedback(i18n::string_args(
+                    if is_edit {
+                        "forwarding.messages.saved"
+                    } else {
+                        "forwarding.messages.added"
+                    },
+                    &[
+                        ("rule", &outcome.rule.label),
+                        ("profile", &outcome.profile_name),
+                        ("synced_suffix", &synced_suffix),
+                    ],
+                )));
+                cx.notify();
+            });
     }
 
     pub(in crate::ui) fn save_port_forward_rule(
@@ -1094,30 +1096,36 @@ impl ForwardingController {
     }
 
     fn duplicate_port_forward_rule(&self, profile_id: &str, rule_id: &str, cx: &mut Context<Self>) {
-        let outcome = match self.commit_rule_change(
+        self.commit_rule_change(
             ForwardingChange::Duplicate {
                 profile_id: profile_id.into(),
                 rule_id: rule_id.into(),
             },
             cx,
-        ) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.operation_failed(error, cx);
-                return;
-            }
-        };
-        let synced_suffix =
-            Self::synced_sessions_suffix(self.runtime.sync_rules(profile_id, &outcome.rules, cx));
-        cx.emit(AppCommand::Feedback(i18n::string_args(
-            "forwarding.messages.duplicated",
-            &[
-                ("rule", &outcome.rule.label),
-                ("profile", &outcome.profile_name),
-                ("synced_suffix", &synced_suffix),
-            ],
-        )));
-        cx.notify();
+        )
+        .on(self, cx, move |owner, result, cx| {
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    owner.operation_failed(error, cx);
+                    return;
+                }
+            };
+            let synced_suffix = Self::synced_sessions_suffix(owner.runtime.sync_rules(
+                &outcome.profile_id,
+                &outcome.rules,
+                cx,
+            ));
+            cx.emit(AppCommand::Feedback(i18n::string_args(
+                "forwarding.messages.duplicated",
+                &[
+                    ("rule", &outcome.rule.label),
+                    ("profile", &outcome.profile_name),
+                    ("synced_suffix", &synced_suffix),
+                ],
+            )));
+            cx.notify();
+        });
     }
 
     fn stop_runtime(
@@ -1138,48 +1146,51 @@ impl ForwardingController {
         let Some(pending) = self.pending_port_forward_rule_delete() else {
             return;
         };
-        let outcome = match self.commit_rule_change(
+        self.commit_rule_change(
             ForwardingChange::Delete {
                 profile_id: pending.profile_id.clone(),
                 rule_id: pending.rule_id.clone(),
             },
             cx,
-        ) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.operation_failed(error, cx);
-                return;
+        )
+        .on(self, cx, move |owner, result, cx| {
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    owner.operation_failed(error, cx);
+                    return;
+                }
+            };
+            let (_, closed) = owner.stop_runtime(&pending.profile_id, &pending.rule_id, cx);
+            let disconnect_suffix = if closed {
+                i18n::string("forwarding.messages.closed_connection_suffix")
+            } else {
+                String::new()
+            };
+            let synced_suffix = Self::synced_sessions_suffix(owner.runtime.sync_rules(
+                &pending.profile_id,
+                &outcome.rules,
+                cx,
+            ));
+            let editor = owner.editor_state();
+            if editor.port_forward_editor_profile_id.as_deref() == Some(&pending.profile_id)
+                && editor.port_forward_editor_rule_id.as_deref() == Some(&pending.rule_id)
+            {
+                owner.clear_port_forward_editor();
+                cx.emit(AppCommand::SidebarEditorStateChanged(None));
             }
-        };
-        let (_, closed) = self.stop_runtime(&pending.profile_id, &pending.rule_id, cx);
-        let disconnect_suffix = if closed {
-            i18n::string("forwarding.messages.closed_connection_suffix")
-        } else {
-            String::new()
-        };
-        let synced_suffix = Self::synced_sessions_suffix(self.runtime.sync_rules(
-            &pending.profile_id,
-            &outcome.rules,
-            cx,
-        ));
-        let editor = self.editor_state();
-        if editor.port_forward_editor_profile_id.as_deref() == Some(&pending.profile_id)
-            && editor.port_forward_editor_rule_id.as_deref() == Some(&pending.rule_id)
-        {
-            self.clear_port_forward_editor();
-            cx.emit(AppCommand::SidebarEditorStateChanged(None));
-        }
-        self.cancel_port_forward_rule_removal(cx);
-        cx.emit(AppCommand::Feedback(i18n::string_args(
-            "forwarding.messages.removed",
-            &[
-                ("rule", &Self::rule_summary_label(&outcome.rule)),
-                ("profile", &outcome.profile_name),
-                ("disconnect_suffix", &disconnect_suffix),
-                ("synced_suffix", &synced_suffix),
-            ],
-        )));
-        cx.notify();
+            owner.cancel_port_forward_rule_removal(cx);
+            cx.emit(AppCommand::Feedback(i18n::string_args(
+                "forwarding.messages.removed",
+                &[
+                    ("rule", &Self::rule_summary_label(&outcome.rule)),
+                    ("profile", &outcome.profile_name),
+                    ("disconnect_suffix", &disconnect_suffix),
+                    ("synced_suffix", &synced_suffix),
+                ],
+            )));
+            cx.notify();
+        });
     }
 
     fn connect_port_forward_rule(&self, profile_id: &str, rule_id: &str, cx: &mut Context<Self>) {
@@ -1249,52 +1260,58 @@ impl ForwardingController {
         disconnect: bool,
         cx: &mut Context<Self>,
     ) {
-        let outcome = match self.commit_rule_change(
+        self.commit_rule_change(
             ForwardingChange::Disable {
                 profile_id: profile_id.into(),
                 rule_id: rule_id.into(),
             },
             cx,
-        ) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.operation_failed(error, cx);
-                return;
-            }
-        };
-        let (stopped, closed) = self.stop_runtime(profile_id, rule_id, cx);
-        let synced_suffix =
-            Self::synced_sessions_suffix(self.runtime.sync_rules(profile_id, &outcome.rules, cx));
-        let stopped_suffix = if closed {
-            i18n::string("forwarding.messages.stopped_tunnel_suffix")
-        } else {
-            String::new()
-        };
-        let rule_label = Self::rule_summary_label(&outcome.rule);
-        let message = if disconnect && !stopped && !closed {
-            i18n::string("forwarding.messages.not_connected")
-        } else if disconnect {
-            i18n::string_args(
-                "forwarding.messages.disconnected",
-                &[("title", &rule_label), ("synced_suffix", &synced_suffix)],
-            )
-        } else {
-            i18n::string_args(
-                if closed {
-                    "forwarding.messages.disabled"
-                } else {
-                    "forwarding.messages.disabled_plain"
-                },
-                &[
-                    ("rule", &rule_label),
-                    ("profile", &outcome.profile_name),
-                    ("stopped_suffix", &stopped_suffix),
-                    ("synced_suffix", &synced_suffix),
-                ],
-            )
-        };
-        cx.emit(AppCommand::Feedback(message));
-        cx.notify();
+        )
+        .on(self, cx, move |owner, result, cx| {
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    owner.operation_failed(error, cx);
+                    return;
+                }
+            };
+            let (stopped, closed) = owner.stop_runtime(&outcome.profile_id, &outcome.rule.id, cx);
+            let synced_suffix = Self::synced_sessions_suffix(owner.runtime.sync_rules(
+                &outcome.profile_id,
+                &outcome.rules,
+                cx,
+            ));
+            let stopped_suffix = if closed {
+                i18n::string("forwarding.messages.stopped_tunnel_suffix")
+            } else {
+                String::new()
+            };
+            let rule_label = Self::rule_summary_label(&outcome.rule);
+            let message = if disconnect && !stopped && !closed {
+                i18n::string("forwarding.messages.not_connected")
+            } else if disconnect {
+                i18n::string_args(
+                    "forwarding.messages.disconnected",
+                    &[("title", &rule_label), ("synced_suffix", &synced_suffix)],
+                )
+            } else {
+                i18n::string_args(
+                    if closed {
+                        "forwarding.messages.disabled"
+                    } else {
+                        "forwarding.messages.disabled_plain"
+                    },
+                    &[
+                        ("rule", &rule_label),
+                        ("profile", &outcome.profile_name),
+                        ("stopped_suffix", &stopped_suffix),
+                        ("synced_suffix", &synced_suffix),
+                    ],
+                )
+            };
+            cx.emit(AppCommand::Feedback(message));
+            cx.notify();
+        });
     }
 }
 
@@ -1375,13 +1392,15 @@ mod tests {
             &self,
             _: &mut App,
             operation: ProfileCommitOperation,
-        ) -> anyhow::Result<Vec<SessionProfile>> {
-            let profiles = operation(self.profiles())?;
-            if profiles != *self.0.borrow() {
-                self.0.replace(profiles.clone());
-                self.1.set(self.1.get() + 1);
-            }
-            Ok(profiles)
+        ) -> crate::ui::application::persistence::Commit<Vec<SessionProfile>> {
+            crate::ui::application::persistence::Commit::ready((|| {
+                let profiles = operation(self.profiles())?;
+                if profiles != *self.0.borrow() {
+                    self.0.replace(profiles.clone());
+                    self.1.set(self.1.get() + 1);
+                }
+                Ok(profiles)
+            })())
         }
     }
     #[derive(Default)]

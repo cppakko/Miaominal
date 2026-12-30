@@ -140,30 +140,51 @@ impl HostsController {
                         } else {
                             Vec::new()
                         };
-                        let result = batch.and_then(|batch| {
-                            if batch.sessions.is_empty() {
+                        let finish =
+                            move |controller: &HostsController,
+                                  result,
+                                  window: &mut Window,
+                                  cx: &mut Context<HostsController>| {
+                                if let Some(callback) = callback {
+                                    callback(
+                                        Some(inline_report(source, file_name, names, result)),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                    return;
+                                }
+                                match result {
+                                    Ok(result) => controller
+                                        .present_profile_import(source, result, window, cx),
+                                    Err(message) => controller
+                                        .report_profile_import_validation(message, window, cx),
+                                }
+                            };
+                        match batch {
+                            Ok(batch) if batch.sessions.is_empty() => finish(
+                                controller,
                                 Ok(ImportedProfilesResult {
                                     imported_count: 0,
                                     issues: batch.issues,
-                                })
-                            } else {
-                                controller
-                                    .import_profiles(batch, cx)
-                                    .map_err(|error| import_error(source, &error.to_string()))
-                            }
-                        });
-                        if let Some(callback) = callback {
-                            callback(Some(inline_report(source, file_name, names, result)), cx);
-                            cx.notify();
-                            return;
-                        }
-                        match result {
-                            Ok(result) => {
-                                controller.present_profile_import(source, result, window, cx)
-                            }
-                            Err(message) => {
-                                controller.report_profile_import_validation(message, window, cx)
-                            }
+                                }),
+                                window,
+                                cx,
+                            ),
+                            Ok(batch) => controller.import_profiles(batch, cx).with_window(
+                                controller,
+                                window,
+                                cx,
+                                move |owner, result, window, cx| {
+                                    let r = result
+                                        .map(|(profiles, report)| {
+                                            owner.replace_profiles_from_application(profiles);
+                                            report
+                                        })
+                                        .map_err(|e| import_error(source, &e.to_string()));
+                                    finish(owner, r, window, cx);
+                                },
+                            ),
+                            Err(e) => finish(controller, Err(e), window, cx),
                         }
                     });
                 }) {

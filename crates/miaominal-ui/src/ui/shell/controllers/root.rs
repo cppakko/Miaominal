@@ -1224,36 +1224,11 @@ impl AppView {
                 profile_id,
                 favorites,
             } => {
-                let target = profile_id.clone();
-                let desired = favorites.clone();
-                let service = crate::ui::application::profile_service(cx);
-                let result = crate::ui::application::profile_commit_port(cx).commit(
-                    cx,
-                    move |mut latest| {
-                        let profile = latest
-                            .iter_mut()
-                            .find(|profile| profile.id == target)
-                            .ok_or_else(|| anyhow::anyhow!("missing profile {target}"))?;
-                        profile.remote_path_favorites = desired;
-                        service.persist_sessions(&latest)?;
-                        Ok(latest)
-                    },
-                );
-                let persisted = application_state(cx)
-                    .read(cx)
-                    .catalog_query()
-                    .profile(profile_id)
-                    .map(|profile| profile.remote_path_favorites)
-                    .unwrap_or_default();
+                crate::ui::application::ProfileMutation::Paths(favorites.clone())
+                    .submit(profile_id.clone(), cx);
                 self.controllers.sftp.update(cx, |controller, cx| {
-                    controller.sync_remote_path_favorites(profile_id, &persisted, cx);
+                    controller.sync_remote_path_favorites(profile_id, favorites, cx)
                 });
-                if let Err(error) = result {
-                    self.shell.status_message = i18n::string_args(
-                        "sftp.messages.remote_favorites_save_failed",
-                        &[("error", &error.to_string())],
-                    );
-                }
             }
             AppCommand::VaultUnlockRequested(command) => match command {
                 Some(command) => self.defer_app_command(command.clone(), cx),
@@ -1316,12 +1291,15 @@ impl AppView {
                 .hosts
                 .read(cx)
                 .remove_managed_key_from_editor(key_id, cx);
-            if let Err(error) = result {
-                self.shell.status_message = i18n::string_args(
-                    "keychain.messages.removed_locally_session_save_failed",
-                    &[("error", &error.to_string())],
-                );
-            }
+            result.on_mut(self, cx, |owner, result, cx| {
+                if let Err(error) = result {
+                    cx.notify();
+                    owner.shell.status_message = i18n::string_args(
+                        "keychain.messages.removed_locally_session_save_failed",
+                        &[("error", &error.to_string())],
+                    );
+                }
+            });
         }
 
         let managed_key_options =

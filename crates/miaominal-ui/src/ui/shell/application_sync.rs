@@ -31,6 +31,11 @@ impl AppView {
         let snapshot_sync_engine = snapshot.vault.sync_engine.clone();
 
         if snapshot.generations.catalogs != self.application_generations.catalogs {
+            self.controllers.sftp.update(cx, |controller, cx| {
+                for p in &snapshot.profiles {
+                    controller.sync_remote_path_favorites(&p.id, &p.remote_path_favorites, cx);
+                }
+            });
             self.controllers
                 .hosts
                 .read(cx)

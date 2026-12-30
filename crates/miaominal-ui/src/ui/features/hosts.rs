@@ -1,3 +1,4 @@
+use crate::ui::application::persistence::Commit;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::editor_drawer::{Draft, DraftBaseline};
 use crate::ui::components::forms::{
@@ -220,6 +221,9 @@ pub(in crate::ui) struct HostsController {
     window_handle: gpui_kit::AnyWindowHandle,
     managed_key_options: RefCell<Vec<ManagedKeySelectItem>>,
     pending_save: RefCell<Option<HostSaveSubmission>>,
+    saving: Cell<Option<u64>>,
+    deleting: Cell<bool>,
+    original_profile: RefCell<Option<SessionProfile>>,
     editor_revision: Cell<u64>,
     baseline: DraftBaseline,
     editor_profile_id: RefCell<Option<String>>,
@@ -286,6 +290,72 @@ struct HostSaveSubmission {
     original_kind: Option<ProfileKind>,
     original_rdp_route: Option<RdpProfile>,
     original_vnc: Option<VncBaseline>,
+}
+
+#[test]
+fn merges_distinct_host_edits_and_rejects_collisions() {
+    let old = SessionProfile::blank("host", 1);
+    let mut current = old.clone();
+    current.name = "concurrent".into();
+    let mut next = old.clone();
+    next.group = "new group".into();
+    merge_concurrent_edits(&old, &current, &mut next).unwrap();
+    assert_eq!(next.name, current.name);
+    assert_eq!(next.group, "new group");
+    next.name = "conflicting".into();
+    assert!(merge_concurrent_edits(&old, &current, &mut next).is_err());
+}
+
+fn merge_concurrent_edits(
+    old: &SessionProfile,
+    current: &SessionProfile,
+    next: &mut SessionProfile,
+) -> anyhow::Result<()> {
+    macro_rules! merge {
+        ($($field:ident),*)=>{$(
+            if old.$field!=current.$field {
+                anyhow::ensure!(next.$field==old.$field || next.$field==current.$field,i18n::string("persistence.conflict"));
+                next.$field=current.$field.clone();
+            }
+        )*}
+    }
+    if old.id != current.id {
+        return Ok(());
+    }
+    if (!next.password.is_empty() || !next.passphrase.is_empty())
+        && (old.host != current.host
+            || old.port != current.port
+            || old.username != current.username)
+    {
+        anyhow::bail!(i18n::string("persistence.conflict"));
+    }
+    merge!(
+        name,
+        group,
+        tags,
+        icon,
+        host,
+        port,
+        username,
+        auth_method,
+        private_key_path,
+        managed_key_id,
+        agent_identity,
+        agent_identity_label,
+        certificate_path,
+        agent_forwarding,
+        startup_command,
+        charset,
+        environment_variables,
+        shell_type,
+        proxy_jump_profile_ids,
+        entry_proxy_id,
+        local_shell,
+        local_shell_args,
+        local_working_directory,
+        telnet_agent_exec
+    );
+    Ok(())
 }
 
 fn rebase_host_submission(
@@ -989,6 +1059,9 @@ impl HostsController {
                 &args.managed_keys,
             )),
             pending_save: RefCell::new(None),
+            saving: Cell::new(None),
+            deleting: Cell::new(false),
+            original_profile: RefCell::new(None),
             editor_revision: Cell::new(0),
             baseline: DraftBaseline::default(),
             editor_profile_id: RefCell::new(None),
@@ -1611,24 +1684,47 @@ impl HostsController {
         {
             return;
         }
-        match self.save_prepared_profile(submission, cx) {
-            Ok(profile) => {
-                self.load_selected_profile_into_inputs(managed_key_options, window, cx);
-                self.set_host_editor_state(false, false);
-                cx.emit(AppCommand::SidebarEditorStateChanged(None));
-                let message = if self.session_store_available() {
-                    i18n::string_args("profile.messages.saved", &[("name", &profile.name)])
-                } else {
-                    i18n::string_args(
-                        "profile.messages.saved_memory_only",
-                        &[("name", &profile.name)],
-                    )
-                };
-                cx.emit(AppCommand::Feedback(message));
-                cx.notify();
-            }
-            Err(error) => self.report_profile_save_error(error, window, cx),
+        let revision = submission.editor_revision;
+        if self.saving.get().is_some() {
+            return;
         }
+        self.saving.set(Some(revision));
+        let stamp = self.draft_stamp(cx);
+        cx.notify();
+        self.save_prepared_profile(submission, cx).in_window(
+            self,
+            window,
+            cx,
+            move |owner, result, window, cx| {
+                owner.saving.set(None);
+                cx.notify();
+                if revision != owner.editor_revision.get() || !owner.editor_state().host_editor_open
+                {
+                    return;
+                }
+                match result {
+                    Ok((profiles, profile)) => {
+                        owner.replace_profiles_from_application(profiles);
+                        if owner.draft_stamp(cx) != stamp {
+                            owner.editor_profile_id.replace(Some(profile.id.clone()));
+                            owner.original_profile.replace(Some(profile.clone()));
+                            owner.editor_state.borrow_mut().host_editor_is_new = false;
+                            owner.selected_profile.set(owner.profile_index(&profile.id));
+                            return;
+                        }
+                        owner.selected_profile.set(owner.profile_index(&profile.id));
+                        owner.load_selected_profile_into_inputs(managed_key_options, window, cx);
+                        owner.set_host_editor_state(false, false);
+                        cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                        cx.emit(AppCommand::Feedback(i18n::string_args(
+                            "profile.messages.saved",
+                            &[("name", &profile.name)],
+                        )));
+                    }
+                    Err(error) => owner.report_profile_save_error(error, window, cx),
+                }
+            },
+        );
     }
 
     pub(in crate::ui) fn request_sftp_at_profile_index(
@@ -2141,53 +2237,68 @@ impl HostsController {
         managed_key_options: Vec<ManagedKeySelectItem>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
+        if self.deleting.replace(true) {
+            return;
+        }
+        let revision = self.editor_revision.get();
         let id = profile_id.to_string();
+        let name = profile_name.to_string();
         let service = self.profile_service();
-        let deleted = Rc::new(RefCell::new(None));
-        let outcome = deleted.clone();
-        let result = self.profile_commit.commit(cx, move |mut profiles| {
-            if let Some(index) = resolve_profile_index(&profiles, &id) {
+        let snapshot = self.profile_delete_overlay(cx.entity());
+        let target = id.clone();
+        self.profile_commit
+            .mutate(cx, move |profiles| {
                 let mut selection = None;
-                let removed =
-                    service.delete_and_persist_profile(&mut profiles, &mut selection, index)?;
-                outcome.replace(removed.map(|removed| removed.removed));
-            }
-            Ok(profiles)
-        });
-        let profiles = match result {
-            Ok(profiles) => profiles,
-            Err(error) => {
-                cx.emit(AppCommand::Feedback(i18n::string_args(
-                    "profile.messages.deleted_local_save_failed",
-                    &[("name", profile_name), ("error", &error.to_string())],
-                )));
+                if let Some(index) = resolve_profile_index(profiles, &id) {
+                    return service.delete_and_persist_profile(profiles, &mut selection, index);
+                }
+                Ok(None)
+            })
+            .in_window(self, window, cx, move |owner, result, window, cx| {
+                owner.deleting.set(false);
                 cx.notify();
-                return false;
-            }
-        };
-        self.replace_profiles_from_application(profiles);
-        let Some(removed) = deleted.take() else {
-            cx.emit(AppCommand::Feedback(i18n::string_args(
-                "profile.messages.already_removed",
-                &[("name", profile_name)],
-            )));
-            cx.notify();
-            return true;
-        };
-        if self.editor_profile_id.borrow().as_deref() == Some(profile_id) {
-            self.set_host_editor_state(false, false);
-            cx.emit(AppCommand::SidebarEditorStateChanged(None));
-        }
-        if reload_inputs_after_delete {
-            self.load_selected_profile_into_inputs(managed_key_options, window, cx);
-        }
-        cx.emit(AppCommand::Feedback(i18n::string_args(
-            "profile.messages.deleted",
-            &[("name", &removed.name)],
-        )));
-        cx.notify();
-        true
+                if !owner
+                    .pending_profile_delete()
+                    .is_some_and(|p| p.profile_id == target)
+                {
+                    return;
+                }
+                match result {
+                    Ok((profiles, removed)) => {
+                        owner.replace_profiles_from_application(profiles);
+                        owner.take_pending_profile_delete();
+                        if let Some(snapshot) = snapshot {
+                            cx.emit(AppCommand::OverlayDismissed(snapshot));
+                        }
+                        if revision == owner.editor_revision.get() {
+                            if owner.editor_profile_id.borrow().as_deref() == Some(&target) {
+                                owner.set_host_editor_state(false, false);
+                                cx.emit(AppCommand::SidebarEditorStateChanged(None));
+                            }
+                            if reload_inputs_after_delete {
+                                owner.load_selected_profile_into_inputs(
+                                    managed_key_options,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                        cx.emit(AppCommand::Feedback(i18n::string_args(
+                            if removed.is_some() {
+                                "profile.messages.deleted"
+                            } else {
+                                "profile.messages.already_removed"
+                            },
+                            &[("name", &name)],
+                        )));
+                    }
+                    Err(error) => cx.emit(AppCommand::Feedback(i18n::string_args(
+                        "profile.messages.deleted_local_save_failed",
+                        &[("name", &name), ("error", &error.to_string())],
+                    ))),
+                }
+            });
     }
 
     pub(in crate::ui) fn load_selected_profile_password_input(
@@ -2321,18 +2432,10 @@ impl HostsController {
         &self,
         batch: ImportedBatch,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<ImportedProfilesResult> {
+    ) -> Commit<(Vec<SessionProfile>, ImportedProfilesResult)> {
         let service = self.profile_service();
-        let imported = Rc::new(RefCell::new(None));
-        let outcome = imported.clone();
-        let profiles = self.profile_commit.commit(cx, move |mut profiles| {
-            outcome.replace(Some(service.import_profiles(&mut profiles, batch)?));
-            Ok(profiles)
-        })?;
-        self.replace_profiles_from_application(profiles);
-        Ok(imported
-            .take()
-            .expect("successful import returns its result"))
+        self.profile_commit
+            .mutate(cx, move |profiles| service.import_profiles(profiles, batch))
     }
 
     fn group_value(&self, cx: &App) -> String {
@@ -2966,23 +3069,18 @@ impl HostsController {
         &self,
         submission: HostSaveSubmission,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<SessionProfile> {
+    ) -> Commit<(Vec<SessionProfile>, SessionProfile)> {
         let service = self.profile_service();
-        let saved = Rc::new(RefCell::new(None));
-        let outcome = saved.clone();
-        let profiles = self.profile_commit.commit(cx, move |mut profiles| {
-            let (profile, mut selected) = rebase_host_submission(&service, &profiles, submission)?;
-            service.save_profile(&mut profiles, &mut selected, profile)?;
-            // Return the service's sanitized catalog entry, never the credential-bearing draft.
-            outcome.replace(selected.map(|index| profiles[index].clone()));
-            Ok(profiles)
-        })?;
-        let profile = saved
-            .take()
-            .expect("successful profile save returns its profile");
-        self.replace_profiles_from_application(profiles);
-        self.selected_profile.set(self.profile_index(&profile.id));
-        Ok(profile)
+        let original = self.original_profile.borrow().clone();
+        self.profile_commit.mutate(cx, move |profiles| {
+            let (mut profile, mut selected) =
+                rebase_host_submission(&service, profiles, submission)?;
+            if let (Some(old), Some(index)) = (original, selected) {
+                merge_concurrent_edits(&old, &profiles[index], &mut profile)?;
+            }
+            service.save_profile(profiles, &mut selected, profile)?;
+            Ok(profiles[selected.expect("saved entry")].clone())
+        })
     }
 
     fn report_profile_save_error(
@@ -3131,109 +3229,85 @@ impl HostsController {
         };
         let service = self.profile_service();
         let id = original.id.clone();
-        let duplicated = Rc::new(RefCell::new(None));
-        let outcome = duplicated.clone();
-        let result = self.profile_commit.commit(cx, move |mut profiles| {
-            let index = resolve_profile_index(&profiles, &id)
-                .ok_or_else(|| anyhow::anyhow!("profile no longer exists"))?;
-            let name = i18n::string_args(
-                "profile.messages.duplicate_name",
-                &[("name", &profiles[index].name)],
-            );
-            let profile = service
-                .duplicate_profile(&mut profiles, index, name)
-                .expect("resolved duplicate profile");
-            service.persist_sessions(&profiles)?;
-            outcome.replace(Some(profile));
-            Ok(profiles)
-        });
-        let message = match result {
-            Ok(profiles) => {
-                self.replace_profiles_from_application(profiles);
-                let profile = duplicated
-                    .take()
-                    .expect("successful duplicate returns profile");
-                let key = if original.has_stored_password || original.has_stored_passphrase {
-                    "profile.messages.duplicated_without_credentials"
-                } else {
-                    "profile.messages.duplicated_as"
+        self.profile_commit
+            .mutate(cx, move |profiles| {
+                let index = resolve_profile_index(profiles, &id)
+                    .ok_or_else(|| anyhow::anyhow!("profile no longer exists"))?;
+                let name = i18n::string_args(
+                    "profile.messages.duplicate_name",
+                    &[("name", &profiles[index].name)],
+                );
+                let profile = service
+                    .duplicate_profile(profiles, index, name)
+                    .expect("resolved duplicate");
+                service.persist_sessions(profiles)?;
+                Ok(profile)
+            })
+            .on(self, cx, move |owner, result, cx| {
+                let message = match result {
+                    Ok((profiles, profile)) => {
+                        owner.replace_profiles_from_application(profiles);
+                        let key = if original.has_stored_password || original.has_stored_passphrase
+                        {
+                            "profile.messages.duplicated_without_credentials"
+                        } else {
+                            "profile.messages.duplicated_as"
+                        };
+                        i18n::string_args(key, &[("name", &profile.name)])
+                    }
+                    Err(error) => i18n::string_args(
+                        "profile.messages.duplicated_local_save_failed",
+                        &[("name", &original.name), ("error", &error.to_string())],
+                    ),
                 };
-                i18n::string_args(key, &[("name", &profile.name)])
-            }
-            Err(error) => i18n::string_args(
-                "profile.messages.duplicated_local_save_failed",
-                &[("name", &original.name), ("error", &error.to_string())],
-            ),
-        };
-        cx.emit(AppCommand::Feedback(message));
-        cx.notify();
+                cx.emit(AppCommand::Feedback(message));
+                cx.notify();
+            });
     }
 
     fn set_edit_shortcut(&self, id: &str, edit: bool, cx: &mut Context<Self>) {
-        let service = self.profile_service();
-        let id = id.to_owned();
-        let result = self.profile_commit.commit(cx, move |mut profiles| {
-            let profile = profiles
-                .iter_mut()
-                .find(|p| p.id == id && p.is_ssh())
-                .ok_or_else(|| anyhow::anyhow!("SSH profile no longer exists"))?;
-            profile.edit_shortcut = edit;
-            service.persist_sessions(&profiles)?;
-            Ok(profiles)
-        });
-        match result {
-            Ok(profiles) => self.replace_profiles_from_application(profiles),
-            Err(error) => cx.emit(AppCommand::Feedback(i18n::string_args(
-                "profile.messages.save_failed",
-                &[("message", &error.to_string())],
-            ))),
-        }
-        cx.notify();
+        self.change_metadata(
+            id.to_owned(),
+            crate::ui::application::ProfileMutation::Shortcut(edit),
+            cx,
+        )
     }
 
     pub(in crate::ui) fn toggle_profile_favorite(&self, index: usize, cx: &mut Context<Self>) {
         let Some(original) = self.profiles.borrow().get(index).cloned() else {
             return;
         };
+        self.change_metadata(
+            original.id,
+            crate::ui::application::ProfileMutation::Favorite(!original.is_favorite),
+            cx,
+        );
+    }
+
+    fn change_metadata(
+        &self,
+        id: String,
+        change: crate::ui::application::ProfileMutation,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(preview) = change.submit(id.clone(), cx) {
+            self.replace_profiles_from_application(preview);
+            cx.notify();
+            return;
+        }
         let service = self.profile_service();
-        let id = original.id.clone();
-        let changed = Rc::new(RefCell::new(None));
-        let outcome = changed.clone();
-        let result = self.profile_commit.commit(cx, move |mut profiles| {
-            let index = resolve_profile_index(&profiles, &id)
-                .ok_or_else(|| anyhow::anyhow!("profile no longer exists"))?;
-            let profile = &mut profiles[index];
-            profile.is_favorite = !profile.is_favorite;
-            outcome.replace(Some(profile.clone()));
-            service.persist_sessions(&profiles)?;
-            Ok(profiles)
-        });
-        let message = match result {
-            Ok(profiles) => {
-                self.replace_profiles_from_application(profiles);
-                let profile = changed
-                    .take()
-                    .expect("successful favorite command returns profile");
-                i18n::string_args(
-                    if profile.is_favorite {
-                        "profile.messages.added_to_favorites"
-                    } else {
-                        "profile.messages.removed_from_favorites"
-                    },
-                    &[("name", &profile.name)],
-                )
-            }
-            Err(error) => i18n::string_args(
-                if original.is_favorite {
-                    "profile.messages.unstarred_local_save_failed"
-                } else {
-                    "profile.messages.starred_local_save_failed"
-                },
-                &[("name", &original.name), ("error", &error.to_string())],
-            ),
-        };
-        cx.emit(AppCommand::Feedback(message));
-        cx.notify();
+        self.profile_commit
+            .commit(cx, move |mut profiles| {
+                change.apply(&id, &mut profiles)?;
+                service.persist_sessions(&profiles)?;
+                Ok(profiles)
+            })
+            .on(self, cx, |owner, result, cx| {
+                if let Ok(profiles) = result {
+                    owner.replace_profiles_from_application(profiles);
+                }
+                cx.notify();
+            });
     }
 
     fn host_editor_forms_state(&self) -> &RefCell<HostEditorForms> {
@@ -3324,6 +3398,12 @@ impl HostsController {
 
     pub(in crate::ui) fn set_host_editor_state(&self, open: bool, is_new: bool) {
         self.invalidate_deferred_editor_actions();
+        self.original_profile.replace(if open && !is_new {
+            self.selected_profile()
+                .and_then(|index| self.profiles.borrow().get(index).cloned())
+        } else {
+            None
+        });
         self.editor_profile_id.replace(if open && !is_new {
             self.selected_profile()
                 .and_then(|index| self.profiles.borrow().get(index).map(|p| p.id.clone()))
@@ -3399,10 +3479,6 @@ impl HostsController {
             self.services.session_store.clone(),
             self.services.secrets.clone(),
         )
-    }
-
-    pub(in crate::ui) fn session_store_available(&self) -> bool {
-        self.services.session_store.is_some()
     }
 
     pub(in crate::ui) fn owner_window(&self) -> gpui_kit::AnyWindowHandle {
@@ -3683,13 +3759,15 @@ mod tests {
             &self,
             _: &mut App,
             operation: ProfileCommitOperation,
-        ) -> anyhow::Result<Vec<SessionProfile>> {
-            let profiles = operation(self.profiles())?;
-            if profiles != *self.profiles.borrow() {
-                self.profiles.replace(profiles.clone());
-                self.commits.set(self.commits.get() + 1);
-            }
-            Ok(profiles)
+        ) -> crate::ui::application::persistence::Commit<Vec<SessionProfile>> {
+            crate::ui::application::persistence::Commit::ready((|| {
+                let profiles = operation(self.profiles())?;
+                if profiles != *self.profiles.borrow() {
+                    self.profiles.replace(profiles.clone());
+                    self.commits.set(self.commits.get() + 1);
+                }
+                Ok(profiles)
+            })())
         }
     }
 

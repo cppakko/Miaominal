@@ -4,7 +4,6 @@ use super::import_labels::{
 };
 use crate::ui::components::animation::render_basic_dialog;
 use crate::ui::components::{BasicDialogActionTone, basic_dialog_action_button};
-use crate::ui::contracts::commands::AppCommand;
 use crate::ui::features::hosts::{
     HostsController, PendingProfileDeleteState, PendingProfileImportResultState,
 };
@@ -211,20 +210,14 @@ impl HostsController {
         let Some(pending) = self.pending_profile_delete() else {
             return;
         };
-        let snapshot = self.profile_delete_overlay(cx.entity());
         let options = self.managed_key_options.borrow().clone();
-        if self.delete_profile_by_id(
+        self.delete_profile_by_id(
             &pending.profile_id,
             &pending.profile_name,
             pending.reload_inputs_after_delete,
             options,
             window,
             cx,
-        ) {
-            self.take_pending_profile_delete();
-            if let Some(snapshot) = snapshot {
-                cx.emit(AppCommand::OverlayDismissed(snapshot));
-            }
-        }
+        );
     }
 }

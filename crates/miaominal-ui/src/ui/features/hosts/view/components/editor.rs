@@ -1403,7 +1403,11 @@ impl HostsController {
         footer_actions.push(
             editor_footer_button(
                 "host-editor-save",
-                i18n::string("hosts.editor.buttons.save"),
+                i18n::string(if self.saving.get().is_some() {
+                    "persistence.saving"
+                } else {
+                    "hosts.editor.buttons.save"
+                }),
                 Some(AppIcon::Check),
                 EditorFooterActionTone::Primary,
                 cx,

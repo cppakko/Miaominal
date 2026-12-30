@@ -1,9 +1,10 @@
+use crate::ui::application::persistence::Commit;
 use std::rc::Rc;
 
 use miaominal_core::{profile::SessionProfile, proxy::ProxyProfile};
 
 pub(crate) type ProfileCommitOperation =
-    Box<dyn FnOnce(Vec<SessionProfile>) -> anyhow::Result<Vec<SessionProfile>>>;
+    Box<dyn FnOnce(Vec<SessionProfile>) -> anyhow::Result<Vec<SessionProfile>> + Send>;
 
 /// Serializes profile commands against the application catalog. The feature
 /// operation must durably persist its candidate before returning success.
@@ -12,7 +13,7 @@ pub(crate) trait ProfileCommitter {
         &self,
         cx: &mut gpui_kit::App,
         operation: ProfileCommitOperation,
-    ) -> anyhow::Result<Vec<SessionProfile>>;
+    ) -> Commit<Vec<SessionProfile>>;
 }
 
 #[derive(Clone)]
@@ -23,14 +24,29 @@ impl ProfileCommitPort {
         Self(writer)
     }
 
-    /// The operation sees the latest catalog during a synchronous application
-    /// update. Failed persistence leaves its source and generation unchanged.
+    /// Read and persist under the same gate. Publication survives a dropped receiver.
     pub(crate) fn commit(
         &self,
         cx: &mut gpui_kit::App,
-        operation: impl FnOnce(Vec<SessionProfile>) -> anyhow::Result<Vec<SessionProfile>> + 'static,
-    ) -> anyhow::Result<Vec<SessionProfile>> {
+        operation: impl FnOnce(Vec<SessionProfile>) -> anyhow::Result<Vec<SessionProfile>>
+        + Send
+        + 'static,
+    ) -> Commit<Vec<SessionProfile>> {
         self.0.commit(cx, Box::new(operation))
+    }
+
+    pub(crate) fn mutate<T: Send + 'static>(
+        &self,
+        cx: &mut gpui_kit::App,
+        operation: impl FnOnce(&mut Vec<SessionProfile>) -> anyhow::Result<T> + Send + 'static,
+    ) -> Commit<(Vec<SessionProfile>, T)> {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        self.commit(cx, move |mut profiles| {
+            let value = operation(&mut profiles)?;
+            let _ = tx.send(value);
+            Ok(profiles)
+        })
+        .map(move |profiles| Ok((profiles, rx.try_recv()?)))
     }
 }
 
