@@ -545,7 +545,6 @@ impl AppView {
             let fallback_this = this.clone();
             let update_result = window_handle.update(cx, move |_, window, cx| {
                 if let Err(error) = this_for_window.update(cx, move |this, cx| {
-                    crate::ui::reload_application_state(runtime.clone(), cx);
                     *this = AppView::new(runtime, window, cx);
                     let message =
                         i18n::string("settings.about.reset_local.notifications.success.message");

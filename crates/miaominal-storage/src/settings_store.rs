@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub struct SettingsStore {
     settings_file: PathBuf,
     settings: AppSettings,
+    publish_changes: bool,
 }
 
 impl SettingsStore {
@@ -75,6 +76,7 @@ impl SettingsStore {
             repair_invalid_bridge_policy(&mut settings, &settings_file);
 
         let store = Self {
+            publish_changes: true,
             settings_file,
             settings,
         };
@@ -99,15 +101,26 @@ impl SettingsStore {
     }
 
     pub fn fallback() -> Self {
+        let store = Self::fallback_unpublished();
+        install(store.settings.clone());
+        store
+    }
+
+    pub fn fallback_unpublished() -> Self {
         let mut settings = AppSettings::default_for_system();
         if paths::credential_policy().ok() == Some(paths::CredentialPolicy::LocalVaultRequired) {
             settings.local_vault_enabled = true;
         }
-        install(settings.clone());
         Self {
+            publish_changes: true,
             settings_file: std::env::temp_dir().join("miaominal_settings.toml"),
             settings,
         }
+    }
+
+    /// The caller publishes this clone through an ordered UI completion.
+    pub fn defer_publication(&mut self) {
+        self.publish_changes = false;
     }
 
     pub fn settings(&self) -> &AppSettings {
@@ -191,7 +204,7 @@ impl SettingsStore {
             persist_settings_document_unlocked(&self.settings_file, &settings)?;
         }
         self.settings = settings;
-        if publish {
+        if publish && self.publish_changes {
             install(self.settings.clone());
         }
         Ok(settings_changed)

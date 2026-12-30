@@ -661,47 +661,12 @@ impl LocalVaultRootExt for AppView {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(enable_result) => {
-                let LocalVaultEnableResult {
-                    passphrase,
-                    vault_secrets,
-                    vault_sync_engine,
-                    sync_secret_inputs,
-                    session_ids,
-                    managed_key_ids,
-                    ai_provider_ids,
-                    proxy_ids,
-                } = enable_result;
-
-                let previous_secrets = self.controllers.settings.read(cx).secrets();
-                let previous_sync_engine = self.controllers.settings.read(cx).sync_engine().clone();
-                let settings = self.controllers.settings.clone();
-                let apply_result = settings.update(cx, |controller, _| {
-                    controller.apply_vault_enable(passphrase, vault_secrets, vault_sync_engine)
-                });
-
-                match apply_result {
-                    Ok(transition) => {
-                        self.apply_local_vault_transition(transition, cx);
-                        self.shell.status_message = settings.update(cx, |controller, cx| {
-                            controller.finish_local_vault_enable(sync_secret_inputs, window, cx)
-                        });
-                        SettingsController::delete_migrated_keyring_secrets(
-                            &session_ids,
-                            &managed_key_ids,
-                            &ai_provider_ids,
-                            &proxy_ids,
-                            &previous_secrets,
-                            &previous_sync_engine,
-                        );
-                    }
-                    Err(error) => {
-                        let action = self.local_vault_primary_action_label(cx);
-                        self.shell.status_message = settings.update(cx, |controller, cx| {
-                            controller.finish_local_vault_error(&action, &error, window, cx)
-                        });
-                    }
-                }
+            Ok(result) => {
+                self.apply_local_vault_transition(result.transition, cx);
+                self.shell.status_message =
+                    self.controllers.settings.update(cx, |controller, cx| {
+                        controller.finish_local_vault_enable(result.sync_secret_inputs, window, cx)
+                    });
             }
             Err(error) => {
                 let action = self.local_vault_primary_action_label(cx);
@@ -719,48 +684,15 @@ impl LocalVaultRootExt for AppView {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(enable_result) => {
-                let LocalVaultEnableResult {
-                    passphrase,
-                    vault_secrets,
-                    vault_sync_engine,
-                    sync_secret_inputs,
-                    session_ids,
-                    managed_key_ids,
-                    ai_provider_ids,
-                    proxy_ids,
-                } = enable_result;
-
-                let previous_secrets = self.controllers.settings.read(cx).secrets();
-                let previous_sync_engine = self.controllers.settings.read(cx).sync_engine().clone();
-                let settings = self.controllers.settings.clone();
-                let apply_result = settings.update(cx, |controller, _| {
-                    controller.apply_vault_enable(passphrase, vault_secrets, vault_sync_engine)
-                });
-
-                match apply_result {
-                    Ok(transition) => {
-                        self.apply_local_vault_transition(transition, cx);
-                        self.shell.status_message = settings.update(cx, |controller, cx| {
-                            controller
-                                .finish_local_vault_enable_without_window(&sync_secret_inputs, cx)
-                        });
-                        SettingsController::delete_migrated_keyring_secrets(
-                            &session_ids,
-                            &managed_key_ids,
-                            &ai_provider_ids,
-                            &proxy_ids,
-                            &previous_secrets,
-                            &previous_sync_engine,
-                        );
-                    }
-                    Err(error) => {
-                        let action = self.local_vault_primary_action_label(cx);
-                        self.shell.status_message = settings.update(cx, |controller, _| {
-                            controller.finish_local_vault_error_without_window(&action, &error)
-                        });
-                    }
-                }
+            Ok(result) => {
+                self.apply_local_vault_transition(result.transition, cx);
+                self.shell.status_message =
+                    self.controllers.settings.update(cx, |controller, cx| {
+                        controller.finish_local_vault_enable_without_window(
+                            &result.sync_secret_inputs,
+                            cx,
+                        )
+                    });
             }
             Err(error) => {
                 let action = self.local_vault_primary_action_label(cx);
@@ -782,6 +714,9 @@ impl LocalVaultRootExt for AppView {
             .settings
             .read(cx)
             .local_vault_lock_transition();
+        crate::ui::application::application_state(cx).update(cx, |app, cx| {
+            app.commit_local_vault_transition(transition.clone(), cx)
+        });
         self.apply_local_vault_transition(transition, cx);
         self.controllers.hosts.update(cx, |controller, cx| {
             controller.set_host_password_visibility(false, false, window, cx);
@@ -934,28 +869,10 @@ impl LocalVaultRootExt for AppView {
         match result {
             Ok(transition) => {
                 let settings = self.controllers.settings.clone();
-                match settings.update(cx, |controller, _| controller.apply_vault_disable()) {
-                    Ok(()) => {
-                        self.apply_local_vault_transition(transition, cx);
-
-                        if let Err(error) = SettingsController::erase_vault_file() {
-                            log::warn!(
-                                "failed to erase local vault file after disabling vault: {error:?}"
-                            );
-                        }
-
-                        self.shell.status_message = settings.update(cx, |controller, _| {
-                            controller.finish_local_vault_disable_without_window()
-                        });
-                    }
-                    Err(error) => {
-                        let action = self.local_vault_disable_action_label(cx);
-                        self.shell.status_message = settings.update(cx, |controller, _| {
-                            controller
-                                .finish_local_vault_disable_error_without_window(&action, &error)
-                        });
-                    }
-                }
+                self.apply_local_vault_transition(transition, cx);
+                self.shell.status_message = settings.update(cx, |controller, _| {
+                    controller.finish_local_vault_disable_without_window()
+                });
             }
             Err(error) => {
                 let action = self.local_vault_disable_action_label(cx);
@@ -975,13 +892,7 @@ impl LocalVaultRootExt for AppView {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let settings = self.controllers.settings.clone();
-        settings.update(cx, |controller, _| controller.apply_vault_disable())?;
         self.apply_local_vault_transition(transition, cx);
-
-        if let Err(error) = SettingsController::erase_vault_file() {
-            log::warn!("failed to erase local vault file after disabling vault: {error:?}");
-        }
-
         self.shell.status_message = settings.update(cx, |controller, cx| {
             controller.finish_local_vault_disable(window, cx)
         });
@@ -1007,9 +918,8 @@ impl LocalVaultRootExt for AppView {
         cx: &mut Context<Self>,
     ) {
         let application = crate::ui::application::application_state(cx);
-        application.update(cx, |application, cx| {
-            application.commit_local_vault_transition(transition, cx);
-        });
+        // The application has already published the transaction, even if this window was closed.
+        drop(transition);
         let snapshot = application.read(cx).snapshot();
         acknowledge_local_vault_generations(
             &mut self.application_generations,

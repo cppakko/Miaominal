@@ -56,6 +56,7 @@ pub struct SyncService {
     keychain_store: ManagedKeyStore,
     secrets: Arc<RwLock<SecretStore>>,
     operation_lock: Arc<Mutex<()>>,
+    suspended: Arc<std::sync::atomic::AtomicBool>,
     pending_probe: Arc<Mutex<Option<PendingProbe>>>,
 }
 
@@ -77,8 +78,22 @@ impl SyncService {
                 .ok_or_else(|| anyhow!("managed key store unavailable"))?,
             secrets: Arc::new(RwLock::new(secrets)),
             operation_lock: process_sync_lock(),
+            suspended: Default::default(),
             pending_probe: Arc::new(Mutex::new(None)),
         })
+    }
+
+    pub fn suspend(&self, suspended: bool) {
+        self.suspended
+            .store(suspended, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Used only by the blocking worker. Drain any in-flight network operation
+    /// before entering a credential migration or replacing the data directory.
+    pub fn with_sync_paused<T>(work: impl FnOnce() -> T) -> T {
+        let lock = process_sync_lock();
+        let _idle = lock.blocking_lock();
+        work()
     }
 
     pub fn runtime(&self) -> &TokioHandle {
@@ -152,6 +167,10 @@ impl SyncService {
         settings_store: SettingsStore,
     ) -> Result<SyncTaskResult> {
         let _guard = self.operation_lock.lock().await;
+        anyhow::ensure!(
+            !self.suspended.load(std::sync::atomic::Ordering::Acquire),
+            "sync suspended"
+        );
         self.push_inner(&mut engine, settings_store, false).await
     }
 
@@ -161,6 +180,10 @@ impl SyncService {
         settings_store: SettingsStore,
     ) -> Result<SyncTaskResult> {
         let _guard = self.operation_lock.lock().await;
+        anyhow::ensure!(
+            !self.suspended.load(std::sync::atomic::Ordering::Acquire),
+            "sync suspended"
+        );
         let secrets = self.secrets();
         let status = engine
             .push_manual(
@@ -185,6 +208,10 @@ impl SyncService {
         settings_store: SettingsStore,
     ) -> Result<SyncTaskResult> {
         let _guard = self.operation_lock.lock().await;
+        anyhow::ensure!(
+            !self.suspended.load(std::sync::atomic::Ordering::Acquire),
+            "sync suspended"
+        );
         self.push_inner(&mut engine, settings_store, true).await
     }
 
@@ -229,6 +256,10 @@ impl SyncService {
     /// whether the remote payload is newer without applying it locally.
     pub async fn remote_state(&self, engine: SyncEngine) -> Result<RemoteSyncState> {
         let _guard = self.operation_lock.lock().await;
+        anyhow::ensure!(
+            !self.suspended.load(std::sync::atomic::Ordering::Acquire),
+            "sync suspended"
+        );
         let mut engine = engine;
         engine.remote_state().await
     }
@@ -239,6 +270,10 @@ impl SyncService {
         settings_store: SettingsStore,
     ) -> Result<String> {
         let _guard = self.operation_lock.lock().await;
+        anyhow::ensure!(
+            !self.suspended.load(std::sync::atomic::Ordering::Acquire),
+            "sync suspended"
+        );
         let secrets = self.secrets();
         engine.local_revision(
             &self.session_store,
@@ -291,6 +326,11 @@ impl SyncService {
         force: bool,
     ) -> Result<SyncTaskResult> {
         let _guard = self.operation_lock.lock().await;
+        anyhow::ensure!(
+            !self.suspended.load(std::sync::atomic::Ordering::Acquire),
+            "sync suspended"
+        );
+        settings_store.defer_publication();
         let secrets = self.secrets();
         let status = match expected_local_revision {
             Some(expected) => {

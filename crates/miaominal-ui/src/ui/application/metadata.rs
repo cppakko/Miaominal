@@ -39,7 +39,7 @@ impl ProfileMutation {
     pub(crate) fn submit(&self, id: String, cx: &mut App) -> Option<Vec<SessionProfile>> {
         let entity = cx.try_global::<GlobalApplicationState>()?.0.clone();
         Some(entity.update(cx, |app, cx| {
-            if app.persistence.closing() {
+            if app.persistence.suspended() {
                 return app.preview_profiles();
             }
             let key = (id.clone(), std::mem::discriminant(self));

@@ -22,8 +22,10 @@ struct Queue {
     reads: Arc<Semaphore>,
     pending: RefCell<VecDeque<PersistenceCommand>>,
     running: Cell<bool>,
+    exclusive: Cell<bool>,
     serial: Cell<CommitId>,
     epoch: Cell<PersistenceEpoch>,
+    generation: Cell<u64>,
     pub(super) closing: Cell<bool>,
     errors: Cell<u64>,
 }
@@ -125,8 +127,10 @@ impl PersistenceCoordinator {
             reads: Arc::new(Semaphore::new(4)),
             pending: RefCell::default(),
             running: Cell::new(false),
+            exclusive: Cell::new(false),
             serial: Cell::new(0),
             epoch: Cell::new(0),
+            generation: Cell::new(0),
             closing: Cell::new(false),
             errors: Cell::new(0),
         }))
@@ -141,6 +145,9 @@ impl PersistenceCoordinator {
     pub fn closing(&self) -> bool {
         self.0.closing.get()
     }
+    pub fn suspended(&self) -> bool {
+        self.closing() || self.0.exclusive.get()
+    }
     pub fn set_closing(&self, value: bool) {
         self.0.closing.set(value)
     }
@@ -149,6 +156,12 @@ impl PersistenceCoordinator {
     }
     pub fn epoch(&self) -> u64 {
         self.0.epoch.get()
+    }
+    pub fn invalidate_data(&self) {
+        self.invalidate_credentials();
+        self.0
+            .generation
+            .set(self.0.generation.get().wrapping_add(1));
     }
     pub fn invalidate_credentials(&self) {
         self.0.epoch.set(self.0.epoch.get().wrapping_add(1))
@@ -169,7 +182,7 @@ impl PersistenceCoordinator {
         operation: impl FnOnce() -> Result<T> + Send + 'static,
         publish: impl FnOnce(Result<T>, &mut App) -> Result<U> + 'static,
     ) -> Commit<U> {
-        if self.closing() {
+        if self.suspended() {
             return Commit::ready(Err(anyhow!("persistence suspended")));
         }
         self.follow_up(cx, sensitive, operation, publish)
@@ -184,13 +197,15 @@ impl PersistenceCoordinator {
         publish: impl FnOnce(Result<T>, &mut App) -> Result<U> + 'static,
     ) -> Commit<U> {
         let epoch = self.0.epoch.get();
+        let generation = self.0.generation.get();
         let id = self.0.serial.get().wrapping_add(1);
         self.0.serial.set(id);
         let queue = self.clone();
         let (send, receive) = oneshot::channel();
         let queued = Instant::now();
         self.0.pending.borrow_mut().push_back(Box::new(move |cx| {
-            let stale = sensitive && epoch != queue.0.epoch.get();
+            let stale =
+                generation != queue.0.generation.get() || sensitive && epoch != queue.0.epoch.get();
             let worker = queue.0.runtime.spawn_blocking(move || {
                 if stale {
                     anyhow::bail!("credential context changed")
@@ -211,6 +226,11 @@ impl PersistenceCoordinator {
                     .and_then(|x| x);
                 cx.update(move |cx| {
                     let start = Instant::now();
+                    let result = if sensitive && queue.epoch() != epoch {
+                        Err(anyhow!("credential context changed"))
+                    } else {
+                        result
+                    };
                     let result = publish(result, cx);
                     if result.is_err() {
                         queue.0.errors.set(queue.errors().wrapping_add(1));
@@ -266,6 +286,7 @@ pub(crate) fn read<T: Send + 'static>(
     Commit(
         async move {
             let _permit = queue.0.reads.acquire().await?;
+            anyhow::ensure!(!queue.0.exclusive.get(), "credential context changing");
             anyhow::ensure!(epoch == queue.0.epoch.get(), "credential context changed");
             let r = queue
                 .0
@@ -439,4 +460,81 @@ pub(crate) fn finish_sync(cx: &mut App, epoch: Option<u64>, result: &SyncTaskRes
         });
     }
     Ok(())
+}
+
+pub(crate) fn lock_transition(mut engine: SyncEngine) -> LocalVaultTransition {
+    let secrets = SecretStore::new_locked_vault();
+    engine
+        .config_store
+        .replace_credentials(secrets.credentials());
+    LocalVaultTransition {
+        secrets,
+        sync_engine: engine,
+        mode: LocalVaultMode::Locked,
+        session_passphrase: None,
+    }
+}
+
+pub(crate) fn exclusive<T: Send + 'static>(
+    cx: &mut App,
+    work: impl FnOnce(Option<AppServices>) -> Result<T> + Send + 'static,
+    publish: impl FnOnce(&mut T, &mut App) + 'static,
+) -> Commit<T> {
+    preferences::flush(cx);
+    let Some(q) = PersistenceCoordinator::current(cx) else {
+        return Commit::ready(Err(anyhow!("application unavailable")));
+    };
+    if q.closing() || q.0.exclusive.replace(true) {
+        return Commit::ready(Err(anyhow!("persistence suspended")));
+    }
+    let entity = application_state(cx);
+    let state = entity.read(cx);
+    let services = state.services.clone();
+    if let Some(sync) = &state.auto_sync {
+        sync.set_vault_locked(true);
+    }
+    if let Some(executor) = &state.sync_executor {
+        executor.suspend(true);
+    }
+    let queue = q.clone();
+    q.follow_up(
+        cx,
+        true,
+        move || {
+            SyncService::with_sync_paused(|| {
+                let _guard = miaominal_secrets::lock_sync_data();
+                work(Some(services))
+            })
+        },
+        move |mut r, cx| {
+            queue.0.exclusive.set(false);
+            if let Ok(value) = &mut r {
+                publish(value, cx)
+            }
+            let state = entity.read(cx);
+            if let Some(executor) = &state.sync_executor {
+                executor.suspend(false);
+            }
+            if let Some(sync) = &state.auto_sync {
+                sync.set_vault_locked(state.vault_status == ApplicationVaultStatus::Locked);
+            }
+            r
+        },
+    )
+}
+
+pub(crate) fn publish_transition(
+    transition: &LocalVaultTransition,
+    store: &SettingsStore,
+    cx: &mut App,
+) {
+    if let Some(entity) = cx
+        .try_global::<GlobalApplicationState>()
+        .map(|a| a.0.clone())
+    {
+        publish_store(store, cx);
+        entity.update(cx, |app, cx| {
+            app.commit_local_vault_transition(transition.clone(), cx)
+        });
+    }
 }

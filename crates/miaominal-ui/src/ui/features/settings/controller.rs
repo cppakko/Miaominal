@@ -704,7 +704,6 @@ pub(in crate::ui) struct SettingsController {
     pub(super) import_report: Option<ProfileImportReport>,
     local_vault_status: LocalVaultStatus,
     local_vault_operation_results: std::collections::VecDeque<LocalVaultOperationResult>,
-    local_vault_operation_task: Option<gpui_kit::Task<()>>,
     local_vault_unlock_in_progress: bool,
     local_vault_disable_in_progress: bool,
     local_vault_session_passphrase: Option<ProtectedPassphrase>,
@@ -737,7 +736,6 @@ pub(in crate::ui) struct SettingsController {
     next_ai_provider_api_key_load_task_id: u64,
     ai_provider_editor_revision: u64,
     local_data_reset_in_progress: bool,
-    local_data_reset_task: Option<gpui_kit::Task<()>>,
     secret_visibility: SecretVisibilityState,
     _subscriptions: Vec<Subscription>,
     popup_form_subscriptions: HashMap<&'static str, Vec<Subscription>>,
@@ -2076,7 +2074,6 @@ impl SettingsController {
             import_report: None,
             local_vault_status: bootstrap.local_vault_status,
             local_vault_operation_results: std::collections::VecDeque::new(),
-            local_vault_operation_task: None,
             local_vault_unlock_in_progress: false,
             local_vault_disable_in_progress: false,
             local_vault_session_passphrase: None,
@@ -2109,7 +2106,6 @@ impl SettingsController {
             next_ai_provider_api_key_load_task_id: 0,
             ai_provider_editor_revision: 0,
             local_data_reset_in_progress: false,
-            local_data_reset_task: None,
             secret_visibility: SecretVisibilityState::default(),
             overlay_revisions: OverlayRevisionState::default(),
             popup_form_subscriptions: HashMap::new(),
@@ -2172,10 +2168,6 @@ impl SettingsController {
 
     pub(in crate::ui) fn runtime(&self) -> TokioHandle {
         self.runtime.clone()
-    }
-
-    pub(in crate::ui) fn secrets(&self) -> SecretStore {
-        self.secrets.clone()
     }
 
     pub(in crate::ui) fn settings(&self) -> &AppSettings {

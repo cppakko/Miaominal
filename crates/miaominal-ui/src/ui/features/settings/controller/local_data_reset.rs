@@ -139,7 +139,7 @@ impl SettingsController {
         session_ids: Vec<String>,
         managed_key_ids: Vec<String>,
         ai_provider_ids: Vec<String>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.local_data_reset_in_progress {
@@ -149,53 +149,25 @@ impl SettingsController {
         self.local_data_reset_in_progress = true;
         cx.notify();
 
-        let proxy_ids = self
-            .proxies
-            .iter()
-            .map(|proxy| proxy.id.clone())
-            .collect::<Vec<_>>();
-
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("local-data-reset".to_string())
-            .spawn(move || {
-                let result = SettingsService::reset_local_data(
-                    &session_ids,
-                    &managed_key_ids,
-                    &ai_provider_ids,
-                    &proxy_ids,
-                );
-                tx.send(result).ok();
-            });
-
-        if let Err(error) = spawn_result {
-            self.local_data_reset_in_progress = false;
-            cx.emit(AppCommand::ChatHistoryReopenRequested);
-            let error = anyhow::anyhow!(error).context("failed to spawn local data reset worker");
-            log::warn!("local data reset could not start: {error:#}");
-            let message = i18n::string("settings.about.reset_local.notifications.failed.message");
-            let notification = error_notification(
-                i18n::string("settings.about.reset_local.notifications.failed.title"),
-                message.clone(),
-            );
-            crate::ui::components::notifications::push_app_notification(window, notification, cx);
-            cx.emit(AppCommand::Feedback(message));
-            cx.notify();
-            return;
-        }
-
+        let mut ids =
+            super::local_vault::VaultIds::new(self, session_ids, managed_key_ids, ai_provider_ids);
+        let mut store = self.settings_store.clone();
+        let commit = crate::ui::application::rebuild(cx, self.runtime.clone(), move |services| {
+            // Reset remains available even when a damaged file cannot be read.
+            if store.reload_from_disk().is_ok() {
+                let _ = ids.refresh(services, &store);
+            }
+            SettingsService::reset_local_data(
+                &ids.sessions,
+                &ids.keys,
+                &ids.providers,
+                &ids.proxies,
+            )
+        });
         let notification_window = cx.active_window();
-        self.local_data_reset_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("local data reset task cancelled")))
-                })
-                .await;
-
+        cx.spawn(async move|this,cx|{
+            let result=commit.result().await;
             if let Err(error) = this.update(cx, move |this, cx| {
-                this.local_data_reset_task = None;
                 this.local_data_reset_in_progress = false;
 
                 match result {
@@ -229,6 +201,6 @@ impl SettingsController {
             }) {
                 log::debug!("failed to publish local data reset result: {error:?}");
             }
-        }));
+        }).detach();
     }
 }

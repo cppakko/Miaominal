@@ -138,6 +138,9 @@ impl Preferences {
         store
     }
 }
+#[derive(Default)]
+struct StandaloneWrites(Option<gpui_kit::Task<()>>);
+impl Global for StandaloneWrites {}
 pub(crate) fn change(
     store: &mut SettingsStore,
     cx: &mut App,
@@ -158,17 +161,23 @@ pub(crate) fn change(
         store.preview(|s| patch.apply(s));
         miaominal_settings::install(store.settings().clone());
         let mut writer = store.clone();
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(e) = writer.update_unpublished(|s| patch.apply(s)) {
-                    log::warn!("preference update failed: {e}")
-                }
-            })
-            .detach();
+        if !cx.has_global::<StandaloneWrites>() {
+            cx.set_global(StandaloneWrites::default());
+        }
+        let previous = cx.global_mut::<StandaloneWrites>().0.take();
+        let write = cx.background_executor().spawn(async move {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            if let Err(e) = writer.update_unpublished(|s| patch.apply(s)) {
+                log::warn!("preference update failed: {e}")
+            }
+        });
+        cx.global_mut::<StandaloneWrites>().0 = Some(write);
         return true;
     };
     application.update(cx, |app, cx| {
-        if app.persistence.closing() {
+        if app.persistence.suspended() {
             return false;
         }
         let delay = patch.delay();

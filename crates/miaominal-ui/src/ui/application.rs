@@ -8,8 +8,8 @@ use miaominal_core::ssh_bridge_security::BridgeSecuritySnapshot;
 use miaominal_secrets::{ProtectedPassphrase, SecretStore, VaultCredentialBackend};
 use miaominal_services::{
     AgentService, AppServices, AutoSyncService, AutoSyncSnapshot, ChatService, LoadedAppData,
-    LocalVaultMode, LocalVaultTransition, PortForwardManagerSnapshot, SettingsService,
-    SyncExecutor, SyncService, SyncTaskResult,
+    LocalVaultMode, LocalVaultTransition, PortForwardManagerSnapshot, SyncExecutor, SyncService,
+    SyncTaskResult,
 };
 use miaominal_ssh::{SshBridgeStatus, SshBridgeSyncResult};
 use miaominal_storage::SettingsStore;
@@ -162,6 +162,7 @@ pub(crate) struct ApplicationState {
     chat_status_message: Option<String>,
     status_message: String,
     sync_engine: SyncEngine,
+    credential_policy: Option<miaominal_paths::CredentialPolicy>,
     vault_status: ApplicationVaultStatus,
     session_passphrase: Option<ProtectedPassphrase>,
     last_vault_lock_was_automatic: bool,
@@ -193,6 +194,14 @@ struct GlobalApplicationState(Entity<ApplicationState>);
 
 impl Global for GlobalApplicationState {}
 
+struct ApplicationData {
+    data: LoadedAppData,
+    settings_store: SettingsStore,
+    vault_status: ApplicationVaultStatus,
+    credential_policy: Option<miaominal_paths::CredentialPolicy>,
+    sync_engine: SyncEngine,
+}
+
 impl ApplicationState {
     /// Ask the auto-sync service to run the capability check for an enable
     /// request. `unsafe_write_consent` records the user's acceptance of
@@ -215,14 +224,17 @@ impl ApplicationState {
     }
 
     fn load(runtime: TokioHandle) -> Self {
-        let settings_store = match SettingsStore::load() {
+        Self::from_data(Self::read_data(runtime))
+    }
+
+    fn read_data(runtime: TokioHandle) -> ApplicationData {
+        let settings_store = match SettingsStore::load_unpublished() {
             Ok(store) => store,
             Err(error) => {
                 log::warn!("settings unavailable, using defaults: {error:?}");
-                SettingsStore::fallback()
+                SettingsStore::fallback_unpublished()
             }
         };
-        i18n::set_language(settings_store.settings().language);
 
         let local_vault_enabled = settings_store.settings().local_vault_enabled;
         let credential_policy = match miaominal_paths::credential_policy() {
@@ -240,6 +252,35 @@ impl ApplicationState {
             credential_policy,
             vault_store_exists,
         );
+        let data = AppServices::load(
+            runtime.clone(),
+            local_vault_enabled,
+            settings_store.settings().open_ssh_integration_mode,
+            settings_store.settings().ssh_bridge.clone(),
+        );
+        let sync_engine = if local_vault_enabled {
+            SyncEngine::new_locked_vault()
+        } else {
+            SyncEngine::new()
+        };
+        ApplicationData {
+            data,
+            settings_store,
+            vault_status,
+            credential_policy,
+            sync_engine,
+        }
+    }
+    fn from_data(loaded: ApplicationData) -> Self {
+        let ApplicationData {
+            data,
+            settings_store,
+            vault_status,
+            credential_policy,
+            sync_engine,
+        } = loaded;
+        miaominal_settings::install(settings_store.settings().clone());
+        i18n::set_language(settings_store.settings().language);
         let LoadedAppData {
             services,
             known_hosts_entries,
@@ -251,17 +292,9 @@ impl ApplicationState {
             snippets,
             selected_profile,
             status_message,
-        } = AppServices::load(
-            runtime.clone(),
-            local_vault_enabled,
-            settings_store.settings().open_ssh_integration_mode,
-            settings_store.settings().ssh_bridge.clone(),
-        );
-        let sync_engine = if local_vault_enabled {
-            SyncEngine::new_locked_vault()
-        } else {
-            SyncEngine::new()
-        };
+        } = data;
+        let chat_service = chat_service.map(Rc::new);
+        let runtime = services.runtime.clone();
         let port_forward_snapshot = services.port_forward_manager.snapshot();
         let bridge_status = services.ssh_bridge_service.status();
         let bridge_sync_result = services.open_ssh_integration_service.last_sync_result();
@@ -321,6 +354,7 @@ impl ApplicationState {
             chat_status_message: None,
             status_message,
             sync_engine,
+            credential_policy,
             vault_status,
             session_passphrase: None,
             last_vault_lock_was_automatic: false,
@@ -356,11 +390,16 @@ impl ApplicationState {
         }
     }
 
-    fn reload(&mut self, runtime: TokioHandle, cx: &mut Context<Self>) {
+    fn reload(&mut self, data: ApplicationData, cx: &mut Context<Self>) {
         if let Some(auto_sync) = &self.auto_sync {
             auto_sync.shutdown();
         }
-        let mut replacement = Self::load(runtime);
+        self.persistence.invalidate_data();
+        if let Some(passphrase) = self.session_passphrase.take() {
+            passphrase.revoke();
+        }
+        let mut replacement = Self::from_data(data);
+        replacement.persistence = self.persistence.clone();
         replacement.generations = generations_after_reload(self.generations);
         self.catalog.replace(&replacement.catalog);
         replacement.catalog = self.catalog.clone();
@@ -889,63 +928,73 @@ impl ApplicationState {
             auto_sync.set_vault_locked(next_status == ApplicationVaultStatus::Locked);
         }
         self.vault_status = next_status;
+        if let Some(old) = self.session_passphrase.take()
+            && session_passphrase
+                .as_ref()
+                .is_none_or(|new| !old.shares_allocation_with(new))
+        {
+            old.revoke();
+        }
         self.session_passphrase = session_passphrase;
         self.last_vault_lock_was_automatic = next_status == ApplicationVaultStatus::Locked
             && source == ApplicationVaultTransitionSource::AutoLock;
-        let credential_policy = miaominal_paths::credential_policy();
-        let chat_refresh_action =
-            vault_chat_refresh_action(credential_policy.as_ref().copied().map_err(|_| ()));
-        match chat_refresh_action {
-            VaultChatRefreshAction::RefreshLocalVault => {
-                if next_status == ApplicationVaultStatus::Unlocked {
-                    match ChatService::open(&self.services.secrets.credentials()) {
-                        Ok(service) => {
-                            let sessions = service.list_sessions().unwrap_or_else(|error| {
-                                log::warn!(
-                                    "failed to refresh application chat sessions after vault unlock: {error:?}"
-                                );
-                                Vec::new()
-                            });
-                            self.chat_service = Some(Rc::new(service));
-                            self.chat_sessions = sessions;
-                            self.chat_status_message = None;
+        let chat_action = vault_chat_refresh_action(self.credential_policy.ok_or(()));
+        if !matches!(chat_action, VaultChatRefreshAction::Preserve) {
+            self.chat_service = None;
+            self.chat_sessions.clear();
+            self.chat_status_message =
+                matches!(chat_action, VaultChatRefreshAction::ClearUnavailable)
+                    .then(|| i18n::string("status.chat_history_unavailable"));
+            self.generations.chat = next_generation(self.generations.chat);
+        }
+        if next_status != ApplicationVaultStatus::Locked {
+            let secrets = self.services.secrets.clone();
+            let proxy_store = self.services.proxy_store.clone();
+            let state = cx.entity().downgrade();
+            self.persistence.follow_up(
+                cx,
+                true,
+                move || {
+                    let proxies = proxy_store.map(|store| store.load(&secrets));
+                    let chat = matches!(chat_action, VaultChatRefreshAction::RefreshLocalVault)
+                        .then(|| {
+                            let service = ChatService::open(&secrets.credentials())?;
+                            let sessions = service.list_sessions()?;
+                            anyhow::Ok((service, sessions))
+                        });
+                    Ok((proxies, chat))
+                },
+                move |result, cx| {
+                    let (proxies, chat) = result?;
+                    state.update(cx, |app, cx| {
+                        if let Some(Ok(proxies)) = proxies {
+                            app.publish_proxies(proxies, cx);
                         }
-                        Err(error) => {
-                            log::warn!(
-                                "chat service unavailable after vault transition: {error:?}"
-                            );
-                            self.chat_service = None;
-                            self.chat_sessions.clear();
-                            self.chat_status_message = Some(
-                                if error.chain().any(|cause| {
-                                    cause.to_string().contains("encryption key is unavailable")
-                                }) {
-                                    i18n::string("status.chat_history_key_missing")
-                                } else {
-                                    i18n::string("status.chat_history_unavailable")
-                                },
-                            );
+                        if let Some(chat) = chat {
+                            match chat {
+                                Ok((service, sessions)) => {
+                                    app.chat_service = Some(Rc::new(service));
+                                    app.chat_sessions = sessions;
+                                }
+                                Err(error) => {
+                                    app.chat_status_message = Some(i18n::string(
+                                        if error.chain().any(|e| {
+                                            e.to_string().contains("encryption key is unavailable")
+                                        }) {
+                                            "status.chat_history_key_missing"
+                                        } else {
+                                            "status.chat_history_unavailable"
+                                        },
+                                    ))
+                                }
+                            }
+                            app.generations.chat = next_generation(app.generations.chat);
+                            cx.notify();
                         }
-                    }
-                } else {
-                    self.chat_service = None;
-                    self.chat_sessions.clear();
-                    self.chat_status_message = None;
-                }
-                self.generations.chat = next_generation(self.generations.chat);
-            }
-            VaultChatRefreshAction::Preserve => {}
-            VaultChatRefreshAction::ClearUnavailable => {
-                let error =
-                    credential_policy.expect_err("unavailable credential policy retains its error");
-                log::warn!(
-                    "failed to determine credential policy during vault transition: {error:?}"
-                );
-                self.chat_service = None;
-                self.chat_sessions.clear();
-                self.chat_status_message = Some(i18n::string("status.chat_history_unavailable"));
-                self.generations.chat = next_generation(self.generations.chat);
-            }
+                    })?;
+                    Ok(())
+                },
+            );
         }
         self.vault_unlocked_at = vault_unlocked_at_after_transition(
             was_unlocked,
@@ -959,7 +1008,7 @@ impl ApplicationState {
     }
 
     fn reconcile_runtime_persistence(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_persisting || self.persistence.closing() {
+        if self.runtime_persisting || self.persistence.suspended() {
             return;
         }
         self.runtime_persisting = true;
@@ -1145,8 +1194,7 @@ impl ApplicationState {
                 if state.vault_status != ApplicationVaultStatus::Unlocked {
                     return;
                 }
-                let transition =
-                    SettingsService::local_vault_lock_transition(&state.settings_store);
+                let transition = persistence::lock_transition(state.sync_engine.clone());
                 state.commit_local_vault_transition_with_source(
                     transition,
                     ApplicationVaultTransitionSource::AutoLock,
@@ -1282,14 +1330,38 @@ pub fn initialize_application_state(runtime: TokioHandle, cx: &mut App) {
     miaominal_settings::sync_component_theme(cx);
 }
 
+pub(crate) fn rebuild(
+    cx: &mut App,
+    runtime: TokioHandle,
+    prepare: impl FnOnce(Option<AppServices>) -> anyhow::Result<()> + Send + 'static,
+) -> persistence::Commit<()> {
+    persistence::exclusive(
+        cx,
+        move |services| {
+            prepare(services)?;
+            Ok(Some(ApplicationState::read_data(runtime)))
+        },
+        |data, cx| {
+            let data = data.take().expect("single rebuild completion");
+            application_state(cx).update(cx, |app, cx| app.reload(data, cx));
+            miaominal_settings::sync_component_theme(cx);
+        },
+    )
+    .map(|_| Ok(()))
+}
+
 pub fn reload_application_state(runtime: TokioHandle, cx: &mut App) {
     if !cx.has_global::<GlobalApplicationState>() {
         initialize_application_state(runtime, cx);
         return;
     }
-    let state = application_state(cx);
-    state.update(cx, |state, cx| state.reload(runtime, cx));
-    miaominal_settings::sync_component_theme(cx);
+    let result = rebuild(cx, runtime, |_| Ok(()));
+    cx.spawn(async move |cx| {
+        if result.result().await.is_err() {
+            cx.update(|cx| persistence::warning("persistence.failed", cx));
+        }
+    })
+    .detach();
 }
 
 impl Drop for ApplicationState {

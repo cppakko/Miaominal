@@ -51,6 +51,10 @@ impl SyncExecutor {
         Self { service }
     }
 
+    pub fn suspend(&self, value: bool) {
+        self.service.suspend(value);
+    }
+
     pub fn replace_secrets(&self, secrets: SecretStore) {
         self.service.replace_secrets(secrets);
     }

@@ -2542,21 +2542,38 @@ fn request_data_directory_change_confirmation(
         gpui_kit::PromptButton::ok(i18n::string("settings.about.data_directory.confirm")),
         window,
         cx,
-        move |window, cx| match miaominal_paths::schedule_data_dir_change(path) {
-            Ok(()) => cx.quit(),
-            Err(error) => {
-                log::warn!("failed to schedule data directory change: {error:#}");
-                let error = localized_data_directory_change_error(&error);
-                let notification = error_notification(
-                    i18n::string("settings.about.data_directory.failed_title"),
-                    i18n::string_args("settings.about.data_directory.failed", &[("error", &error)]),
-                );
-                crate::ui::components::notifications::push_app_notification(
-                    window,
-                    notification,
-                    cx,
-                );
-            }
+        move |window, cx| {
+            use crate::ui::application::{persistence, preferences};
+            preferences::flush(cx);
+            let handle = window.window_handle();
+            let commit = persistence::write(
+                cx,
+                false,
+                move || miaominal_paths::schedule_data_dir_change(path),
+                |_, _| {},
+            );
+            cx.spawn(async move |cx| match commit.result().await {
+                Ok(()) => cx.update(crate::ui::quit_application),
+                Err(error) => {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        log::warn!("failed to schedule data directory change: {error:#}");
+                        let error = localized_data_directory_change_error(&error);
+                        let notification = error_notification(
+                            i18n::string("settings.about.data_directory.failed_title"),
+                            i18n::string_args(
+                                "settings.about.data_directory.failed",
+                                &[("error", &error)],
+                            ),
+                        );
+                        crate::ui::components::notifications::push_app_notification(
+                            window,
+                            notification,
+                            cx,
+                        );
+                    });
+                }
+            })
+            .detach();
         },
     );
 }

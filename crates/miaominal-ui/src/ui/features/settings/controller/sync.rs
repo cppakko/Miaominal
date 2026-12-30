@@ -1507,23 +1507,6 @@ impl SettingsController {
         self.apply_sync_secret_inputs(inputs, window, cx);
     }
 
-    pub(in crate::ui) fn load_sync_secret_inputs(
-        sync_engine: &SyncEngine,
-    ) -> LocalVaultSyncSecretInputs {
-        let secrets = sync_engine
-            .config_store
-            .get_secrets()
-            .unwrap_or_else(|error| {
-                log::warn!("failed to refresh sync secret inputs: {error:?}");
-                Default::default()
-            });
-        LocalVaultSyncSecretInputs {
-            github_token: secrets.github_token.unwrap_or_default(),
-            webdav_password: secrets.webdav_password.unwrap_or_default(),
-            sync_passphrase: secrets.passphrase.unwrap_or_default(),
-        }
-    }
-
     pub(in crate::ui) fn apply_sync_secret_inputs(
         &mut self,
         inputs: LocalVaultSyncSecretInputs,

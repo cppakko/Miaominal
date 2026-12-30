@@ -12,16 +12,7 @@ pub(in crate::ui) struct LocalVaultUnlockResult {
     pub(in crate::ui) sync_secret_inputs: LocalVaultSyncSecretInputs,
 }
 
-pub(in crate::ui) struct LocalVaultEnableResult {
-    pub(in crate::ui) passphrase: ProtectedPassphrase,
-    pub(in crate::ui) vault_secrets: SecretStore,
-    pub(in crate::ui) vault_sync_engine: SyncEngine,
-    pub(in crate::ui) sync_secret_inputs: LocalVaultSyncSecretInputs,
-    pub(in crate::ui) session_ids: Vec<String>,
-    pub(in crate::ui) managed_key_ids: Vec<String>,
-    pub(in crate::ui) ai_provider_ids: Vec<String>,
-    pub(in crate::ui) proxy_ids: Vec<String>,
-}
+pub(in crate::ui) type LocalVaultEnableResult = LocalVaultUnlockResult;
 
 pub(in crate::ui) struct LocalVaultChangePassphraseResult {
     pub(in crate::ui) outcome: LocalVaultPassphraseChangeOutcome,
@@ -44,15 +35,6 @@ enum LocalVaultOperationKind {
 }
 
 impl LocalVaultOperationKind {
-    fn cancelled_message(self) -> &'static str {
-        match self {
-            Self::Unlock => "local vault unlock task cancelled",
-            Self::Enable => "local vault enable task cancelled",
-            Self::Disable => "local vault disable task cancelled",
-            Self::ChangePassphrase => "local vault change passphrase task cancelled",
-        }
-    }
-
     fn failure(self, error: anyhow::Error) -> LocalVaultOperationResult {
         match self {
             Self::Unlock => LocalVaultOperationResult::Unlock(Err(error)),
@@ -896,6 +878,17 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ai_provider_api_key_load_tasks.clear();
+        self.ai_provider_api_key_load_in_progress = None;
+        for input in [
+            &self.forms.ai_provider_api_key_input,
+            &self.forms.web_search_api_key_input,
+            &self.forms.proxy_password_input,
+        ] {
+            set_input_value(input, "", window, cx);
+            set_input_masked(input, true, false, window, cx);
+        }
+        self.secret_visibility = Default::default();
         self.set_sync_secret_visibility(
             SecretRevealTarget::SyncGithubToken,
             false,
@@ -912,29 +905,72 @@ impl SettingsController {
         );
     }
 
+    fn submit_vault(
+        &mut self,
+        kind: LocalVaultOperationKind,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(
+            &mut SettingsStore,
+            Option<miaominal_services::AppServices>,
+        ) -> anyhow::Result<LocalVaultOperationResult>
+        + Send
+        + 'static,
+    ) {
+        use crate::ui::application::persistence;
+        if matches!(kind, LocalVaultOperationKind::Disable) {
+            self.local_vault_disable_in_progress = true
+        } else {
+            self.local_vault_unlock_in_progress = true
+        }
+        cx.notify();
+        let mut store = self.settings_store.clone();
+        let commit = persistence::exclusive(
+            cx,
+            move |services| {
+                store.reload_from_disk()?;
+                let result = work(&mut store, services)?;
+                Ok((result, store))
+            },
+            |(result, store), cx| {
+                let transition = match result {
+                    LocalVaultOperationResult::Unlock(Ok(v))
+                    | LocalVaultOperationResult::Enable(Ok(v)) => &v.transition,
+                    LocalVaultOperationResult::Disable(Ok(t)) => t,
+                    LocalVaultOperationResult::ChangePassphrase(Ok(v)) => match &v.outcome {
+                        LocalVaultPassphraseChangeOutcome::Reopened(t)
+                        | LocalVaultPassphraseChangeOutcome::Locked { transition: t, .. } => t,
+                    },
+                    _ => return,
+                };
+                persistence::publish_transition(transition, store, cx);
+            },
+        );
+        commit.on_mut(self, cx, move |owner, r, cx| {
+            let result = match r {
+                Ok((result, store)) => {
+                    owner.settings_store = persistence::effective_store(cx, store);
+                    result
+                }
+                Err(error) => kind.failure(error),
+            };
+            owner.publish_local_vault_operation(result, cx);
+        });
+    }
+
     pub(in crate::ui) fn start_vault_unlock(
         &mut self,
         passphrase: ProtectedPassphrase,
         cx: &mut Context<Self>,
     ) {
-        self.local_vault_unlock_in_progress = true;
-        cx.notify();
-
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("local-vault-unlock".to_string())
-            .spawn(move || {
-                let result = SettingsService::unlock_local_vault(passphrase).map(|transition| {
-                    let sync_secret_inputs = Self::load_sync_secret_inputs(&transition.sync_engine);
-                    LocalVaultUnlockResult {
-                        transition,
-                        sync_secret_inputs,
-                    }
-                });
-                tx.send(LocalVaultOperationResult::Unlock(result)).ok();
-            });
-
-        self.await_local_vault_operation(LocalVaultOperationKind::Unlock, rx, spawn_result, cx);
+        self.submit_vault(LocalVaultOperationKind::Unlock, cx, move |_, _| {
+            let transition = SettingsService::unlock_local_vault(passphrase)?;
+            Ok(LocalVaultOperationResult::Unlock(Ok(
+                LocalVaultUnlockResult {
+                    transition,
+                    sync_secret_inputs: Default::default(),
+                },
+            )))
+        });
     }
 
     pub(in crate::ui) fn start_vault_enable(
@@ -945,50 +981,42 @@ impl SettingsController {
         ai_provider_ids: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        self.local_vault_unlock_in_progress = true;
-        cx.notify();
-
-        let previous_secrets = self.secrets.clone();
-        let previous_sync_engine = self.sync.sync_engine.clone();
-        let worker_session_ids = session_ids.clone();
-        let worker_managed_key_ids = managed_key_ids.clone();
-        let worker_ai_provider_ids = ai_provider_ids.clone();
-        let proxy_ids = self
-            .proxies
-            .iter()
-            .map(|proxy| proxy.id.clone())
-            .collect::<Vec<_>>();
-        let worker_proxy_ids = proxy_ids.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("local-vault-enable".to_string())
-            .spawn(move || {
-                let result = SettingsService::prepare_vault_enable(
+        let mut ids = VaultIds::new(self, session_ids, managed_key_ids, ai_provider_ids);
+        let secrets = self.secrets.clone();
+        let mut engine = self.sync.sync_engine.clone();
+        self.submit_vault(
+            LocalVaultOperationKind::Enable,
+            cx,
+            move |store, services| {
+                ids.refresh(services, store)?;
+                engine.config_store.sync_from_disk();
+                let (vault, sync) = SettingsService::prepare_vault_enable(
                     &passphrase,
-                    worker_session_ids,
-                    worker_managed_key_ids,
-                    worker_ai_provider_ids,
-                    worker_proxy_ids,
-                    previous_secrets,
-                    previous_sync_engine,
-                )
-                .map(|(vault_secrets, vault_sync_engine)| {
-                    let sync_secret_inputs = Self::load_sync_secret_inputs(&vault_sync_engine);
+                    ids.sessions.clone(),
+                    ids.keys.clone(),
+                    ids.providers.clone(),
+                    ids.proxies.clone(),
+                    secrets.clone(),
+                    engine.clone(),
+                )?;
+                let transition =
+                    SettingsService::apply_vault_enable(passphrase, vault, sync, store)?;
+                SettingsService::delete_migrated_keyring_secrets(
+                    &ids.sessions,
+                    &ids.keys,
+                    &ids.providers,
+                    &ids.proxies,
+                    &secrets,
+                    &engine,
+                );
+                Ok(LocalVaultOperationResult::Enable(Ok(
                     LocalVaultEnableResult {
-                        passphrase,
-                        vault_secrets,
-                        vault_sync_engine,
-                        sync_secret_inputs,
-                        session_ids,
-                        managed_key_ids,
-                        ai_provider_ids,
-                        proxy_ids,
-                    }
-                });
-                tx.send(LocalVaultOperationResult::Enable(result)).ok();
-            });
-
-        self.await_local_vault_operation(LocalVaultOperationKind::Enable, rx, spawn_result, cx);
+                        transition,
+                        sync_secret_inputs: Default::default(),
+                    },
+                )))
+            },
+        );
     }
 
     pub(in crate::ui) fn start_vault_disable(
@@ -998,127 +1026,51 @@ impl SettingsController {
         ai_provider_ids: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        self.local_vault_disable_in_progress = true;
-        cx.notify();
-
-        let previous_secrets = self.secrets.clone();
-        let previous_sync_engine = self.sync.sync_engine.clone();
-        let proxy_ids = self
-            .proxies
-            .iter()
-            .map(|proxy| proxy.id.clone())
-            .collect::<Vec<_>>();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("local-vault-disable".to_string())
-            .spawn(move || {
-                let result = SettingsService::prepare_vault_disable(
-                    &previous_secrets,
-                    &previous_sync_engine,
-                    &session_ids,
-                    &managed_key_ids,
-                    &ai_provider_ids,
-                    &proxy_ids,
-                );
-                tx.send(LocalVaultOperationResult::Disable(result)).ok();
-            });
-
-        self.await_local_vault_operation(LocalVaultOperationKind::Disable, rx, spawn_result, cx);
+        let mut ids = VaultIds::new(self, session_ids, managed_key_ids, ai_provider_ids);
+        let secrets = self.secrets.clone();
+        let mut engine = self.sync.sync_engine.clone();
+        self.submit_vault(
+            LocalVaultOperationKind::Disable,
+            cx,
+            move |store, services| {
+                ids.refresh(services, store)?;
+                engine.config_store.sync_from_disk();
+                let transition = SettingsService::prepare_vault_disable(
+                    &secrets,
+                    &engine,
+                    &ids.sessions,
+                    &ids.keys,
+                    &ids.providers,
+                    &ids.proxies,
+                )?;
+                SettingsService::apply_vault_disable(store)?;
+                if SettingsService::erase_vault_file().is_err() {
+                    log::warn!("could not erase disabled vault");
+                }
+                Ok(LocalVaultOperationResult::Disable(Ok(transition)))
+            },
+        );
     }
 
     pub(in crate::ui) fn start_vault_change_passphrase(
         &mut self,
-        current_passphrase: ProtectedPassphrase,
-        new_passphrase: ProtectedPassphrase,
+        current: ProtectedPassphrase,
+        new: ProtectedPassphrase,
         cx: &mut Context<Self>,
     ) {
-        self.local_vault_unlock_in_progress = true;
-        cx.notify();
-
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let spawn_result = std::thread::Builder::new()
-            .name("local-vault-change-passphrase".to_string())
-            .spawn(move || {
-                let result = SettingsService::change_local_vault_passphrase(
-                    &current_passphrase,
-                    new_passphrase,
-                )
-                .map(|outcome| {
-                    let sync_secret_inputs = match &outcome {
-                        LocalVaultPassphraseChangeOutcome::Reopened(transition) => {
-                            Self::load_sync_secret_inputs(&transition.sync_engine)
-                        }
-                        LocalVaultPassphraseChangeOutcome::Locked { .. } => {
-                            LocalVaultSyncSecretInputs {
-                                github_token: String::new(),
-                                webdav_password: String::new(),
-                                sync_passphrase: String::new(),
-                            }
-                        }
-                    };
+        self.submit_vault(
+            LocalVaultOperationKind::ChangePassphrase,
+            cx,
+            move |_, _| {
+                let outcome = SettingsService::change_local_vault_passphrase(&current, new)?;
+                Ok(LocalVaultOperationResult::ChangePassphrase(Ok(
                     LocalVaultChangePassphraseResult {
                         outcome,
-                        sync_secret_inputs,
-                    }
-                });
-                tx.send(LocalVaultOperationResult::ChangePassphrase(result))
-                    .ok();
-            });
-
-        self.await_local_vault_operation(
-            LocalVaultOperationKind::ChangePassphrase,
-            rx,
-            spawn_result,
-            cx,
+                        sync_secret_inputs: Default::default(),
+                    },
+                )))
+            },
         );
-    }
-
-    fn await_local_vault_operation(
-        &mut self,
-        kind: LocalVaultOperationKind,
-        rx: std::sync::mpsc::Receiver<LocalVaultOperationResult>,
-        spawn_result: std::io::Result<std::thread::JoinHandle<()>>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Err(error) = spawn_result {
-            let result =
-                kind.failure(anyhow::anyhow!(error).context("failed to spawn local vault worker"));
-            self.publish_local_vault_operation_after_yield(result, cx);
-            return;
-        }
-
-        self.local_vault_operation_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| kind.failure(anyhow::anyhow!(kind.cancelled_message())))
-                })
-                .await;
-
-            if let Err(error) = this.update(cx, |this, cx| {
-                this.publish_local_vault_operation(result, cx);
-            }) {
-                log::debug!("failed to publish local vault operation result: {error:?}");
-            }
-        }));
-    }
-
-    fn publish_local_vault_operation_after_yield(
-        &mut self,
-        result: LocalVaultOperationResult,
-        cx: &mut Context<Self>,
-    ) {
-        self.local_vault_operation_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(0))
-                .await;
-            if let Err(error) = this.update(cx, |this, cx| {
-                this.publish_local_vault_operation(result, cx);
-            }) {
-                log::debug!("failed to publish local vault spawn error: {error:?}");
-            }
-        }));
     }
 
     fn publish_local_vault_operation(
@@ -1126,7 +1078,6 @@ impl SettingsController {
         result: LocalVaultOperationResult,
         cx: &mut Context<Self>,
     ) {
-        self.local_vault_operation_task = None;
         self.local_vault_operation_results.push_back(result);
         cx.emit(AppCommand::CredentialsChanged);
         cx.notify();
@@ -1138,48 +1089,8 @@ impl SettingsController {
         self.local_vault_operation_results.pop_front()
     }
 
-    pub(in crate::ui) fn apply_vault_enable(
-        &mut self,
-        passphrase: ProtectedPassphrase,
-        vault_secrets: SecretStore,
-        vault_sync_engine: SyncEngine,
-    ) -> anyhow::Result<LocalVaultTransition> {
-        SettingsService::apply_vault_enable(
-            passphrase,
-            vault_secrets,
-            vault_sync_engine,
-            &mut self.settings_store,
-        )
-    }
-
-    pub(in crate::ui) fn apply_vault_disable(&mut self) -> anyhow::Result<()> {
-        SettingsService::apply_vault_disable(&mut self.settings_store)
-    }
-
-    pub(in crate::ui) fn delete_migrated_keyring_secrets(
-        session_ids: &[String],
-        managed_key_ids: &[String],
-        ai_provider_ids: &[String],
-        proxy_ids: &[String],
-        source_secrets: &SecretStore,
-        source_sync_engine: &SyncEngine,
-    ) {
-        SettingsService::delete_migrated_keyring_secrets(
-            session_ids,
-            managed_key_ids,
-            ai_provider_ids,
-            proxy_ids,
-            source_secrets,
-            source_sync_engine,
-        );
-    }
-
-    pub(in crate::ui) fn erase_vault_file() -> anyhow::Result<()> {
-        SettingsService::erase_vault_file()
-    }
-
     pub(in crate::ui) fn local_vault_lock_transition(&self) -> LocalVaultTransition {
-        SettingsService::local_vault_lock_transition(&self.settings_store)
+        crate::ui::application::persistence::lock_transition(self.sync.sync_engine.clone())
     }
 }
 
@@ -1246,5 +1157,51 @@ mod tests {
             message,
             "The current local secrets vault passphrase is incorrect."
         );
+    }
+}
+
+pub(super) struct VaultIds {
+    pub(super) sessions: Vec<String>,
+    pub(super) keys: Vec<String>,
+    pub(super) providers: Vec<String>,
+    pub(super) proxies: Vec<String>,
+}
+impl VaultIds {
+    pub(super) fn new(
+        controller: &SettingsController,
+        sessions: Vec<String>,
+        keys: Vec<String>,
+        providers: Vec<String>,
+    ) -> Self {
+        Self {
+            sessions,
+            keys,
+            providers,
+            proxies: controller.proxies.iter().map(|p| p.id.clone()).collect(),
+        }
+    }
+    pub(super) fn refresh(
+        &mut self,
+        services: Option<miaominal_services::AppServices>,
+        store: &SettingsStore,
+    ) -> anyhow::Result<()> {
+        if let Some(s) = services {
+            if let Some(files) = s.session_store {
+                self.sessions = files.load(&s.secrets)?.into_iter().map(|v| v.id).collect();
+            }
+            if let Some(files) = s.keychain_store {
+                self.keys = files.load()?.into_iter().map(|v| v.id).collect();
+            }
+            if let Some(files) = s.proxy_store {
+                self.proxies = files.load(&s.secrets)?.into_iter().map(|v| v.id).collect();
+            }
+            self.providers = store
+                .settings()
+                .ai_providers
+                .iter()
+                .map(|v| v.id.clone())
+                .collect();
+        }
+        Ok(())
     }
 }

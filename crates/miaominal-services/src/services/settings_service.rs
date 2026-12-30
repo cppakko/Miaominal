@@ -346,9 +346,7 @@ impl SettingsService {
         vault_sync_engine: SyncEngine,
         settings_store: &mut SettingsStore,
     ) -> Result<LocalVaultTransition> {
-        let mut settings = settings_store.settings().clone();
-        settings.local_vault_enabled = true;
-        settings_store.replace(settings)?;
+        settings_store.update_unpublished(|settings| settings.local_vault_enabled = true)?;
 
         Ok(LocalVaultTransition {
             secrets: vault_secrets,
@@ -455,9 +453,7 @@ impl SettingsService {
         if paths::credential_policy()? == paths::CredentialPolicy::LocalVaultRequired {
             anyhow::bail!("the local vault cannot be disabled in portable mode");
         }
-        let mut settings = settings_store.settings().clone();
-        settings.local_vault_enabled = false;
-        settings_store.replace(settings)?;
+        settings_store.update_unpublished(|settings| settings.local_vault_enabled = false)?;
 
         Ok(())
     }

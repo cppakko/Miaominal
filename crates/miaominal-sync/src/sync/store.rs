@@ -201,6 +201,10 @@ impl SyncConfigStore {
         }
     }
 
+    pub fn replace_credentials(&mut self, credentials: CredentialStore) {
+        self.credentials = credentials;
+    }
+
     pub fn sync_from_disk(&mut self) {
         if let Ok(Some(persisted)) = self.read_config() {
             self.config = persisted.clone();
