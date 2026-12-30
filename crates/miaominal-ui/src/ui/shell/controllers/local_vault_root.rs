@@ -961,6 +961,10 @@ mod tests {
     fn local_vault_transition_acknowledges_vault_and_chat_generations() {
         let mut current = crate::ui::application::ApplicationGenerations {
             catalogs: 1,
+            proxies: 1,
+            snippets: 1,
+            managed_keys: 1,
+            known_hosts: 1,
             settings: 2,
             vault: 3,
             chat: 4,
@@ -970,6 +974,10 @@ mod tests {
         };
         let incoming = crate::ui::application::ApplicationGenerations {
             catalogs: 10,
+            proxies: 10,
+            snippets: 10,
+            managed_keys: 10,
+            known_hosts: 10,
             settings: 20,
             vault: 30,
             chat: 40,

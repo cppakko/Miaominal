@@ -96,6 +96,18 @@ pub struct SecretStore {
     credentials: CredentialStore,
 }
 
+struct CredentialTimer(&'static str, std::time::Instant);
+impl CredentialTimer {
+    fn start(operation: &'static str) -> Self {
+        Self(operation, std::time::Instant::now())
+    }
+}
+impl Drop for CredentialTimer {
+    fn drop(&mut self) {
+        log::debug!("credential {} elapsed={:?}", self.0, self.1.elapsed());
+    }
+}
+
 impl SecretStore {
     const LOCKED_VAULT_MESSAGE: &'static str = "local vault is locked";
     const REVOKED_VAULT_MESSAGE: &'static str = "local vault session has been revoked";
@@ -181,6 +193,7 @@ impl SecretStore {
     }
 
     pub fn get(&self, profile_id: &str, kind: SecretKind) -> Result<Option<String>> {
+        let _timer = CredentialTimer::start("get");
         let account = self.account(profile_id, kind);
         let value = self
             .credentials
@@ -244,6 +257,7 @@ impl SecretStore {
     }
 
     pub fn set(&self, profile_id: &str, kind: SecretKind, value: &str) -> Result<()> {
+        let _timer = CredentialTimer::start("set");
         let _sync_guard = crate::lock_sync_data();
         let account = self.account(profile_id, kind);
         if kind != SecretKind::ManagedPrivateKey {
@@ -317,6 +331,7 @@ impl SecretStore {
     }
 
     pub fn delete(&self, profile_id: &str, kind: SecretKind) -> Result<()> {
+        let _timer = CredentialTimer::start("delete");
         let _sync_guard = crate::lock_sync_data();
         let account = self.account(profile_id, kind);
         let manifest = if kind == SecretKind::ManagedPrivateKey {

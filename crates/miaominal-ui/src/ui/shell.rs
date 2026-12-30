@@ -15,7 +15,9 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Styled, Subscription, Window, div,
     prelude::*, px, rgb,
 };
-use miaominal_core::profile::{AuthMethod, SessionProfile};
+#[cfg(test)]
+use miaominal_core::profile::AuthMethod;
+use miaominal_core::profile::SessionProfile;
 use miaominal_settings;
 use miaominal_sync::SyncProvider;
 use miaominal_terminal::{

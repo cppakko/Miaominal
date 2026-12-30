@@ -2,7 +2,10 @@ use anyhow::{Result, anyhow, bail};
 use memsafe::Secret;
 use rand::{TryRng, rngs::SysRng};
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use zeroize::Zeroize;
 
 pub const MAX_VAULT_PASSPHRASE_BYTES: usize = 1024;
@@ -14,6 +17,7 @@ pub struct ProtectedPassphrase {
 
 struct ProtectedPassphraseInner {
     len: usize,
+    revoked: AtomicBool,
     secret: Mutex<Option<Secret<MAX_VAULT_PASSPHRASE_BYTES>>>,
     cache_key: Mutex<Option<Secret<32>>>,
 }
@@ -45,6 +49,7 @@ impl ProtectedPassphrase {
         Ok(Self {
             inner: Arc::new(ProtectedPassphraseInner {
                 len,
+                revoked: AtomicBool::new(false),
                 secret: Mutex::new(Some(secret)),
                 cache_key: Mutex::new(Some(cache_key)),
             }),
@@ -63,7 +68,22 @@ impl ProtectedPassphrase {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
 
+    /// Immediately refuse further reads, without waiting for a currently
+    /// running credential transaction. The first caller must finish with
+    /// revoke() on a worker to wipe the protected buffers.
+    pub fn begin_revocation(&self) -> bool {
+        !self.inner.revoked.swap(true, Ordering::AcqRel)
+    }
+
+    fn ensure_active(&self) -> Result<()> {
+        if self.inner.revoked.load(Ordering::Acquire) {
+            bail!("local vault session has been revoked");
+        }
+        Ok(())
+    }
+
     pub fn revoke(&self) {
+        self.begin_revocation();
         let mut secret = match self.inner.secret.lock() {
             Ok(secret) => secret,
             Err(poisoned) => poisoned.into_inner(),
@@ -78,11 +98,13 @@ impl ProtectedPassphrase {
     }
 
     pub(crate) fn with_bytes<T>(&self, operation: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
+        self.ensure_active()?;
         let mut secret = self
             .inner
             .secret
             .lock()
             .map_err(|_| anyhow!("local vault protected-memory lock poisoned"))?;
+        self.ensure_active()?;
         let secret = secret
             .as_mut()
             .ok_or_else(|| anyhow!("local vault session has been revoked"))?;
@@ -97,6 +119,7 @@ impl ProtectedPassphrase {
         &self,
         operation: impl FnOnce(&[u8], &[u8; 32]) -> Result<T>,
     ) -> Result<T> {
+        self.ensure_active()?;
         let mut secret = self
             .inner
             .secret
@@ -107,6 +130,7 @@ impl ProtectedPassphrase {
             .cache_key
             .lock()
             .map_err(|_| anyhow!("local vault protected-memory cache-key lock poisoned"))?;
+        self.ensure_active()?;
         let secret = secret
             .as_mut()
             .ok_or_else(|| anyhow!("local vault session has been revoked"))?;
@@ -187,6 +211,28 @@ mod tests {
 
         assert!(ProtectedPassphrase::try_from_string(accepted).is_ok());
         assert!(ProtectedPassphrase::try_from_string(rejected).is_err());
+    }
+
+    #[test]
+    fn revocation_does_not_wait_for_a_busy_session() {
+        let value = ProtectedPassphrase::try_from_string("test".into()).unwrap();
+        let current = value.clone();
+        let (entered, rx) = std::sync::mpsc::channel();
+        let (resume, wait) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            current.with_session_material(|_, _| {
+                entered.send(())?;
+                wait.recv_timeout(std::time::Duration::from_secs(5))?;
+                Ok(())
+            })
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(value.begin_revocation());
+        assert!(value.with_bytes(|_| Ok(())).is_err());
+        assert!(value.with_session_material(|_, _| Ok(())).is_err());
+        resume.send(()).unwrap();
+        worker.join().unwrap().unwrap();
+        value.revoke();
     }
 
     #[test]

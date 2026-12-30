@@ -852,6 +852,32 @@ impl SettingsController {
         };
 
         let revision = self.overlay_revisions.current("sync-provider-config");
+        // Until the stored credential has actually loaded, an empty input is
+        // not a request to remove it. An explicit replacement is always safe.
+        let blank = match popup.provider {
+            SyncProvider::GithubGist => self
+                .forms
+                .sync_github_token_input
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty(),
+            SyncProvider::WebDav => self
+                .forms
+                .sync_webdav_password_input
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty(),
+            SyncProvider::None => return,
+        };
+        if blank
+            && self.sync_provider_config_has_stored_secret(popup.provider)
+            && self.sync_secret_loaded != Some(revision)
+        {
+            crate::ui::application::persistence::warning("persistence.credential_pending", cx);
+            return;
+        }
         let draft = match popup.provider {
             SyncProvider::GithubGist => {
                 let token = self
@@ -991,7 +1017,7 @@ impl SettingsController {
 
             Ok((
                 result?,
-                SettingsPublication::Sync(sync_engine.config_store.config.clone()),
+                SettingsPublication::Sync(Box::new(sync_engine.config_store.config.clone())),
             ))
         });
         cx.spawn(async move |this,cx|{
@@ -1216,7 +1242,7 @@ impl SettingsController {
 
             Ok((
                 result?,
-                SettingsPublication::Sync(sync_engine.config_store.config.clone()),
+                SettingsPublication::Sync(Box::new(sync_engine.config_store.config.clone())),
             ))
         });
         cx.spawn(async move |this, cx| {

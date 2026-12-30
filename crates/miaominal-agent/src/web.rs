@@ -186,6 +186,32 @@ impl ConfiguredWebSearchProvider {
     }
 }
 
+pub(crate) struct StoredWebSearchProvider {
+    pub config: WebSearchConfig,
+    pub secrets: miaominal_secrets::SecretStore,
+}
+impl WebSearchProvider for StoredWebSearchProvider {
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+    ) -> Pin<Box<dyn Future<Output = AgentResult<Vec<WebSearchResult>>> + Send + 'a>> {
+        Box::pin(async move {
+            let secrets = self.secrets.clone();
+            let key = tokio::task::spawn_blocking(move || {
+                secrets.get("web_search", miaominal_secrets::SecretKind::WebSearchApiKey)
+            })
+            .await
+            .map_err(|_| AgentError::Cancelled)?
+            .map_err(|_| {
+                AgentError::UnsupportedProvider("web search credentials unavailable".into())
+            })?;
+            ConfiguredWebSearchProvider::new(self.config.clone(), key)
+                .search(query)
+                .await
+        })
+    }
+}
+
 impl WebSearchProvider for ConfiguredWebSearchProvider {
     fn search<'a>(
         &'a self,

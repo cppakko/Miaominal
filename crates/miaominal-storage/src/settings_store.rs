@@ -167,9 +167,18 @@ impl SettingsStore {
     }
 
     fn update_inner(&mut self, f: impl FnOnce(&mut AppSettings), publish: bool) -> Result<bool> {
+        let queued = std::time::Instant::now();
         let _sync_guard = miaominal_secrets::lock_sync_data();
+        let sync = std::time::Instant::now();
         let _lock = SettingsFileLock::acquire(&self.settings_file)?;
+        let locked = std::time::Instant::now();
         let latest = self.latest_settings_unlocked()?;
+        log::debug!(
+            "settings sync_lock={:?} file_lock={:?} read={:?}",
+            sync - queued,
+            locked - sync,
+            locked.elapsed()
+        );
         let mut next = latest.clone();
         f(&mut next);
         self.replace_against_latest_unlocked(next, latest, publish)
@@ -283,8 +292,16 @@ pub(crate) fn persist_settings_document_unlocked(
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
+    let start = std::time::Instant::now();
     let serialized = toml::to_string_pretty(settings).context("failed to serialize settings")?;
-    atomic_write(settings_file, serialized)
+    let serialized_at = std::time::Instant::now();
+    let result = atomic_write(settings_file, serialized);
+    log::debug!(
+        "settings serialize={:?} write={:?}",
+        serialized_at - start,
+        serialized_at.elapsed()
+    );
+    result
 }
 
 fn validate_settings(settings: &AppSettings) -> Result<()> {

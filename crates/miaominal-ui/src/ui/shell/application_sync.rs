@@ -41,42 +41,56 @@ impl AppView {
                 .read(cx)
                 .replace_profiles_from_application(snapshot.profiles.clone());
             self.controllers
+                .session
+                .read(cx)
+                .replace_profiles_from_application(snapshot.profiles);
+            self.controllers
+                .forwarding
+                .update(cx, |controller, cx| controller.adopt_catalog(window, cx));
+            self.application_generations.catalogs = snapshot.generations.catalogs;
+        }
+        if snapshot.generations.proxies != self.application_generations.proxies {
+            self.controllers
                 .hosts
                 .read(cx)
                 .replace_proxies_from_application(snapshot.proxies.clone());
             self.controllers
                 .session
                 .read(cx)
-                .replace_profiles_from_application(snapshot.profiles);
-            self.controllers
-                .session
-                .read(cx)
                 .replace_proxies_from_application(snapshot.proxies.clone());
+            self.controllers.settings.update(cx, |controller, cx| {
+                controller.replace_proxies(snapshot.proxies, window, cx)
+            });
+            self.controllers.hosts.update(cx, |controller, cx| {
+                controller.refresh_entry_proxy_select(window, cx)
+            });
+            self.application_generations.proxies = snapshot.generations.proxies;
+        }
+        if snapshot.generations.snippets != self.application_generations.snippets {
             self.controllers
                 .snippets
                 .read(cx)
                 .replace_snippets(snapshot.snippets);
+            self.application_generations.snippets = snapshot.generations.snippets;
+        }
+        if snapshot.generations.known_hosts != self.application_generations.known_hosts {
             self.controllers
                 .trusted_hosts
                 .read(cx)
                 .replace_known_hosts_entries(snapshot.known_hosts_entries);
-            self.controllers.forwarding.update(cx, |controller, cx| {
-                controller.adopt_catalog(window, cx);
-            });
-            self.controllers.settings.update(cx, |controller, cx| {
-                controller.replace_proxies(snapshot.proxies, window, cx);
-            });
+            self.application_generations.known_hosts = snapshot.generations.known_hosts;
+        }
+        if snapshot.generations.managed_keys != self.application_generations.managed_keys {
             self.controllers.keychain.update(cx, |controller, cx| {
-                controller.replace_managed_keys(snapshot.managed_keys, cx);
+                controller.replace_managed_keys(snapshot.managed_keys, cx)
             });
-            let managed_key_options = ManagedKeySelectItem::sorted_items(
+            let options = ManagedKeySelectItem::sorted_items(
                 self.controllers.keychain.read(cx).managed_keys(),
             );
             self.controllers.hosts.update(cx, |controller, cx| {
-                controller.refresh_entry_proxy_select(window, cx);
-                controller.sync_managed_key_select_in_active_window(managed_key_options, None, cx);
+                controller.sync_managed_key_select_in_active_window(options, None, cx)
             });
-            self.application_generations.catalogs = snapshot.generations.catalogs;
+            self.application_generations.managed_keys = snapshot.generations.managed_keys;
         }
 
         if snapshot.generations.settings != self.application_generations.settings {
@@ -92,7 +106,12 @@ impl AppView {
             let next_auto_collect = next_settings.auto_collect_session_monitoring;
             let next_local_hidden_columns = next_settings.local_sftp_hidden_columns.clone();
             let next_remote_hidden_columns = next_settings.remote_sftp_hidden_columns.clone();
-            let changed = miaominal_settings::changed(&previous_settings, next_settings);
+            let theme_changed = previous_settings.theme_id != next_settings.theme_id
+                || previous_settings.seed_color != next_settings.seed_color
+                || previous_settings.terminal_color_scheme != next_settings.terminal_color_scheme;
+            let changed = miaominal_settings::changed(&previous_settings, next_settings)
+                || self.controllers.settings.read(cx).sync_config().provider
+                    != snapshot_sync_engine.config_store.config.provider;
             self.controllers.settings.update(cx, |controller, cx| {
                 if !changed {
                     controller.replace_sync_engine(snapshot_sync_engine.clone());
@@ -125,8 +144,19 @@ impl AppView {
                     );
                 });
             }
-            if changed {
+            if theme_changed {
                 miaominal_settings::sync_component_theme(cx);
+            }
+            if theme_changed
+                || language_changed
+                || previous_settings.window_close_behavior
+                    != self
+                        .controllers
+                        .settings
+                        .read(cx)
+                        .settings()
+                        .window_close_behavior
+            {
                 crate::ui::sync_system_tray(cx);
             }
             self.application_generations.settings = snapshot.generations.settings;
@@ -249,7 +279,9 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let snapshot = application_state(cx).read(cx).snapshot();
+        let snapshot = application_state(cx)
+            .read(cx)
+            .snapshot_since(self.application_generations);
         if active {
             self.ensure_port_forward_prompt_views(&snapshot.port_forwards, cx);
         }

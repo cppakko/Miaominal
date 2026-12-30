@@ -92,6 +92,10 @@ enum AutoSyncCommand {
         settings_store: Box<SettingsStore>,
     },
     SetVaultLocked(bool),
+    Quiesce {
+        ready: tokio::sync::oneshot::Sender<()>,
+        resume: tokio::sync::oneshot::Receiver<()>,
+    },
     Wake,
     Shutdown,
 }
@@ -252,6 +256,18 @@ impl AutoSyncService {
         let _ = self
             .command_tx
             .send(AutoSyncCommand::SetVaultLocked(locked));
+    }
+
+    /// Wait on a blocking worker for any running capability probe or file
+    /// operation to finish. Dropping the sender lets the scheduler continue.
+    pub fn pause_for_storage_change(&self) -> Result<tokio::sync::oneshot::Sender<()>> {
+        let (ready, ack) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        self.command_tx
+            .send(AutoSyncCommand::Quiesce { ready, resume })
+            .map_err(|_| anyhow::anyhow!("sync service stopped"))?;
+        ack.blocking_recv()?;
+        Ok(release)
     }
 
     pub fn wake(&self) {
@@ -1283,6 +1299,11 @@ async fn run_auto_sync_with_cancellation<S: SyncOps>(
                     AutoSyncCommand::Wake => {
                         if task.enabled && !task.vault_locked {
                             task.on_tick().await;
+                        }
+                    }
+                    AutoSyncCommand::Quiesce { ready, resume } => {
+                        if ready.send(()).is_ok() {
+                            let _ = resume.await;
                         }
                     }
                     AutoSyncCommand::Shutdown => break,

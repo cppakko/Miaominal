@@ -39,6 +39,7 @@ use miaominal_core::{
 use miaominal_secrets::{SecretKind, SecretStore};
 use miaominal_services::{ImportedProfilesResult, ProfileService};
 use miaominal_storage::config_store::store::SessionStore;
+#[cfg(test)]
 use std::rc::Rc;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},

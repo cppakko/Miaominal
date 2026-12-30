@@ -723,6 +723,8 @@ pub(in crate::ui) struct SettingsController {
     ai_provider_popup: Option<PendingAiProviderPopupState>,
     web_search_config_popup: Option<PendingWebSearchConfigPopupState>,
     sync_provider_config_popup: Option<PendingSyncProviderConfigPopupState>,
+    secret_requests: std::collections::HashMap<&'static str, u64>,
+    sync_secret_loaded: Option<u64>,
     proxy_saving: bool,
     proxy_config_popup: Option<PendingProxyConfigPopupState>,
     local_vault_passphrase_popup: Option<LocalVaultPassphrasePopupMode>,
@@ -2093,6 +2095,8 @@ impl SettingsController {
             ai_provider_popup: None,
             web_search_config_popup: None,
             sync_provider_config_popup: None,
+            secret_requests: Default::default(),
+            sync_secret_loaded: None,
             proxy_config_popup: None,
             proxy_saving: false,
             local_vault_passphrase_popup: None,
@@ -2791,6 +2795,7 @@ impl SettingsController {
     }
 
     pub(in crate::ui) fn replace_sync_engine(&mut self, sync_engine: SyncEngine) {
+        self.sync.sync_passphrase_configured = sync_engine.config_store.config.has_passphrase;
         self.sync.sync_engine = sync_engine;
     }
 
@@ -2860,7 +2865,7 @@ impl SettingsController {
                 let config = engine.config_store.config;
                 Ok((
                     config.clone(),
-                    crate::ui::contracts::settings::SettingsPublication::Sync(config),
+                    crate::ui::contracts::settings::SettingsPublication::Sync(Box::new(config)),
                 ))
             })
             .on_mut(self, cx, |owner, r, cx| {
@@ -3002,7 +3007,7 @@ impl SettingsController {
                 .as_ref()
                 .is_none_or(|current| !previous.shares_allocation_with(current))
         {
-            previous.revoke();
+            crate::ui::application::persistence::revoke(&self.runtime, previous);
         }
     }
 
@@ -3040,8 +3045,9 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let old = self.settings_store.settings().clone();
+        let provider = self.sync_config().provider;
         self.replace_settings_store(settings_store, cx);
-        self.apply_ssh_network_timeouts();
         self.replace_sync_engine(sync_engine);
         let settings = self.settings_store.settings().clone();
 
@@ -3063,110 +3069,153 @@ impl SettingsController {
             }
         }
 
-        self.forms.language_select.update(cx, |select, cx| {
-            select.set_selected_value(&settings.language, window, cx);
-        });
-        self.forms
-            .last_tab_close_behavior_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.last_tab_close_behavior, window, cx);
+        if old.language != settings.language {
+            self.forms.language_select.update(cx, |select, cx| {
+                select.set_selected_value(&settings.language, window, cx);
             });
-        self.forms
-            .window_close_behavior_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.window_close_behavior, window, cx);
+        }
+        if old.last_tab_close_behavior != settings.last_tab_close_behavior {
+            self.forms
+                .last_tab_close_behavior_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.last_tab_close_behavior, window, cx);
+                });
+        }
+        if old.window_close_behavior != settings.window_close_behavior {
+            self.forms
+                .window_close_behavior_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.window_close_behavior, window, cx);
+                });
+        }
+        if old.local_vault_auto_lock_duration != settings.local_vault_auto_lock_duration {
+            self.forms
+                .local_vault_auto_lock_duration_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.local_vault_auto_lock_duration, window, cx);
+                });
+        }
+        if old.monitor_history_duration != settings.monitor_history_duration {
+            self.forms.monitor_history_select.update(cx, |select, cx| {
+                select.set_selected_value(&settings.monitor_history_duration, window, cx);
             });
-        self.forms
-            .local_vault_auto_lock_duration_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.local_vault_auto_lock_duration, window, cx);
+        }
+        if old.terminal_color_scheme != settings.terminal_color_scheme {
+            self.forms
+                .terminal_color_scheme_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.terminal_color_scheme, window, cx);
+                });
+        }
+        if old.terminal_cursor_style != settings.terminal_cursor_style {
+            self.forms
+                .terminal_cursor_style_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.terminal_cursor_style, window, cx);
+                });
+        }
+        if old.ssh_keepalive_interval_secs != settings.ssh_keepalive_interval_secs {
+            self.forms
+                .ssh_keepalive_interval_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.ssh_keepalive_interval_secs, window, cx);
+                });
+        }
+        if old.ssh_keepalive_max != settings.ssh_keepalive_max {
+            self.forms
+                .ssh_keepalive_max_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.ssh_keepalive_max, window, cx);
+                });
+        }
+        if old.ssh_connect_timeout_secs != settings.ssh_connect_timeout_secs {
+            self.forms
+                .ssh_connect_timeout_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.ssh_connect_timeout_secs, window, cx);
+                });
+        }
+        if old.ssh_keepalive_interval_secs != settings.ssh_keepalive_interval_secs
+            || old.ssh_keepalive_max != settings.ssh_keepalive_max
+            || old.ssh_connect_timeout_secs != settings.ssh_connect_timeout_secs
+        {
+            self.apply_ssh_network_timeouts();
+        }
+        if old.terminal_right_click_behavior != settings.terminal_right_click_behavior {
+            self.forms
+                .terminal_right_click_behavior_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.terminal_right_click_behavior, window, cx);
+                });
+        }
+        if old.open_ssh_integration_mode != settings.open_ssh_integration_mode {
+            self.forms
+                .open_ssh_integration_mode_select
+                .update(cx, |select, cx| {
+                    select.set_selected_value(&settings.open_ssh_integration_mode, window, cx);
+                });
+        }
+        if self.sync_config().provider != provider {
+            self.forms.sync_provider_select.update(cx, |select, cx| {
+                select.set_selected_value(
+                    &self.sync.sync_engine.config_store.config.provider,
+                    window,
+                    cx,
+                );
             });
-        self.forms.monitor_history_select.update(cx, |select, cx| {
-            select.set_selected_value(&settings.monitor_history_duration, window, cx);
-        });
-        self.forms
-            .terminal_color_scheme_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.terminal_color_scheme, window, cx);
+        }
+        if old.ai_providers != settings.ai_providers
+            || old.selected_ai_provider_id != settings.selected_ai_provider_id
+        {
+            let ai_provider_options = ai_provider_select_options(&settings);
+            let selected_ai_provider = settings
+                .selected_ai_provider_id
+                .as_ref()
+                .filter(|selected| {
+                    ai_provider_options
+                        .iter()
+                        .any(|option| option.value() == *selected)
+                })
+                .cloned()
+                .or_else(|| {
+                    ai_provider_options
+                        .first()
+                        .map(|option| option.value().clone())
+                });
+            self.forms.ai_provider_select.update(cx, |select, cx| {
+                select.set_items(ai_provider_options, window, cx);
+                if let Some(selected) = selected_ai_provider.as_ref() {
+                    select.set_selected_value(selected, window, cx);
+                } else {
+                    select.set_selected_index(None, window, cx);
+                }
             });
-        self.forms
-            .terminal_cursor_style_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.terminal_cursor_style, window, cx);
+        }
+        if old.web_search.kind != settings.web_search.kind && self.web_search_config_popup.is_none()
+        {
+            self.forms.web_search_kind_select.update(cx, |select, cx| {
+                select.set_selected_value(&settings.web_search.kind, window, cx);
             });
-        self.forms
-            .ssh_keepalive_interval_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.ssh_keepalive_interval_secs, window, cx);
-            });
-        self.forms
-            .ssh_keepalive_max_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.ssh_keepalive_max, window, cx);
-            });
-        self.forms
-            .ssh_connect_timeout_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.ssh_connect_timeout_secs, window, cx);
-            });
-        self.apply_ssh_network_timeouts();
-        self.forms
-            .terminal_right_click_behavior_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.terminal_right_click_behavior, window, cx);
-            });
-        self.forms
-            .open_ssh_integration_mode_select
-            .update(cx, |select, cx| {
-                select.set_selected_value(&settings.open_ssh_integration_mode, window, cx);
-            });
-        self.forms.sync_provider_select.update(cx, |select, cx| {
-            select.set_selected_value(
-                &self.sync.sync_engine.config_store.config.provider,
+        }
+        if old.font_fallbacks != settings.font_fallbacks {
+            set_input_value(
+                &self.forms.font_fallbacks_input,
+                settings.font_fallbacks.join(", "),
                 window,
                 cx,
             );
-        });
-
-        let ai_provider_options = ai_provider_select_options(&settings);
-        let selected_ai_provider = settings
-            .selected_ai_provider_id
-            .as_ref()
-            .filter(|selected| {
-                ai_provider_options
-                    .iter()
-                    .any(|option| option.value() == *selected)
-            })
-            .cloned()
-            .or_else(|| {
-                ai_provider_options
-                    .first()
-                    .map(|option| option.value().clone())
+        }
+        if old.seed_color != settings.seed_color || old.theme_id != settings.theme_id {
+            let source = miaominal_settings::Theme::from_settings(&settings)
+                .material
+                .source;
+            self.forms.seed_color_picker.update(cx, |picker, cx| {
+                picker.set_value(rgb(source), window, cx);
             });
-        self.forms.ai_provider_select.update(cx, |select, cx| {
-            select.set_items(ai_provider_options, window, cx);
-            if let Some(selected) = selected_ai_provider.as_ref() {
-                select.set_selected_value(selected, window, cx);
-            } else {
-                select.set_selected_index(None, window, cx);
-            }
-        });
-        self.forms.web_search_kind_select.update(cx, |select, cx| {
-            select.set_selected_value(&settings.web_search.kind, window, cx);
-        });
-        set_input_value(
-            &self.forms.font_fallbacks_input,
-            settings.font_fallbacks.join(", "),
-            window,
-            cx,
-        );
-        let source = miaominal_settings::Theme::from_settings(&settings)
-            .material
-            .source;
-        self.forms.seed_color_picker.update(cx, |picker, cx| {
-            picker.set_value(rgb(source), window, cx);
-        });
-        self.sync_ssh_bridge_security_level_select(window, cx);
+        }
+        if old.ssh_bridge != settings.ssh_bridge {
+            self.sync_ssh_bridge_security_level_select(window, cx);
+        }
         cx.notify();
     }
 

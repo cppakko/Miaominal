@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 /// Publishes durable Settings changes independently of the window that submitted them.
 pub(in crate::ui) enum SettingsPublication {
-    Settings(miaominal_storage::SettingsStore),
-    Sync(miaominal_sync::SyncConfig),
+    Settings(Box<miaominal_storage::SettingsStore>),
+    Sync(Box<miaominal_sync::SyncConfig>),
 }
 
 type SettingsPublisher = dyn Fn(&SettingsPublication, &mut App);

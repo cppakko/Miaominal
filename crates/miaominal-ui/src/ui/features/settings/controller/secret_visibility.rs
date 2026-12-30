@@ -175,6 +175,15 @@ impl SettingsController {
             _ => return,
         };
         let revision = self.overlay_revisions.current(key);
+        let serial = self.secret_requests.entry(key).or_default();
+        *serial = serial.wrapping_add(1);
+        let serial = *serial;
+        let web_kind = self
+            .forms
+            .web_search_kind_select
+            .read(cx)
+            .selected_value()
+            .copied();
         let store = self.sync.sync_engine.config_store.clone();
         let secrets = self.secrets.clone();
         let request = target.clone();
@@ -194,6 +203,15 @@ impl SettingsController {
         })
         .in_window(self, window, cx, move |owner, result, window, cx| {
             if owner.local_vault_status == LocalVaultStatus::Locked
+                || owner.secret_requests.get(key) != Some(&serial)
+                || (key == "web-search-config"
+                    && web_kind
+                        != owner
+                            .forms
+                            .web_search_kind_select
+                            .read(cx)
+                            .selected_value()
+                            .copied())
                 || owner.overlay_revisions.current(key) != revision
                 || !owner.secret_reveal_surface_is_active(key)
                 || !input.read(cx).value().is_empty()
@@ -203,6 +221,9 @@ impl SettingsController {
             }
             match result {
                 Ok(mut value) => {
+                    if key == "sync-provider-config" {
+                        owner.sync_secret_loaded = Some(revision);
+                    }
                     set_input_value(&input, std::mem::take(&mut *value), window, cx);
                     if reveal {
                         owner.set_secret_visibility(target, true, true, window, cx);

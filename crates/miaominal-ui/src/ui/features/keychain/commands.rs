@@ -474,7 +474,7 @@ impl KeychainController {
         } else {
             let rt = self.runtime.clone();
             crate::ui::application::persistence::read(cx, move || {
-                Ok(rt.block_on(miaominal_ssh::list_local_agent_identities())?)
+                rt.block_on(miaominal_ssh::list_local_agent_identities())
             })
             .on_mut(self, cx, |owner, result, cx| {
                 owner.managed_keys.clear();

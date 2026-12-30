@@ -454,7 +454,10 @@ impl SettingsController {
                 editor_revision,
             });
 
-            Ok((result?, SettingsPublication::Settings(settings_store)))
+            Ok((
+                result?,
+                SettingsPublication::Settings(Box::new(settings_store)),
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = commit.result().await;

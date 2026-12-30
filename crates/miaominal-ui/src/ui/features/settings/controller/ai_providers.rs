@@ -767,7 +767,10 @@ impl SettingsController {
                 changed,
             });
 
-            Ok((result?, SettingsPublication::Settings(settings_store)))
+            Ok((
+                result?,
+                SettingsPublication::Settings(Box::new(settings_store)),
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = commit.result().await;
@@ -896,6 +899,17 @@ impl SettingsController {
         }
 
         self.ai_provider_api_key_load_in_progress = None;
+        if self.local_vault_status == LocalVaultStatus::Locked
+            || !self
+                .forms
+                .ai_provider_api_key_input
+                .read(cx)
+                .value()
+                .is_empty()
+        {
+            cx.notify();
+            return;
+        }
         match result.api_key {
             Ok(Some(api_key)) => {
                 set_input_value(&self.forms.ai_provider_api_key_input, api_key, window, cx);
@@ -991,7 +1005,7 @@ impl SettingsController {
                 }
                 Ok((
                     (store.clone(), result?),
-                    SettingsPublication::Settings(store),
+                    SettingsPublication::Settings(Box::new(store)),
                 ))
             })
             .in_window(self, window, cx, move |owner, result, window, cx| {
@@ -1276,7 +1290,7 @@ mod tests {
                     let SettingsPublication::Settings(saved) = snapshot else {
                         panic!()
                     };
-                    *store = saved.clone();
+                    *store = saved.as_ref().clone();
                     publication_count.set(publication_count.get() + 1);
                     cx.notify();
                 });

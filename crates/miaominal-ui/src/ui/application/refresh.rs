@@ -18,13 +18,21 @@ impl Refresh {
         }
     }
     pub(super) fn between(mut old: Vec<SessionProfile>, next: &[SessionProfile]) -> Self {
-        if old.len() != next.len() {
-            return Self::all();
-        }
         let mut changes = Self::default();
-        for (a, b) in old.iter_mut().zip(next) {
-            if a.id != b.id || a.kind != b.kind {
-                return Self::all();
+        // Adding/removing a desktop target does not change the generated SSH routes.
+        let mut prior = old
+            .iter_mut()
+            .map(|p| (p.id.clone(), p))
+            .collect::<std::collections::HashMap<_, _>>();
+        for b in next {
+            let Some(a) = prior.remove(&b.id) else {
+                changes.include(b);
+                continue;
+            };
+            if a.kind != b.kind {
+                changes.include(a);
+                changes.include(b);
+                continue;
             }
             a.is_favorite = b.is_favorite;
             a.edit_shortcut = b.edit_shortcut;
@@ -37,19 +45,36 @@ impl Refresh {
             if a == b {
                 continue;
             }
-            if b.is_rdp() {
-                changes.rdp = true
-            } else if b.is_vnc() {
-                changes.vnc = true
-            } else {
-                return Self::all();
-            }
+            changes.include(b);
+        }
+        for a in prior.values() {
+            changes.include(a);
         }
         changes
+    }
+    fn include(&mut self, p: &SessionProfile) {
+        if p.is_rdp() {
+            self.rdp = true;
+        } else if p.is_vnc() {
+            self.vnc = true;
+        } else if p.is_ssh() {
+            *self = Self::all();
+        }
     }
 }
 
 impl ApplicationState {
+    pub(crate) fn retry_open_ssh_projection(&self, cx: &mut Context<Self>) {
+        if !self.persistence.suspended() {
+            self.refresh_connection_catalog_services(
+                Refresh {
+                    ssh: true,
+                    ..Default::default()
+                },
+                cx,
+            )
+        }
+    }
     pub(super) fn refresh_connection_catalog_services(
         &self,
         changes: Refresh,
@@ -88,7 +113,21 @@ impl ApplicationState {
                 },
                 |result, cx| {
                     if result.is_err() {
-                        persistence::warning("persistence.projection", cx)
+                        use crate::ui::components::notifications::*;
+                        publish_app_notification(
+                            AppNotification::new(
+                                AppNotificationTone::Warning,
+                                AppNotificationPriority::High,
+                                i18n::string("persistence.projection"),
+                                String::new(),
+                            )
+                            .stable_id("persistence.projection".to_string())
+                            .structured_action(
+                                AppNotificationAction::RetryOpenSshProjection,
+                                i18n::string("persistence.retry"),
+                            ),
+                            cx,
+                        );
                     }
                     result
                 },
@@ -111,4 +150,18 @@ fn only_routes_and_rules_refresh_services() {
     );
     next.host = "changed".into();
     assert_eq!(Refresh::between(vec![old], &[next]), Refresh::all());
+}
+
+#[test]
+fn desktop_only_insert_and_delete_skip_ssh() {
+    let vnc = SessionProfile::blank_vnc("vnc", 1);
+    let expected = Refresh {
+        vnc: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        Refresh::between(vec![], std::slice::from_ref(&vnc)),
+        expected
+    );
+    assert_eq!(Refresh::between(vec![vnc], &[]), expected);
 }

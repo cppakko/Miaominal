@@ -14,12 +14,11 @@ pub(crate) enum ProfileMutation {
     Shortcut(bool),
     Paths(Vec<String>),
 }
+type MetadataKey = (String, std::mem::Discriminant<ProfileMutation>);
+type PendingValue = (u64, ProfileMutation, Arc<AtomicBool>);
 #[derive(Default)]
 pub(super) struct PendingMetadata {
-    values: HashMap<
-        (String, std::mem::Discriminant<ProfileMutation>),
-        (u64, ProfileMutation, Arc<AtomicBool>),
-    >,
+    values: HashMap<MetadataKey, PendingValue>,
     version: u64,
 }
 impl ProfileMutation {

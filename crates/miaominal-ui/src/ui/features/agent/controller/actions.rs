@@ -980,12 +980,13 @@ impl AgentController {
             .into_iter()
             .find(|provider| provider.id == provider_id && provider.enabled)
             .ok_or_else(|| i18n::string("workspace.panel.agent.provider_missing"))?;
-        let api_key = self
-            .resolve_ai_provider_api_key(&provider)
-            .map_err(|error| error.to_string())?;
         let profile =
-            ModelProfile::from_provider(&provider, api_key).map_err(|error| error.to_string())?;
-        client_for(profile).map_err(|error| error.to_string())
+            ModelProfile::from_provider(&provider, String::new()).map_err(|e| e.to_string())?;
+        Ok(Arc::new(StoredModel {
+            capabilities: miaominal_agent::model::model_capabilities(&profile),
+            provider,
+            secrets: self.secrets(),
+        }))
     }
 
     fn prepare_turn(
@@ -1152,13 +1153,7 @@ impl AgentController {
             );
         let web_search_config = self.settings().web_search;
         if web_search_config.enabled {
-            let web_search_api_key = secrets
-                .get("web_search", SecretKind::WebSearchApiKey)
-                .unwrap_or_else(|error| {
-                    log::warn!("failed to load web search API key: {error:?}");
-                    None
-                });
-            channel = channel.with_web_search_config(web_search_config, web_search_api_key);
+            channel = channel.with_stored_web_search_config(web_search_config);
         }
         channel
     }
@@ -1293,9 +1288,38 @@ impl AgentController {
             .collect();
         resolved
     }
+}
 
-    fn resolve_ai_provider_api_key(&self, provider: &AiProviderConfig) -> anyhow::Result<String> {
-        resolve_provider_api_key(provider, &self.secrets())
+// Resolve credentials on the engine runtime. A retained turn must not retain
+// an unlocked client after the associated vault session has been revoked.
+struct StoredModel {
+    capabilities: miaominal_agent::model::ModelCapabilities,
+    provider: AiProviderConfig,
+    secrets: miaominal_secrets::SecretStore,
+}
+impl ModelClient for StoredModel {
+    fn capabilities(&self) -> miaominal_agent::model::ModelCapabilities {
+        self.capabilities
+    }
+    fn stream(
+        &self,
+        request: miaominal_agent::model::ModelRequest,
+    ) -> futures::future::BoxFuture<
+        '_,
+        miaominal_agent::AgentResult<miaominal_agent::model::ModelEventStream>,
+    > {
+        let provider = self.provider.clone();
+        let secrets = self.secrets.clone();
+        Box::pin(async move {
+            let client = tokio::task::spawn_blocking(move || {
+                let key = resolve_provider_api_key(&provider, &secrets)
+                    .map_err(|e| miaominal_agent::AgentError::UnsupportedProvider(e.to_string()))?;
+                client_for(ModelProfile::from_provider(&provider, key)?)
+            })
+            .await
+            .map_err(|_| miaominal_agent::AgentError::Cancelled)??;
+            client.stream(request).await
+        })
     }
 }
 

@@ -2,7 +2,13 @@
 //! Never copy an entire window's (possibly stale) preferences over the disk document.
 use super::*;
 use miaominal_settings::AppSettings;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 type Assignment = Arc<dyn Fn(&mut AppSettings) + Send + Sync>;
 #[derive(Default, Clone)]
@@ -99,37 +105,74 @@ impl SettingsPatch {
             assign(settings)
         }
     }
-    fn delay(&self) -> Duration {
-        Duration::from_millis(
-            self.0
-                .iter()
-                .map(|(key, _)| match key.as_str() {
-                    "font_fallbacks" => 300,
-                    "seed_color" | "local_sftp_hidden_columns" | "remote_sftp_hidden_columns" => {
-                        200
-                    }
-                    "interface_font_size" | "terminal_font_size" | "line_height" => 150,
-                    _ => 0,
-                })
-                .max()
-                .unwrap_or_default(),
-        )
-    }
 }
+
+fn debounce_delay(field: &str) -> Duration {
+    Duration::from_millis(match field {
+        "font_fallbacks" => 300,
+        "seed_color" | "local_sftp_hidden_columns" | "remote_sftp_hidden_columns" => 200,
+        "interface_font_size" | "terminal_font_size" | "line_height" => 150,
+        _ => 0,
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Preferences {
     pending: SettingsPatch,
-    sent: std::collections::VecDeque<SettingsPatch>,
-    first: Option<Instant>,
+    sent: std::collections::VecDeque<(SettingsPatch, Arc<AtomicBool>)>,
+    // Each field has its own (maximum deadline, quiet-period deadline). An
+    // unrelated toggle must neither postpone nor force a font edit.
+    deadlines: std::collections::HashMap<String, (Instant, Instant)>,
     timer: Option<gpui_kit::Task<()>>,
     failed: SettingsPatch,
 }
 impl Preferences {
+    fn stage(&mut self, patch: SettingsPatch, now: Instant) {
+        for (key, _) in &patch.0 {
+            let (limit, due) = self
+                .deadlines
+                .entry(key.clone())
+                .or_insert((now + Duration::from_secs(1), now));
+            *due = (*limit).min(now + debounce_delay(key));
+        }
+        self.failed
+            .0
+            .retain(|(k, _)| !patch.0.iter().any(|(key, _)| key == k));
+        self.pending.merge(patch);
+    }
+
+    fn take_due(&mut self, now: Instant) -> SettingsPatch {
+        let (due, pending) = std::mem::take(&mut self.pending.0)
+            .into_iter()
+            .partition(|(key, _)| self.deadlines[key].1 <= now);
+        self.pending.0 = pending;
+        self.deadlines.retain(|_, (_, due)| *due > now);
+        SettingsPatch(due)
+    }
+
+    fn schedule(&mut self, cx: &mut Context<ApplicationState>) {
+        self.timer = None;
+        let Some(deadline) = self.deadlines.values().map(|(_, due)| *due).min() else {
+            return;
+        };
+        self.timer = Some(cx.spawn(async move |this, cx| {
+            let delay = deadline.saturating_duration_since(Instant::now());
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let _ = this.update(cx, |app, cx| {
+                let due = app.preferences.take_due(Instant::now().max(deadline));
+                app.preferences.schedule(cx);
+                app.submit_preferences(due, cx);
+            });
+        }));
+    }
+
     pub(super) fn effective(&self, committed: &SettingsStore) -> SettingsStore {
         let mut store = committed.clone();
         if !self.sent.is_empty() || !self.pending.0.is_empty() {
             store.preview(|s| {
-                for patch in &self.sent {
+                for (patch, _) in &self.sent {
                     patch.apply(s)
                 }
                 self.pending.apply(s)
@@ -158,9 +201,9 @@ pub(crate) fn change(
         .map(|a| a.0.clone())
     else {
         // Standalone views (without a shell) still use the GPUI background executor.
+        let mut writer = store.clone();
         store.preview(|s| patch.apply(s));
         miaominal_settings::install(store.settings().clone());
-        let mut writer = store.clone();
         if !cx.has_global::<StandaloneWrites>() {
             cx.set_global(StandaloneWrites::default());
         }
@@ -180,21 +223,9 @@ pub(crate) fn change(
         if app.persistence.suspended() {
             return false;
         }
-        let delay = patch.delay();
         let prefs = &mut app.preferences;
-        prefs
-            .failed
-            .0
-            .retain(|(k, _)| !patch.0.iter().any(|(key, _)| key == k));
-        prefs.pending.merge(patch);
-        let elapsed = prefs.first.get_or_insert_with(Instant::now).elapsed();
-        let delay = delay.min(Duration::from_secs(1).saturating_sub(elapsed));
-        prefs.timer = Some(cx.spawn(async move |this, cx| {
-            if !delay.is_zero() {
-                cx.background_executor().timer(delay).await;
-            }
-            let _ = this.update(cx, |app, cx| app.flush_preferences(cx));
-        }));
+        prefs.stage(patch, Instant::now());
+        prefs.schedule(cx);
         *store = prefs.effective(&app.settings_store);
         miaominal_settings::install(store.settings().clone());
         app.generations.settings = next_generation(app.generations.settings);
@@ -213,30 +244,50 @@ pub(crate) fn flush(cx: &mut App) {
 impl ApplicationState {
     pub(super) fn flush_preferences(&mut self, cx: &mut Context<Self>) {
         self.preferences.timer = None;
-        self.preferences.first = None;
+        self.preferences.deadlines.clear();
         let patch = std::mem::take(&mut self.preferences.pending);
+        self.submit_preferences(patch, cx);
+    }
+    fn submit_preferences(&mut self, patch: SettingsPatch, cx: &mut Context<Self>) {
         if patch.0.is_empty() {
             return;
         }
-        self.preferences.sent.push_back(patch.clone());
+        // A later assignment may replace a whole queued patch. Partial overlap
+        // must still commit the other fields in their original order.
+        for (older, superseded) in &self.preferences.sent {
+            if older
+                .0
+                .iter()
+                .all(|(key, _)| patch.0.iter().any(|(k, _)| k == key))
+            {
+                superseded.store(true, Ordering::Release);
+            }
+        }
+        let superseded = Arc::new(AtomicBool::new(false));
+        self.preferences
+            .sent
+            .push_back((patch.clone(), superseded.clone()));
         let mut store = self.settings_store.clone();
         let state = cx.entity().downgrade();
         self.persistence.submit(
             cx,
             false,
             move || {
+                if superseded.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
                 store.update_unpublished(|s| patch.apply(s))?;
-                Ok(store)
+                Ok(Some(store))
             },
             move |result, cx| {
                 state.update(cx, move |app, cx| {
                     let before = app.preferences.effective(&app.settings_store);
-                    let mut submitted = app
+                    let (mut submitted, _) = app
                         .preferences
                         .sent
                         .pop_front()
                         .expect("ordered preference completion");
-                    if let Ok(store) = &result {
+                    if let Ok(Some(store)) = &result {
                         let lock_changed =
                             app.settings_store.settings().local_vault_auto_lock_duration
                                 != store.settings().local_vault_auto_lock_duration;
@@ -247,16 +298,33 @@ impl ApplicationState {
                         if let Some(auto) = &app.auto_sync {
                             auto.set_settings_store(store.clone());
                         }
-                    } else {
+                    } else if result.is_err() {
                         submitted.0.retain(|(k, _)| {
                             !app.preferences
                                 .sent
                                 .iter()
+                                .map(|(p, _)| p)
                                 .chain([&app.preferences.pending])
                                 .any(|p| p.0.iter().any(|(key, _)| key == k))
                         });
-                        app.preferences.failed.merge(submitted);
-                        persistence::warning("persistence.failed", cx);
+                        if !submitted.0.is_empty() {
+                            use crate::ui::components::notifications::*;
+                            app.preferences.failed.merge(submitted);
+                            publish_app_notification(
+                                AppNotification::new(
+                                    AppNotificationTone::Warning,
+                                    AppNotificationPriority::High,
+                                    i18n::string("persistence.failed"),
+                                    String::new(),
+                                )
+                                .stable_id("persistence.preferences".to_string())
+                                .structured_action(
+                                    AppNotificationAction::RetryPreferences,
+                                    i18n::string("persistence.retry"),
+                                ),
+                                cx,
+                            );
+                        }
                     }
                     let effective = app.preferences.effective(&app.settings_store);
                     if miaominal_settings::changed(before.settings(), effective.settings()) {
@@ -273,6 +341,9 @@ impl ApplicationState {
         !self.preferences.failed.0.is_empty()
     }
     pub(crate) fn retry_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.persistence.suspended() || !self.preferences_failed() {
+            return;
+        }
         let failed = std::mem::take(&mut self.preferences.failed);
         self.preferences.pending.merge(failed);
         self.flush_preferences(cx);
@@ -282,6 +353,33 @@ impl ApplicationState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn immediate_fields_do_not_reset_the_debounce_or_starve_continuous_edits() {
+        let mut prefs = Preferences::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let base = AppSettings::default();
+        let mut font = base.clone();
+        font.font_fallbacks = vec!["A".into()];
+        let mut toggle = base.clone();
+        toggle.embed_rdp = Some(true);
+        prefs.stage(SettingsPatch::between(&base, &font), start);
+        prefs.stage(SettingsPatch::between(&base, &toggle), at(40));
+        let due = prefs.take_due(at(40));
+        assert_eq!(due.0.len(), 1);
+        assert_eq!(due.0[0].0, "embed_rdp");
+        for ms in [200, 400, 600, 800, 990] {
+            assert!(prefs.take_due(at(ms)).0.is_empty());
+            font.font_fallbacks = vec![ms.to_string()];
+            prefs.stage(SettingsPatch::between(&base, &font), at(ms));
+        }
+        let mut saved = base;
+        prefs.take_due(at(1000)).apply(&mut saved);
+        assert_eq!(saved.font_fallbacks, ["990"]);
+        assert!(prefs.deadlines.is_empty());
+        assert!(prefs.pending.0.is_empty());
+    }
+
     #[test]
     fn pending_updates_rebase_and_coalesce_by_field() {
         let base = AppSettings::default();
@@ -293,7 +391,7 @@ mod tests {
             pending.merge(SettingsPatch::between(&old, &ui));
         }
         assert_eq!(pending.0.len(), 1);
-        assert_eq!(pending.delay(), Duration::from_millis(300));
+        assert_eq!(debounce_delay(&pending.0[0].0), Duration::from_millis(300));
         let mut disk = base;
         disk.terminal_font_size = 21.;
         pending.apply(&mut disk);

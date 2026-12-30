@@ -42,6 +42,10 @@ use runtime_persistence::PendingRuntimePersistence;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ApplicationGenerations {
     pub(crate) catalogs: u64,
+    pub(crate) proxies: u64,
+    pub(crate) snippets: u64,
+    pub(crate) managed_keys: u64,
+    pub(crate) known_hosts: u64,
     pub(crate) settings: u64,
     pub(crate) vault: u64,
     pub(crate) chat: u64,
@@ -377,6 +381,10 @@ impl ApplicationState {
             last_capability_notice_id: None,
             generations: ApplicationGenerations {
                 catalogs: 1,
+                proxies: 1,
+                snippets: 1,
+                managed_keys: 1,
+                known_hosts: 1,
                 settings: 1,
                 vault: 1,
                 chat: 1,
@@ -396,7 +404,7 @@ impl ApplicationState {
         }
         self.persistence.invalidate_data();
         if let Some(passphrase) = self.session_passphrase.take() {
-            passphrase.revoke();
+            persistence::revoke(&self.services.runtime, passphrase);
         }
         let mut replacement = Self::from_data(data);
         replacement.persistence = self.persistence.clone();
@@ -414,17 +422,50 @@ impl ApplicationState {
     }
 
     pub(crate) fn snapshot(&self) -> ApplicationBootstrapSnapshot {
+        self.snapshot_since(ApplicationGenerations::default())
+    }
+
+    /// Window observers consume each collection only when its generation changed.
+    /// Ordinary settings events must not clone the entire host and snippet catalogs.
+    pub(crate) fn snapshot_since(
+        &self,
+        seen: ApplicationGenerations,
+    ) -> ApplicationBootstrapSnapshot {
         ApplicationBootstrapSnapshot {
             services: self.services.clone(),
             settings_store: self.preferences.effective(&self.settings_store),
-            profiles: self.preview_profiles(),
-            proxies: self.catalog.proxies(),
+            profiles: if seen.catalogs != self.generations.catalogs {
+                self.preview_profiles()
+            } else {
+                Vec::new()
+            },
+            proxies: if seen.proxies != self.generations.proxies {
+                self.catalog.proxies()
+            } else {
+                Vec::new()
+            },
             selected_profile: self.selected_profile,
-            known_hosts_entries: self.known_hosts_entries.clone(),
-            snippets: self.snippets.clone(),
-            managed_keys: self.managed_keys.clone(),
+            known_hosts_entries: if seen.known_hosts != self.generations.known_hosts {
+                self.known_hosts_entries.clone()
+            } else {
+                Vec::new()
+            },
+            snippets: if seen.snippets != self.generations.snippets {
+                self.snippets.clone()
+            } else {
+                Vec::new()
+            },
+            managed_keys: if seen.managed_keys != self.generations.managed_keys {
+                self.managed_keys.clone()
+            } else {
+                Vec::new()
+            },
             chat_service: self.chat_service.clone(),
-            chat_sessions: self.chat_sessions.clone(),
+            chat_sessions: if seen.chat != self.generations.chat {
+                self.chat_sessions.clone()
+            } else {
+                Vec::new()
+            },
             chat_status_message: self.chat_status_message.clone(),
             status_message: self.status_message.clone(),
             vault: ApplicationVaultSnapshot {
@@ -468,7 +509,7 @@ impl ApplicationState {
             return;
         }
         self.snippets = snippets;
-        self.generations.catalogs = next_generation(self.generations.catalogs);
+        self.generations.snippets = next_generation(self.generations.snippets);
         cx.notify();
     }
 
@@ -527,7 +568,7 @@ impl ApplicationState {
             return;
         }
         self.known_hosts_entries = entries;
-        self.generations.catalogs = next_generation(self.generations.catalogs);
+        self.generations.known_hosts = next_generation(self.generations.known_hosts);
         cx.notify();
     }
 
@@ -555,7 +596,7 @@ impl ApplicationState {
         self.sync_engine = sync_engine;
         self.generations.settings = next_generation(self.generations.settings);
         if proxies_changed {
-            self.generations.catalogs = next_generation(self.generations.catalogs);
+            self.generations.proxies = next_generation(self.generations.proxies);
             self.refresh_connection_catalog_services(Refresh::all(), cx);
         }
         if auto_lock_duration_changed {
@@ -579,7 +620,7 @@ impl ApplicationState {
             return;
         }
         self.managed_keys = managed_keys;
-        self.generations.catalogs = next_generation(self.generations.catalogs);
+        self.generations.managed_keys = next_generation(self.generations.managed_keys);
         cx.notify();
     }
 
@@ -590,7 +631,7 @@ impl ApplicationState {
     ) {
         if self.catalog.set_proxies(proxies) {
             self.refresh_connection_catalog_services(Refresh::all(), cx);
-            self.generations.catalogs = next_generation(self.generations.catalogs);
+            self.generations.proxies = next_generation(self.generations.proxies);
             cx.notify();
         }
     }
@@ -623,7 +664,7 @@ impl ApplicationState {
             let _ = application.update(cx, |app, cx| match snapshot {
                 SettingsPublication::Settings(store) => {
                     app.publish_settings(
-                        store.clone(),
+                        store.as_ref().clone(),
                         app.catalog.proxies(),
                         app.sync_engine.clone(),
                         cx,
@@ -640,7 +681,7 @@ impl ApplicationState {
                         >= app.sync_engine.config_store.config.config_revision =>
                 {
                     let mut engine = app.sync_engine.clone();
-                    engine.config_store.adopt(config.clone());
+                    engine.config_store.adopt(config.as_ref().clone());
                     app.publish_settings(
                         app.settings_store.clone(),
                         app.catalog.proxies(),
@@ -678,7 +719,7 @@ impl ApplicationState {
         if let Some(config) = &snapshot.updated_config
             && config.config_revision >= self.sync_engine.config_store.config.config_revision
         {
-            self.sync_engine.config_store.config = config.clone();
+            self.sync_engine.config_store.adopt(config.clone());
         }
         if let Some(id) =
             newly_observed_capability_notice(&snapshot, &mut self.last_capability_notice_id)
@@ -741,11 +782,17 @@ impl ApplicationState {
                 cx,
             );
         }
-        self.auto_sync_snapshot = snapshot.clone();
+
         if let Some(result) =
             newly_observed_auto_sync_result(&snapshot, &mut self.last_applied_auto_sync_result_id)
         {
             self.apply_sync_task_data(result, cx);
+        }
+        // The reload payload has been scheduled for reconciliation. Do not
+        // retain its full catalog in every window's sync status.
+        self.auto_sync_snapshot = snapshot;
+        if let Some(result) = &mut self.auto_sync_snapshot.last_result {
+            result.reload = None;
         }
         self.generations.auto_sync = next_generation(self.generations.auto_sync);
         cx.notify();
@@ -933,7 +980,7 @@ impl ApplicationState {
                 .as_ref()
                 .is_none_or(|new| !old.shares_allocation_with(new))
         {
-            old.revoke();
+            persistence::revoke(&self.services.runtime, old);
         }
         self.session_passphrase = session_passphrase;
         self.last_vault_lock_was_automatic = next_status == ApplicationVaultStatus::Locked
@@ -1310,6 +1357,10 @@ fn next_generation(current: u64) -> u64 {
 fn generations_after_reload(current: ApplicationGenerations) -> ApplicationGenerations {
     ApplicationGenerations {
         catalogs: next_generation(current.catalogs),
+        proxies: next_generation(current.proxies),
+        snippets: next_generation(current.snippets),
+        managed_keys: next_generation(current.managed_keys),
+        known_hosts: next_generation(current.known_hosts),
         settings: next_generation(current.settings),
         vault: next_generation(current.vault),
         chat: next_generation(current.chat),
@@ -1848,6 +1899,10 @@ mod tests {
     fn reload_advances_every_application_generation() {
         let current = ApplicationGenerations {
             catalogs: 10,
+            proxies: 10,
+            snippets: 10,
+            managed_keys: 10,
+            known_hosts: 10,
             settings: 20,
             vault: 30,
             chat: 40,
@@ -1860,6 +1915,10 @@ mod tests {
             generations_after_reload(current),
             ApplicationGenerations {
                 catalogs: 11,
+                proxies: 11,
+                snippets: 11,
+                managed_keys: 11,
+                known_hosts: 11,
                 settings: 21,
                 vault: 31,
                 chat: 41,

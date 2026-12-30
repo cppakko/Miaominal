@@ -39,6 +39,8 @@ fn isolated_vnc_workspace(cx: &mut TestAppContext) {
         );
         return;
     }
+    // This integration test receives real Tokio completion notifications.
+    cx.executor().allow_parking();
     let directory = tempfile::tempdir().unwrap();
     miaominal_paths::initialize_embedded_runtime(
         directory.path().join("data"),
@@ -122,6 +124,24 @@ fn isolated_vnc_workspace(cx: &mut TestAppContext) {
         .unwrap()
     });
     tick(&runtime, cx);
+    // Recording a successful connection is a durable background transaction.
+    // Pump the UI until publication, without assuming a particular disk speed.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while cx.update(|cx| {
+        application_state(cx)
+            .read(cx)
+            .catalog_query()
+            .profile(&saved.id)
+            .unwrap()
+            .last_connected_at
+            .is_none()
+    }) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "VNC connection time was not published"
+        );
+        tick(&runtime, cx);
+    }
     let second = cx
         .update_window(handle, |_, window, cx| {
             window.render_frame(cx);

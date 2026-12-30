@@ -7,7 +7,10 @@ use gpui_kit::Window;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::sync::{Semaphore, oneshot};
 
@@ -24,7 +27,7 @@ struct Queue {
     running: Cell<bool>,
     exclusive: Cell<bool>,
     serial: Cell<CommitId>,
-    epoch: Cell<PersistenceEpoch>,
+    epoch: Arc<AtomicU64>,
     generation: Cell<u64>,
     pub(super) closing: Cell<bool>,
     errors: Cell<u64>,
@@ -129,7 +132,7 @@ impl PersistenceCoordinator {
             running: Cell::new(false),
             exclusive: Cell::new(false),
             serial: Cell::new(0),
-            epoch: Cell::new(0),
+            epoch: Arc::default(),
             generation: Cell::new(0),
             closing: Cell::new(false),
             errors: Cell::new(0),
@@ -154,8 +157,8 @@ impl PersistenceCoordinator {
     pub fn errors(&self) -> u64 {
         self.0.errors.get()
     }
-    pub fn epoch(&self) -> u64 {
-        self.0.epoch.get()
+    pub fn epoch(&self) -> PersistenceEpoch {
+        self.0.epoch.load(Ordering::Acquire)
     }
     pub fn invalidate_data(&self) {
         self.invalidate_credentials();
@@ -164,7 +167,7 @@ impl PersistenceCoordinator {
             .set(self.0.generation.get().wrapping_add(1));
     }
     pub fn invalidate_credentials(&self) {
-        self.0.epoch.set(self.0.epoch.get().wrapping_add(1))
+        self.0.epoch.fetch_add(1, Ordering::AcqRel);
     }
     fn advance(&self, cx: &mut App) {
         let next = self.0.pending.borrow_mut().pop_front();
@@ -196,7 +199,7 @@ impl PersistenceCoordinator {
         operation: impl FnOnce() -> Result<T> + Send + 'static,
         publish: impl FnOnce(Result<T>, &mut App) -> Result<U> + 'static,
     ) -> Commit<U> {
-        let epoch = self.0.epoch.get();
+        let epoch = self.epoch();
         let generation = self.0.generation.get();
         let id = self.0.serial.get().wrapping_add(1);
         self.0.serial.set(id);
@@ -204,10 +207,11 @@ impl PersistenceCoordinator {
         let (send, receive) = oneshot::channel();
         let queued = Instant::now();
         self.0.pending.borrow_mut().push_back(Box::new(move |cx| {
-            let stale =
-                generation != queue.0.generation.get() || sensitive && epoch != queue.0.epoch.get();
+            let stale = generation != queue.0.generation.get();
+            let active = queue.0.epoch.clone();
             let worker = queue.0.runtime.spawn_blocking(move || {
-                if stale {
+                // Tokio may queue the closure after the foreground has dispatched it.
+                if stale || sensitive && epoch != active.load(Ordering::Acquire) {
                     anyhow::bail!("credential context changed")
                 }
                 let start = Instant::now();
@@ -226,7 +230,9 @@ impl PersistenceCoordinator {
                     .and_then(|x| x);
                 cx.update(move |cx| {
                     let start = Instant::now();
-                    let result = if sensitive && queue.epoch() != epoch {
+                    let result = if generation != queue.0.generation.get()
+                        || sensitive && queue.epoch() != epoch
+                    {
                         Err(anyhow!("credential context changed"))
                     } else {
                         result
@@ -282,23 +288,44 @@ pub(crate) fn read<T: Send + 'static>(
         let task = cx.background_executor().spawn(async move { operation() });
         return Commit(task.boxed_local());
     };
-    let epoch = queue.0.epoch.get();
-    Commit(
-        async move {
-            let _permit = queue.0.reads.acquire().await?;
-            anyhow::ensure!(!queue.0.exclusive.get(), "credential context changing");
-            anyhow::ensure!(epoch == queue.0.epoch.get(), "credential context changed");
-            let r = queue
-                .0
-                .runtime
-                .spawn_blocking(operation)
-                .await
-                .map_err(|_| anyhow!("read worker stopped"))?;
-            anyhow::ensure!(epoch == queue.0.epoch.get(), "credential context changed");
-            r
-        }
-        .boxed_local(),
-    )
+    queue.read(operation)
+}
+
+impl PersistenceCoordinator {
+    fn read<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Commit<T> {
+        let queue = self.clone();
+        let epoch = queue.epoch();
+        Commit(
+            async move {
+                let permit = queue.0.reads.clone().acquire_owned().await?;
+                anyhow::ensure!(!queue.0.exclusive.get(), "credential context changing");
+                let active = queue.0.epoch.clone();
+                let r = queue
+                    .0
+                    .runtime
+                    .spawn_blocking(move || {
+                        // Cancelling the window's receiver cannot cancel a running blocking job.
+                        let _permit = permit;
+                        anyhow::ensure!(
+                            epoch == active.load(Ordering::Acquire),
+                            "credential context changed"
+                        );
+                        operation()
+                    })
+                    .await
+                    .map_err(|_| anyhow!("read worker stopped"))?;
+                anyhow::ensure!(
+                    epoch == queue.epoch() && !queue.0.exclusive.get(),
+                    "credential context changed"
+                );
+                r
+            }
+            .boxed_local(),
+        )
+    }
 }
 
 pub(crate) fn warning(key: &str, cx: &mut App) {
@@ -316,59 +343,7 @@ pub(crate) fn warning(key: &str, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui_kit::TestAppContext;
-    use std::time::Duration;
-
-    #[gpui_kit::test]
-    fn blocked_writer_does_not_block_ui_and_publication_is_ordered(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let q = PersistenceCoordinator::new(rt.handle().clone());
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let (tx, rx) = std::sync::mpsc::channel();
-        cx.update(|cx| {
-            let seen = events.clone();
-            q.submit(
-                cx,
-                false,
-                move || {
-                    rx.recv_timeout(Duration::from_secs(5))?;
-                    Ok(1)
-                },
-                move |r, _| {
-                    seen.borrow_mut().push(r?);
-                    Ok(())
-                },
-            );
-            let seen = events.clone();
-            q.submit(
-                cx,
-                true,
-                || Ok(2),
-                move |r, _| {
-                    assert!(r.is_err());
-                    seen.borrow_mut().push(2);
-                    r
-                },
-            );
-            q.invalidate_credentials();
-        });
-        cx.run_until_parked();
-        cx.update(|_| events.borrow_mut().push(0));
-        assert_eq!(*events.borrow(), [0]);
-        tx.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while q.busy() {
-            cx.run_until_parked();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(*events.borrow(), [0, 1, 2]);
-        assert_eq!(q.errors(), 1);
-    }
-}
+mod tests;
 
 /// Standalone controller harnesses have no ApplicationState.
 pub(crate) fn write<T: Send + 'static>(
@@ -440,8 +415,13 @@ pub(crate) fn sync_source(
     };
     let app = state.0.read(cx);
     anyhow::ensure!(
-        Some(app.persistence.epoch()) == epoch && !app.persistence.closing(),
+        Some(app.persistence.epoch()) == epoch && !app.persistence.suspended(),
         "sync cancelled"
+    );
+    anyhow::ensure!(
+        !app.preferences_failed(),
+        "{}",
+        i18n::string("persistence.failed")
     );
     Ok((app.sync_engine.clone(), app.settings_store.clone()))
 }
@@ -490,6 +470,7 @@ pub(crate) fn exclusive<T: Send + 'static>(
     let entity = application_state(cx);
     let state = entity.read(cx);
     let services = state.services.clone();
+    let scheduler = state.auto_sync.clone();
     if let Some(sync) = &state.auto_sync {
         sync.set_vault_locked(true);
     }
@@ -501,6 +482,9 @@ pub(crate) fn exclusive<T: Send + 'static>(
         cx,
         true,
         move || {
+            let _paused = scheduler
+                .map(|service| service.pause_for_storage_change())
+                .transpose()?;
             SyncService::with_sync_paused(|| {
                 let _guard = miaominal_secrets::lock_sync_data();
                 work(Some(services))
@@ -536,5 +520,11 @@ pub(crate) fn publish_transition(
         entity.update(cx, |app, cx| {
             app.commit_local_vault_transition(transition.clone(), cx)
         });
+    }
+}
+
+pub(crate) fn revoke(runtime: &TokioHandle, passphrase: ProtectedPassphrase) {
+    if passphrase.begin_revocation() {
+        runtime.spawn_blocking(move || passphrase.revoke());
     }
 }

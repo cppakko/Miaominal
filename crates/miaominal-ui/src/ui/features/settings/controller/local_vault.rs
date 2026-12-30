@@ -878,6 +878,8 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.secret_requests.clear();
+        self.sync_secret_loaded = None;
         self.ai_provider_api_key_load_tasks.clear();
         self.ai_provider_api_key_load_in_progress = None;
         for input in [
@@ -1094,6 +1096,52 @@ impl SettingsController {
     }
 }
 
+pub(super) struct VaultIds {
+    pub(super) sessions: Vec<String>,
+    pub(super) keys: Vec<String>,
+    pub(super) providers: Vec<String>,
+    pub(super) proxies: Vec<String>,
+}
+impl VaultIds {
+    pub(super) fn new(
+        controller: &SettingsController,
+        sessions: Vec<String>,
+        keys: Vec<String>,
+        providers: Vec<String>,
+    ) -> Self {
+        Self {
+            sessions,
+            keys,
+            providers,
+            proxies: controller.proxies.iter().map(|p| p.id.clone()).collect(),
+        }
+    }
+    pub(super) fn refresh(
+        &mut self,
+        services: Option<miaominal_services::AppServices>,
+        store: &SettingsStore,
+    ) -> anyhow::Result<()> {
+        if let Some(s) = services {
+            if let Some(files) = s.session_store {
+                self.sessions = files.load(&s.secrets)?.into_iter().map(|v| v.id).collect();
+            }
+            if let Some(files) = s.keychain_store {
+                self.keys = files.load()?.into_iter().map(|v| v.id).collect();
+            }
+            if let Some(files) = s.proxy_store {
+                self.proxies = files.load(&s.secrets)?.into_iter().map(|v| v.id).collect();
+            }
+            self.providers = store
+                .settings()
+                .ai_providers
+                .iter()
+                .map(|v| v.id.clone())
+                .collect();
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SettingsController, local_vault_passphrase_too_long};
@@ -1157,51 +1205,5 @@ mod tests {
             message,
             "The current local secrets vault passphrase is incorrect."
         );
-    }
-}
-
-pub(super) struct VaultIds {
-    pub(super) sessions: Vec<String>,
-    pub(super) keys: Vec<String>,
-    pub(super) providers: Vec<String>,
-    pub(super) proxies: Vec<String>,
-}
-impl VaultIds {
-    pub(super) fn new(
-        controller: &SettingsController,
-        sessions: Vec<String>,
-        keys: Vec<String>,
-        providers: Vec<String>,
-    ) -> Self {
-        Self {
-            sessions,
-            keys,
-            providers,
-            proxies: controller.proxies.iter().map(|p| p.id.clone()).collect(),
-        }
-    }
-    pub(super) fn refresh(
-        &mut self,
-        services: Option<miaominal_services::AppServices>,
-        store: &SettingsStore,
-    ) -> anyhow::Result<()> {
-        if let Some(s) = services {
-            if let Some(files) = s.session_store {
-                self.sessions = files.load(&s.secrets)?.into_iter().map(|v| v.id).collect();
-            }
-            if let Some(files) = s.keychain_store {
-                self.keys = files.load()?.into_iter().map(|v| v.id).collect();
-            }
-            if let Some(files) = s.proxy_store {
-                self.proxies = files.load(&s.secrets)?.into_iter().map(|v| v.id).collect();
-            }
-            self.providers = store
-                .settings()
-                .ai_providers
-                .iter()
-                .map(|v| v.id.clone())
-                .collect();
-        }
-        Ok(())
     }
 }

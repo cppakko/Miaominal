@@ -76,6 +76,7 @@ impl SessionStore {
 
     pub fn save(&self, sessions: &[SessionProfile]) -> Result<()> {
         let _sync_guard = miaominal_secrets::lock_sync_data();
+        let start = std::time::Instant::now();
         validate_desktop_isolation(sessions)?;
         if let Some(parent) = self.sessions_file.parent() {
             fs::create_dir_all(parent)
@@ -95,7 +96,13 @@ impl SessionStore {
         if sessions.iter().any(SessionProfile::is_vnc) {
             self.backup_before_vnc()?;
         }
+        let serialized = std::time::Instant::now();
         atomic_write(&self.sessions_file, content)?;
+        log::debug!(
+            "sessions serialize={:?} write={:?}",
+            serialized - start,
+            serialized.elapsed()
+        );
 
         Ok(())
     }

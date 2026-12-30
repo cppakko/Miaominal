@@ -93,6 +93,8 @@ impl AppNotificationTone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AppNotificationAction {
     OpenSyncSettings,
+    RetryOpenSshProjection,
+    RetryPreferences,
 }
 
 #[derive(Clone)]

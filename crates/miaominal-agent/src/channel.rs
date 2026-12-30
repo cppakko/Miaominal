@@ -1058,6 +1058,18 @@ impl AgentExecChannel {
         &self.web_fetch
     }
 
+    pub fn with_stored_web_search_config(
+        mut self,
+        config: miaominal_settings::WebSearchConfig,
+    ) -> Self {
+        self.web_search = Arc::new(crate::web::StoredWebSearchProvider {
+            config,
+            secrets: self.secrets.clone(),
+        });
+        self.web_search_configured = true;
+        self
+    }
+
     pub fn with_web_search_config(
         mut self,
         config: miaominal_settings::WebSearchConfig,

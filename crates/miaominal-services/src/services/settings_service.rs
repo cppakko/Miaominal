@@ -211,14 +211,29 @@ impl SettingsService {
         token: &str,
         gist_id: Option<String>,
     ) -> Result<()> {
+        let _guard = miaominal_secrets::lock_sync_data();
+        let previous = sync_engine.config_store.get_github_token()?;
         sync_engine.config_store.set_github_token(token)?;
-        sync_engine.config_store.update(|config| {
+        let result = sync_engine.config_store.update(|config| {
             if config.gist_id != gist_id {
                 Self::clear_sync_baseline(config);
             }
             config.gist_id = gist_id;
             config.has_github_token = !token.trim().is_empty();
-        })
+        });
+        if let Err(error) = result {
+            let rollback = match previous.as_deref() {
+                Some(old) => sync_engine.config_store.set_github_token(old),
+                None => sync_engine.config_store.delete_github_token(),
+            };
+            if let Err(rollback) = rollback {
+                anyhow::bail!(
+                    "sync configuration write failed: {error:#}; credential rollback failed: {rollback:#}"
+                );
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn persist_sync_webdav_password(
@@ -237,15 +252,30 @@ impl SettingsService {
         username: String,
         password: &str,
     ) -> Result<()> {
+        let _guard = miaominal_secrets::lock_sync_data();
+        let previous = sync_engine.config_store.get_webdav_password()?;
         sync_engine.config_store.set_webdav_password(password)?;
-        sync_engine.config_store.update(|config| {
+        let result = sync_engine.config_store.update(|config| {
             if config.webdav_url != url || config.webdav_username != username {
                 Self::clear_sync_baseline(config);
             }
             config.webdav_url = url;
             config.webdav_username = username;
             config.has_webdav_password = !password.trim().is_empty();
-        })
+        });
+        if let Err(error) = result {
+            let rollback = match previous.as_deref() {
+                Some(old) => sync_engine.config_store.set_webdav_password(old),
+                None => sync_engine.config_store.delete_webdav_password(),
+            };
+            if let Err(rollback) = rollback {
+                anyhow::bail!(
+                    "sync configuration write failed: {error:#}; credential rollback failed: {rollback:#}"
+                );
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn persist_sync_passphrase(

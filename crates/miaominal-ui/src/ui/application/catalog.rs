@@ -88,6 +88,17 @@ impl CatalogReader for ConnectionCatalog {
     }
 }
 
+pub(super) fn update_connection_time(profiles: &mut [SessionProfile], id: &str, at: u64) -> bool {
+    let Some(profile) = profiles.iter_mut().find(|p| p.id == id) else {
+        return false;
+    };
+    if profile.last_connected_at >= Some(at) {
+        return false;
+    }
+    profile.last_connected_at = Some(at);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,13 +162,3 @@ mod tests {
 
 // Workers may finish out of order. Never replace an edited profile with a
 // worker's old snapshot or recreate a profile that has since been deleted.
-pub(super) fn update_connection_time(profiles: &mut [SessionProfile], id: &str, at: u64) -> bool {
-    let Some(profile) = profiles.iter_mut().find(|p| p.id == id) else {
-        return false;
-    };
-    if profile.last_connected_at >= Some(at) {
-        return false;
-    }
-    profile.last_connected_at = Some(at);
-    true
-}

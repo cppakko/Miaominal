@@ -266,6 +266,14 @@ impl AppView {
         crate::ui::components::notifications::set_notification_action_handler(
             cx,
             |action, window, cx| match action {
+                AppNotificationAction::RetryPreferences => {
+                    crate::ui::application::application_state(cx)
+                        .update(cx, |app, cx| app.retry_preferences(cx));
+                }
+                AppNotificationAction::RetryOpenSshProjection => {
+                    crate::ui::application::application_state(cx)
+                        .update(cx, |app, cx| app.retry_open_ssh_projection(cx));
+                }
                 AppNotificationAction::OpenSyncSettings => {
                     let Some(main_view) = crate::ui::system_tray::main_window_view(cx) else {
                         log::warn!(
@@ -489,7 +497,9 @@ impl AppView {
             &application,
             window,
             |this, application, window, cx| {
-                let snapshot = application.read(cx).snapshot();
+                let snapshot = application
+                    .read(cx)
+                    .snapshot_since(this.application_generations);
                 this.apply_application_snapshot(snapshot, window, cx);
             },
         ));

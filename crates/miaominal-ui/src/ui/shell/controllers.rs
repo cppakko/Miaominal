@@ -2,10 +2,12 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 
+#[cfg(test)]
+use super::AuthMethod;
 use super::{
-    AppView, AuthMethod, LocalVaultPassphrasePopupMode, LocalVaultStatus, ManagedKeySelectItem,
-    SessionProfile, SidebarSection, SyncProvider, TabId, TabPlacement, TabState,
-    WorkspaceTerminalInputExt, terminal_cell_width_default, terminal_line_height_default,
+    AppView, LocalVaultPassphrasePopupMode, LocalVaultStatus, ManagedKeySelectItem, SessionProfile,
+    SidebarSection, SyncProvider, TabId, TabPlacement, TabState, WorkspaceTerminalInputExt,
+    terminal_cell_width_default, terminal_line_height_default,
 };
 use crate::ui::i18n;
 use miaominal_core::known_host::KnownHostEntry;

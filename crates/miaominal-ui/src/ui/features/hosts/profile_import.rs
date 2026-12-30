@@ -320,7 +320,6 @@ fn default_ssh_config_directory() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .map(|home| home.join(".ssh"))
-        .filter(|path| path.exists())
 }
 
 #[cfg(test)]
