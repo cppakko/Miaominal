@@ -5,6 +5,7 @@
 mod backend;
 mod capabilities;
 mod channel;
+pub mod catalog;
 pub mod context;
 pub mod engine;
 mod error;

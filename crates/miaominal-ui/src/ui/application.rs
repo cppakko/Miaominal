@@ -1377,6 +1377,8 @@ fn generations_after_reload(current: ApplicationGenerations) -> ApplicationGener
 }
 
 pub fn initialize_application_state(runtime: TokioHandle, cx: &mut App) {
+    #[cfg(not(test))]
+    miaominal_agent::catalog::start(&runtime);
     if cx.has_global::<GlobalApplicationState>() {
         return;
     }
