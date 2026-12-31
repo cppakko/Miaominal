@@ -35,8 +35,43 @@ impl AgentController {
         if let Some((used, _)) = state.context_usage {
             state.context_usage = Some((used, resolved.context_window));
         }
+        self.model_picker = false;
+        self.recent_models
+            .retain(|s| s.provider_id != selection.provider_id || s.model_id != selection.model_id);
+        self.recent_models.insert(0, selection.clone());
+        self.recent_models.truncate(4);
         settings.remember(selection, cx);
         cx.notify();
+    }
+
+    pub(in crate::ui) fn toggle_pin(&mut self, id: String, cx: &mut Context<Self>) {
+        let pinned = !self.pins.contains(&id);
+        if let Some(service) = &self.chat_service {
+            if let Err(err) = service.set_session_field(&id, "pinned", pinned.into()) {
+                cx.emit(AppCommand::Feedback(err.to_string()));
+                return;
+            }
+        }
+        if pinned {
+            self.pins.insert(id);
+        } else {
+            self.pins.remove(&id);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn session_badge(&self, id: &str) -> Option<&'static str> {
+        let store = self.runtime.borrow();
+        let s = store.session(id)?;
+        if s.active_ask_user_tool_call().is_some() {
+            Some("agent.flow.answer")
+        } else if s.last_error.is_some() {
+            Some("agent.flow.failed")
+        } else if s.unread && !s.is_busy() {
+            Some("agent.flow.unread")
+        } else {
+            None
+        }
     }
 
     pub(in crate::ui) fn show_chat_history(&mut self, cx: &mut Context<Self>) {
@@ -44,6 +79,41 @@ impl AgentController {
         self.clear_conversation_search_state(cx);
         self.stash_foreground_session(cx);
         self.refresh_chat_sessions(cx);
+        self.model_picker = false;
+        if let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) {
+            let ids = self
+                .chat_sessions
+                .iter()
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>();
+            let original = self.pins.clone();
+            cx.spawn(async move |this, cx| {
+                let pins = cx
+                    .background_executor()
+                    .spawn(async move {
+                        ids.into_iter()
+                            .filter(|id| {
+                                service
+                                    .load_session_config(id)
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|s| {
+                                        serde_json::from_str::<serde_json::Value>(&s).ok()
+                                    })
+                                    .is_some_and(|v| v["pinned"] == true)
+                            })
+                            .collect()
+                    })
+                    .await;
+                let _ = this.update(cx, |c, cx| {
+                    if c.pins == original {
+                        c.pins = pins;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         self.runtime.get_mut().foreground = SessionAgentState {
             panel_view: ChatPanelView::SessionList,
             agent_mode: self.preferred_agent_mode,
@@ -69,7 +139,12 @@ impl AgentController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn open_chat_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_chat_session(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.release_conversation_view(cx);
         self.reset_conversation_search(cx);
         self.ensure_conversation_view(cx);
@@ -83,7 +158,14 @@ impl AgentController {
         self.stash_foreground_session(cx);
         if let Some(mut state) = self.runtime.get_mut().take_background_session(&session_id) {
             state.panel_view = ChatPanelView::Conversation;
-            state.agent_mode = self.preferred_agent_mode;
+            state.unread = false;
+            crate::ui::components::forms::set_textarea_value(
+                &self.forms.prompt_input,
+                state.draft.clone(),
+                window,
+                cx,
+            );
+            self.approval_input = None;
             self.runtime.get_mut().foreground = state;
             self.clear_conversation_search_state(cx);
             self.ensure_conversation_view(cx);
@@ -94,6 +176,8 @@ impl AgentController {
             return;
         }
 
+        self.clear_prompt_input(window, cx);
+        self.approval_input = None;
         if !self.chat_history_available() {
             cx.emit(AppCommand::Feedback(i18n::string(
                 "workspace.panel.agent.messages.history_unavailable",
@@ -458,10 +542,21 @@ impl AgentController {
     }
 
     fn stash_foreground_session(&mut self, cx: &mut Context<Self>) {
+        self.model_picker = false;
+        let draft = self.forms.prompt_input.read(cx).value().to_string();
+        let has_draft = !draft.is_empty() || !self.session_agent().pending_attachments.is_empty();
+        if has_draft
+            && self.session_agent().panel_view == ChatPanelView::Conversation
+            && self.session_agent().session_id.is_none()
+        {
+            self.ensure_foreground_session(cx);
+        }
+        self.runtime.get_mut().foreground.draft = draft;
         let should_stash = {
             let runtime = self.runtime.borrow();
             let state = &runtime.foreground;
-            state.session_id.is_some() && (!state.messages.is_empty() || state.is_busy())
+            state.session_id.is_some()
+                && (has_draft || !state.messages.is_empty() || state.is_busy())
         };
         if !should_stash {
             return;
@@ -479,29 +574,9 @@ impl AgentController {
 }
 
 fn reset_session_agent_state(state: &mut SessionAgentState, agent_mode: ApprovalMode) {
-    state.messages.clear();
-    state.conversation_view = None;
-    state.conversation_view_observation = None;
-    state.conversation_viewport = None;
-    state.session_id = None;
-    state.selection = miaominal_settings::current_settings().last_model_selection;
-    state.last_error = None;
-    state.engine = None;
-    state.transcript_seed = None;
-    state.engine_busy = false;
-    state.item_messages.clear();
-    state.call_messages.clear();
-    state.pending_approvals.clear();
-    state.context_usage = None;
-    state.last_usage = None;
     super::retire_session_agent_pty_leases(&std::mem::take(&mut state.turn_leases));
-    state.at_mention_query = None;
-    state.at_mention_anchor = 0;
-    state.at_mention_selected_index = 0;
-    state.selected_at_targets.clear();
-    state.active_at_targets.clear();
-    state.active_exec_context = None;
-    state.title = None;
+    *state = SessionAgentState::default();
+    state.selection = miaominal_settings::current_settings().last_model_selection;
     state.panel_view = ChatPanelView::Conversation;
     state.agent_mode = agent_mode;
 }

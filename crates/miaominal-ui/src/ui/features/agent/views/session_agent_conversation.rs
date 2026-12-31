@@ -313,14 +313,43 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
     cx: &mut Context<AgentController>,
 ) -> gpui_kit::AnyElement {
     if agent.session_agent().messages.is_empty() && !agent.session_agent().is_busy() {
-        return crate::ui::components::empty_state::EmptyState::new(
-            gpui_kit::assets::IconName::MessageSquareText,
-            i18n::string("workspace.panel.agent.empty_title"),
-        )
-        .description(i18n::string("workspace.panel.agent.empty"))
-        .size(crate::ui::components::empty_state::EmptyStateSize::Panel)
-        .build()
-        .into_any_element();
+        let r = miaominal_settings::current_theme().material.roles;
+        let mut shortcuts = v_flex().size_full().justify_center().gap_2().p_3();
+        for (i, key) in [
+            "agent.flow.diagnose",
+            "agent.flow.services",
+            "agent.flow.logs",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let prompt = i18n::string(key);
+            let ctrl = entity.clone();
+            shortcuts = shortcuts.child(
+                div()
+                    .id(("agent-quick", i))
+                    .rounded(px(12.))
+                    .bg(rgb(r.surface_container_high))
+                    .hover(|s| s.bg(rgb(r.surface_container_highest)))
+                    .px_3()
+                    .py_2()
+                    .cursor_pointer()
+                    .child(prompt.clone())
+                    .on_click(move |_, window, cx| {
+                        ctrl.update(cx, |c, cx| {
+                            let input = c.prompt_input();
+                            crate::ui::components::forms::set_textarea_value(
+                                &input,
+                                prompt.clone(),
+                                window,
+                                cx,
+                            );
+                            window.focus(&input.focus_handle(cx), cx);
+                        })
+                    }),
+            );
+        }
+        return shortcuts.into_any_element();
     }
 
     let conversation = match agent.panel_conversation_view() {

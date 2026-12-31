@@ -2,7 +2,7 @@ use super::super::*;
 use super::session_agent_mentions;
 use crate::ui::components::icon_button_with_tooltip;
 use crate::ui::i18n;
-use gpui_kit::component::{Disableable as _, menu::DropdownMenu as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::{Animation, AnimationExt as _, ClipboardEntry};
 use miaominal_agent::model::TokenUsage;
 use miaominal_agent::policy::ApprovalMode;
@@ -119,146 +119,163 @@ fn render_session_agent_mode_menu(
         .into_any_element()
 }
 
-fn render_session_agent_provider_menu(
+fn render_model_picker(
+    controller: &AgentController,
     agent: Entity<AgentController>,
     selection: Option<ModelSelection>,
     settings: AgentPreferencesPort,
-    preferences: AgentPreferencesSnapshot,
-) -> gpui_kit::AnyElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-    let selected = preferences.selected(selection.as_ref());
-    let has_provider = preferences.providers().next().is_some();
-    let caps = selected
-        .as_ref()
-        .map(|(_, m)| m.reasoning.clone())
-        .unwrap_or_default();
-    let current = selection
-        .as_ref()
-        .and_then(|s| s.reasoning_effort)
-        .filter(|l| caps.accepts(*l));
-    let name = effort_label(current);
-    let provider_label = selected
-        .as_ref()
-        .map(|(_, m)| m.display_name.clone())
-        .unwrap_or_else(|| i18n::string("workspace.panel.agent.provider_menu.empty"));
-    let tooltip = selected.as_ref().map_or_else(
-        || {
-            i18n::string(if selection.is_some() {
-                "workspace.panel.agent.provider_missing"
-            } else {
-                "workspace.panel.agent.no_provider_configured"
-            })
-        },
-        |(p, m)| {
-            if caps.levels.is_empty() {
-                i18n::string_args(
-                    if m.suggestions.is_empty() {
-                        "workspace.panel.agent.tooltips.provider_reasoning_unsupported"
-                    } else {
-                        "workspace.panel.agent.tooltips.provider_reasoning_unknown"
-                    },
-                    &[("provider", &p.name), ("model", &m.id), ("level", &name)],
-                )
-            } else {
-                i18n::string_args(
-                    "workspace.panel.agent.tooltips.provider_and_reasoning",
-                    &[("provider", &p.name), ("level", &name)],
-                )
-            }
-        },
-    );
-    let reasoning_submenu_label = i18n::string_args(
-        if caps.levels.is_empty() {
-            "workspace.panel.agent.provider_menu.reasoning_unsupported"
-        } else {
-            "workspace.panel.agent.provider_menu.reasoning"
-        },
-        &[("level", &name)],
-    );
-    Button::new("session-agent-provider-menu")
-        .ghost()
-        .small()
-        .compact()
-        .dropdown_caret(true)
-        .label(provider_label)
-        .tooltip(tooltip)
-        .disabled(!has_provider)
+    preferences: &AgentPreferencesSnapshot,
+    cx: &App,
+) -> AnyElement {
+    let r = miaominal_settings::current_theme().material.roles;
+    let query = controller
+        .model_search
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
+    let mut list = v_flex()
+        .id("agent-model-list")
         .w_full()
-        .min_w(px(0.0))
-        .overflow_hidden()
-        .rounded(px(14.0))
-        .bg(rgb(roles.surface_container_high))
-        .text_color(rgb(roles.on_surface))
-        .dropdown_menu(move |menu, window, cx| {
-            let mut menu = menu.min_w(200.);
-            for provider in preferences.providers() {
-                let p = provider.clone();
-                let port = settings.clone();
-                let target = agent.clone();
-                let selected = selection.clone();
-                menu = menu.submenu(provider.name.clone(), window, cx, move |mut menu, _, _| {
-                    for m in p.configured_models() {
-                        let r = miaominal_services::provider_service::resolve_model(&p, &m);
-                        let next = ModelSelection {
-                            provider_id: p.id.clone(),
-                            model_id: m.id.clone(),
-                            reasoning_effort: current.filter(|l| r.reasoning.accepts(*l)),
-                        };
-                        let checked = selected
-                            .as_ref()
-                            .is_some_and(|s| s.provider_id == p.id && s.model_id == m.id);
-                        let writer = port.clone();
-                        let controller = target.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(r.display_name)
-                                .checked(checked)
-                                .on_click(move |_, _, cx| {
-                                    controller.update(cx, |owner, cx| {
-                                        owner.choose_model(next.clone(), &writer, cx)
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                });
+        .max_h(px(208.))
+        .overflow_y_scroll()
+        .gap_1();
+    if let Some((_, model)) = preferences.selected(selection.as_ref()) {
+        let caps = &model.reasoning;
+        if !caps.levels.is_empty() || caps.supports_none {
+            let mut levels = h_flex().gap_1().flex_wrap();
+            for (i, level) in std::iter::once(None)
+                .chain(caps.supports_none.then_some(Some(ReasoningLevel::Off)))
+                .chain(caps.levels.iter().copied().map(Some))
+                .enumerate()
+            {
+                if let Some(mut next) = selection.clone() {
+                    let checked = next.reasoning_effort == level;
+                    next.reasoning_effort = level;
+                    let ctrl = agent.clone();
+                    let writer = settings.clone();
+                    levels = levels.child(
+                        div()
+                            .id(("effort", i))
+                            .cursor_pointer()
+                            .rounded_full()
+                            .px_2()
+                            .py_1()
+                            .when(checked, |el| el.bg(rgb(r.secondary_container)))
+                            .child(effort_label(level))
+                            .on_click(move |_, _, cx| {
+                                ctrl.update(cx, |c, cx| c.choose_model(next.clone(), &writer, cx))
+                            }),
+                    );
+                }
             }
-            let Some(selected) = selection.clone() else {
-                return menu;
+            list = list.child(levels);
+        }
+    }
+    let mut groups = vec![(
+        i18n::string("agent.flow.recent"),
+        controller.recent_models.clone(),
+    )];
+    for provider in preferences.providers() {
+        groups.push((
+            provider.name.clone(),
+            provider
+                .configured_models()
+                .into_iter()
+                .map(|m| ModelSelection {
+                    provider_id: provider.id.clone(),
+                    model_id: m.id.clone(),
+                    reasoning_effort: None,
+                })
+                .collect(),
+        ));
+    }
+    for (n, (label, models)) in groups.into_iter().enumerate() {
+        if n == 0 && !query.is_empty() {
+            continue;
+        }
+        let mut heading = true;
+        for (i, mut next) in models.into_iter().enumerate() {
+            let Some((provider, m)) = preferences.selected(Some(&next)) else {
+                continue;
             };
-            if caps.levels.is_empty() && !caps.supports_none {
-                return menu;
+            if !format!("{} {} {}", provider.name, m.id, m.display_name)
+                .to_lowercase()
+                .contains(&query)
+            {
+                continue;
             }
-            let levels = caps.levels.clone();
-            let supports_none = caps.supports_none;
+            if heading {
+                list = list.child(
+                    div()
+                        .pt_1()
+                        .text_color(rgb(r.on_surface_variant))
+                        .child(label.clone()),
+                );
+                heading = false;
+            }
+            let checked = selection
+                .as_ref()
+                .is_some_and(|s| s.provider_id == provider.id && s.model_id == m.id);
+            if n != 0 {
+                next.reasoning_effort = selection
+                    .as_ref()
+                    .and_then(|s| s.reasoning_effort)
+                    .filter(|l| m.reasoning.accepts(*l));
+            }
+            let ctrl = agent.clone();
             let writer = settings.clone();
-            let target = agent.clone();
-            menu.separator().submenu(
-                reasoning_submenu_label.clone(),
-                window,
-                cx,
-                move |mut menu, _, _| {
-                    for level in std::iter::once(None)
-                        .chain(supports_none.then_some(Some(ReasoningLevel::Off)))
-                        .chain(levels.iter().copied().map(Some))
-                    {
-                        let mut next = selected.clone();
-                        next.reasoning_effort = level;
-                        let controller = target.clone();
-                        let port = writer.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(effort_label(level))
-                                .checked(current == level)
-                                .on_click(move |_, _, cx| {
-                                    controller.update(cx, |owner, cx| {
-                                        owner.choose_model(next.clone(), &port, cx)
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                },
-            )
-        })
+            let mut hints = Vec::new();
+            if m.vision {
+                hints.push(i18n::string("agent.flow.vision"));
+            }
+            if m.tool_call == Some(true) {
+                hints.push(i18n::string("agent.flow.tools"));
+            }
+            if m.context_window > 0 {
+                hints.push(format!("{}k", m.context_window / 1000));
+            }
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("model-{n}-{i}")))
+                    .w_full()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(checked, |el| el.bg(rgb(r.secondary_container)))
+                    .hover(|s| s.bg(rgb(r.surface_container_highest)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .child(m.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(r.on_surface_variant))
+                            .child(hints.join(" · ")),
+                    )
+                    .on_click(move |_, _, cx| {
+                        ctrl.update(cx, |c, cx| c.choose_model(next.clone(), &writer, cx))
+                    }),
+            );
+        }
+    }
+    v_flex()
+        .p_2()
+        .gap_1()
+        .rounded(px(16.))
+        .bg(rgb(r.surface_container_high))
+        .text_size(miaominal_settings::scaled_font_size(12.))
+        .child(search_filter_input(
+            &controller.model_search,
+            SearchInputStyle::Compact,
+            None,
+        ))
+        .child(list)
         .into_any_element()
 }
 
@@ -281,6 +298,14 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let selection = state.selection.clone();
     let selected = preferences.selected(selection.as_ref());
     let has_provider = selected.is_some();
+    let label = selected
+        .as_ref()
+        .map(|(_, m)| m.display_name.clone())
+        .or_else(|| selection.as_ref().map(|s| s.model_id.clone()))
+        .unwrap_or_else(|| i18n::string("workspace.panel.agent.provider_menu.empty"));
+    let chat_only = selected
+        .as_ref()
+        .is_some_and(|(_, m)| m.tool_call == Some(false));
     let vision = selected.as_ref().is_some_and(|(_, r)| r.vision);
     let context_usage = agent_controller
         .context_usage()
@@ -356,6 +381,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
             v_flex()
                 .w_full()
                 .gap_2()
+                .when(agent_controller.model_picker,|el|el.child(render_model_picker(agent_controller,agent.clone(),selection.clone(),settings.clone(),&preferences,cx)))
+                .when(chat_only || !has_provider,|el|el.child(div().px_2().text_color(rgb(text_muted)).text_size(miaominal_settings::scaled_font_size(12.)).child(i18n::string(if chat_only{"agent.flow.chat_only"}else if selection.is_some(){"workspace.panel.agent.provider_missing"}else{"workspace.panel.agent.no_provider_configured"}))))
                 .when_some(at_mention_query, |this, query| {
                     this.child(
                         session_agent_mentions::render_session_agent_at_mention_popup(
@@ -368,13 +395,13 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                 })
                 .child(
                     v_flex()
-                        .rounded(px(8.0))
+                        .rounded(px(16.0))
                         .bg(rgb(roles.surface_container_high))
                         .p_2()
                         .child(
                             v_flex()
                                 .flex_1()
-                                .min_h(px(86.0))
+                                .min_h(px(62.0))
                                 .max_h(px(190.0))
                                 .rounded(px(6.0))
                                 .relative()
@@ -453,80 +480,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                         .flex_1()
                                         .min_w(px(0.0))
                                         .items_center()
-                                        .gap_1p5()
-                                        .flex_wrap()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(64.0))
-                                                .max_w(px(112.0))
-                                                .child(render_session_agent_provider_menu(
-                                                    model_agent,selection,
-                                                    settings.clone(),
-                                                    preferences,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(64.0))
-                                                .max_w(px(112.0))
-                                                .child(render_session_agent_mode_menu(
-                                                    agent.clone(),
-                                                    selected_agent_mode,
-                                                )),
-                                        )
-                                        .when_some(context_usage_label, move |this, label| {
-                                            let compact_controller = compact_controller.clone();
-                                            let tooltip_text = context_usage_tooltip.clone();
-                                            this.child(
-                                                Button::new("session-agent-context-usage")
-                                                    .ghost()
-                                                    .small()
-                                                    .compact()
-                                                    .dropdown_caret(true)
-                                                    .label(label)
-                                                    .tooltip(tooltip_text.clone())
-                                                    .flex_shrink_0()
-                                                    .rounded(px(14.0))
-                                                    .bg(rgb(roles.surface_container_high))
-                                                    .text_color(rgb(text_muted))
-                                                    .dropdown_menu(move |menu, _, _| {
-                                                        let mut menu = menu.min_w(220.0);
-                                                        for line in tooltip_text.lines() {
-                                                            menu = menu.item(
-                                                                PopupMenuItem::new(line.to_string())
-                                                                    .disabled(true),
-                                                            );
-                                                        }
-                                                        let compact_controller =
-                                                            compact_controller.clone();
-                                                        menu.item(PopupMenuItem::separator()).item(
-                                                            PopupMenuItem::new(i18n::string(
-                                                                "workspace.panel.agent.compact_context",
-                                                            ))
-                                                            .disabled(!can_compact_context)
-                                                            .on_click(move |_, _, cx| {
-                                                                compact_controller.update(
-                                                                    cx,
-                                                                    |controller, cx| {
-                                                                        controller
-                                                                            .compact_session_agent_context(
-                                                                                cx,
-                                                                            );
-                                                                    },
-                                                                );
-                                                            }),
-                                                        )
-                                                    }),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    h_flex()
-                                        .flex_shrink_0()
-                                        .items_center()
-                                        .gap_1p5()
+                                        .gap_1()
                                         .child(icon_button_with_tooltip(
                                             AppIcon::Paperclip,
                                             i18n::string(
@@ -544,6 +498,16 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 });
                                             },
                                         ))
+                                        .child(Button::new("agent-mention").text().small().compact().w(px(23.)).label("@").tooltip(i18n::string("agent.flow.ref")).on_click({
+                                            let ctrl=agent.clone();
+                                            move |_,window,cx|ctrl.update(cx,|c,cx|{
+                                                let input=c.prompt_input();
+                                                let value=input.read(cx).value().to_string();
+                                                let next=if value.is_empty(){"@".to_string()}else{format!("{value} @")};
+                                                crate::ui::components::forms::set_textarea_value(&input,next,window,cx);
+                                                window.focus(&input.focus_handle(cx),cx);
+                                            })
+                                        }))
                                         .child(icon_button_with_tooltip(
                                             AppIcon::LaptopMinimal,
                                             i18n::string(if exec_mode_is_pty {
@@ -571,6 +535,63 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 });
                                             },
                                         ))
+                                        .child(div().flex_1().min_w_0())
+                                        .child(div().max_w(px(82.)).min_w_0().flex_shrink_0().child(render_session_agent_mode_menu(agent.clone(),selected_agent_mode)))
+                                        .child(h_flex().id("agent-model-toggle").min_w_0().max_w(px(128.)).rounded(px(8.)).px_1().py_1().gap_1().cursor_pointer().hover(|s|s.bg(rgb(roles.surface_container_highest))).child(div().text_size(miaominal_settings::scaled_font_size(12.)).min_w_0().text_ellipsis().child(label)).child(Icon::from(AppIcon::ChevronDown).size(px(12.))).on_click(move|_,window,cx|model_agent.update(cx,|c,cx|{
+                                            c.model_picker=!c.model_picker;
+                                            if c.model_picker{set_input_value(&c.model_search,String::new(),window,cx);window.focus(&c.model_search.focus_handle(cx),cx);}
+                                            cx.notify();
+                                        })))
+                                        .when_some(context_usage_label, move |this, label| {
+                                            let compact_controller = compact_controller.clone();
+                                            let tooltip_text = context_usage_tooltip.clone();
+                                            this.child(
+                                                Button::new("session-agent-context-usage")
+                                                    .ghost()
+                                                    .small()
+                                                    .compact()
+                                                    .child(gpui_kit::component::progress::ProgressCircle::new("agent-context-circle").with_size(px(15.)).value(context_usage.map_or(0.,|(u,w)|100.*u as f32 / w as f32)).accessibility_label(label))
+                                                    .tooltip(tooltip_text.clone())
+                                                    .flex_shrink_0()
+                                                    .rounded(px(14.0))
+                                                    .bg(rgb(roles.surface_container_high))
+                                                    .text_color(rgb(text_muted))
+                                                    .dropdown_menu(move |menu, _, _| {
+                                                        let mut menu = menu.min_w(220.0);
+                                                        for line in tooltip_text.lines() {
+                                                            menu = menu.item(
+                                                                PopupMenuItem::new(line.to_string())
+                                                                    .disabled(true),
+                                                            );
+                                                        }
+                                                        let compact_controller =
+                                                            compact_controller.clone();
+                                                        menu.item(
+                                                            PopupMenuItem::new(i18n::string(
+                                                                "workspace.panel.agent.compact_context",
+                                                            ))
+                                                            .disabled(!can_compact_context)
+                                                            .on_click(move |_, _, cx| {
+                                                                compact_controller.update(
+                                                                    cx,
+                                                                    |controller, cx| {
+                                                                        controller
+                                                                            .compact_session_agent_context(
+                                                                                cx,
+                                                                            );
+                                                                    },
+                                                                );
+                                                            }),
+                                                        )
+                                                    }),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1()
                                         .child(
                                             div().id("session-agent-send-action").flex_shrink_0()
                                         .child(
@@ -578,7 +599,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 .text()
                                                 .small()
                                                 .tab_stop(false)
-                                                .w_12()
+                                                .w_6()
                                                 .h_6()
                                                 .p_0()
                                                 .rounded_full()

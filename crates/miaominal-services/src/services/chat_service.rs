@@ -210,6 +210,18 @@ impl ChatService {
             .map(serde_json::from_value)
             .transpose()?)
     }
+    /// Merge desktop-only metadata into the encrypted session configuration.
+    pub fn set_session_field(&self, id: &str, key: &str, value: serde_json::Value) -> Result<()> {
+        let mut config: serde_json::Map<String, serde_json::Value> = self
+            .load_session_config(id)?
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        config.insert(key.into(), value);
+        self.save_session_config(id, &serde_json::to_string(&config)?)
+    }
+
     pub fn save_session_config(&self, session_id: &str, config: &str) -> Result<()> {
         self.store
             .save_session_config(session_id, config, &self.key)

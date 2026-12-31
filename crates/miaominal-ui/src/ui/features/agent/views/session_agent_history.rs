@@ -44,7 +44,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
 
     // Filter sessions by search query — store indices into all_sessions
     let search_query = controller.session_agent().search_query.clone();
-    let filtered_indices: Vec<usize> = if let Some(ref query) = search_query {
+    let mut filtered_indices: Vec<usize> = if let Some(ref query) = search_query {
         let query_lower = query.to_lowercase();
         all_sessions
             .iter()
@@ -56,6 +56,47 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
         (0..all_sessions.len()).collect()
     };
 
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let today = time::OffsetDateTime::now_utc().to_offset(offset).date();
+    let group = |s: &miaominal_storage::chat_store::ChatSessionRecord| {
+        if controller.pins.contains(&s.id) {
+            return 0;
+        }
+        let Some(date) = time::OffsetDateTime::from_unix_timestamp(s.updated_at)
+            .ok()
+            .and_then(|t| t.checked_to_offset(offset))
+        else {
+            return 4;
+        };
+        match (today - date.date()).whole_days() {
+            ..=0 => 1,
+            1 => 2,
+            2..=6 => 3,
+            _ => 4,
+        }
+    };
+    filtered_indices.sort_by_key(|&i| group(&all_sessions[i]));
+    let groups = filtered_indices
+        .iter()
+        .map(|&i| group(&all_sessions[i]))
+        .collect::<Vec<_>>();
+    let headings = (0..groups.len())
+        .map(|i| {
+            (i == 0 || groups[i - 1] != groups[i]).then_some(
+                [
+                    "agent.flow.pin",
+                    "agent.flow.today",
+                    "agent.flow.yesterday",
+                    "agent.flow.week",
+                    "agent.flow.earlier",
+                ][groups[i]],
+            )
+        })
+        .collect::<Vec<_>>();
+    let badges = all_sessions
+        .iter()
+        .map(|s| controller.session_badge(&s.id))
+        .collect::<Vec<_>>();
     let has_sessions = !all_sessions.is_empty();
 
     v_flex()
@@ -128,7 +169,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                             let filtered_indices_rc: Rc<Vec<usize>> = Rc::new(filtered_indices);
                             let item_sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
                                 (0..filtered_count)
-                                    .map(|_| size(px(0.0), px(58.0)))
+                                    .map(|i| size(px(0.0), px(if headings[i].is_some(){92.}else{62.})))
                                     .collect(),
                             );
                             let view_entity = agent.clone();
@@ -187,7 +228,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                             let rename_title = title.clone();
                                             let updated_at =
                                                 format_relative_chat_time(session.updated_at);
-                                            let status_label = if needs_approval {
+                                            let status_label = if let Some(k)=badges[actual_ix]{Some(i18n::string(k))}else if needs_approval {
                                                 Some(i18n::string("workspace.panel.agent.history.needs_approval"))
                                             } else if is_busy {
                                                 Some(i18n::string("workspace.panel.agent.history.working"))
@@ -202,7 +243,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                             } else {
                                                 (roles.surface_container_high, roles.surface_container_highest)
                                             };
-                                            HoverSurface::new(
+                                            let pin_owner=agent_entity.clone();
+                                            let sid=session.id.clone();
+                                            v_flex().w_full().gap_1().when_some(headings[ix],|el,key|el.child(div().h(px(26.)).px_1().text_size(miaominal_settings::scaled_font_size(12.)).text_color(rgb(text_muted)).child(i18n::string(key))))
+                                            .child(HoverSurface::new(
                                                 h_flex().id(SharedString::from(format!(
                                                     "chat-session-row-{}",
                                                     session.id
@@ -213,18 +257,18 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                                 .w_full()
                                                 .min_h(px(58.0))
                                                 .items_center()
-                                                .gap_2()
+                                                .gap_1()
                                                 .rounded(px(8.0))
                                                 .pl_2()
-                                                .pr(px(20.0))
+                                                .pr_1()
                                                 .py_2()
                                                 .cursor_pointer()
-                                                .on_click(move |_click, _window, cx| {
+                                                .on_click(move |_click, window, cx| {
                                                     let entity = open_entity.clone();
                                                     let session_id = session_id.clone();
                                                     entity.update(cx, |this, cx| {
                                                         this.finish_text_drag(cx);
-                                                        this.open_chat_session(session_id, cx);
+                                                        this.open_chat_session(session_id,window, cx);
                                                     });
                                                 })
                                                 .child(
@@ -288,6 +332,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                                             .child(label),
                                                     )
                                                 })
+                                                .child(div().id(("pin",ix)).text_color(rgb(if groups[ix]==0{roles.primary}else{text_muted})).child(if groups[ix]==0{"★"}else{"☆"}).on_click(move |_,_,cx|{
+                                                    cx.stop_propagation();
+                                                    pin_owner.update(cx,|c,cx|c.toggle_pin(sid.clone(),cx));
+                                                }))
                                                 .child(icon_button_with_tooltip(
                                                     AppIcon::Edit,
                                                     i18n::string("workspace.panel.agent.tooltips.rename_chat"),
@@ -328,7 +376,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                                         });
                                                     },
                                                 ))
-                                                .into_any_element()
+                                                ).into_any_element()
                                         })
                                         .collect::<Vec<_>>()
                                 },

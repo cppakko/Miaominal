@@ -272,6 +272,8 @@ pub(in crate::ui) struct SessionAgentExecutionContext {
 
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
+    pub draft: String,
+    pub unread: bool,
     pub current_trace: Trace,
     pub folds: HashMap<String, bool>,
     pub details: std::collections::HashSet<String>,

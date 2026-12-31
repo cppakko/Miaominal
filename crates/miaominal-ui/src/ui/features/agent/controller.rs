@@ -174,6 +174,10 @@ fn agent_mode_preference(mode: ApprovalMode) -> miaominal_settings::AiAgentMode 
 }
 
 pub(in crate::ui) struct AgentController {
+    pub(super) model_picker: bool,
+    pub(super) model_search: Entity<InputState>,
+    pub(super) recent_models: Vec<miaominal_settings::ModelSelection>,
+    pub(super) pins: std::collections::HashSet<String>,
     #[cfg(debug_assertions)]
     pub(in crate::ui) preview: bool,
     task_runtime: TokioHandle,
@@ -209,17 +213,12 @@ impl AgentController {
     fn build_forms(window: &mut Window, cx: &mut Context<Self>) -> WorkspaceAgentForms {
         let prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(3, 8)
+                .auto_grow(2, 8)
                 .submit_on_enter(true)
                 .context_menu(false)
                 .placeholder("")
         });
-        set_textarea_placeholder(
-            &prompt_input,
-            i18n::string("workspace.panel.agent.placeholder"),
-            window,
-            cx,
-        );
+        set_textarea_placeholder(&prompt_input, i18n::string("agent.flow.prompt"), window, cx);
         let ask_user_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .submit_on_enter(true)
@@ -286,7 +285,7 @@ impl AgentController {
     ) {
         set_textarea_placeholder(
             &self.forms.prompt_input,
-            i18n::string("workspace.panel.agent.placeholder"),
+            i18n::string("agent.flow.prompt"),
             window,
             cx,
         );
@@ -328,7 +327,10 @@ impl AgentController {
         let mut runtime = AgentRuntimeStore::default();
         runtime.foreground.agent_mode = preferred_agent_mode;
         runtime.foreground.selection = miaominal_settings::current_settings().last_model_selection;
+        let model_search =
+            new_input_state(i18n::string("agent.flow.search"), "", false, window, cx);
         let subscriptions = vec![
+            cx.subscribe(&model_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(
                 &prompt_input,
                 |controller, input, event: &InputEvent, cx| {
@@ -399,6 +401,10 @@ impl AgentController {
             ),
         ];
         let mut controller = Self {
+            model_picker: false,
+            model_search,
+            recent_models: runtime.foreground.selection.clone().into_iter().collect(),
+            pins: Default::default(),
             #[cfg(debug_assertions)]
             preview: false,
             task_runtime: args.task_runtime,

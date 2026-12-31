@@ -483,6 +483,7 @@ impl AgentController {
             let Some(state) = self.runtime.get_mut().session_mut(session_id) else {
                 return;
             };
+            state.unread |= !is_foreground;
             for event in events {
                 let (event_changes, event_signals) = state.apply_engine_event(event);
                 changes.extend(event_changes);
