@@ -19,7 +19,7 @@ use gpui_kit::component::{
     Colorize, IndexPath,
     color_picker::{ColorPickerEvent, ColorPickerState},
     combobox::ComboboxEvent,
-    input::{InputEvent, InputState},
+    input::{InputEvent, InputState, TextareaState},
     select::{SelectEvent, SelectState},
 };
 use gpui_kit::{
@@ -600,6 +600,9 @@ pub(in crate::ui) struct SettingsForms {
     ai_protocol: miaominal_agent::model::WireProtocol,
     ai_models: Vec<miaominal_settings::AiModelConfig>,
     ai_editing_model: Option<String>,
+    ai_alias: Entity<InputState>,
+    ai_search: Entity<InputState>,
+    ai_system: Entity<TextareaState>,
     pub(in crate::ui) web_search_kind_select:
         Entity<SelectState<Vec<SelectOption<WebSearchProviderKind>>>>,
     pub(in crate::ui) proxy_management_select: Entity<SelectState<Vec<SelectOption<String>>>>,
@@ -1009,6 +1012,9 @@ impl SettingsController {
             ai_protocol: miaominal_agent::model::WireProtocol::OpenAiChat,
             ai_models: Vec::new(),
             ai_editing_model: None,
+            ai_alias: new_input_state("", "", false, window, cx),
+            ai_search: new_input_state("", "", false, window, cx),
+            ai_system: cx.new(|cx| TextareaState::new(window, cx)),
             web_search_kind_select: cx.new(|cx| {
                 SelectState::new(
                     web_search_kind_options,

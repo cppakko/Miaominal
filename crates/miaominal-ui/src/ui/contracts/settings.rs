@@ -59,6 +59,10 @@ impl AiProviderSaveDraft {
             clears_existing_api_key: false,
         }
     }
+    pub(in crate::ui) fn with_provider_id(mut self, id: &str) -> Self {
+        self.provider.id = id.to_string();
+        self
+    }
     pub(in crate::ui) fn with_editor_revision(mut self, revision: u64) -> Self {
         self.editor_revision = revision;
         self

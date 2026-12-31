@@ -1,7 +1,28 @@
 use super::*;
 use crate::ui::components::forms::set_input_masked;
+use crate::ui::components::forms::set_textarea_value;
 use crate::ui::contracts::settings::SettingsPublication;
 use gpui_kit::App;
+use miaominal_services::provider_service::{self as service, Detection, TestStatus};
+use std::collections::HashMap;
+
+pub(super) enum Operation {
+    Detect,
+    Fetch,
+    Test(Vec<String>),
+}
+enum Update {
+    Detected(Detection),
+    Models(service::Discovered),
+    Test(String, TestStatus),
+    Error(String),
+}
+struct Cancel(tokio::task::AbortHandle);
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 use miaominal_agent::model::{WireProtocol, provider_preset};
 use miaominal_secrets::SecretKind;
 use miaominal_settings::{AiModelConfig, AiProviderConfig, AiProviderKind};
@@ -91,6 +112,12 @@ type AfterLeave =
     Box<dyn FnOnce(&mut SettingsController, &mut Window, &mut Context<SettingsController>)>;
 
 pub(super) struct AiEditor {
+    pub(super) id: String,
+    pub(super) discovered: Vec<String>,
+    pub(super) tests: HashMap<String, TestStatus>,
+    pub(super) show_count: usize,
+    generation: u64,
+    cancel: Option<Cancel>,
     name: String,
     url: String,
     protocol: WireProtocol,
@@ -161,7 +188,7 @@ impl SettingsController {
         self.renew_popup_forms("ai-provider", window, cx);
         self.editing_ai_provider_id = Some(provider.id.clone());
         let preset = provider_preset(provider.kind);
-        self.forms.ai_protocol = preset.protocol;
+        self.forms.ai_protocol = provider.protocol;
         self.forms.ai_models = provider.configured_models();
         set_input_value(
             &self.forms.ai_provider_name_input,
@@ -197,6 +224,15 @@ impl SettingsController {
         self.ai_prompt = None;
         let new = self.editing_ai_provider_id.is_none();
         self.ai_editor = Some(AiEditor {
+            id: self
+                .editing_ai_provider_id
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            discovered: vec![],
+            tests: HashMap::new(),
+            show_count: 32,
+            generation: 0,
+            cancel: None,
             name: self
                 .forms
                 .ai_provider_name_input
@@ -509,112 +545,254 @@ impl SettingsController {
             .to_owned();
         let draft =
             Self::validate_ai_provider_save_draft(existing, kind, name, models, base_url, api_key)?;
+        let draft = if let Some(editor) = &self.ai_editor {
+            draft.with_provider_id(&editor.id)
+        } else {
+            draft
+        };
         Ok(draft.with_editor_revision(self.ai_provider_editor_revision))
     }
 
-    pub(in crate::ui) fn test_ai_provider_connection(&mut self, cx: &mut Context<Self>) {
-        if self.ai_provider_test_in_progress || self.ai_provider_save_in_progress {
-            return;
+    pub(super) fn draft_connection(&self, cx: &App) -> AiProviderConfig {
+        let kind = self.ai_draft_kind();
+        let mut p = self
+            .settings()
+            .ai_providers
+            .iter()
+            .find(|p| Some(&p.id) == self.editing_ai_provider_id.as_ref())
+            .cloned()
+            .unwrap_or_else(|| AiProviderConfig::new(kind));
+        if let Some(editor) = &self.ai_editor {
+            p.id = editor.id.clone();
         }
-        let draft = match self.ai_provider_save_draft(cx) {
-            Ok(draft) => draft,
-            Err(failure) => {
-                self.ai_provider_test_status = Some((false, failure.message));
-                cx.notify();
-                return;
-            }
-        };
-        let (mut provider, mut api_key, _, _, _) = draft.into_parts();
-        if let Some(id) = &self.forms.ai_editing_model {
-            provider.select_model(id);
-        }
-        let tested_model = provider.model.clone();
-        let secrets = self.secrets.clone();
-        let client = crate::ui::application::persistence::read(cx, move || {
-            if api_key.is_empty() && provider.has_api_key {
-                api_key = secrets
-                    .get(&provider.id, SecretKind::AiProviderApiKey)?
-                    .unwrap_or_default();
-            }
-            provider.max_tokens = Some(1);
-            miaominal_agent::model::ModelProfile::from_provider(&provider, api_key)
-                .and_then(miaominal_agent::model::client_for)
-                .map_err(Into::into)
-        });
-        self.ai_provider_test_in_progress = true;
-        self.ai_provider_test_status = None;
-        let revision = self.ai_provider_editor_revision;
-        let runtime = self.runtime.clone();
-        cx.notify();
-
-        let task = cx.spawn(async move |this, cx| {
-            let started = std::time::Instant::now();
-            let result: anyhow::Result<u128> = async {
-                let client = client.result().await?;
-                runtime
-                    .spawn(async move {
-                        use futures::StreamExt as _;
-                        let request = miaominal_agent::model::ModelRequest {
-                            system: String::new(),
-                            messages: vec![miaominal_agent::model::WireMessage::User(vec![
-                                miaominal_agent::model::UserPart::Text("ping".to_string()),
-                            ])],
-                            tools: Vec::new(),
-                        };
-                        let mut stream = tokio::time::timeout(
-                            std::time::Duration::from_secs(15),
-                            client.stream(request),
-                        )
-                        .await
-                        .map_err(|_| anyhow::anyhow!("connection timed out after 15s"))??;
-                        match tokio::time::timeout(
-                            std::time::Duration::from_secs(15),
-                            stream.next(),
-                        )
-                        .await
-                        {
-                            Ok(Some(Ok(_))) | Ok(None) => Ok(started.elapsed().as_millis()),
-                            Ok(Some(Err(err))) => Err(anyhow::anyhow!(err.to_string())),
-                            Err(_) => Err(anyhow::anyhow!("response timed out after 15s")),
-                        }
-                    })
-                    .await
-                    .unwrap_or_else(|err| Err(anyhow::anyhow!(err.to_string())))
-            }
-            .await;
-
-            let _ = this.update(cx, |controller, cx| {
-                if controller.ai_provider_editor_revision != revision {
-                    return;
-                }
-                controller.ai_provider_test_in_progress = false;
-                controller.ai_provider_test_task = None;
-                controller.ai_provider_test_status = Some(match result {
-                    Ok(ms) => (
-                        true,
-                        i18n::string_args(
-                            "settings.ai_providers.test_connection.succeeded",
-                            &[("model", &tested_model), ("ms", &ms.to_string())],
-                        ),
-                    ),
-                    Err(error) => (
-                        false,
-                        i18n::string_args(
-                            "settings.ai_providers.test_connection.failed",
-                            &[("model", &tested_model), ("error", &error.to_string())],
-                        ),
-                    ),
-                });
-                cx.notify();
-            });
-        });
-        self.ai_provider_test_task = Some(task);
+        p.base_url = self
+            .forms
+            .ai_provider_base_url_input
+            .read(cx)
+            .value()
+            .trim()
+            .trim_end_matches('/')
+            .to_owned();
+        p.kind = kind;
+        p.protocol = self.forms.ai_protocol;
+        p
     }
 
+    pub(super) fn run_provider(&mut self, op: Operation, cx: &mut Context<Self>) {
+        if self.ai_busy()
+            || self.ai_provider_test_in_progress
+            || self.ai_provider_api_key_load_in_progress.is_some()
+        {
+            return;
+        }
+        let mut p = self.draft_connection(cx);
+        let mut key = zeroize::Zeroizing::new(
+            self.forms
+                .ai_provider_api_key_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned(),
+        );
+        if p.has_api_key && !self.ai_provider_key_loaded && key.is_empty() {
+            self.ai_provider_test_status = Some((
+                false,
+                i18n::string("settings.ai_providers.validation.api_key_required"),
+            ));
+            cx.notify();
+            return;
+        }
+        if !p.api_key_env.is_empty()
+            && let Ok(env) = std::env::var(&p.api_key_env)
+            && !env.trim().is_empty()
+        {
+            *key = env;
+        }
+        if let Operation::Test(_) = &op {
+            match self.draft_models(cx) {
+                Ok(models) => p.models = models,
+                Err(e) => {
+                    self.ai_provider_test_status = Some((false, e.message));
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        let Some(e) = &mut self.ai_editor else { return };
+        if let Operation::Test(ids) = &op {
+            for id in ids {
+                e.tests.insert(id.clone(), TestStatus::Waiting);
+            }
+        }
+        self.ai_provider_test_in_progress = true;
+        self.ai_provider_test_status = None;
+        e.generation = e.generation.wrapping_add(1);
+        let revision = (self.ai_provider_editor_revision, e.generation);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let connection = p.clone();
+        let job = self.runtime.spawn(async move {
+            let event = match op {
+                Operation::Detect => service::detect_protocol(&p, &key)
+                    .await
+                    .map(Update::Detected),
+                Operation::Fetch => service::fetch_models(&p, &key).await.map(Update::Models),
+                Operation::Test(ids) => {
+                    service::test_all_models(&p, &key, ids, |id, status| {
+                        let _ = tx.send(Update::Test(id, status));
+                    })
+                    .await;
+                    return;
+                }
+            };
+            let _ = tx.send(event.unwrap_or_else(|err| Update::Error(err.to_string())));
+        });
+        e.cancel = Some(Cancel(job.abort_handle()));
+        self.ai_provider_test_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let event = rx.recv().await;
+                let done = event.is_none();
+                if this
+                    .update(cx, |owner, cx| {
+                        let Some(e) = owner.ai_editor.as_mut() else {
+                            return;
+                        };
+                        if revision != (owner.ai_provider_editor_revision, e.generation) {
+                            return;
+                        }
+                        match event {
+                            None => {
+                                owner.ai_provider_test_in_progress = false;
+                                e.cancel = None;
+                            }
+                            Some(Update::Error(err)) => {
+                                owner.ai_provider_test_status = Some((false, err))
+                            }
+                            Some(Update::Models(list)) => {
+                                let count = list.ids.len();
+                                e.discovered = list.ids;
+                                e.show_count = 32;
+                                miaominal_agent::catalog::resolver::remember(
+                                    &connection,
+                                    list.records,
+                                );
+                                owner.ai_provider_test_status = Some((
+                                    true,
+                                    i18n::string_args(
+                                        "settings.ai_providers.ui.found",
+                                        &[("count", &count.to_string())],
+                                    ),
+                                ));
+                            }
+                            Some(Update::Detected(result)) => {
+                                let msg = match result {
+                                    Detection::OpenAi | Detection::Anthropic => {
+                                        let protocol = if result == Detection::OpenAi {
+                                            WireProtocol::OpenAiChat
+                                        } else {
+                                            WireProtocol::Anthropic
+                                        };
+                                        if owner.forms.ai_protocol != protocol {
+                                            e.discovered.clear();
+                                            e.tests.clear();
+                                        }
+                                        owner.forms.ai_protocol = protocol;
+                                        if protocol == WireProtocol::OpenAiChat {
+                                            "settings.ai_providers.kind.openai"
+                                        } else {
+                                            "settings.ai_providers.kind.anthropic"
+                                        }
+                                    }
+                                    Detection::Both => "settings.ai_providers.ui.both",
+                                    Detection::Unknown => "settings.ai_providers.ui.unknown",
+                                    Detection::Authentication => "settings.ai_providers.ui.auth",
+                                    Detection::Network => "settings.ai_providers.ui.network",
+                                };
+                                owner.ai_provider_test_status = Some((
+                                    matches!(
+                                        result,
+                                        Detection::Both | Detection::Anthropic | Detection::OpenAi
+                                    ),
+                                    i18n::string(msg),
+                                ));
+                            }
+                            Some(Update::Test(id, status)) => {
+                                match &status {
+                                    TestStatus::Success(ms) => {
+                                        owner.ai_provider_test_status = Some((
+                                            true,
+                                            i18n::string_args(
+                                                "settings.ai_providers.test_connection.succeeded",
+                                                &[("model", &id), ("ms", &ms.to_string())],
+                                            ),
+                                        ))
+                                    }
+                                    TestStatus::Failed(err) => {
+                                        owner.ai_provider_test_status = Some((
+                                            false,
+                                            i18n::string_args(
+                                                "settings.ai_providers.test_connection.failed",
+                                                &[("model", &id), ("error", err)],
+                                            ),
+                                        ))
+                                    }
+                                    _ => {}
+                                }
+                                e.tests.insert(id, status);
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                    || done
+                {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+    pub(super) fn connection_changed(&mut self, cx: &mut Context<Self>) {
+        self.reset_provider_test(cx);
+        if let Some(e) = &mut self.ai_editor {
+            e.discovered.clear();
+            e.tests.clear();
+        }
+    }
     pub(super) fn reset_provider_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(e) = &mut self.ai_editor {
+            e.generation = e.generation.wrapping_add(1);
+            e.cancel = None;
+            for state in e.tests.values_mut() {
+                if matches!(state, TestStatus::Running | TestStatus::Waiting) {
+                    *state = TestStatus::Cancelled
+                }
+            }
+        }
         self.ai_provider_test_task = None;
         self.ai_provider_test_in_progress = false;
         self.ai_provider_test_status = None;
+        cx.notify();
+    }
+    pub(super) fn reset_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(m) = self
+            .forms
+            .ai_models
+            .iter_mut()
+            .find(|m| Some(&m.id) == self.forms.ai_editing_model.as_ref())
+        {
+            *m = AiModelConfig {
+                id: m.id.clone(),
+                ..Default::default()
+            };
+        }
+        for input in [
+            &self.forms.ai_alias,
+            &self.forms.ai_provider_max_tokens_input,
+            &self.forms.ai_provider_context_window_input,
+        ] {
+            set_input_value(input, "", window, cx);
+        }
+        set_textarea_value(&self.forms.ai_system, "", window, cx);
         cx.notify();
     }
 
@@ -624,6 +802,10 @@ impl SettingsController {
             .iter_mut()
             .find(|m| Some(&m.id) == self.forms.ai_editing_model.as_ref())
         {
+            let alias = self.forms.ai_alias.read(cx).value();
+            let prompt = self.forms.ai_system.read(cx).value();
+            model.display_name = (!alias.trim().is_empty()).then(|| alias.trim().to_owned());
+            model.system_prompt = (!prompt.trim().is_empty()).then(|| prompt.to_string());
             model.max_tokens = parse_optional_ai_provider_positive_u64(
                 &self.forms.ai_provider_max_tokens_input.read(cx).value(),
                 "settings.ai_providers.validation.max_tokens_range",
@@ -675,6 +857,18 @@ impl SettingsController {
             self.forms.ai_editing_model = None;
         } else if let Some(model) = self.forms.ai_models.iter().find(|m| m.id == id) {
             self.forms.ai_editing_model = Some(model.id.clone());
+            set_input_value(
+                &self.forms.ai_alias,
+                model.display_name.clone().unwrap_or_default(),
+                window,
+                cx,
+            );
+            set_textarea_value(
+                &self.forms.ai_system,
+                model.system_prompt.clone().unwrap_or_default(),
+                window,
+                cx,
+            );
             for (input, value) in [
                 (&self.forms.ai_provider_max_tokens_input, model.max_tokens),
                 (
@@ -690,7 +884,7 @@ impl SettingsController {
                 );
             }
         }
-        self.reset_provider_test(cx);
+        cx.notify();
     }
 
     fn validate_ai_provider_save_draft(
@@ -1831,6 +2025,10 @@ mod tests {
                     window,
                     cx,
                 );
+                set_input_value(&owner.forms.ai_alias, "Friendly", window, cx);
+                set_textarea_value(&owner.forms.ai_system, "First\nSecond", window, cx);
+                owner.forms.ai_models[1].vision = Some(false);
+                owner.forms.ai_models[1].reasoning_levels = Some(vec![]);
                 // Saving without pressing Add must keep the pending model too.
                 set_input_value(&owner.forms.ai_provider_model_input, "c", window, cx);
                 let (mut saved, ..) = owner.ai_provider_save_draft(cx).unwrap().into_parts();
@@ -1841,6 +2039,28 @@ mod tests {
                 assert_eq!(
                     (saved.max_tokens, saved.context_window),
                     (Some(1024), Some(8192))
+                );
+                assert_eq!(saved.models[1].display_name.as_deref(), Some("Friendly"));
+                assert_eq!(
+                    saved.models[1].system_prompt.as_deref(),
+                    Some("First\nSecond")
+                );
+                assert_eq!(saved.models[1].vision, Some(false));
+                assert_eq!(saved.models[1].reasoning_levels, Some(vec![]));
+                owner.reset_model(window, cx);
+                assert_eq!(
+                    owner.draft_models(cx).unwrap()[1],
+                    AiModelConfig {
+                        id: "b".into(),
+                        ..Default::default()
+                    }
+                );
+                let editor = owner.ai_editor.as_mut().unwrap();
+                editor.tests.insert("b".into(), TestStatus::Running);
+                owner.reset_provider_test(cx);
+                assert_eq!(
+                    owner.ai_editor.as_ref().unwrap().tests["b"],
+                    TestStatus::Cancelled
                 );
                 owner.remove_ai_model("b", cx);
                 assert!(owner.forms.ai_editing_model.is_none());

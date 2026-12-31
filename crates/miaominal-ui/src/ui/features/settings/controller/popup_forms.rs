@@ -12,6 +12,8 @@ impl SettingsController {
         let fields: Vec<(&mut Entity<InputState>, bool)> = match key {
             "ai-provider" => vec![
                 (&mut self.forms.ai_provider_name_input, false),
+                (&mut self.forms.ai_alias, false),
+                (&mut self.forms.ai_search, false),
                 (&mut self.forms.ai_provider_model_input, false),
                 (&mut self.forms.ai_provider_base_url_input, false),
                 (&mut self.forms.ai_provider_api_key_input, true),
@@ -73,10 +75,14 @@ impl SettingsController {
                         }
                     },
                 ));
+                self.forms.ai_system = cx.new(|cx| TextareaState::new(window, cx));
+                subscriptions.push(cx.observe(&self.forms.ai_system, |_, _, cx| cx.notify()));
                 self.forms.ai_models.clear();
                 self.forms.ai_editing_model = None;
                 self.forms.ai_protocol = miaominal_agent::model::WireProtocol::OpenAiChat;
                 for input in [
+                    &self.forms.ai_alias,
+                    &self.forms.ai_search,
                     &self.forms.ai_provider_name_input,
                     &self.forms.ai_provider_base_url_input,
                     &self.forms.ai_provider_api_key_input,
@@ -84,9 +90,15 @@ impl SettingsController {
                     &self.forms.ai_provider_max_tokens_input,
                     &self.forms.ai_provider_context_window_input,
                 ] {
-                    subscriptions.push(cx.subscribe(input, |this: &mut Self, _, event, cx| {
+                    subscriptions.push(cx.subscribe(input, |this: &mut Self, field, event, cx| {
                         if matches!(event, InputEvent::Change) {
-                            this.reset_provider_test(cx);
+                            if field == this.forms.ai_provider_base_url_input
+                                || field == this.forms.ai_provider_api_key_input
+                            {
+                                this.connection_changed(cx);
+                            } else {
+                                cx.notify()
+                            }
                         }
                     }));
                 }

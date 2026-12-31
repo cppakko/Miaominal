@@ -1,5 +1,6 @@
 //! Inline provider settings. Only destructive actions and leaving a dirty draft
 //! participate in the shell's modal overlay stack.
+use super::ai_providers::Operation;
 use super::*;
 use crate::ui::components::{
     HintedInput, SegmentedSwitch,
@@ -8,9 +9,12 @@ use crate::ui::components::{
     md3_switch, register_input_hint,
     shell_tokens::{ShellColors, space},
 };
+use crate::ui::components::{HintedTextarea, register_textarea_hint};
 use gpui_kit::{Div, ElementId, base::motion::transition, component::Disableable, radians};
 use i18n::string as tr;
 use miaominal_agent::model::{WireProtocol, provider_preset};
+use miaominal_services::provider_service::{TestStatus, resolve_model};
+use miaominal_settings::{AiModelConfig, ReasoningLevel};
 
 fn protocol_label(protocol: WireProtocol) -> String {
     tr(match protocol {
@@ -511,7 +515,7 @@ impl SettingsController {
                     } else {
                         WireProtocol::Anthropic
                     };
-                    owner.reset_provider_test(cx);
+                    owner.connection_changed(cx);
                 })
             });
         let target = SecretRevealTarget::AiProviderApiKey(
@@ -546,6 +550,7 @@ impl SettingsController {
                         }),
                 )
             });
+        let detect = entity.clone();
         let url = h_flex()
             .flex_1()
             .min_w_0()
@@ -553,9 +558,11 @@ impl SettingsController {
             .child(field(&f.ai_provider_base_url_input, c, saving))
             .child(
                 pill("ai-detect", c, cx)
-                    .disabled(true)
+                    .disabled(saving || loading || self.ai_provider_test_in_progress)
                     .label(tr("settings.ai_providers.ui.detect"))
-                    .tooltip(tr("settings.ai_providers.ui.pending")),
+                    .on_click(move |_, _, cx| {
+                        detect.update(cx, |owner, cx| owner.run_provider(Operation::Detect, cx))
+                    }),
             );
         let body = v_flex()
             .w_full()
@@ -619,13 +626,40 @@ impl SettingsController {
         id: &str,
         width: f32,
         c: ShellColors,
-        cx: &App,
+        cx: &mut App,
     ) -> Div {
         let f = &self.forms;
         let saving = self.ai_busy();
         let reset = entity.clone();
         let close = entity.clone();
         let model = id.to_owned();
+        let test = entity.clone();
+        let tested = id.to_owned();
+        let config = f.ai_models.iter().find(|m| m.id == id).unwrap();
+        let connection = self.draft_connection(cx);
+        let resolved = resolve_model(&connection, config);
+        let automatic = resolve_model(
+            &connection,
+            &AiModelConfig {
+                id: id.to_owned(),
+                ..Default::default()
+            },
+        );
+        register_input_hint(&f.ai_alias, automatic.display_name, cx);
+        register_input_hint(
+            &f.ai_provider_context_window_input,
+            automatic.context_window.to_string(),
+            cx,
+        );
+        register_input_hint(
+            &f.ai_provider_max_tokens_input,
+            automatic
+                .max_output_tokens
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| tr("settings.ai_providers.placeholders.max_tokens")),
+            cx,
+        );
+        register_textarea_hint(&f.ai_system, tr("settings.ai_providers.ui.prompt_hint"), cx);
         let header = h_flex()
             .w_full()
             .gap(space(7.))
@@ -641,6 +675,20 @@ impl SettingsController {
             })
             .child(div().flex_1())
             .child(
+                Button::new("ai-test-one")
+                    .small()
+                    .rounded_full()
+                    .icon(AppIcon::Play)
+                    .disabled(saving || self.ai_provider_test_in_progress)
+                    .tooltip(tr("settings.ai_providers.ui.charge"))
+                    .accessibility_label(tr("settings.ai_providers.actions.test_connection"))
+                    .on_click(move |_, _, cx| {
+                        test.update(cx, |owner, cx| {
+                            owner.run_provider(Operation::Test(vec![tested.clone()]), cx)
+                        })
+                    }),
+            )
+            .child(
                 Button::new("ai-reset-model")
                     .small()
                     .rounded_full()
@@ -649,13 +697,7 @@ impl SettingsController {
                     .label(tr("settings.ai_providers.ui.reset"))
                     .on_click(move |_, window, cx| {
                         reset.update(cx, |owner, cx| {
-                            for input in [
-                                &owner.forms.ai_provider_context_window_input,
-                                &owner.forms.ai_provider_max_tokens_input,
-                            ] {
-                                set_input_value(input, "", window, cx);
-                            }
-                            owner.reset_provider_test(cx);
+                            owner.reset_model(window, cx);
                         })
                     }),
             )
@@ -682,15 +724,7 @@ impl SettingsController {
         let limit = |input: &Entity<InputState>| {
             field(input, c, saving).child(muted("tokens".to_owned(), c))
         };
-        let alias = h_flex()
-            .flex_1()
-            .min_w_0()
-            .px(space(11.))
-            .h(space(35.))
-            .rounded(space(11.))
-            .bg(c.card)
-            .child(muted(id.to_owned(), c).truncate())
-            .opacity(0.65);
+        let alias = field(&f.ai_alias, c, saving);
         let fields = div()
             .flex()
             .w_full()
@@ -705,8 +739,9 @@ impl SettingsController {
                 "settings.ai_providers.max_tokens.label",
                 limit(&f.ai_provider_max_tokens_input),
             ));
-        // These capabilities have no persisted per-model representation yet.
-        // Do not present a local toggle that silently forgets its value on save.
+        let image = entity.clone();
+        let auto_vision = entity.clone();
+        let auto_reason = entity.clone();
         let mut effort = h_flex()
             .flex_wrap()
             .gap(space(5.))
@@ -721,10 +756,57 @@ impl SettingsController {
         .into_iter()
         .enumerate()
         {
+            let target = entity.clone();
+            let level = ReasoningLevel::LEVELS[i];
+            let checked = resolved.reasoning.levels.contains(&level);
+            let mut selected = resolved.reasoning.levels.clone();
+            if checked {
+                selected.retain(|n| *n != level);
+            } else {
+                selected.push(level);
+            }
+            let levels = ReasoningLevel::LEVELS
+                .into_iter()
+                .filter(|n| selected.contains(n))
+                .collect::<Vec<_>>();
             effort = effort.child(
                 pill(("ai-effort", i), c, cx)
-                    .disabled(true)
-                    .label(tr(label)),
+                    .disabled(saving)
+                    .label(tr(label))
+                    .when(checked, |b| b.icon(AppIcon::Check).text_color(c.primary))
+                    .on_click(move |_, _, cx| {
+                        target.update(cx, |owner, cx| {
+                            if let Some(m) = owner
+                                .forms
+                                .ai_models
+                                .iter_mut()
+                                .find(|m| Some(&m.id) == owner.forms.ai_editing_model.as_ref())
+                            {
+                                m.reasoning_levels = Some(levels.clone());
+                            }
+                            cx.notify()
+                        })
+                    }),
+            );
+        }
+        if config.reasoning_levels.is_some() {
+            effort = effort.child(
+                pill("ai-auto-reason", c, cx)
+                    .label(tr("settings.ai_providers.ui.auto"))
+                    .disabled(saving)
+                    .on_click(move |_, _, cx| {
+                        auto_reason.update(cx, |owner, cx| {
+                            if let Some(m) = owner
+                                .forms
+                                .ai_models
+                                .iter_mut()
+                                .find(|m| Some(&m.id) == owner.forms.ai_editing_model.as_ref())
+                            {
+                                m.reasoning_levels = None;
+                            }
+                            cx.notify()
+                        })
+                    }),
             );
         }
         let extras = h_flex()
@@ -739,14 +821,40 @@ impl SettingsController {
                     .child(tr("settings.ai_providers.ui.vision"))
                     .child(
                         md3_switch("ai-image")
-                            .checked(miaominal_agent::model::supports_vision(
-                                self.ai_draft_kind(),
-                                id,
-                            ))
+                            .checked(resolved.vision)
                             .borderless()
-                            .disabled(true)
-                            .accessibility_label(tr("settings.ai_providers.ui.vision")),
-                    ),
+                            .disabled(saving)
+                            .accessibility_label(tr("settings.ai_providers.ui.vision"))
+                            .on_click(move |value, _, cx| {
+                                image.update(cx, |owner, cx| {
+                                    if let Some(m) = owner.forms.ai_models.iter_mut().find(|m| {
+                                        Some(&m.id) == owner.forms.ai_editing_model.as_ref()
+                                    }) {
+                                        m.vision = Some(*value);
+                                    }
+                                    cx.notify()
+                                })
+                            }),
+                    )
+                    .when(config.vision.is_some(), |row| {
+                        row.child(
+                            pill("ai-auto-vision", c, cx)
+                                .label(tr("settings.ai_providers.ui.auto"))
+                                .disabled(saving)
+                                .on_click(move |_, _, cx| {
+                                    auto_vision.update(cx, |owner, cx| {
+                                        if let Some(m) =
+                                            owner.forms.ai_models.iter_mut().find(|m| {
+                                                Some(&m.id) == owner.forms.ai_editing_model.as_ref()
+                                            })
+                                        {
+                                            m.vision = None;
+                                        }
+                                        cx.notify()
+                                    })
+                                }),
+                        )
+                    }),
             )
             .child(effort);
         v_flex()
@@ -755,6 +863,15 @@ impl SettingsController {
             .child(header)
             .child(fields)
             .child(extras)
+            .when(!resolved.suggestions.is_empty(), |el| {
+                el.child(muted(
+                    i18n::string_args(
+                        "settings.ai_providers.ui.candidates",
+                        &[("models", &resolved.suggestions.join(", "))],
+                    ),
+                    c,
+                ))
+            })
             .child(
                 v_flex()
                     .gap(space(7.))
@@ -765,9 +882,14 @@ impl SettingsController {
                             .child(tr("settings.ai_providers.ui.prompt")),
                     )
                     .child(
-                        muted(tr("settings.ai_providers.ui.prompt_hint"), c)
+                        div()
+                            .child(
+                                HintedTextarea::new(&f.ai_system)
+                                    .appearance(false)
+                                    .w_full()
+                                    .h(space(76.)),
+                            )
                             .w_full()
-                            .min_h(space(76.))
                             .bg(c.card)
                             .rounded(space(11.))
                             .p(space(11.)),
@@ -786,6 +908,7 @@ impl SettingsController {
     ) -> Div {
         let f = &self.forms;
         let saving = self.ai_busy();
+        let connection = self.draft_connection(cx);
         let mut chips = h_flex().w_full().flex_wrap().gap(space(8.));
         for (i, model) in f.ai_models.iter().enumerate() {
             let id = model.id.clone();
@@ -806,6 +929,19 @@ impl SettingsController {
                 "settings.ai_providers.actions.remove_model",
                 &[("model", &id)],
             );
+            let display = resolve_model(&connection, model).display_name;
+            let (status, tip, color) = match editor.tests.get(&id) {
+                None => (String::new(), label.clone(), c.muted),
+                Some(TestStatus::Waiting) => (" …".into(), label.clone(), c.muted),
+                Some(TestStatus::Running) => (" ◌".into(), label.clone(), c.primary),
+                Some(TestStatus::Success(ms)) => (format!(" ✓ {ms} ms"), label.clone(), c.primary),
+                Some(TestStatus::Failed(err)) => (" !".into(), err.clone(), c.danger),
+                Some(TestStatus::Cancelled) => (
+                    " ×".into(),
+                    tr("settings.ai_providers.ui.cancelled"),
+                    c.muted,
+                ),
+            };
             let chip = h_flex()
                 .min_w_0()
                 .max_w_full()
@@ -824,7 +960,7 @@ impl SettingsController {
                         .disabled(saving)
                         .aria_expanded(active)
                         .accessibility_label(format!("{id} · {label}"))
-                        .tooltip(format!("{id} · {label}"))
+                        .tooltip(format!("{id} · {tip}"))
                         .when(
                             model.context_window.is_some() || model.max_tokens.is_some() || active,
                             |button| {
@@ -841,8 +977,9 @@ impl SettingsController {
                                 .truncate()
                                 .text_color(mix(c.foreground, c.on_selected, t))
                                 .text_size(space(13.))
-                                .child(id.clone()),
+                                .child(display),
                         )
+                        .child(div().text_size(space(11.)).text_color(color).child(status))
                         .on_click(move |_, window, cx| {
                             edit.update(cx, |owner, cx| owner.edit_ai_model(&id, window, cx))
                         }),
@@ -903,6 +1040,78 @@ impl SettingsController {
             .gap(space(15.))
             .bg(c.navigation)
             .child(chips);
+        if !editor.discovered.is_empty() {
+            register_input_hint(&f.ai_search, tr("settings.ai_providers.ui.filter"), cx);
+            let query = f.ai_search.read(cx).value().to_lowercase();
+            let added: std::collections::HashSet<_> =
+                f.ai_models.iter().map(|m| m.id.as_str()).collect();
+            let options = editor
+                .discovered
+                .iter()
+                .filter(|id| !added.contains(id.as_str()) && id.to_lowercase().contains(&query))
+                .collect::<Vec<_>>();
+            let dismiss = entity.clone();
+            let more = entity.clone();
+            let mut menu = h_flex().w_full().flex_wrap().gap(space(6.));
+            for (index, id) in options.iter().take(editor.show_count).enumerate() {
+                let target = entity.clone();
+                let id = id.to_string();
+                menu = menu.child(
+                    pill(("ai-choice", index), c, cx)
+                        .icon(AppIcon::Plus)
+                        .label(id.clone())
+                        .disabled(saving)
+                        .on_click(move |_, _, cx| {
+                            target.update(cx, |owner, cx| {
+                                if !owner.forms.ai_models.iter().any(|m| m.id == id) {
+                                    owner.forms.ai_models.push(AiModelConfig {
+                                        id: id.clone(),
+                                        ..Default::default()
+                                    });
+                                }
+                                cx.notify()
+                            })
+                        }),
+                );
+            }
+            panel = panel
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(space(6.))
+                        .child(field(&f.ai_search, c, false))
+                        .child(muted(options.len().to_string(), c))
+                        .child(
+                            Button::new("ai-hide-list")
+                                .small()
+                                .rounded_full()
+                                .icon(AppIcon::Close)
+                                .accessibility_label(tr("settings.ai_providers.ui.collapse"))
+                                .on_click(move |_, _, cx| {
+                                    dismiss.update(cx, |owner, cx| {
+                                        if let Some(e) = &mut owner.ai_editor {
+                                            e.discovered.clear();
+                                        }
+                                        cx.notify()
+                                    })
+                                }),
+                        ),
+                )
+                .child(menu.when(options.len() > editor.show_count, |m| {
+                    m.child(
+                        pill("ai-more", c, cx)
+                            .label(tr("settings.ai_providers.ui.more"))
+                            .on_click(move |_, _, cx| {
+                                more.update(cx, |owner, cx| {
+                                    if let Some(e) = &mut owner.ai_editor {
+                                        e.show_count += 32;
+                                    }
+                                    cx.notify()
+                                })
+                            }),
+                    )
+                }));
+        }
         if editor.manual {
             let add = entity.clone();
             let close = entity.clone();
@@ -983,6 +1192,7 @@ impl SettingsController {
         let f = &self.forms;
         let test = entity.clone();
         let testing = self.ai_provider_test_in_progress;
+        let fetch = entity.clone();
         let tools = h_flex()
             .w_full()
             .flex_wrap()
@@ -1006,21 +1216,44 @@ impl SettingsController {
             .child(div().flex_1())
             .child(
                 pill("ai-fetch", c, cx)
-                    .disabled(true)
+                    .disabled(waiting || testing)
                     .icon(AppIcon::Download)
                     .label(tr("settings.ai_providers.ui.fetch"))
-                    .tooltip(tr("settings.ai_providers.ui.pending")),
+                    .on_click(move |_, _, cx| {
+                        fetch.update(cx, |owner, cx| owner.run_provider(Operation::Fetch, cx))
+                    }),
             )
             .child(
                 pill("ai-test", c, cx)
-                    .disabled(waiting || testing || f.ai_models.is_empty())
+                    .disabled(!testing && (waiting || f.ai_models.is_empty()))
                     .when(testing, |b| {
                         b.child(crate::ui::components::md3_spinner(14.))
                     })
                     .when(!testing, |b| b.icon(AppIcon::Play))
-                    .label(tr("settings.ai_providers.actions.test_connection"))
+                    .label(tr(if testing {
+                        "settings.sync.dialogs.common.cancel"
+                    } else {
+                        "settings.ai_providers.ui.test_all"
+                    }))
+                    .tooltip(tr("settings.ai_providers.ui.charge"))
                     .on_click(move |_, _, cx| {
-                        test.update(cx, |owner, cx| owner.test_ai_provider_connection(cx))
+                        test.update(cx, |owner, cx| {
+                            if owner.ai_provider_test_in_progress {
+                                owner.reset_provider_test(cx)
+                            } else {
+                                owner.run_provider(
+                                    Operation::Test(
+                                        owner
+                                            .forms
+                                            .ai_models
+                                            .iter()
+                                            .map(|m| m.id.clone())
+                                            .collect(),
+                                    ),
+                                    cx,
+                                )
+                            }
+                        })
                     }),
             );
         let mut body = v_flex()

@@ -880,6 +880,7 @@ impl SettingsController {
     ) {
         self.secret_requests.clear();
         self.sync_secret_loaded = None;
+        self.connection_changed(cx);
         self.ai_provider_api_key_load_tasks.clear();
         self.ai_provider_key_loaded = false;
         if let Some(editor) = &mut self.ai_editor {
