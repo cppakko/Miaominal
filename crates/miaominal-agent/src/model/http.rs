@@ -20,6 +20,7 @@ const MAX_ERROR_BODY_CHARS: usize = 2000;
 /// Build the HTTP client shared by all requests of one model client.
 pub(crate) fn build_client() -> AgentResult<reqwest::Client> {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_IDLE_TIMEOUT)
         .build()
@@ -179,17 +180,21 @@ fn truncate(text: &str, max_chars: usize) -> String {
 /// Send a request and turn non-success statuses into [`AgentError::Model`].
 pub(crate) async fn send_checked(
     request: reqwest::RequestBuilder,
+    key: &str,
 ) -> AgentResult<reqwest::Response> {
     let response = request
         .send()
         .await
-        .map_err(|error| AgentError::Model(error_from_reqwest(&error)))?;
+        .map_err(|error| AgentError::Model(error_from_reqwest(&error.without_url())))?;
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
     let body = response.text().await.unwrap_or_default();
-    Err(AgentError::Model(error_from_status(status.as_u16(), &body)))
+    Err(redact(
+        AgentError::Model(error_from_status(status.as_u16(), &body)),
+        key,
+    ))
 }
 
 /// Read a response body incrementally (without reqwest's `stream` feature)
@@ -474,4 +479,18 @@ mod tests {
     fn builds_client() {
         build_client().unwrap();
     }
+}
+
+fn redact(mut error: AgentError, key: &str) -> AgentError {
+    if let AgentError::Model(ref mut failure) = error
+        && !key.trim().is_empty()
+    {
+        failure.message = failure.message.replace(key.trim(), "[redacted]");
+    }
+    error
+}
+
+pub(super) fn protected(stream: ModelEventStream, key: &str) -> ModelEventStream {
+    let key = key.to_owned();
+    stream.map(move |r| r.map_err(|e| redact(e, &key))).boxed()
 }

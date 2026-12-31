@@ -117,3 +117,7 @@ fn failed_compensation_remains_identifiable_through_service_context() {
     assert!(error.is::<CredentialRollbackFailed>());
     assert!(!anyhow::anyhow!("ordinary failure").is::<CredentialRollbackFailed>());
 }
+
+#[cfg(feature = "desktop")]
+#[path = "services/provider_service.rs"]
+pub mod provider_service;

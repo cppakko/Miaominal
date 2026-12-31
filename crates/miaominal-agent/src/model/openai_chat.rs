@@ -5,7 +5,7 @@
 
 use super::http::{
     StreamDecoder, build_client, error_from_payload, merge_json, model_events, send_checked,
-    sse_events, trim_base_url, truncated_stream_error,
+    sse_events, truncated_stream_error,
 };
 use super::reasoning::{ReasoningRequestPlan, plan_reasoning_request};
 use super::sse::SseEvent;
@@ -45,10 +45,8 @@ impl OpenAiChatClient {
             .post(&self.url)
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .json(body);
-        let api_key = self.profile.api_key.trim();
-        if !api_key.is_empty() {
-            request = request.bearer_auth(api_key);
-        }
+        request =
+            super::discovery::authenticate(request, self.profile.protocol, &self.profile.api_key);
         if self.profile.kind == AiProviderKind::OpenRouter {
             request = request
                 .header("HTTP-Referer", "https://miaominal.app")
@@ -66,7 +64,8 @@ impl ModelClient for OpenAiChatClient {
     fn stream(&self, request: ModelRequest) -> BoxFuture<'_, AgentResult<ModelEventStream>> {
         Box::pin(async move {
             let body = build_request_body(&self.profile, &self.plan, &request, true);
-            let response = match send_checked(self.http_request(&body)).await {
+            let response = match send_checked(self.http_request(&body), &self.profile.api_key).await
+            {
                 Ok(response) => response,
                 Err(AgentError::Model(error)) if rejects_stream_options(&error) => {
                     log::info!(
@@ -74,13 +73,13 @@ impl ModelClient for OpenAiChatClient {
                         self.profile.provider_name
                     );
                     let body = build_request_body(&self.profile, &self.plan, &request, false);
-                    send_checked(self.http_request(&body)).await?
+                    send_checked(self.http_request(&body), &self.profile.api_key).await?
                 }
                 Err(error) => return Err(error),
             };
-            Ok(model_events(
-                sse_events(response),
-                OpenAiStreamDecoder::default(),
+            Ok(super::http::protected(
+                model_events(sse_events(response), OpenAiStreamDecoder::default()),
+                &self.profile.api_key,
             ))
         })
     }
@@ -95,7 +94,11 @@ fn rejects_stream_options(error: &crate::error::ModelError) -> bool {
 }
 
 pub(crate) fn chat_completions_url(base_url: &str) -> String {
-    format!("{}/chat/completions", trim_base_url(base_url))
+    super::discovery::endpoint(
+        base_url,
+        super::WireProtocol::OpenAiChat,
+        "chat/completions",
+    )
 }
 
 /// Build the JSON body for a streaming Chat Completions request.

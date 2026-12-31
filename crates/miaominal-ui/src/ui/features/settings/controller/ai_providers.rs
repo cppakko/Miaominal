@@ -881,7 +881,7 @@ impl SettingsController {
                     provider.reasoning_effort = current.reasoning_effort;
                     provider.select_model(&current.model);
                 }
-                let changed = SettingsService::persist_ai_provider(
+                let changed = miaominal_services::provider_service::save_provider(
                     &mut settings_store,
                     &secrets,
                     &mut provider,
@@ -1121,26 +1121,8 @@ impl SettingsController {
         let revision = self.ai_provider_editor_revision;
         self.persistence
             .submit(cx, move || {
-                let _guard = miaominal_secrets::lock_sync_data();
-                store.reload_from_disk()?;
-                let kind = SecretKind::AiProviderApiKey;
-                let previous = secrets.get(&id, kind)?.map(zeroize::Zeroizing::new);
-                if previous.is_some() {
-                    secrets.delete(&id, kind)?;
-                }
-                let result = store.update_unpublished(|settings| {
-                    settings.ai_providers.retain(|item| item.id != id);
-                    if settings.selected_ai_provider_id.as_deref() == Some(id.as_str()) {
-                        settings.selected_ai_provider_id = None;
-                    }
-                });
-                if result.is_err()
-                    && let Some(key) = previous
-                {
-                    secrets.set(&id, kind, &key).map_err(|e| {
-                        anyhow::anyhow!("AI provider deletion and credential rollback failed: {e}")
-                    })?;
-                }
+                let result =
+                    miaominal_services::provider_service::delete_provider(&mut store, &secrets, id);
                 Ok((
                     (store.clone(), result?),
                     SettingsPublication::Settings(Box::new(store)),

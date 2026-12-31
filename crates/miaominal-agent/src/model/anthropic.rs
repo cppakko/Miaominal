@@ -5,7 +5,7 @@
 
 use super::http::{
     StreamDecoder, build_client, error_from_payload, merge_json, model_events, send_checked,
-    sse_events, trim_base_url, truncated_stream_error,
+    sse_events, truncated_stream_error,
 };
 use super::reasoning::{ReasoningRequestPlan, plan_reasoning_request};
 use super::sse::SseEvent;
@@ -17,7 +17,6 @@ use crate::error::{AgentError, AgentResult};
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-const ANTHROPIC_VERSION: &str = "2023-06-01";
 const DEFAULT_MAX_TOKENS: u64 = 16_384;
 /// Output room added on top of a thinking budget when the user did not
 /// configure `max_tokens` (the API requires `max_tokens > budget_tokens`).
@@ -52,31 +51,27 @@ impl ModelClient for AnthropicClient {
     fn stream(&self, request: ModelRequest) -> BoxFuture<'_, AgentResult<ModelEventStream>> {
         Box::pin(async move {
             let body = build_request_body(&self.profile, &self.plan, &request);
-            let mut http_request = self
+            let http_request = self
                 .http
                 .post(&self.url)
-                .header("anthropic-version", ANTHROPIC_VERSION)
                 .header(reqwest::header::ACCEPT, "text/event-stream")
                 .json(&body);
-            if !self.profile.api_key.trim().is_empty() {
-                http_request = http_request.header("x-api-key", self.profile.api_key.trim());
-            }
-            let response = send_checked(http_request).await?;
-            Ok(model_events(
-                sse_events(response),
-                AnthropicStreamDecoder::default(),
+            let request = super::discovery::authenticate(
+                http_request,
+                self.profile.protocol,
+                &self.profile.api_key,
+            );
+            let response = send_checked(request, &self.profile.api_key).await?;
+            Ok(super::http::protected(
+                model_events(sse_events(response), AnthropicStreamDecoder::default()),
+                &self.profile.api_key,
             ))
         })
     }
 }
 
 pub(crate) fn messages_url(base_url: &str) -> String {
-    let base = trim_base_url(base_url);
-    if base.ends_with("/v1") {
-        format!("{base}/messages")
-    } else {
-        format!("{base}/v1/messages")
-    }
+    super::discovery::endpoint(base_url, super::WireProtocol::Anthropic, "messages")
 }
 
 fn ephemeral() -> Value {

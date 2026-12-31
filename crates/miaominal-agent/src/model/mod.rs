@@ -7,6 +7,7 @@
 
 mod anthropic;
 mod capabilities;
+pub mod discovery;
 mod http;
 mod openai_chat;
 mod reasoning;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 pub use miaominal_settings::AiProtocol as WireProtocol;
 
 /// Fully resolved model configuration used for one session.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ModelProfile {
     pub provider_id: String,
     pub provider_name: String,
