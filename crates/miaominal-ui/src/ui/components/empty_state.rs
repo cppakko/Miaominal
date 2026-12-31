@@ -3,10 +3,10 @@ use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, space};
 use gpui_kit::component::{Icon, IconNamed, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{
-    AnyElement, App, Div, Easing, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    AnyElement, App, Bounds, Div, Easing, ElementId, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, TestSupportExt as _,
-    TimedTransformation, Transformation, Window, div, point, prelude::*, px, radians, relative,
-    rgb, svg,
+    TimedTransformation, Transformation, Window, canvas, div, fill, point, prelude::*, px, radians,
+    relative, rgb, size, svg,
 };
 use miaominal_settings::FontSize;
 use std::time::Duration;
@@ -291,6 +291,41 @@ impl EmptyState {
 
 // All page artwork shares a 380 × 162 coordinate system. Percentages keep
 // the tiles, grid and center aligned as a drawer narrows the workspace.
+fn dot_field(color: Hsla) -> impl IntoElement {
+    // Fade each dot directly. Rasterizing a tiled SVG through a gradient mask
+    // on the UI thread stalls the first paint at each new size.
+    div()
+        .id("empty-state-dots")
+        .test_support()
+        .absolute()
+        .size_full()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let center = bounds.center();
+                    let scale = bounds.size.width / 380.;
+                    let radius = scale * 1.05;
+                    for row in -5..=5 {
+                        let y = (row * 14) as f32;
+                        for column in -12..=12 {
+                            let x = (column * 15) as f32;
+                            let distance = (x / 190.).hypot(y / 81.);
+                            if distance >= 1. {
+                                continue;
+                            }
+                            let alpha = 0.72 * ((1. - distance) * 2.).min(1.);
+                            let position = center + point(scale * x, scale * y);
+                            let dot = Bounds::centered_at(position, size(radius * 2., radius * 2.));
+                            window.paint_quad(fill(dot, color.opacity(alpha)).corner_radii(radius));
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
 fn side_tile(
     path: SharedString,
     x: f32,
@@ -354,15 +389,7 @@ fn build_emblem(
 
     if page && let Some([left, right]) = sides {
         art = art
-            .child(
-                svg()
-                    .absolute()
-                    .size_full()
-                    .data(include_bytes!("../assets/empty-dots.svg"))
-                    .text_color(rgb(roles.outline_variant))
-                    .id("empty-state-dots")
-                    .test_support(),
-            )
+            .child(dot_field(rgb(roles.outline_variant).into()))
             .child(side_tile(
                 left,
                 73.,

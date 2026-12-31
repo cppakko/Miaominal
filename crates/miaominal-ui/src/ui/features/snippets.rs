@@ -112,6 +112,17 @@ impl SnippetsController {
         cx: &mut Context<Self>,
     ) -> Self {
         let snippets = catalog.snapshot(cx);
+        if !snippets.is_empty() {
+            // Match card::code, which inherits the shell's fallback fonts.
+            let text_system = cx.text_system().clone();
+            let font = gpui_kit::Font {
+                family: miaominal_settings::terminal_font_family().into(),
+                ..miaominal_settings::interface_font()
+            };
+            cx.background_executor()
+                .spawn(async move { text_system.prewarm_fonts(&[font]) })
+                .detach();
+        }
         let snippet_script_input = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("bash")
