@@ -603,7 +603,34 @@ async fn model_overrides_apply_to_turns_but_not_to_titles() {
         .unwrap();
     let requests = model.requests.lock().unwrap();
     assert!(requests[0].system.ends_with("model-only-instruction"));
+    assert!(
+        requests[0]
+            .system
+            .contains("<tools>Tool calling is unavailable")
+    );
     assert!(requests[0].system.len() > 100);
     assert!(requests[0].tools.is_empty());
     assert!(!requests[1].system.contains("model-only-instruction"));
+}
+
+#[test]
+fn input_budget_does_not_collapse_when_output_equals_context_window() {
+    let mut model = ScriptedModel::new(vec![]);
+    let p = miaominal_settings::AiProviderConfig::new(miaominal_settings::AiProviderKind::Custom);
+    let config = miaominal_settings::AiModelConfig {
+        id: "alibaba/qwen3-8b".into(),
+        ..Default::default()
+    };
+    let resolved = crate::catalog::resolver::resolve_model(&p, &config);
+    assert_eq!(resolved.context_window, 32_768);
+    assert_eq!(resolved.max_output_tokens, Some(32_768));
+    Arc::get_mut(&mut model).unwrap().resolved = Some(resolved);
+    // ScriptedModel reports context_window = 128_000; test exact match via resolved override
+    let mut equal_window = ScriptedModel::new(vec![]);
+    let mut r = crate::catalog::resolver::resolve_model(&p, &config);
+    r.context_window = 128_000;
+    r.max_output_tokens = Some(128_000);
+    r.max_input_tokens = None;
+    Arc::get_mut(&mut equal_window).unwrap().resolved = Some(r);
+    assert_eq!(equal_window.input_budget(0.7), (128_000.0 * 0.7) as usize);
 }

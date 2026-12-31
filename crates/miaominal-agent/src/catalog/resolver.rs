@@ -108,10 +108,15 @@ impl<'a> ModelMatcher<'a> {
     }
     fn find(&self, p: &Provider, id: &str) -> Match<'a> {
         let c = self.0;
-        let endpoint = p.base_url.trim_end_matches('/');
+        let endpoint = model::effective_base_url(p);
         let provider = match endpoint {
             "https://api.openai.com/v1" => Some("openai"),
             "https://api.anthropic.com" | "https://api.anthropic.com/v1" => Some("anthropic"),
+            "https://generativelanguage.googleapis.com/v1beta/openai" => Some("google"),
+            "https://api.mistral.ai/v1" => Some("mistral"),
+            "https://api.x.ai/v1" => Some("xai"),
+            "https://api.together.xyz/v1" => Some("togetherai"),
+            "https://api.cohere.ai/compatibility/v1" => Some("cohere"),
             _ => c
                 .endpoints
                 .get(endpoint)
@@ -173,7 +178,7 @@ fn key(p: &Provider) -> String {
             "{}\0{:?}\0{}",
             p.id,
             p.protocol,
-            p.base_url.trim_end_matches('/')
+            model::effective_base_url(p)
         )
         .as_bytes(),
     );
@@ -193,29 +198,47 @@ fn load_local(key: &str) -> Discovery {
 }
 pub fn remember(p: &Provider, models: Discovery) {
     let k = key(p);
-    let mut cache = local().write().unwrap();
-    let records = cache.entry(k.clone()).or_insert_with(|| load_local(&k));
-    records.extend(models);
-    if !cfg!(test)
-        && let Some(dir) = directory()
-        && let Ok(bytes) = serde_json::to_vec(records)
+    let loaded = if !local()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&k)
     {
+        Some(load_local(&k))
+    } else {
+        None
+    };
+    let serialized = {
+        let mut cache = local().write().unwrap_or_else(|e| e.into_inner());
+        let records = cache
+            .entry(k.clone())
+            .or_insert_with(|| loaded.unwrap_or_default());
+        records.extend(models);
+        (!cfg!(test))
+            .then(|| serde_json::to_vec(records).ok())
+            .flatten()
+    };
+    if let (Some(dir), Some(bytes)) = (directory(), serialized) {
         let _ = fs::create_dir_all(&dir);
         let _ = write(dir.join(k), bytes);
     }
 }
 pub fn resolve_model(p: &Provider, m: &Model) -> ResolvedModel {
     let k = key(p);
-    if !local().read().unwrap().contains_key(&k) {
+    if !local()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&k)
+    {
+        let loaded = load_local(&k);
         local()
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(k.clone())
-            .or_insert_with(|| load_local(&k));
+            .or_insert(loaded);
     }
     let data = local()
         .read()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get(&k)
         .and_then(|v| v.get(&m.id))
         .cloned();
@@ -235,12 +258,22 @@ fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) 
     }
     let mut sources = HashMap::new();
     let user = Metadata {
-        name: m.display_name.clone(),
+        name: m
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
         context: m.context_window,
         output: m.max_tokens,
         vision: m.vision,
         ..Default::default()
     };
+    let system_prompt = m
+        .system_prompt
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
     let lower = m.id.to_ascii_lowercase();
     let legacy = if matched.suggestions.is_empty() {
         Metadata {
@@ -275,16 +308,23 @@ fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) 
             source = src;
             break;
         }
-        if let Some(efforts) = &info.efforts {
-            reasoning.control = Some(Control::Effort);
-            reasoning.levels = Level::LEVELS
+        if let Some(efforts) = info.efforts.as_ref().filter(|e| !e.is_empty()) {
+            let levels: Vec<Level> = Level::LEVELS
                 .into_iter()
                 .filter(|l| efforts.iter().any(|v| v == l.value()))
                 .collect();
-            reasoning.supports_none = efforts.iter().any(|s| s == "none");
+            let supports_none = efforts.iter().any(|s| s == "none") || info.toggle == Some(true);
+            if !levels.is_empty() || supports_none {
+                reasoning.control = Some(Control::Effort);
+                reasoning.levels = levels;
+                reasoning.supports_none = supports_none;
+            } else {
+                continue;
+            }
         } else if let Some(min) = info.budget_min {
             reasoning.control = Some(Control::Budget(min));
             reasoning.levels = Level::LEVELS.to_vec();
+            reasoning.supports_none = info.toggle == Some(true);
         } else if info.toggle == Some(true) {
             reasoning.control = Some(Control::Toggle);
             reasoning.levels = vec![Level::Medium];
@@ -325,7 +365,7 @@ fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) 
     sources.insert("reasoning", source);
     sources.insert(
         "system_prompt",
-        if m.system_prompt.is_some() {
+        if system_prompt.is_some() {
             User
         } else {
             Fallback
@@ -341,7 +381,7 @@ fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) 
         tool_call: field!("tool_call", tools),
         interleaved: field!("interleaved", interleaved).unwrap_or(false),
         reasoning,
-        system_prompt: m.system_prompt.clone(),
+        system_prompt,
         sources,
         suggestions: matched.suggestions,
     }
@@ -431,5 +471,38 @@ mod tests {
         let old = key(&p);
         p.protocol = AiProtocol::Anthropic;
         assert_ne!(old, key(&p));
+    }
+    #[test]
+    fn preset_empty_base_url_matches_default_endpoint_and_toggle_supports_none() {
+        let c = load(None);
+        let mut empty_base = Provider::new(AiProviderKind::Anthropic);
+        let mut explicit_base = empty_base.clone();
+        explicit_base.base_url = "https://api.anthropic.com".into();
+        assert_eq!(key(&empty_base), key(&explicit_base));
+
+        let model = Model {
+            id: "claude-sonnet-4-6".into(),
+            display_name: Some("   ".into()),
+            system_prompt: Some("  ".into()),
+            ..Default::default()
+        };
+        let resolved = resolve(&c, &empty_base, &model, None);
+        assert_eq!(resolved.sources["display_name"], Source::ProviderCatalog);
+        assert_eq!(resolved.sources["system_prompt"], Source::Fallback);
+        assert_eq!(resolved.system_prompt, None);
+        assert!(resolved.reasoning.supports_none);
+        assert!(resolved.reasoning.accepts(Level::Off));
+
+        empty_base = Provider::new(AiProviderKind::Gemini);
+        let gemini = resolve(
+            &c,
+            &empty_base,
+            &Model {
+                id: "gemini-2.5-pro".into(),
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!(gemini.sources["context_window"], Source::ProviderCatalog);
     }
 }

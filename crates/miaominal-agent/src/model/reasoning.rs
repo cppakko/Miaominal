@@ -145,28 +145,59 @@ pub(crate) fn plan_reasoning_request(profile: &ModelProfile) -> AgentResult<Reas
         let anthropic = profile.protocol == AiProtocol::Anthropic;
         let effort = level.value();
         let params = match mode {
+            Control::Toggle if anthropic => {
+                json!({"thinking":{"type":if level==L::Off{"disabled"}else{"adaptive"}}})
+            }
+            Control::Toggle if profile.kind == AiProviderKind::OpenRouter => {
+                json!({"reasoning":{"enabled": level != L::Off}})
+            }
             Control::Toggle => {
-                json!({"thinking":{"type":if level==L::Off{"disabled"}else if anthropic{"adaptive"}else{"enabled"}}})
+                json!({"thinking":{"type":if level==L::Off{"disabled"}else{"enabled"}}})
+            }
+            Control::Budget(_) if !anthropic => {
+                if profile.kind == AiProviderKind::OpenRouter {
+                    if level == L::Off {
+                        json!({"reasoning":{"enabled":false}})
+                    } else {
+                        json!({"reasoning":{"effort":effort}})
+                    }
+                } else {
+                    let mapped = match (profile.kind, level) {
+                        (AiProviderKind::Gemini, L::XHigh | L::Max) => "high",
+                        _ => effort,
+                    };
+                    json!({"reasoning_effort":mapped})
+                }
             }
             Control::Budget(min) => {
-                let requested = match level {
-                    L::Low => 4096,
-                    L::Medium => 8192,
-                    L::High => 16384,
-                    L::XHigh => 32768,
-                    L::Max => 65536,
-                    L::Off => return Ok(Default::default()),
-                };
-                let cap = profile
-                    .max_tokens
-                    .or(resolved.max_output_tokens)
-                    .unwrap_or(u64::MAX);
-                if cap <= min {
-                    return Err(AgentError::InvalidArguments(
-                        "Output limit is too low for thinking budget".into(),
-                    ));
+                if level == L::Off {
+                    json!({"thinking":{"type":"disabled"}})
+                } else {
+                    let requested = match level {
+                        L::Low => 4096,
+                        L::Medium => 8192,
+                        L::High => 16384,
+                        L::XHigh => 32768,
+                        L::Max => 65536,
+                        L::Off => unreachable!(),
+                    };
+                    let cap = profile
+                        .max_tokens
+                        .or(resolved.max_output_tokens)
+                        .unwrap_or(u64::MAX);
+                    if cap <= min {
+                        return Err(AgentError::InvalidArguments(
+                            "Output limit is too low for thinking budget".into(),
+                        ));
+                    }
+                    let max_budget = if profile.max_tokens.is_some() {
+                        cap - 1
+                    } else {
+                        let headroom = (cap / 4).min(4096);
+                        cap.saturating_sub(headroom).max(min).min(cap - 1)
+                    };
+                    json!({"thinking":{"type":"enabled","budget_tokens":requested.max(min).min(max_budget)}})
                 }
-                json!({"thinking":{"type":"enabled","budget_tokens":requested.max(min).min(cap-1)}})
             }
             Control::Effort if anthropic && level == L::Off => {
                 json!({"thinking":{"type":"disabled"}})
@@ -175,7 +206,11 @@ pub(crate) fn plan_reasoning_request(profile: &ModelProfile) -> AgentResult<Reas
                 json!({"thinking":{"type":"adaptive"},"output_config":{"effort":effort}})
             }
             Control::Effort if profile.kind == AiProviderKind::OpenRouter => {
-                json!({"reasoning":{"effort":effort}})
+                if level == L::Off {
+                    json!({"reasoning":{"enabled":false}})
+                } else {
+                    json!({"reasoning":{"effort":effort}})
+                }
             }
             Control::Effort
                 if profile.kind == AiProviderKind::DeepSeek
@@ -196,7 +231,7 @@ pub(crate) fn plan_reasoning_request(profile: &ModelProfile) -> AgentResult<Reas
         };
         return Ok(ReasoningRequestPlan {
             additional_params: Some(params),
-            suppress_temperature: anthropic,
+            suppress_temperature: anthropic && level != L::Off,
         });
     }
     let Some(effort) = profile.reasoning_effort.api_value() else {
@@ -629,5 +664,73 @@ mod resolved_tests {
                 .unwrap()["thinking"]["budget_tokens"],
             2047
         );
+    }
+
+    #[test]
+    fn non_anthropic_budget_and_toggle_never_emit_anthropic_thinking_budget() {
+        let mut gemini = AiProviderConfig::new(AiProviderKind::Gemini);
+        gemini.models = vec![AiModelConfig {
+            id: "gemini-2.5-pro".into(),
+            ..Default::default()
+        }];
+        gemini.select_model("gemini-2.5-pro");
+        let mut profile = ModelProfile::from_provider(&gemini, String::new()).unwrap();
+        profile.effort = Some(L::Medium);
+        let plan = plan_reasoning_request(&profile).unwrap();
+        assert!(!plan.suppress_temperature);
+        assert_eq!(
+            plan.additional_params,
+            Some(json!({"reasoning_effort": "medium"}))
+        );
+        profile.effort = Some(L::Max);
+        assert_eq!(
+            plan_reasoning_request(&profile).unwrap().additional_params,
+            Some(json!({"reasoning_effort": "high"}))
+        );
+
+        let mut openrouter = AiProviderConfig::new(AiProviderKind::OpenRouter);
+        openrouter.models = vec![AiModelConfig {
+            id: "google/gemini-2.5-pro".into(),
+            ..Default::default()
+        }];
+        openrouter.select_model("google/gemini-2.5-pro");
+        let mut or_profile = ModelProfile::from_provider(&openrouter, String::new()).unwrap();
+        or_profile.effort = Some(L::High);
+        assert_eq!(
+            plan_reasoning_request(&or_profile)
+                .unwrap()
+                .additional_params,
+            Some(json!({"reasoning": {"effort": "high"}}))
+        );
+    }
+
+    #[test]
+    fn anthropic_catalog_budget_reserves_output_headroom_and_off_keeps_temperature() {
+        let mut p = AiProviderConfig::new(AiProviderKind::Anthropic);
+        p.models = vec![AiModelConfig {
+            id: "claude-sonnet-4-6".into(),
+            ..Default::default()
+        }];
+        p.select_model("claude-sonnet-4-6");
+        let mut profile = ModelProfile::from_provider(&p, String::new()).unwrap();
+        profile.effort = Some(L::Off);
+        let off_plan = plan_reasoning_request(&profile).unwrap();
+        assert!(!off_plan.suppress_temperature);
+        assert_eq!(
+            off_plan.additional_params,
+            Some(json!({"thinking": {"type": "disabled"}}))
+        );
+
+        let r = profile.resolved.as_mut().unwrap();
+        r.max_output_tokens = Some(64_000);
+        r.reasoning.control = Some(crate::catalog::resolver::Control::Budget(1024));
+        r.reasoning.levels = L::LEVELS.to_vec();
+        profile.max_tokens = None;
+        profile.effort = Some(L::Max);
+        let plan = plan_reasoning_request(&profile).unwrap();
+        let budget = plan.additional_params.unwrap()["thinking"]["budget_tokens"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(budget, 64_000 - 4096);
     }
 }

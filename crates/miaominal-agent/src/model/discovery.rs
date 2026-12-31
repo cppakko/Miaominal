@@ -73,6 +73,7 @@ fn redact_echo(value: &mut Value, key: &str) {
     }
 }
 async fn page(
+    client: &reqwest::Client,
     base: &str,
     protocol: WireProtocol,
     key: &str,
@@ -80,7 +81,7 @@ async fn page(
 ) -> Result<(u16, Value)> {
     ensure!(valid_provider_base_url(base), "Invalid base URL");
     let mut request = authenticate(
-        http::build_client()?.get(endpoint(base, protocol, "models")),
+        client.get(endpoint(base, protocol, "models")),
         protocol,
         key,
     )
@@ -117,10 +118,12 @@ async fn page(
 }
 
 pub async fn detect_protocol(p: &Provider, key: &str) -> Result<Detection> {
-    ensure!(valid_provider_base_url(&p.base_url), "Invalid base URL");
+    let base = effective_base_url(p);
+    ensure!(valid_provider_base_url(base), "Invalid base URL");
+    let client = http::build_client()?;
     let (a, b) = tokio::join!(
-        page(&p.base_url, WireProtocol::OpenAiChat, key, None),
-        page(&p.base_url, WireProtocol::Anthropic, key, None)
+        page(&client, base, WireProtocol::OpenAiChat, key, None),
+        page(&client, base, WireProtocol::Anthropic, key, None)
     );
     let open = a.as_ref().is_ok_and(|(_, v)| {
         rows(v).is_some_and(|r| {
@@ -159,12 +162,14 @@ pub struct Discovered {
     pub records: HashMap<String, Metadata>,
 }
 pub async fn fetch_models(p: &Provider, key: &str) -> Result<Discovered> {
+    let base = effective_base_url(p);
+    let client = http::build_client()?;
     let mut records = HashMap::new();
     let mut ids = Vec::new();
     let mut cursors = HashSet::new();
     let mut after = None;
     for _ in 0..100 {
-        let (status, v) = page(&p.base_url, p.protocol, key, after.as_deref()).await?;
+        let (status, v) = page(&client, base, p.protocol, key, after.as_deref()).await?;
         ensure!((200..300).contains(&status), "HTTP {status}");
         let list = parse(&v)?;
         let next = string(&v["last_id"]).or_else(|| list.last().map(|(id, _)| id.clone()));
@@ -197,9 +202,19 @@ pub enum TestStatus {
 pub async fn test_model(p: &Provider, key: &str, id: &str) -> Result<u128> {
     let mut selected = p.clone();
     ensure!(selected.select_model(id), "Model missing");
-    selected.max_tokens = Some(selected.max_tokens.unwrap_or(8).min(8));
     selected.reasoning_effort = Default::default();
-    let client = client_for(ModelProfile::from_provider(&selected, key.to_owned())?)?;
+    let mut profile = ModelProfile::from_provider(&selected, key.to_owned())?;
+    let probe_limit = if profile
+        .resolved
+        .as_ref()
+        .is_some_and(|r| r.reasoning.control.is_some())
+    {
+        64
+    } else {
+        16
+    };
+    profile.max_tokens = Some(profile.max_tokens.unwrap_or(probe_limit).min(probe_limit));
+    let client = client_for(profile)?;
     let start = Instant::now();
     let first_response = async {
         let request = ModelRequest {
@@ -355,7 +370,7 @@ mod tests {
         assert!(headers.to_lowercase().contains("x-api-key: dummy-key"));
         let payload: Value = serde_json::from_str(body).unwrap();
         assert_eq!(payload["model"], "Case/One");
-        assert_eq!(payload["max_tokens"], 8);
+        assert_eq!(payload["max_tokens"], 16);
         assert!(payload.get("system").is_none() && payload.get("tools").is_none());
     }
     #[tokio::test]

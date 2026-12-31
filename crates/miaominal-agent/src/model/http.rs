@@ -16,6 +16,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// timeout because completions can stream for many minutes.
 const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ERROR_BODY_CHARS: usize = 2000;
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 
 /// Build the HTTP client shared by all requests of one model client.
 pub(crate) fn build_client() -> AgentResult<reqwest::Client> {
@@ -182,7 +183,7 @@ pub(crate) async fn send_checked(
     request: reqwest::RequestBuilder,
     key: &str,
 ) -> AgentResult<reqwest::Response> {
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(|error| AgentError::Model(error_from_reqwest(&error.without_url())))?;
@@ -190,10 +191,19 @@ pub(crate) async fn send_checked(
     if status.is_success() {
         return Ok(response);
     }
-    let mut body = response.text().await.unwrap_or_default();
-    if !key.trim().is_empty() {
-        body = body.replace(key.trim(), "[redacted]");
+    let mut raw = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(raw.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        raw.extend_from_slice(&chunk[..take]);
+        if raw.len() >= MAX_ERROR_BODY_BYTES {
+            break;
+        }
     }
+    let body = redact_text(&String::from_utf8_lossy(&raw), key);
     Err(redact(
         AgentError::Model(error_from_status(status.as_u16(), &body)),
         key,
@@ -231,7 +241,7 @@ pub(crate) fn sse_events(response: reqwest::Response) -> BoxStream<'static, Agen
                 }
                 Err(error) => {
                     state.done = true;
-                    let mut model_error = error_from_reqwest(&error);
+                    let mut model_error = error_from_reqwest(&error.without_url());
                     model_error.message =
                         format!("response stream interrupted: {}", model_error.message);
                     model_error.retryable = true;
@@ -482,18 +492,44 @@ mod tests {
     fn builds_client() {
         build_client().unwrap();
     }
+
+    #[test]
+    fn redact_text_masks_real_keys_without_corrupting_messages_for_short_keys() {
+        assert_eq!(
+            redact_text("bad key sk-1234567890 here", "sk-1234567890"),
+            "bad key [redacted] here"
+        );
+        assert_eq!(
+            redact_text("HTTP 401 unauthorized", "1"),
+            "HTTP 401 unauthorized"
+        );
+        assert_eq!(redact_text("abc", "abc"), "[redacted]");
+    }
+}
+
+fn redact_text(text: &str, key: &str) -> String {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return text.to_owned();
+    }
+    if text == trimmed {
+        return "[redacted]".to_owned();
+    }
+    if trimmed.len() >= 8 {
+        text.replace(trimmed, "[redacted]")
+    } else {
+        text.to_owned()
+    }
 }
 
 fn redact(mut error: AgentError, key: &str) -> AgentError {
-    if let AgentError::Model(ref mut failure) = error
-        && !key.trim().is_empty()
-    {
-        failure.message = failure.message.replace(key.trim(), "[redacted]");
+    if let AgentError::Model(ref mut failure) = error {
+        failure.message = redact_text(&failure.message, key);
     }
     error
 }
 
 pub(super) fn protected(stream: ModelEventStream, key: &str) -> ModelEventStream {
-    let key = key.to_owned();
+    let key = zeroize::Zeroizing::new(key.to_owned());
     stream.map(move |r| r.map_err(|e| redact(e, &key))).boxed()
 }

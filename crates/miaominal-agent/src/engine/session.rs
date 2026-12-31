@@ -366,11 +366,22 @@ impl Worker {
 
     fn build_request(&self) -> ModelRequest {
         let capabilities = self.model.capabilities();
+        let tools_disabled = self
+            .model
+            .resolved()
+            .is_some_and(|r| r.tool_call == Some(false));
         let mut system = self.system_prompt();
+        if tools_disabled {
+            system.push_str(
+                "\n\n<tools>Tool calling is unavailable for this model. Answer directly in text \
+without attempting or simulating tool calls.</tools>",
+            );
+        }
         if let Some(prompt) = self
             .model
             .resolved()
             .and_then(|r| r.system_prompt.as_deref())
+            .filter(|prompt| !prompt.trim().is_empty())
         {
             system.push_str("\n\n");
             system.push_str(prompt);
@@ -378,11 +389,7 @@ impl Worker {
         ModelRequest {
             system,
             messages: project(&self.items, &capabilities, self.budget),
-            tools: if self
-                .model
-                .resolved()
-                .is_some_and(|r| r.tool_call == Some(false))
-            {
+            tools: if tools_disabled {
                 Vec::new()
             } else {
                 self.tools.specs(&self.tool_options())

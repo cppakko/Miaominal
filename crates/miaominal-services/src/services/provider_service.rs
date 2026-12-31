@@ -25,7 +25,7 @@ pub fn delete_provider(
     if previous.is_some() {
         secrets.delete(&id, kind)?;
     }
-    let result = store.update_unpublished(|settings| {
+    match store.update_unpublished(|settings| {
         settings.ai_providers.retain(|item| item.id != id);
         if settings
             .last_model_selection
@@ -34,15 +34,19 @@ pub fn delete_provider(
         {
             settings.last_model_selection = None;
         }
-    });
-    if result.is_err()
-        && let Some(key) = previous
-    {
-        secrets.set(&id, kind, &key).map_err(|e| {
-            anyhow::anyhow!("AI provider deletion and credential rollback failed: {e}")
-        })?;
+    }) {
+        Ok(changed) => Ok(changed),
+        Err(error) => {
+            if let Some(key) = previous
+                && let Err(rollback_error) = secrets.set(&id, kind, &key)
+            {
+                return Err(crate::rollback_failure(anyhow::anyhow!(
+                    "failed to delete AI provider: {error:#}; restoring the previous API key also failed: {rollback_error:#}"
+                )));
+            }
+            Err(error)
+        }
     }
-    result
 }
 
 #[cfg(test)]
@@ -119,5 +123,56 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
             std::fs::remove_dir(&lock_path).unwrap();
         }
+    }
+
+    #[test]
+    fn delete_provider_marks_credential_rollback_failure() {
+        struct AlwaysFailSet {
+            lock_path: PathBuf,
+            value: Mutex<Option<String>>,
+            fail_set: Mutex<bool>,
+        }
+        impl CredentialBackend for AlwaysFailSet {
+            fn name(&self) -> &'static str {
+                "always-fail-set"
+            }
+            fn get(&self, _: &str, _: &str) -> Result<Option<String>> {
+                Ok(self.value.lock().unwrap().clone())
+            }
+            fn set(&self, _: &str, _: &str, value: &str) -> Result<()> {
+                if *self.fail_set.lock().unwrap() {
+                    anyhow::bail!("keychain locked");
+                }
+                *self.value.lock().unwrap() = Some(value.into());
+                Ok(())
+            }
+            fn delete(&self, _: &str, _: &str) -> Result<()> {
+                *self.value.lock().unwrap() = None;
+                std::fs::remove_file(&self.lock_path)?;
+                std::fs::create_dir(&self.lock_path)?;
+                *self.fail_set.lock().unwrap() = true;
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let lock_path = dir.path().join("settings.toml.lock");
+        let mut store = SettingsStore::load_with_path(path).unwrap();
+        let mut provider = AiProviderConfig::custom(miaominal_settings::AiProtocol::OpenAiChat);
+        provider.model = "local".into();
+        provider.base_url = "http://localhost/v1".into();
+        let secrets = SecretStore::with_credentials(CredentialStore::with_backend(
+            "test",
+            AlwaysFailSet {
+                lock_path: lock_path.clone(),
+                value: Mutex::default(),
+                fail_set: Mutex::new(false),
+            },
+        ));
+        save_provider(&mut store, &secrets, &mut provider, Some("original")).unwrap();
+        let error = delete_provider(&mut store, &secrets, provider.id.clone()).unwrap_err();
+        assert!(error.is::<crate::CredentialRollbackFailed>());
+        assert!(format!("{error:#}").contains("keychain locked"));
+        std::fs::remove_dir(&lock_path).unwrap();
     }
 }

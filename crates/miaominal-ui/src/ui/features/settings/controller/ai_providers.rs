@@ -647,13 +647,26 @@ impl SettingsController {
         e.generation = e.generation.wrapping_add(1);
         let revision = (self.ai_provider_editor_revision, e.generation);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let connection = p.clone();
         let job = self.runtime.spawn(async move {
             let event = match op {
                 Operation::Detect => service::detect_protocol(&p, &key)
                     .await
                     .map(Update::Detected),
-                Operation::Fetch => service::fetch_models(&p, &key).await.map(Update::Models),
+                Operation::Fetch => match service::fetch_models(&p, &key).await {
+                    Ok(mut list) => {
+                        let records = std::mem::take(&mut list.records);
+                        let provider_for_cache = p.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            miaominal_agent::catalog::resolver::remember(
+                                &provider_for_cache,
+                                records,
+                            );
+                        })
+                        .await;
+                        Ok(Update::Models(list))
+                    }
+                    Err(err) => Err(err),
+                },
                 Operation::Test(ids) => {
                     service::test_all_models(&p, &key, ids, |id, status| {
                         let _ = tx.send(Update::Test(id, status));
@@ -688,10 +701,6 @@ impl SettingsController {
                             Some(Update::Models(list)) => {
                                 e.discovered = list.ids;
                                 e.show_count = 32;
-                                miaominal_agent::catalog::resolver::remember(
-                                    &connection,
-                                    list.records,
-                                );
                                 crate::ui::components::notifications::publish_app_notification(
                                     models_fetched_notification(
                                         &e.discovered,

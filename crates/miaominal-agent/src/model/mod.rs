@@ -180,13 +180,18 @@ pub trait ModelClient: Send + Sync {
         let window = self.capabilities().context_window;
         let nominal = (window as f64 * ratio) as u64;
         self.resolved().map_or(nominal, |r| {
+            // Catalogs sometimes report output == context (output may fill the
+            // whole window). Cap the reserved output headroom so input never
+            // collapses to a tiny budget unless max_input_tokens explicitly
+            // sets a smaller limit.
             let reserve = r
                 .max_output_tokens
-                .unwrap_or(0)
-                .min(window.saturating_sub(1));
+                .filter(|out| *out < window)
+                .map(|out| out.min(window / 2))
+                .unwrap_or(0);
             nominal
                 .min(r.max_input_tokens.unwrap_or(window))
-                .min(window - reserve)
+                .min(window.saturating_sub(reserve))
         }) as usize
     }
 
@@ -194,6 +199,16 @@ pub trait ModelClient: Send + Sync {
     /// status, connection) are returned from the future; errors mid-stream are
     /// yielded as stream items. Dropping the stream aborts the request.
     fn stream(&self, request: ModelRequest) -> BoxFuture<'_, AgentResult<ModelEventStream>>;
+}
+
+/// Effective base URL for a provider, falling back to its preset default when blank.
+pub fn effective_base_url(config: &miaominal_settings::AiProviderConfig) -> &str {
+    let trimmed = config.base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        provider_preset(config.kind).default_base_url
+    } else {
+        trimmed
+    }
 }
 
 /// Endpoints are base paths. Clients append the protocol-specific route.
@@ -225,11 +240,7 @@ impl ModelProfile {
                 config.name
             )));
         }
-        let base_url = if config.base_url.trim().is_empty() {
-            preset.default_base_url.to_string()
-        } else {
-            config.base_url.trim().trim_end_matches('/').to_string()
-        };
+        let base_url = effective_base_url(config).to_string();
         if !valid_provider_base_url(&base_url) {
             return Err(crate::error::AgentError::UnsupportedProvider(format!(
                 "服务商 {} 没有填写 Base URL。",

@@ -144,7 +144,7 @@ pub(crate) fn build_request_body(
         body.insert("temperature".into(), json!(temperature));
     }
     if let Some(max_tokens) = profile.max_tokens {
-        let key = if profile.kind == AiProviderKind::OpenAi || profile.model.starts_with("gpt-5") {
+        let key = if uses_max_completion_tokens(profile) {
             "max_completion_tokens"
         } else {
             "max_tokens"
@@ -156,6 +156,16 @@ pub(crate) fn build_request_body(
         merge_json(&mut body, extra);
     }
     body
+}
+
+fn uses_max_completion_tokens(profile: &ModelProfile) -> bool {
+    if profile.kind == AiProviderKind::OpenAi {
+        return true;
+    }
+    let model = profile.model.trim().to_ascii_lowercase();
+    let name = model.rsplit('/').next().unwrap_or(&model);
+    name.starts_with("gpt-5")
+        || (name.starts_with('o') && name.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
 }
 
 fn map_messages(system: &str, messages: &[WireMessage]) -> Vec<Value> {
@@ -883,5 +893,35 @@ data: {"choices":[{"index":0,"delta":{"content":" an ans"#;
             OpenAiChatClient::new(unsupported),
             Err(AgentError::UnsupportedReasoningEffort { .. })
         ));
+    }
+
+    #[test]
+    fn custom_endpoint_uses_max_completion_tokens_for_o_series_and_prefixed_gpt5() {
+        for model in ["o3", "o4-mini", "openai/gpt-5.4", "GPT-5"] {
+            let mut p = profile(AiProviderKind::Custom, model, AiReasoningEffort::Default);
+            p.max_tokens = Some(256);
+            let body = build_request_body(
+                &p,
+                &ReasoningRequestPlan::default(),
+                &sample_request(),
+                true,
+            );
+            assert_eq!(body["max_completion_tokens"], 256, "{model}");
+            assert!(body.get("max_tokens").is_none(), "{model}");
+        }
+        let mut claude = profile(
+            AiProviderKind::Custom,
+            "claude-sonnet-4-6",
+            AiReasoningEffort::Default,
+        );
+        claude.max_tokens = Some(256);
+        let body = build_request_body(
+            &claude,
+            &ReasoningRequestPlan::default(),
+            &sample_request(),
+            true,
+        );
+        assert_eq!(body["max_tokens"], 256);
+        assert!(body.get("max_completion_tokens").is_none());
     }
 }

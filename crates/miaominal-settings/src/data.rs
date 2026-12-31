@@ -406,6 +406,15 @@ impl AiProviderConfig {
         let mut seen = std::collections::HashSet::new();
         self.models.retain_mut(|model| {
             model.id = model.id.trim().to_string();
+            model.display_name = model
+                .display_name
+                .take()
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty());
+            model.system_prompt = model
+                .system_prompt
+                .take()
+                .filter(|prompt| !prompt.trim().is_empty());
             if let Some(levels) = &mut model.reasoning_levels {
                 *levels = ReasoningLevel::LEVELS
                     .into_iter()
@@ -1868,5 +1877,20 @@ reasoning_levels=[]
             restored.key_bindings.next_command,
             default_binding_next_command()
         );
+    }
+
+    #[test]
+    fn sanitize_clears_blank_model_display_name_and_system_prompt() {
+        let mut provider = AiProviderConfig::custom(AiProtocol::OpenAiChat);
+        provider.models = vec![AiModelConfig {
+            id: " m1 ".into(),
+            display_name: Some("   ".into()),
+            system_prompt: Some(" \n\t ".into()),
+            ..Default::default()
+        }];
+        provider.sanitize();
+        assert_eq!(provider.models[0].id, "m1");
+        assert_eq!(provider.models[0].display_name, None);
+        assert_eq!(provider.models[0].system_prompt, None);
     }
 }

@@ -74,7 +74,8 @@ impl Metadata {
                     Some("effort") => {
                         m.efforts = o["values"]
                             .as_array()
-                            .map(|a| a.iter().filter_map(string).collect())
+                            .map(|a| a.iter().filter_map(string).collect::<Vec<_>>())
+                            .filter(|list| !list.is_empty());
                     }
                     Some("budget_tokens") => m.budget_min = Some(n(&o["min"]).unwrap_or(1024)),
                     Some("toggle") => m.toggle = Some(true),
@@ -84,13 +85,14 @@ impl Metadata {
         }
         let caps = &v["capabilities"];
         if caps["effort"]["supported"] == true {
-            m.efforts = Some(
-                ["low", "medium", "high", "xhigh", "max"]
-                    .into_iter()
-                    .filter(|k| caps["effort"][*k]["supported"] == true)
-                    .map(String::from)
-                    .collect(),
-            );
+            let efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .filter(|k| caps["effort"][*k]["supported"] == true)
+                .map(String::from)
+                .collect();
+            if !efforts.is_empty() {
+                m.efforts = Some(efforts);
+            }
         }
         if caps["thinking"]["types"]["enabled"]["supported"] == true {
             m.budget_min = Some(1024);
@@ -130,46 +132,70 @@ fn parse(bytes: &[u8], index: usize, c: &mut Catalog) -> Result<()> {
     let root = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("expected object"))?;
+    let mut parsed = Catalog::default();
     let mut count = 0;
     for (key, v) in root {
         if index == 0 {
             let Some(models) = v["models"].as_object() else {
                 continue;
             };
-            if let Some(url) = string(&v["api"]) {
-                c.endpoints
-                    .entry(url.trim_end_matches('/').into())
-                    .or_default()
-                    .push(key.clone());
-            }
+            let mut provider_models = HashMap::new();
             for model in models.values() {
                 let Some(id) = string(&model["id"]) else {
                     continue;
                 };
                 let meta = Arc::new(Metadata::parse(model));
-                c.providers
-                    .entry(key.clone())
-                    .or_default()
-                    .insert(id.clone(), meta.clone());
-                c.ids.entry(id).or_default().push((key.clone(), meta));
+                provider_models.insert(id.clone(), meta.clone());
+                parsed.ids.entry(id).or_default().push((key.clone(), meta));
                 count += 1;
+            }
+            if !provider_models.is_empty() {
+                if let Some(url) = string(&v["api"]) {
+                    parsed
+                        .endpoints
+                        .entry(url.trim_end_matches('/').into())
+                        .or_default()
+                        .push(key.clone());
+                }
+                parsed.providers.insert(key.clone(), provider_models);
             }
         } else {
             let Some(id) = string(&v["id"]) else { continue };
             let id = if key.contains('/') { key.clone() } else { id };
             let meta = Arc::new(Metadata::parse(v));
             if let Some(f) = &meta.family {
-                c.families.entry(f.clone()).or_default().push(id.clone());
+                parsed
+                    .families
+                    .entry(f.clone())
+                    .or_default()
+                    .push(id.clone());
             }
-            c.originals
+            parsed
+                .originals
                 .entry(id.split_once('/').map(|(_, s)| s).unwrap_or(&id).into())
                 .or_default()
                 .push(id.clone());
-            c.canonical.insert(id, meta);
+            parsed.canonical.insert(id, meta);
             count += 1;
         }
     }
     ensure!(count > 0, "no valid models");
+    for (provider, models) in parsed.providers {
+        c.providers.entry(provider).or_default().extend(models);
+    }
+    for (endpoint, providers) in parsed.endpoints {
+        c.endpoints.entry(endpoint).or_default().extend(providers);
+    }
+    c.canonical.extend(parsed.canonical);
+    for (id, entries) in parsed.ids {
+        c.ids.entry(id).or_default().extend(entries);
+    }
+    for (family, ids) in parsed.families {
+        c.families.entry(family).or_default().extend(ids);
+    }
+    for (orig, ids) in parsed.originals {
+        c.originals.entry(orig).or_default().extend(ids);
+    }
     Ok(())
 }
 fn load(dir: Option<&Path>) -> Catalog {
@@ -200,7 +226,7 @@ fn slot() -> &'static RwLock<Arc<Catalog>> {
     SNAPSHOT.get_or_init(|| RwLock::new(Arc::new(load(directory().as_deref()))))
 }
 pub fn snapshot() -> Arc<Catalog> {
-    slot().read().unwrap().clone()
+    slot().read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 fn directory() -> Option<PathBuf> {
     if cfg!(test) {
@@ -288,18 +314,29 @@ pub fn start(runtime: &tokio::runtime::Handle) {
                     continue;
                 }
                 let ok = refresh(&client, &dir, index).await.is_ok();
-                schedule.record(now, ok);
+                let completed = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                schedule.record(completed, ok);
                 if ok {
                     let path = dir.clone();
                     if let Ok(c) = tokio::task::spawn_blocking(move || load(Some(&path))).await {
-                        *slot().write().unwrap() = Arc::new(c);
+                        *slot().write().unwrap_or_else(|e| e.into_inner()) = Arc::new(c);
                     }
                 }
             }
-            let _ = write(&file, serde_json::to_vec(&schedules).unwrap());
+            if let Ok(bytes) = serde_json::to_vec(&schedules) {
+                let metadata_file = file.clone();
+                let _ = tokio::task::spawn_blocking(move || write(&metadata_file, bytes)).await;
+            }
+            let after = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
             let delay = schedules
                 .iter()
-                .map(|s| s.next.saturating_sub(now))
+                .map(|s| s.next.saturating_sub(after))
                 .min()
                 .unwrap_or(60)
                 .max(1);
@@ -336,5 +373,23 @@ mod tests {
         assert_eq!(s.next, 180);
         s.record(180, true);
         assert_eq!(s.next, 86580);
+    }
+    #[test]
+    fn failed_parse_does_not_pollute_endpoints_and_empty_efforts_are_ignored() {
+        let mut c = Catalog::default();
+        assert!(
+            parse(
+                br#"{"bad":{"api":"https://example.com/v1","models":{}}}"#,
+                0,
+                &mut c
+            )
+            .is_err()
+        );
+        assert!(c.endpoints.is_empty());
+        let meta = Metadata::parse(&serde_json::json!({
+            "capabilities": { "effort": { "supported": true } },
+            "reasoning_options": [{ "type": "effort", "values": [] }]
+        }));
+        assert_eq!(meta.efforts, None);
     }
 }
