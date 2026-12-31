@@ -806,10 +806,12 @@ impl SnippetsController {
         if self.saving.replace(true) {
             return;
         }
+        cx.notify();
         let stamp = self.draft_stamp(cx);
         self.save_prepared_snippet(submission.clone(), cx)
             .with_window(self, window, cx, move |owner, result, window, cx| {
                 owner.saving.set(false);
+                cx.notify();
                 if !owner.submission_is_current(&submission) {
                     return;
                 }
@@ -1030,18 +1032,21 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let save_controller = self.controller.clone();
-            div()
-                .size_full()
-                .child(self.controller.read(cx).render_snippets_editor_sidebar(
-                    self.controller.clone(),
-                    move |window, cx| {
-                        save_controller.update(cx, |controller, cx| {
-                            controller.request_save_snippet(window, cx)
-                        })
-                    },
-                    window,
-                    cx,
-                ))
+            div().size_full().child(
+                self.controller
+                    .read(cx)
+                    .render_snippets_editor_sidebar(
+                        self.controller.clone(),
+                        move |window, cx| {
+                            save_controller.update(cx, |controller, cx| {
+                                controller.request_save_snippet(window, cx)
+                            })
+                        },
+                        window,
+                        cx,
+                    )
+                    .test_surface(),
+            )
         }
     }
 
@@ -1235,6 +1240,23 @@ mod tests {
         let save_id = SharedString::from("snippets-editor-save");
         cx.update_window(window_handle, |_, window, cx| {
             window.render_frame(cx);
+            let cancel = window.find("snippets-editor-cancel").bounds();
+            let save = window.find(save_id.clone()).bounds();
+            // Pending writes cannot be cancelled. Restore the action if the draft stays open.
+            controller.read(cx).saving.set(true);
+            window.render_frame(cx);
+            assert!(
+                window
+                    .try_find("snippets-editor-cancel")
+                    .is_none_or(|action| !action.visible())
+            );
+            assert!(window.find("dock-save-spinner").visible());
+            assert_eq!(window.find(save_id.clone()).bounds(), save);
+            controller.read(cx).saving.set(false);
+            window.render_frame(cx);
+            assert!(window.try_find("dock-save-spinner").is_none());
+            assert!(window.find("snippets-editor-cancel").visible());
+            assert_eq!(window.find("snippets-editor-cancel").bounds(), cancel);
             window.click(save_id.clone(), cx);
         })
         .unwrap();

@@ -194,6 +194,7 @@ pub(in crate::ui) struct ForwardingController {
     view_mode: Cell<ProfileViewMode>,
     pending_delete: RefCell<Option<PendingPortForwardRuleDeleteState>>,
     pending_save: RefCell<Option<ForwardSaveDraft>>,
+    saving_revision: Cell<Option<u64>>,
     editor_revision: Cell<u64>,
     baseline: DraftBaseline,
     validation_error: RefCell<Option<String>>,
@@ -348,6 +349,7 @@ impl ForwardingController {
             view_mode: Cell::new(ProfileViewMode::Grid),
             pending_delete: RefCell::new(None),
             pending_save: RefCell::new(None),
+            saving_revision: Cell::new(None),
             editor_revision: Cell::new(0),
             baseline: DraftBaseline::default(),
             validation_error: RefCell::default(),
@@ -1020,9 +1022,18 @@ impl ForwardingController {
         if draft.editor_revision != self.editor_revision.get() || !self.editor_open() {
             return;
         }
+        if self.saving_revision.get() == Some(draft.editor_revision) {
+            return;
+        }
+        self.saving_revision.set(Some(draft.editor_revision));
+        cx.notify();
         let is_edit = draft.rule_id.is_some();
         self.commit_rule_change(ForwardingChange::Save(draft.clone()), cx)
             .with_window(self, window, cx, move |owner, result, window, cx| {
+                if owner.saving_revision.get() == Some(draft.editor_revision) {
+                    owner.saving_revision.set(None);
+                    cx.notify();
+                }
                 if draft.editor_revision != owner.editor_revision.get() || !owner.editor_open() {
                     return;
                 }
@@ -1429,18 +1440,21 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let save_controller = self.controller.clone();
-            div()
-                .size_full()
-                .child(self.controller.read(cx).render_port_forward_editor_sidebar(
-                    self.controller.clone(),
-                    move |window, cx| {
-                        save_controller.update(cx, |controller, cx| {
-                            controller.save_port_forward_rule(false, window, cx)
-                        })
-                    },
-                    window,
-                    cx,
-                ))
+            div().size_full().child(
+                self.controller
+                    .read(cx)
+                    .render_port_forward_editor_sidebar(
+                        self.controller.clone(),
+                        move |window, cx| {
+                            save_controller.update(cx, |controller, cx| {
+                                controller.save_port_forward_rule(false, window, cx)
+                            })
+                        },
+                        window,
+                        cx,
+                    )
+                    .test_surface(),
+            )
         }
     }
     fn profile(id: &str) -> SessionProfile {

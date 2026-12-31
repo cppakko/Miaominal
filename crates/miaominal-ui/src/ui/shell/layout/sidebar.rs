@@ -2,6 +2,7 @@ use super::super::*;
 use crate::ui::components::animation::CONTAINER_TRANSITION_DURATION;
 use crate::ui::components::button::ButtonCustomVariant;
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+use crate::ui::components::{dock::DockAction, editor_drawer};
 use gpui_kit::base::motion::TransitionState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{Pixels, RenderOnce, SpringConfig, SpringState, TestSupportExt as _, ease_in_out};
@@ -41,13 +42,6 @@ impl NavigationLayout {
 const DOCK_ACTION_ENTER_OFFSET: f32 = 8.0;
 /// Longest step, in seconds, the dock spring takes between two renders.
 const DOCK_ACTION_MAX_FRAME_DELTA: f32 = 1.0 / 30.0;
-
-/// The page command shown at the trailing end of the bottom navigation dock.
-pub(in crate::ui::shell) struct DockAction {
-    /// Stable per-page key; a new key replays the command's enter animation.
-    pub key: &'static str,
-    pub element: AnyElement,
-}
 
 /// Motion state of the dock's page-command slot.
 ///
@@ -214,6 +208,62 @@ impl RenderOnce for NavigationIndicator {
     }
 }
 
+// Changing destinations clears the active editor. Use the same draft guard as Cancel.
+fn guarded_navigation<T: editor_drawer::Draft>(
+    owner: &Entity<T>,
+    source: Entity<SettingsController>,
+    section: SidebarSection,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    editor_drawer::guard(owner, window, cx, move |editor, _, cx| {
+        editor.discard(cx);
+        source.update(cx, |_, cx| {
+            cx.emit(AppCommand::SidebarSectionRequested(section))
+        });
+    });
+}
+
+fn navigation_handler(
+    app: &AppView,
+    source: Entity<SettingsController>,
+    cx: &App,
+) -> impl Fn(SidebarSection, &mut Window, &mut App) + 'static {
+    let selected = app.shell.shell_state.sidebar_section;
+    let editor = app.page_editor_sidebar_for_view(PrimaryViewKind::Sidebar(selected), cx);
+    let hosts = app.controllers.hosts.clone();
+    let forwarding = app.controllers.forwarding.clone();
+    let snippets = app.controllers.snippets.clone();
+    let keychain = app.controllers.keychain.clone();
+    move |section, window, cx| {
+        if selected == section {
+            return;
+        }
+        match editor {
+            Some(PageEditorSidebarKind::Hosts) => {
+                guarded_navigation(&hosts, source.clone(), section, window, cx)
+            }
+            Some(PageEditorSidebarKind::PortForwarding) => {
+                guarded_navigation(&forwarding, source.clone(), section, window, cx)
+            }
+            Some(PageEditorSidebarKind::Snippets) => {
+                guarded_navigation(&snippets, source.clone(), section, window, cx)
+            }
+            Some(PageEditorSidebarKind::Keychain) => {
+                guarded_navigation(&keychain, source.clone(), section, window, cx)
+            }
+            _ if selected == SidebarSection::Settings => source.update(cx, |owner, cx| {
+                owner.request_ai_leave(window, cx, move |_, _, cx| {
+                    cx.emit(AppCommand::SidebarSectionRequested(section))
+                });
+            }),
+            _ => source.update(cx, |_, cx| {
+                cx.emit(AppCommand::SidebarSectionRequested(section))
+            }),
+        }
+    }
+}
+
 /// Bottom navigation dock. When the current page has a primary command (for
 /// example "New host"), it is docked at the trailing end of the same pill so
 /// navigation and the page's main action form one control surface.
@@ -224,6 +274,7 @@ pub(in crate::ui::shell) fn render_sidebar(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
+    let navigate = Rc::new(navigation_handler(app, command_source, cx));
     let layout = NavigationLayout::for_window(window);
     let colors = ShellColors::current();
     let sections = SidebarSection::all()
@@ -274,7 +325,7 @@ pub(in crate::ui::shell) fn render_sidebar(
                                     layout,
                                 })
                                 .children(sections.map(move |section| {
-                                    let entity = command_source.clone();
+                                    let navigate = navigate.clone();
                                     div()
                                         .w(space(layout.item_width))
                                         .h_full()
@@ -286,16 +337,7 @@ pub(in crate::ui::shell) fn render_sidebar(
                                             selected == section,
                                             layout,
                                             cx,
-                                            move |_, cx| {
-                                                entity.update(cx, |controller, cx| {
-                                                    controller.emit(
-                                                        AppCommand::SidebarSectionRequested(
-                                                            section,
-                                                        ),
-                                                        cx,
-                                                    );
-                                                })
-                                            },
+                                            move |window, cx| navigate(section, window, cx),
                                         ))
                                 })),
                         ),

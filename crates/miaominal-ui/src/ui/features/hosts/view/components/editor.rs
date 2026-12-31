@@ -1,5 +1,6 @@
 use crate::ui::assets::AppIcon;
 use crate::ui::components::animation::drawer_presentation;
+use crate::ui::components::dock::{self, DockedPanel};
 use crate::ui::components::profile_icon::IconPicker;
 use crate::ui::components::{button::Button, editor_drawer as drawer};
 use crate::ui::features::hosts::{EditorSection, HostEditorFeedback};
@@ -8,12 +9,12 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
+use crate::ui::components::md3_spinner;
 use crate::ui::components::shell_tokens::{ShellColors, space};
-use crate::ui::components::{EditorFooterActionTone, editor_footer_button, md3_spinner};
 use crate::ui::components::{
-    TextInputSurface, editor_footer_actions, icon_button, md3_select,
-    surface_secret_text_input_stack, surface_text_editor_stack, surface_text_input,
-    surface_text_input_action_stack, surface_text_input_stack,
+    TextInputSurface, icon_button, md3_select, surface_secret_text_input_stack,
+    surface_text_editor_stack, surface_text_input, surface_text_input_action_stack,
+    surface_text_input_stack,
 };
 use crate::ui::features::hosts::HostsController;
 use crate::ui::utils::truncate_with_ellipsis;
@@ -54,7 +55,7 @@ impl HostsController {
         on_toggle_password: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &App,
-    ) -> impl IntoElement {
+    ) -> DockedPanel {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let host_editor = self.host_editor_forms_state().borrow();
@@ -380,7 +381,7 @@ impl HostsController {
         }
         let more = show_delete.then(|| {
             let owner = controller.clone();
-            drawer::more(
+            drawer::delete_action(
                 "host-editor-delete",
                 i18n::string("hosts.menu.delete_profile"),
                 move |cx| {
@@ -396,7 +397,7 @@ impl HostsController {
                 Some(i18n::string("hosts.editor.fields.label")),
                 i18n::string("editor_drawer.edit_name"),
             ),
-            more,
+            more.map(IntoElement::into_any_element),
             drawer::close_action(close),
         );
         let organization = || {
@@ -1354,15 +1355,17 @@ impl HostsController {
                     .track_scroll(&scroll_handle)
                     .overflow_y_scroll()
                     .child(main.flex_shrink_0())
-                    .child(advanced.flex_shrink_0()),
+                    .child(advanced.flex_shrink_0())
+                    .child(drawer::dock_clearance()),
             )
             .vertical_scrollbar(&scroll_handle);
 
-        let mut footer_actions = Vec::new();
+        let busy = self.saving.get().is_some();
+        let mut actions = Vec::new();
         if kind_layout.shows_test_connection() {
             let owner = controller.clone();
-            footer_actions.push(
-                editor_footer_button(
+            actions.push(
+                dock::button(
                     "host-editor-test-connection",
                     i18n::string(if connection_test_in_progress {
                         "editor_drawer.stop"
@@ -1370,11 +1373,12 @@ impl HostsController {
                         "hosts.editor.buttons.test_connection"
                     }),
                     Some(if connection_test_in_progress {
-                        AppIcon::Close
+                        AppIcon::Pause
                     } else {
                         AppIcon::Radio
                     }),
-                    EditorFooterActionTone::Tonal,
+                    dock::Action::Secondary,
+                    window,
                     cx,
                     move |window, cx| {
                         if connection_test_in_progress {
@@ -1387,29 +1391,22 @@ impl HostsController {
                 )
                 .into_any_element(),
             );
-            footer_actions.push(div().flex_1().into_any_element());
         }
-        footer_actions.push(
-            editor_footer_button(
-                "host-editor-cancel",
-                i18n::string("dialogs.common.cancel"),
-                None,
-                EditorFooterActionTone::Text,
-                cx,
-                drawer::close_action(controller.clone()),
-            )
-            .into_any_element(),
-        );
-        footer_actions.push(
-            editor_footer_button(
+        actions.push(dock::cancel(
+            "host-editor-cancel",
+            i18n::string("dialogs.common.cancel"),
+            busy,
+            window,
+            cx,
+            drawer::close_action(controller.clone()),
+        ));
+        actions.push(
+            dock::button(
                 "host-editor-save",
-                i18n::string(if self.saving.get().is_some() {
-                    "persistence.saving"
-                } else {
-                    "hosts.editor.buttons.save"
-                }),
+                i18n::string("hosts.editor.buttons.save"),
                 Some(AppIcon::Check),
-                EditorFooterActionTone::Primary,
+                dock::Action::Save { busy },
+                window,
                 cx,
                 on_save,
             )
@@ -1417,56 +1414,52 @@ impl HostsController {
         );
 
         let feedback = self.test_feedback.borrow().clone();
-        let footer = v_flex()
-            .w_full()
-            .gap(space(8.))
-            .when_some(feedback, |footer, state| {
-                let (color, icon, text) = match state {
-                    HostEditorFeedback::Running { phase, .. } => {
-                        (roles.primary, md3_spinner(16.).into_any_element(), phase)
-                    }
-                    HostEditorFeedback::Succeeded(elapsed) => (
-                        material.extended.success.color,
-                        Icon::new(AppIcon::Check)
-                            .size(space(16.))
-                            .into_any_element(),
-                        i18n::string_args(
-                            "editor_drawer.success",
-                            &[("ms", &elapsed.as_millis().to_string())],
-                        ),
+        let feedback = feedback.map(|state| {
+            let (color, icon, text) = match state {
+                HostEditorFeedback::Running { phase, .. } => {
+                    (roles.primary, md3_spinner(16.).into_any_element(), phase)
+                }
+                HostEditorFeedback::Succeeded(elapsed) => (
+                    material.extended.success.color,
+                    Icon::new(AppIcon::Check)
+                        .size(space(16.))
+                        .into_any_element(),
+                    i18n::string_args(
+                        "editor_drawer.success",
+                        &[("ms", &elapsed.as_millis().to_string())],
                     ),
-                    HostEditorFeedback::Failed(error) => (
-                        roles.error,
-                        Icon::new(AppIcon::Close)
-                            .size(space(16.))
-                            .into_any_element(),
-                        error,
-                    ),
-                };
-                footer.child(
-                    h_flex()
-                        .id("host-editor-connection-test-panel")
-                        .test_support()
-                        .w_full()
-                        .gap_2()
-                        .text_color(rgb(color))
-                        .child(icon)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .max_h(space(64.))
-                                .overflow_y_scrollbar()
-                                .text_size(space(13.))
-                                .line_height(space(18.))
-                                .child(text),
-                        ),
+                ),
+                HostEditorFeedback::Failed(error) => (
+                    roles.error,
+                    Icon::new(AppIcon::Close)
+                        .size(space(16.))
+                        .into_any_element(),
+                    error,
+                ),
+            };
+            h_flex()
+                .id("host-editor-connection-test-panel")
+                .test_support()
+                .w_full()
+                .gap_2()
+                .text_color(rgb(color))
+                .child(icon)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_h(space(64.))
+                        .overflow_y_scrollbar()
+                        .text_size(space(13.))
+                        .line_height(space(18.))
+                        .child(text),
                 )
-            })
-            .child(editor_footer_actions(footer_actions));
-        drawer::frame(("host-draft", draft_id), header, body, footer)
+                .into_any_element()
+        });
+        let panel = drawer::frame(("host-draft", draft_id), header, body, feedback)
             .id("host-editor-sidebar")
             .role(gpui_kit::Role::Group)
-            .aria_label(title)
+            .aria_label(title);
+        DockedPanel::new(panel).with_action("host-editor", dock::actions(actions))
     }
 }

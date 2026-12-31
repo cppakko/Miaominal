@@ -2,14 +2,14 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
+use crate::ui::components::dock::{self, DockedPanel};
 use crate::ui::components::editor_drawer as drawer;
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::profile_icon::{IconPicker, ProfileEmblem};
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
-    EditorFooterActionTone, SWITCH_HEIGHT, SWITCH_WIDTH, SegmentedSwitch, TextInputSurface,
-    dock_action_button, editor_footer_actions, editor_footer_button, md3_select, md3_spinner,
-    md3_switch, page_section_title, view_mode_switcher,
+    SWITCH_HEIGHT, SWITCH_WIDTH, SegmentedSwitch, TextInputSurface, dock_action_button, md3_select,
+    md3_spinner, md3_switch, page_section_title, view_mode_switcher,
 };
 use crate::ui::contracts::commands::AppCommand;
 use crate::ui::contracts::navigation::SidebarSection;
@@ -406,7 +406,7 @@ impl ForwardingController {
         on_save: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &App,
-    ) -> impl IntoElement {
+    ) -> DockedPanel {
         let state = self.editor_state();
         let editor_state = drawer_presentation(
             "forward-editor-selection",
@@ -439,7 +439,7 @@ impl ForwardingController {
             .unwrap_or_else(|| "new-forwarding".into());
         let more = selected_rule_target.map(|(profile_id, rule_id)| {
             let owner = controller.clone();
-            drawer::more(
+            drawer::delete_action(
                 "forwarding-editor-delete",
                 i18n::string("forwarding.actions.delete_rule"),
                 move |cx| {
@@ -465,23 +465,21 @@ impl ForwardingController {
                 &self.forms.label_input,
                 i18n::string("forwarding.fields.label"),
             ),
-            more,
+            more.map(IntoElement::into_any_element),
             drawer::close_action(close),
         );
-        let mut footer_actions = Vec::new();
-        footer_actions.push(
-            editor_footer_button(
-                "forwarding-editor-cancel",
-                i18n::string("forwarding.actions.cancel"),
-                None,
-                EditorFooterActionTone::Text,
-                cx,
-                drawer::close_action(controller.clone()),
-            )
-            .into_any_element(),
-        );
-        footer_actions.push(
-            editor_footer_button(
+        let busy = self.saving_revision.get() == Some(self.editor_revision.get());
+        let mut actions = Vec::new();
+        actions.push(dock::cancel(
+            "forwarding-editor-cancel",
+            i18n::string("forwarding.actions.cancel"),
+            busy,
+            window,
+            cx,
+            drawer::close_action(controller.clone()),
+        ));
+        actions.push(
+            dock::button(
                 "forwarding-editor-save",
                 if is_editing_rule {
                     i18n::string("forwarding.actions.save_rule")
@@ -489,13 +487,14 @@ impl ForwardingController {
                     i18n::string("forwarding.actions.create_rule")
                 },
                 Some(AppIcon::Check),
-                EditorFooterActionTone::Primary,
+                dock::Action::Save { busy },
+                window,
                 cx,
                 on_save,
             )
             .into_any_element(),
         );
-        let footer = editor_footer_actions(footer_actions);
+        let commands = dock::actions(actions);
 
         let body = if !has_ssh_host {
             EmptyState::new(
@@ -536,14 +535,25 @@ impl ForwardingController {
                         .size_full()
                         .track_scroll(&self.forms.scroll)
                         .overflow_y_scroll()
-                        .child(drawer::stack().flex_shrink_0().child(content)),
+                        .child(
+                            drawer::stack()
+                                .flex_shrink_0()
+                                .child(content)
+                                .child(drawer::dock_clearance()),
+                        ),
                 )
                 .vertical_scrollbar(&self.forms.scroll)
                 .into_any_element()
         };
-        let footer = drawer::footer_with_error(footer, self.validation_error.borrow().clone());
-        drawer::frame(gpui_kit::SharedString::from(draft_id), header, body, footer)
-            .id("port-forward-editor-sidebar")
+        let feedback = drawer::error_feedback(self.validation_error.borrow().clone());
+        let panel = drawer::frame(
+            gpui_kit::SharedString::from(draft_id),
+            header,
+            body,
+            feedback,
+        )
+        .id("port-forward-editor-sidebar");
+        DockedPanel::new(panel).with_action("forwarding-editor", commands)
     }
 
     fn render_port_forward_saved_rules(

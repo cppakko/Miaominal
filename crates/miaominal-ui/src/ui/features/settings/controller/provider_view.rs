@@ -3,14 +3,16 @@
 use super::ai_providers::Operation;
 use super::*;
 use crate::ui::components::{
-    HintedInput, SegmentedSwitch,
-    animation::{indicator_motion, transition_progress},
+    HintedInput, SWITCH_WIDTH, SegmentedSwitch,
+    animation::{indicator_motion, list_enter_animation, transition_progress},
     button::{ButtonCustomVariant, mix},
-    md3_switch, register_input_hint,
+    dock, dock_action_button, editor_drawer, md3_switch, register_input_hint,
     shell_tokens::{ShellColors, space},
 };
 use crate::ui::components::{HintedTextarea, register_textarea_hint};
-use gpui_kit::{Div, ElementId, base::motion::transition, component::Disableable, radians};
+use gpui_kit::{
+    AnimationExt as _, Div, ElementId, base::motion::transition, component::Disableable, radians,
+};
 use i18n::string as tr;
 use miaominal_agent::model::WireProtocol;
 use miaominal_services::provider_service::{TestStatus, resolve_model};
@@ -129,10 +131,12 @@ impl SettingsController {
         cx: &App,
     ) -> Div {
         let editing = self.ai_editor.is_some();
+        let provider = self
+            .editing_ai_provider_id
+            .as_ref()
+            .and_then(|id| self.settings().ai_providers.iter().find(|p| &p.id == id));
         let title = if editing {
-            self.editing_ai_provider_id
-                .as_ref()
-                .and_then(|id| self.settings().ai_providers.iter().find(|p| &p.id == id))
+            provider
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| tr("settings.ai_providers.actions.add"))
         } else {
@@ -191,76 +195,112 @@ impl SettingsController {
                         .bg(c.navigation),
                 )
             })
-            .when(!editing, |row| {
+            .when_some(provider, |row, provider| {
+                let prompt = AiPrompt::Delete {
+                    id: provider.id.clone(),
+                    name: provider.name.clone(),
+                    count: provider.model_ids().count(),
+                };
                 row.child(
-                    Button::new("ai-provider-add")
-                        .primary()
-                        .small()
-                        .rounded_full()
-                        .icon(AppIcon::Plus)
-                        .accessibility_label(tr("settings.ai_providers.actions.add"))
-                        .when(width >= 385., |b| {
-                            b.label(tr("settings.ai_providers.actions.add"))
-                        })
-                        .on_click(move |_, window, cx| {
-                            entity.update(cx, |owner, cx| owner.navigate_provider(None, window, cx))
-                        }),
+                    editor_drawer::delete_action(
+                        "ai-delete",
+                        tr("settings.ai_providers.actions.delete"),
+                        move |cx| {
+                            entity.update(cx, |owner, cx| owner.show_ai_prompt(prompt.clone(), cx));
+                        },
+                    )
+                    .disabled(self.ai_busy()),
                 )
             })
+    }
+
+    pub(in crate::ui::features::settings) fn provider_dock_action(
+        &self,
+        entity: Entity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> dock::DockAction {
+        if self.ai_editor.is_none() {
+            return dock::DockAction {
+                key: "provider-add",
+                element: dock_action_button(
+                    "ai-provider-add",
+                    tr("settings.ai_providers.actions.add"),
+                    cx,
+                    move |window, cx| {
+                        entity.update(cx, |owner, cx| owner.navigate_provider(None, window, cx));
+                    },
+                )
+                .into_any_element(),
+            };
+        }
+        let busy = self.ai_busy();
+        let waiting = busy || self.ai_provider_api_key_load_in_progress.is_some();
+        let cancel = entity.clone();
+        let actions = dock::actions([
+            dock::cancel(
+                "ai-cancel",
+                tr("settings.sync.dialogs.common.cancel"),
+                busy,
+                window,
+                cx,
+                move |window, cx| {
+                    cancel.update(cx, |owner, cx| {
+                        owner.request_ai_leave(window, cx, |_, _, _| {})
+                    })
+                },
+            ),
+            dock::button(
+                "ai-save",
+                tr("settings.ai_providers.actions.save"),
+                Some(AppIcon::Check),
+                dock::Action::Save { busy },
+                window,
+                cx,
+                move |window, cx| {
+                    entity.update(cx, |owner, cx| {
+                        if let Some(e) = &mut owner.ai_editor {
+                            e.next = None;
+                        }
+                        owner.submit_ai_provider_save(window, cx);
+                    })
+                },
+            )
+            .disabled(waiting)
+            .into_any_element(),
+        ]);
+        dock::DockAction {
+            key: "provider-editor",
+            element: actions.into_any_element(),
+        }
     }
 
     pub(in crate::ui::features::settings) fn render_provider_list(
         &self,
         entity: Entity<Self>,
-        width: f32,
         c: ShellColors,
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        let filter = &self.ai_filter;
-        let query = filter.read(cx).value().trim().to_lowercase();
-        register_input_hint(filter, tr("settings.ai_providers.ui.filter"), cx);
-        let clear = filter.clone();
-        let search = field(filter, c, false)
-            .rounded_full()
-            .when(!query.is_empty(), |el| {
-                el.child(
-                    Button::new("ai-filter-clear")
-                        .small()
-                        .rounded_full()
-                        .icon(AppIcon::Close)
-                        .accessibility_label(tr("search.clear"))
-                        .on_click(move |_, window, cx| set_input_value(&clear, "", window, cx)),
-                )
-            });
-        let mut list = v_flex().w_full().flex_none().gap(space(3.)).child(
-            line(
-                "settings.ai_providers.saved.label",
-                "settings.ai_providers.saved.description",
-                search,
-                width,
-                c,
-            )
-            .rounded(space(19.)),
-        );
-        let mut found = false;
+        let providers = &self.settings().ai_providers;
+        let mut list = v_flex().w_full().flex_none().gap(space(3.));
+        if providers.is_empty() {
+            return list.child(
+                muted(tr("settings.ai_providers.providers_group.description"), c)
+                    .p(space(16.))
+                    .text_center(),
+            );
+        }
+        let mut first_group = true;
         for enabled in [true, false] {
-            let items = self
-                .settings()
-                .ai_providers
+            let items = providers
                 .iter()
-                .filter(|p| {
-                    p.enabled == enabled
-                        && (query.is_empty()
-                            || p.name.to_lowercase().contains(&query)
-                            || p.model_ids().any(|id| id.to_lowercase().contains(&query)))
-                })
+                .filter(|p| p.enabled == enabled)
                 .collect::<Vec<_>>();
             if items.is_empty() {
                 continue;
             }
-            found = true;
-            let open = enabled || self.ai_disabled_open || !query.is_empty();
+            let open = enabled || self.ai_disabled_open;
             let caption = tr(if enabled {
                 "settings.ai_providers.ui.enabled"
             } else {
@@ -279,11 +319,12 @@ impl SettingsController {
                 );
             let toggle = entity.clone();
             let header = h_flex()
-                .mt(space(14.))
+                .when(!first_group, |header| header.mt(space(14.)))
                 .mb(space(4.))
                 .px(space(10.))
                 .h(space(30.));
-            list = list.child(if enabled || !query.is_empty() {
+            first_group = false;
+            list = list.child(if enabled {
                 header.child(label)
             } else {
                 let t = transition(
@@ -332,83 +373,66 @@ impl SettingsController {
                 let editor = entity.clone();
                 let toggle = entity.clone();
                 let toggle_id = id.clone();
-                let edit = move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                    editor.update(cx, |owner, cx| {
-                        owner.navigate_provider(Some(id.clone()), window, cx)
+                let row = Button::new(SharedString::from(format!("ai-row-{}", p.id)))
+                    .w_full()
+                    .min_w_0()
+                    .h(space(62.))
+                    .pl(space(14.))
+                    .pr(space(14. + SWITCH_WIDTH + 12.))
+                    .border_0()
+                    .rounded_t(space(if i == 0 { 19. } else { 5. }))
+                    .rounded_b(space(if i + 1 == count { 19. } else { 5. }))
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(c.navigation)
+                            .foreground(c.foreground)
+                            .hover(c.hover)
+                            .active(c.selected),
+                    )
+                    .bg(c.navigation)
+                    .accessibility_label(label)
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(space(3.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(p.name.clone()),
+                            )
+                            .child(muted(description, c).truncate()),
+                    )
+                    .on_click(move |_, window, cx| {
+                        editor.update(cx, |owner, cx| {
+                            owner.navigate_provider(Some(id.clone()), window, cx)
+                        });
                     });
-                };
+                let switch = md3_switch(SharedString::from(format!("ai-toggle-{}", p.id)))
+                    .borderless()
+                    .accessibility_label(p.name.clone())
+                    .checked(enabled)
+                    .on_click(move |checked, _, cx| {
+                        toggle.update(cx, |owner, cx| {
+                            if !*checked {
+                                owner.ai_disabled_open = true;
+                            }
+                            owner.set_ai_provider_enabled(&toggle_id, *checked, cx)
+                        })
+                    });
                 list = list.child(
                     h_flex()
+                        .relative()
                         .w_full()
                         .flex_none()
-                        .gap(space(12.))
-                        .px(space(14.))
-                        .py(space(7.))
-                        .bg(c.navigation)
-                        .rounded(space(5.))
-                        .when(i == 0, |row| row.rounded_t(space(19.)))
-                        .when(i + 1 == count, |row| row.rounded_b(space(19.)))
-                        .child(
-                            Button::new(SharedString::from(format!("ai-row-{}", p.id)))
-                                .p_0()
-                                .flex_1()
-                                .min_w_0()
-                                .h(space(48.))
-                                .accessibility_label(label.clone())
-                                .child(
-                                    v_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .gap(space(3.))
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(p.name.clone()),
-                                        )
-                                        .child(muted(description, c).truncate()),
-                                )
-                                .on_click(edit.clone()),
-                        )
-                        .child(
-                            md3_switch(SharedString::from(format!("ai-toggle-{}", p.id)))
-                                .borderless()
-                                .accessibility_label(p.name.clone())
-                                .checked(enabled)
-                                .on_click(move |checked, _, cx| {
-                                    toggle.update(cx, |owner, cx| {
-                                        if !*checked {
-                                            owner.ai_disabled_open = true;
-                                        }
-                                        owner.set_ai_provider_enabled(&toggle_id, *checked, cx)
-                                    })
-                                }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("ai-edit-{}", p.id)))
-                                .small()
-                                .rounded_full()
-                                .icon(AppIcon::Edit)
-                                .accessibility_label(label)
-                                .on_click(edit),
-                        ),
+                        .child(row)
+                        // Keep the switch outside the edit button and shield its hit area.
+                        .child(div().absolute().right(space(14.)).occlude().child(switch)),
                 );
             }
         }
-        list.when(!found, |el| {
-            el.child(
-                muted(
-                    tr(if query.is_empty() {
-                        "settings.ai_providers.providers_group.description"
-                    } else {
-                        "settings.navigation.empty"
-                    }),
-                    c,
-                )
-                .p(space(16.))
-                .text_center(),
-            )
-        })
+        list
     }
 
     fn connection_panel(
@@ -911,8 +935,9 @@ impl SettingsController {
             let id = model.id.clone();
             let remove_id = id.clone();
             let active = f.ai_editing_model.as_ref() == Some(&id);
+            let chip_id = SharedString::from(format!("ai-chip-{}-{id}", editor.id));
             let t = transition(
-                (SharedString::from(format!("ai-chip-{i}")), "selected"),
+                (chip_id.clone(), "selected"),
                 if active { 1f32 } else { 0. },
                 indicator_motion(cx),
                 window,
@@ -996,7 +1021,11 @@ impl SettingsController {
                             })
                         }),
                 );
-            chips = chips.child(animated(chip, editor.entered, window, cx));
+            chips = chips.child(
+                chip.with_animation(chip_id, list_enter_animation(), |chip, t| {
+                    chip.relative().top(space(6. * (1. - t))).opacity(t)
+                }),
+            );
         }
         let manual = entity.clone();
         chips = chips.child(
@@ -1119,9 +1148,26 @@ impl SettingsController {
                 .child(
                     Button::new("ai-add-model")
                         .small()
-                        .primary()
-                        .disabled(saving)
                         .rounded_full()
+                        .h(space(30.))
+                        .px(space(14.))
+                        .border_0()
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .color(c.primary_container)
+                                .foreground(c.on_primary_container)
+                                .hover(
+                                    c.primary_container
+                                        .blend(c.on_primary_container.opacity(0.08)),
+                                )
+                                .active(
+                                    c.primary_container
+                                        .blend(c.on_primary_container.opacity(0.12)),
+                                ),
+                        )
+                        .bg(c.primary_container)
+                        .text_color(c.on_primary_container)
+                        .disabled(saving)
                         .label(tr("settings.ai_providers.actions.add_model"))
                         .on_click(move |_, window, cx| {
                             add.update(cx, |owner, cx| owner.add_ai_models(window, cx))
@@ -1306,66 +1352,6 @@ impl SettingsController {
                 c.danger
             }));
         }
-        let mut footer = h_flex().w_full().flex_wrap().gap(space(8.));
-        if let Some(provider) = self
-            .settings()
-            .ai_providers
-            .iter()
-            .find(|p| Some(&p.id) == self.editing_ai_provider_id.as_ref())
-        {
-            let delete = entity.clone();
-            let prompt = AiPrompt::Delete {
-                id: provider.id.clone(),
-                name: provider.name.clone(),
-                count: provider.model_ids().count(),
-            };
-            footer = footer.child(
-                Button::new("ai-delete")
-                    .small()
-                    .rounded_full()
-                    .disabled(busy)
-                    .text_color(c.danger)
-                    .icon(AppIcon::Trash)
-                    .accessibility_label(tr("settings.ai_providers.actions.delete"))
-                    .when(width > 385., |el| {
-                        el.label(tr("settings.ai_providers.actions.delete"))
-                    })
-                    .on_click(move |_, _, cx| {
-                        delete.update(cx, |owner, cx| owner.show_ai_prompt(prompt.clone(), cx))
-                    }),
-            );
-        }
-        let cancel = entity.clone();
-        footer = footer
-            .child(div().flex_1())
-            .child(
-                pill("ai-cancel", c, cx)
-                    .disabled(busy)
-                    .label(tr("settings.sync.dialogs.common.cancel"))
-                    .on_click(move |_, window, cx| {
-                        cancel.update(cx, |owner, cx| {
-                            owner.request_ai_leave(window, cx, |_, _, _| {})
-                        })
-                    }),
-            )
-            .child(
-                Button::new("ai-save")
-                    .small()
-                    .rounded_full()
-                    .primary()
-                    .disabled(waiting)
-                    .when(busy, |b| b.child(crate::ui::components::md3_spinner(14.)))
-                    .when(!busy, |b| b.icon(AppIcon::Check))
-                    .label(tr("settings.ai_providers.actions.save"))
-                    .on_click(move |_, window, cx| {
-                        entity.update(cx, |owner, cx| {
-                            if let Some(e) = &mut owner.ai_editor {
-                                e.next = None;
-                            }
-                            owner.submit_ai_provider_save(window, cx);
-                        })
-                    }),
-            );
-        animated(body.child(footer), editor.entered, window, cx).into_any_element()
+        animated(body, editor.entered, window, cx).into_any_element()
     }
 }

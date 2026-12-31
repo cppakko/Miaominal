@@ -182,7 +182,7 @@ const GROUPS: &[SearchGroup] = &[
         page: SettingsPageId::AiProviders,
         group: SettingsGroupId::AiProviders,
         title: "settings.ai_providers.providers_group.title",
-        items: &["settings.ai_providers.saved.label"],
+        items: &[],
     },
     SearchGroup {
         page: SettingsPageId::AiProviders,

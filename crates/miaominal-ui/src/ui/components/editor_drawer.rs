@@ -10,11 +10,7 @@ pub(in crate::ui) use draft::{Draft, DraftBaseline, close_action, guard};
 use gpui_kit::{
     AnimationExt as _, App, Div, Entity, Focusable, FontWeight, IntoElement, SharedString, Window,
     component::{
-        Icon, Sizable as _, h_flex,
-        input::InputState,
-        menu::{DropdownMenu as _, PopupMenuItem},
-        scroll::ScrollableElement as _,
-        v_flex,
+        Icon, Sizable as _, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex,
     },
     div,
     prelude::*,
@@ -28,7 +24,7 @@ pub(in crate::ui) fn frame(
     selection: impl Into<gpui_kit::ElementId>,
     header: impl IntoElement,
     body: impl IntoElement,
-    footer: impl IntoElement,
+    feedback: Option<gpui_kit::AnyElement>,
 ) -> Div {
     let roles = miaominal_settings::current_theme().material.roles;
     v_flex()
@@ -54,21 +50,23 @@ pub(in crate::ui) fn frame(
             super::animation::list_enter_animation(),
             |body, progress| body.opacity(0.35 + 0.65 * progress),
         ))
-        .child(
-            div()
-                .flex_shrink_0()
-                .px(px(INSET))
-                .pt(space(10.))
-                .pb(space(16.))
-                .child(footer),
-        )
+        .when_some(feedback, |panel, feedback| {
+            panel.child(
+                div()
+                    .flex_none()
+                    .px(px(INSET))
+                    .pt(space(8.))
+                    .pb(space(ShellMetrics::NAV_BAR_HEIGHT + 6.))
+                    .child(feedback),
+            )
+        })
 }
 
 pub(in crate::ui) fn scroll(content: impl IntoElement) -> impl IntoElement {
     div()
         .size_full()
         .overflow_y_scrollbar()
-        .child(stack().child(content))
+        .child(stack().child(content).child(dock_clearance()))
 }
 
 pub(in crate::ui) fn stack() -> Div {
@@ -246,27 +244,27 @@ pub(in crate::ui) fn icon_action(id: &'static str, icon: AppIcon, label: String)
         )
 }
 
-pub(in crate::ui) fn more(
+pub(in crate::ui) fn dock_clearance() -> Div {
+    div().flex_none().h(space(ShellMetrics::NAV_BAR_HEIGHT))
+}
+
+pub(in crate::ui) fn delete_action(
     id: &'static str,
     label: String,
     delete: impl Fn(&mut App) + 'static,
-) -> gpui_kit::AnyElement {
-    let delete = std::rc::Rc::new(delete);
-    icon_action(
-        id,
-        AppIcon::MoreHorizontal,
-        i18n::string("editor_drawer.more"),
-    )
-    .dropdown_caret(false)
-    .dropdown_menu(move |menu, _, _| {
-        let delete = delete.clone();
-        menu.item(
-            PopupMenuItem::new(label.clone())
-                .icon(Icon::new(AppIcon::Trash))
-                .on_click(move |_, _, cx| delete(cx)),
-        )
-    })
-    .into_any_element()
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .rounded_full()
+        .p_0()
+        .flex_none()
+        .size(space(36.))
+        .tooltip(label.clone())
+        .accessibility_label(label)
+        .child(Icon::new(AppIcon::Trash).size(space(17.)).text_color(rgb(
+            miaominal_settings::current_theme().material.roles.error,
+        )))
+        .on_click(move |_, _, cx| delete(cx))
 }
 
 pub(in crate::ui) fn field(label: String, control: impl IntoElement) -> Div {
@@ -298,22 +296,17 @@ pub(in crate::ui) fn line(label: String, value: String) -> Div {
         )
 }
 
-pub(in crate::ui) fn footer_with_error(actions: impl IntoElement, error: Option<String>) -> Div {
+pub(in crate::ui) fn error_feedback(error: Option<String>) -> Option<gpui_kit::AnyElement> {
     let roles = miaominal_settings::current_theme().material.roles;
-    v_flex()
-        .w_full()
-        .gap(space(8.))
-        .when_some(error, |footer, error| {
-            footer.child(
-                div()
-                    .w_full()
-                    .text_color(rgb(roles.error))
-                    .max_h(space(64.))
-                    .overflow_y_scrollbar()
-                    .text_size(space(13.))
-                    .line_height(space(18.))
-                    .child(error),
-            )
-        })
-        .child(actions)
+    error.map(|message| {
+        div()
+            .w_full()
+            .text_color(rgb(roles.error))
+            .max_h(space(64.))
+            .overflow_y_scrollbar()
+            .text_size(space(13.))
+            .line_height(space(18.))
+            .child(message)
+            .into_any_element()
+    })
 }

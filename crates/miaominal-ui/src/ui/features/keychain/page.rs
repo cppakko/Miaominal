@@ -1,11 +1,12 @@
 use super::*;
 use crate::ui::components::CatalogLayout;
+use crate::ui::components::SegmentedSwitch;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
+use crate::ui::components::dock::{self, DockedPanel};
 use crate::ui::components::empty_state::EmptyState;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::view_mode_switcher;
-use crate::ui::components::{EditorFooterActionTone, SegmentedSwitch, editor_footer_button};
 use crate::ui::{
     components::{editor_drawer as drawer, md3_spinner},
     i18n,
@@ -439,7 +440,7 @@ impl KeychainController {
         entity: Entity<Self>,
         window: &mut gpui_kit::Window,
         cx: &App,
-    ) -> impl IntoElement {
+    ) -> DockedPanel {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let text_muted = crate::ui::theme::palette_tone_rgb(
@@ -460,9 +461,13 @@ impl KeychainController {
             mode,
             KeychainEditorMode::ManagedDetails | KeychainEditorMode::AgentDetails
         ) {
-            return self
-                .key_details(entity, mode, key_id.as_deref().unwrap_or_default(), cx)
-                .into_any_element();
+            return self.key_details(
+                entity,
+                mode,
+                key_id.as_deref().unwrap_or_default(),
+                window,
+                cx,
+            );
         }
         let is_deploy_mode = mode == KeychainEditorMode::Deploy;
         let deploy_in_progress = self.deploy_in_progress;
@@ -702,21 +707,24 @@ impl KeychainController {
             );
 
         let generate_disabled = !store_available || generation_in_progress;
-        let generate_button = editor_footer_button(
+        let generate_button = dock::button(
             "keychain-editor-footer-generate",
             i18n::string(if generation_in_progress {
                 "keychain.editor.generating"
             } else {
                 "keychain.editor.generate_key"
             }),
-            None,
-            EditorFooterActionTone::Text,
+            Some(AppIcon::Key),
+            dock::Action::Secondary,
+            window,
             cx,
             |_, _| {},
         )
         .disabled(generate_disabled)
         .opacity(if generate_disabled { 0.38 } else { 1.0 })
-        .child(Icon::new(IconName::ChevronDown).xsmall())
+        .when(!dock::compact(window, dock::Action::Secondary), |button| {
+            button.child(Icon::new(IconName::ChevronDown).xsmall())
+        })
         .dropdown_menu({
             let menu_entity = entity.clone();
             move |menu, _, _| {
@@ -750,23 +758,24 @@ impl KeychainController {
             }
         });
 
-        let import_footer = editor_footer_actions(vec![
+        let import_actions = dock::actions(vec![
             generate_button.into_any_element(),
-            div().flex_1().into_any_element(),
-            editor_footer_button(
+            dock::button(
                 "keychain-editor-footer-cancel",
                 i18n::string("dialogs.common.cancel"),
                 None,
-                EditorFooterActionTone::Text,
+                dock::Action::Secondary,
+                window,
                 cx,
                 drawer::close_action(entity.clone()),
             )
             .into_any_element(),
-            editor_footer_button(
+            dock::button(
                 "keychain-editor-footer-import",
                 i18n::string("keychain.editor.import_key"),
                 Some(AppIcon::Upload),
-                EditorFooterActionTone::Primary,
+                dock::Action::Primary,
+                window,
                 cx,
                 {
                     let entity = entity.clone();
@@ -786,12 +795,13 @@ impl KeychainController {
             .into_any_element(),
         ]);
 
-        let deploy_footer = editor_footer_actions(vec![
-            editor_footer_button(
+        let deploy_actions = dock::actions(vec![
+            dock::button(
                 "keychain-deploy-footer-cancel",
                 i18n::string("dialogs.common.cancel"),
                 None,
-                EditorFooterActionTone::Text,
+                dock::Action::Secondary,
+                window,
                 cx,
                 drawer::close_action(entity.clone()),
             )
@@ -799,7 +809,7 @@ impl KeychainController {
             if deploy_in_progress {
                 div()
                     .id("keychain-editor-footer-deploy-spinner")
-                    .min_w(space(116.0))
+                    .min_w(space(36.0))
                     .min_h(space(ShellMetrics::EDITOR_ACTION_HEIGHT))
                     .flex()
                     .items_center()
@@ -809,11 +819,12 @@ impl KeychainController {
             } else {
                 let deploy_disabled =
                     selected_deploy_key.is_none() || deployable_profile_count == 0;
-                editor_footer_button(
+                dock::button(
                     "keychain-editor-footer-deploy",
                     i18n::string("keychain.deploy.deploy_button"),
                     Some(AppIcon::Upload),
-                    EditorFooterActionTone::Primary,
+                    dock::Action::Primary,
+                    window,
                     cx,
                     {
                         let entity = entity.clone();
@@ -830,12 +841,12 @@ impl KeychainController {
             },
         ]);
 
-        let (body, footer) = if is_deploy_mode {
-            (deploy_section, deploy_footer)
+        let (body, commands) = if is_deploy_mode {
+            (deploy_section, deploy_actions)
         } else {
-            (key_details_section, import_footer)
+            (key_details_section, import_actions)
         };
-        drawer::frame(
+        let panel = drawer::frame(
             gpui_kit::SharedString::from(
                 selected_deploy_key
                     .map(|key| format!("deploy-{}", key.id))
@@ -843,10 +854,18 @@ impl KeychainController {
             ),
             header,
             drawer::scroll(body),
-            drawer::footer_with_error(footer, self.editor_error.clone()),
+            drawer::error_feedback(self.editor_error.clone()),
         )
         .id("keychain-editor-sidebar")
-        .into_any_element()
+        .test_support();
+        DockedPanel::new(panel).with_action(
+            if is_deploy_mode {
+                "key-deploy"
+            } else {
+                "key-import"
+            },
+            commands,
+        )
     }
 
     fn key_details(
@@ -854,9 +873,10 @@ impl KeychainController {
         entity: Entity<Self>,
         mode: KeychainEditorMode,
         id: &str,
+        window: &gpui_kit::Window,
         cx: &App,
-    ) -> impl IntoElement {
-        let mut footer = Vec::new();
+    ) -> DockedPanel {
+        let mut commands = Vec::new();
         let mut body = v_flex().gap(space(12.));
         let (mark, glyph, title) = if let Some(key) = self
             .managed_keys
@@ -874,12 +894,13 @@ impl KeychainController {
                 ));
             let owner = entity.clone();
             let rename_id = id.to_owned();
-            footer.push(
-                editor_footer_button(
+            commands.push(
+                dock::button(
                     "key-detail-rename",
                     i18n::string("keychain.menu.rename"),
                     Some(AppIcon::Edit),
-                    EditorFooterActionTone::Tonal,
+                    dock::Action::Secondary,
+                    window,
                     cx,
                     move |w, cx| {
                         owner.update(cx, |this, cx| {
@@ -889,15 +910,16 @@ impl KeychainController {
                 )
                 .into_any_element(),
             );
-            footer.push(div().flex_1().into_any_element());
+
             let owner = entity.clone();
             let deploy_id = id.to_owned();
-            footer.push(
-                editor_footer_button(
+            commands.push(
+                dock::button(
                     "key-detail-deploy",
                     i18n::string("keychain.deploy.deploy_button"),
                     Some(AppIcon::Upload),
-                    EditorFooterActionTone::Primary,
+                    dock::Action::Primary,
+                    window,
                     cx,
                     move |w, cx| show_key(&owner, &deploy_id, KeychainEditorMode::Deploy, w, cx),
                 )
@@ -927,31 +949,48 @@ impl KeychainController {
                 i18n::string("keychain.card.unavailable"),
             )
         };
-        if footer.is_empty() {
-            footer.push(
-                editor_footer_button(
+        if commands.is_empty() {
+            commands.push(
+                dock::button(
                     "key-detail-close",
                     i18n::string("editor_drawer.close"),
                     None,
-                    EditorFooterActionTone::Primary,
+                    dock::Action::Primary,
+                    window,
                     cx,
                     drawer::close_action(entity.clone()),
                 )
                 .into_any_element(),
             );
         }
+        let delete = (mode == KeychainEditorMode::ManagedDetails
+            && self.managed_keys.iter().any(|key| key.id == id))
+        .then(|| {
+            let owner = entity.clone();
+            let id = id.to_owned();
+            drawer::delete_action(
+                "key-detail-delete",
+                i18n::string("keychain.menu.delete"),
+                move |cx| {
+                    owner.update(cx, |this, cx| this.request_managed_key_delete(&id, cx));
+                },
+            )
+            .into_any_element()
+        });
         let header = drawer::header(
             mark.emblem(Icon::new(glyph), 44.),
             drawer::title(title),
-            None,
+            delete,
             drawer::close_action(entity),
         );
-        drawer::frame(
+        let panel = drawer::frame(
             SharedString::from(format!("key-detail-{id}")),
             header,
             drawer::scroll(body),
-            editor_footer_actions(footer),
+            None,
         )
         .id("keychain-editor-sidebar")
+        .test_support();
+        DockedPanel::new(panel).with_action("key-detail", dock::actions(commands))
     }
 }

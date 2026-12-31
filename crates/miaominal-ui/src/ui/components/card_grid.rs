@@ -33,7 +33,7 @@ impl CatalogLayout {
     }
 
     pub(in crate::ui) fn with_bottom_navigation(mut self) -> Self {
-        self.nav_clearance = ShellMetrics::NAV_BAR_HEIGHT * (1.0 - self.visibility);
+        self.nav_clearance = ShellMetrics::NAV_BAR_HEIGHT;
         self
     }
 

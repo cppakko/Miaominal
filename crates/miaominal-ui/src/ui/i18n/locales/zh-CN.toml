@@ -2387,8 +2387,6 @@ title = "已配置提供商"
 description = "点击「添加提供商」接入第一个模型服务。"
 
 [settings.ai_providers.saved]
-label = "自定义提供商"
-description = "启用后，可在 AI 助手中选择该提供商的模型。"
 summary = "{protocol} · {count} 个模型"
 
 [settings.ai_providers.editor_group]
@@ -2397,7 +2395,7 @@ description = "点击模型标签，单独设置上下文窗口和最大输出�
 
 [settings.ai_providers.ui]
 all = "全部提供商"
-filter = "搜索提供商或模型"
+filter = "搜索模型"
 enabled = "已启用"
 disabled = "未启用"
 dirty = "未保存"
@@ -2430,7 +2428,6 @@ undo = "撤销"
 
 auto = "恢复自动"
 charge = "发送一条简短消息，可能产生少量费用"
-found = "获取到 {count} 个模型，点击名称添加"
 both = "两种协议均可用，已保留当前选择"
 unknown = "无法确认协议，已保留当前选择"
 auth = "鉴权失败，请检查密钥"
@@ -2500,6 +2497,10 @@ max_tokens = "自动"
 context_window = "自动"
 
 [settings.ai_providers.notifications]
+found = "已获取 {count} 个模型"
+choose = "点击模型名称即可添加。"
+all_added = "返回的模型都已添加。"
+empty = "提供商没有返回模型，可手动添加。"
 saved_title = "AI 提供商已保存"
 saved_message = "已保存 AI 提供商。"
 deleted_title = "AI 提供商已删除"

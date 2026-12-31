@@ -1,8 +1,11 @@
 use super::*;
-use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::{VisibilityMotion, reversed_start, transition_progress};
 use crate::ui::components::connection::{WORKSPACE_SPREAD, entry_mask, entry_progress};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, space};
+use crate::ui::components::{
+    CatalogLayout,
+    dock::{DockAction, DockedPanel},
+};
 use gpui_kit::{DragMoveEvent, TestSupportExt as _};
 
 #[derive(Clone, Copy)]
@@ -166,8 +169,6 @@ const PRIMARY_VIEW_GUTTER: f32 = 8.0;
 const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(24);
 const NAVIGATION_HIDDEN_OFFSET: f32 = 8.0;
 const NAVIGATION_INTERACTION_THRESHOLD: f32 = 0.05;
-/// The first 40% of drawer travel takes about 110ms on the eased timeline.
-const NAVIGATION_FADE_TRAVEL: f32 = 0.4;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -775,7 +776,7 @@ impl AppView {
         editor_sidebar_visibility: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> DockedPanel {
         let reference_scale = f32::from(window.rem_size()) / 14.0;
         let editor_sidebar_visibility = editor_sidebar_visibility.unwrap_or_else(|| {
             self.page_editor_sidebar_for_view(PrimaryViewKind::Sidebar(section), cx)
@@ -801,7 +802,7 @@ impl AppView {
                     0.0
                 },
         );
-        match section {
+        let content = match section {
             SidebarSection::Hosts => {
                 let controller = self.controllers.hosts.clone();
                 let connect_controller = controller.clone();
@@ -865,14 +866,14 @@ impl AppView {
                 let settings = self.controllers.settings.clone();
                 let (settings_instance_generation, destination) =
                     settings.read(cx).settings_render_request();
-                pages::render_settings_page(
+                return pages::render_settings_page(
                     settings,
                     settings_instance_generation,
                     destination,
                     layout,
                     window,
                     cx,
-                )
+                );
             }
             SidebarSection::Snippets => {
                 let controller = self.controllers.snippets.clone();
@@ -891,7 +892,8 @@ impl AppView {
                     cx,
                 )
             }
-        }
+        };
+        DockedPanel::new(content)
     }
 
     fn render_primary_view_panel(
@@ -901,7 +903,7 @@ impl AppView {
         editor_sidebar_visibility: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, PrimarySurfaceRenderState) {
+    ) -> (DockedPanel, PrimarySurfaceRenderState) {
         match view {
             PrimaryViewKind::Sidebar(section) => {
                 let mut render_state = current_surface.unwrap_or(PrimarySurfaceRenderState {
@@ -918,7 +920,7 @@ impl AppView {
                             window,
                             cx,
                         );
-                        div()
+                        let content = div()
                             .flex()
                             .flex_col()
                             .size_full()
@@ -932,21 +934,23 @@ impl AppView {
                                     ShellMetrics::SEARCH_HEIGHT + ShellMetrics::SEARCH_GAP
                                 }))
                             })
-                            // Settings owns two independent scrollers with no shared content tail.
-                            .when(section == SidebarSection::Settings, |panel| {
-                                panel.pb(space(ShellMetrics::NAV_BAR_HEIGHT))
-                            })
-                            .child(panel)
-                            .into_any_element()
+                            .child(panel.content)
+                            .into_any_element();
+                        DockedPanel {
+                            content,
+                            action: panel.action,
+                        }
                     },
                     render_state,
                 )
             }
             PrimaryViewKind::Terminal(tab_id) => (
-                self.render_terminal_page_for_tab(tab_id, window, cx)
-                    .unwrap_or_else(|| {
-                        layout::workspace::render_workspace_surface(self, window, cx)
-                    }),
+                DockedPanel::new(
+                    self.render_terminal_page_for_tab(tab_id, window, cx)
+                        .unwrap_or_else(|| {
+                            layout::workspace::render_workspace_surface(self, window, cx)
+                        }),
+                ),
                 PrimarySurfaceRenderState {
                     has_active_session: true,
                     edge_to_edge: false,
@@ -954,7 +958,7 @@ impl AppView {
             ),
             #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             PrimaryViewKind::Desktop(tab_id) => (
-                self.shell.desktops[&tab_id].desktop.element(),
+                DockedPanel::new(self.shell.desktops[&tab_id].desktop.element()),
                 PrimarySurfaceRenderState {
                     has_active_session: false,
                     edge_to_edge: true,
@@ -977,7 +981,7 @@ impl AppView {
                     )
                 });
                 (
-                    page,
+                    DockedPanel::new(page),
                     PrimarySurfaceRenderState {
                         has_active_session: false,
                         edge_to_edge: true,
@@ -1123,7 +1127,7 @@ impl AppView {
     fn render_shell_body(
         &mut self,
         window: &mut Window,
-        primary_panel: AnyElement,
+        primary_panel: DockedPanel,
         render_state: ShellBodyRenderState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1132,11 +1136,13 @@ impl AppView {
             page_editor_sidebar,
             primary_surface,
         } = render_state;
-        // Keep the fading dock and its hitboxes on the catalog side of the
-        // moving edge. Both the offset and opacity retrace on a reversal.
-        let drawer_progress = page_editor_sidebar.map_or(0.0, |sidebar| sidebar.visibility);
-        let navigation_visibility = (1.0 - drawer_progress / NAVIGATION_FADE_TRAVEL).max(0.0)
-            * self.shell.shell_state.entrance.reveal(0.60, 1.0);
+        let navigation_visibility = self.shell.shell_state.entrance.reveal(0.60, 1.0);
+        let editor =
+            page_editor_sidebar.map(|sidebar| self.render_page_editor_sidebar(sidebar, window, cx));
+        let (drawer, action) = match editor {
+            Some(editor) => (Some(editor.content), editor.action),
+            None => (None, primary_panel.action),
+        };
 
         div()
             .flex_1()
@@ -1158,10 +1164,10 @@ impl AppView {
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .bg(ShellColors::current().canvas)
-                    .child(self.render_primary_surface_layer(primary_panel, primary_surface))
-                    .when_some(page_editor_sidebar, |this, sidebar| {
-                        this.child(self.render_page_editor_sidebar(sidebar, window, cx))
-                    }),
+                    .child(
+                        self.render_primary_surface_layer(primary_panel.content, primary_surface),
+                    )
+                    .children(drawer),
             )
             .when(
                 matches!(view, PrimaryViewKind::Sidebar(_))
@@ -1169,7 +1175,7 @@ impl AppView {
                 |this| {
                     let primary_action = (!primary_surface.has_active_session
                         && !primary_surface.edge_to_edge)
-                        .then(|| self.bottom_navigation_action(view, cx))
+                        .then(|| action.or_else(|| self.bottom_navigation_action(view, cx)))
                         .flatten();
                     this.child(
                         self.render_bottom_navigation(
@@ -1178,7 +1184,6 @@ impl AppView {
                             window,
                             cx,
                         )
-                        .right(px(EDITOR_DRAWER_WIDTH * drawer_progress))
                         .overflow_hidden(),
                     )
                 },
@@ -1189,7 +1194,7 @@ impl AppView {
     fn render_bottom_navigation(
         &self,
         visibility: f32,
-        primary_action: Option<layout::sidebar::DockAction>,
+        primary_action: Option<DockAction>,
         window: &Window,
         cx: &App,
     ) -> gpui_kit::Div {
@@ -1300,28 +1305,34 @@ impl AppView {
         sidebar: Option<PageEditorSidebarKind>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> DockedPanel {
         let (panel, state) =
             self.render_primary_view_panel(view, None, sidebar.map(|_| 1.0), window, cx);
 
         // The retained editor travels with its page at full width. Its independent
         // open animation must not restart after the page transition finishes.
-        div()
+        let drawer = sidebar.map(|kind| {
+            self.render_page_editor_sidebar(
+                PageEditorSidebarRenderState {
+                    kind,
+                    visibility: 1.0,
+                },
+                window,
+                cx,
+            )
+        });
+        let (drawer, action) = match drawer {
+            Some(editor) => (Some(editor.content), editor.action),
+            None => (None, panel.action),
+        };
+        let content = div()
             .size_full()
             .flex()
             .items_stretch()
-            .child(self.render_primary_surface_layer(panel, state))
-            .when_some(sidebar, |this, kind| {
-                this.child(self.render_page_editor_sidebar(
-                    PageEditorSidebarRenderState {
-                        kind,
-                        visibility: 1.0,
-                    },
-                    window,
-                    cx,
-                ))
-            })
-            .into_any_element()
+            .child(self.render_primary_surface_layer(panel.content, state))
+            .children(drawer)
+            .into_any_element();
+        DockedPanel { content, action }
     }
 
     // Keep the previous workspace still while the new view starts underneath.
@@ -1461,7 +1472,7 @@ impl AppView {
                                     .bottom(px(-incoming_y_shift))
                                     .left(px(incoming_x_shift))
                                     .opacity(incoming_opacity)
-                                    .child(incoming_surface),
+                                    .child(incoming_surface.content),
                             )
                             .child(
                                 div()
@@ -1472,14 +1483,12 @@ impl AppView {
                                     .left(px(outgoing_x_shift))
                                     .opacity(outgoing_opacity)
                                     .bg(ShellColors::current().canvas)
-                                    .child(outgoing_surface),
+                                    .child(outgoing_surface.content),
                             ),
                     ),
             )
             .when(
-                sidebar_visibility > NAVIGATION_INTERACTION_THRESHOLD
-                    && incoming_sidebar.is_none()
-                    && outgoing_sidebar.is_none(),
+                sidebar_visibility > NAVIGATION_INTERACTION_THRESHOLD,
                 |this| {
                     // Keep the docked command of the sidebar-side endpoint for
                     // the whole transition so the dock width does not jump.
@@ -1488,7 +1497,13 @@ impl AppView {
                     } else {
                         transition.from
                     };
-                    let primary_action = self.bottom_navigation_action(dock_view, cx);
+                    let action = if to_uses_sidebar {
+                        incoming_surface.action
+                    } else {
+                        outgoing_surface.action
+                    };
+                    let primary_action =
+                        action.or_else(|| self.bottom_navigation_action(dock_view, cx));
                     this.child(self.render_bottom_navigation(
                         sidebar_visibility,
                         primary_action,
@@ -1505,7 +1520,7 @@ impl AppView {
         kind: PageEditorSidebarKind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> DockedPanel {
         match kind {
             PageEditorSidebarKind::Hosts => {
                 let controller = self.controllers.hosts.clone();
@@ -1522,83 +1537,74 @@ impl AppView {
                 let save_controller = controller.clone();
                 let save_settings = self.controllers.settings.clone();
                 let visibility_controller = controller.clone();
-                controller
-                    .read(cx)
-                    .render_hosts_editor_sidebar(
-                        controller.clone(),
-                        connection_test,
-                        move |_, cx| {
-                            test_controller.update(cx, |controller, cx| {
-                                controller.request_profile_connection_test(cx);
-                            });
-                        },
-                        move |window, cx| {
-                            let requires_unlock =
-                                save_settings.read(cx).sync_requires_local_vault_unlock();
-                            save_controller.update(cx, |controller, cx| {
-                                controller.request_profile_save(requires_unlock, window, cx);
-                            });
-                        },
-                        move |window, cx| {
-                            visibility_controller.update(cx, |controller, cx| {
-                                controller.toggle_host_password_visibility(window, cx);
-                            });
-                        },
-                        window,
-                        cx,
-                    )
-                    .into_any_element()
+                controller.read(cx).render_hosts_editor_sidebar(
+                    controller.clone(),
+                    connection_test,
+                    move |_, cx| {
+                        test_controller.update(cx, |controller, cx| {
+                            controller.request_profile_connection_test(cx);
+                        });
+                    },
+                    move |window, cx| {
+                        let requires_unlock =
+                            save_settings.read(cx).sync_requires_local_vault_unlock();
+                        save_controller.update(cx, |controller, cx| {
+                            controller.request_profile_save(requires_unlock, window, cx);
+                        });
+                    },
+                    move |window, cx| {
+                        visibility_controller.update(cx, |controller, cx| {
+                            controller.toggle_host_password_visibility(window, cx);
+                        });
+                    },
+                    window,
+                    cx,
+                )
             }
             PageEditorSidebarKind::PortForwarding => {
                 let controller = self.controllers.forwarding.clone();
                 let settings_controller = self.controllers.settings.clone();
                 let save_controller = controller.clone();
-                controller
-                    .read(cx)
-                    .render_port_forward_editor_sidebar(
-                        controller.clone(),
-                        move |window, cx| {
-                            let unlock_required = settings_controller
-                                .read(cx)
-                                .sync_requires_local_vault_unlock();
-                            save_controller.update(cx, |controller, cx| {
-                                controller.save_port_forward_rule(unlock_required, window, cx);
-                            });
-                        },
-                        window,
-                        cx,
-                    )
-                    .into_any_element()
+                controller.read(cx).render_port_forward_editor_sidebar(
+                    controller.clone(),
+                    move |window, cx| {
+                        let unlock_required = settings_controller
+                            .read(cx)
+                            .sync_requires_local_vault_unlock();
+                        save_controller.update(cx, |controller, cx| {
+                            controller.save_port_forward_rule(unlock_required, window, cx);
+                        });
+                    },
+                    window,
+                    cx,
+                )
             }
             PageEditorSidebarKind::Snippets => {
                 let controller = self.controllers.snippets.clone();
                 let save_controller = controller.clone();
-                controller
-                    .read(cx)
-                    .render_snippets_editor_sidebar(
-                        controller.clone(),
-                        move |window, cx| {
-                            save_controller.update(cx, |controller, cx| {
-                                controller.request_save_snippet(window, cx);
-                            });
-                        },
-                        window,
-                        cx,
-                    )
-                    .into_any_element()
+                controller.read(cx).render_snippets_editor_sidebar(
+                    controller.clone(),
+                    move |window, cx| {
+                        save_controller.update(cx, |controller, cx| {
+                            controller.request_save_snippet(window, cx);
+                        });
+                    },
+                    window,
+                    cx,
+                )
             }
             PageEditorSidebarKind::Keychain => self
                 .controllers
                 .keychain
                 .read(cx)
-                .render_keychain_editor_sidebar(self.controllers.keychain.clone(), window, cx)
-                .into_any_element(),
+                .render_keychain_editor_sidebar(self.controllers.keychain.clone(), window, cx),
             PageEditorSidebarKind::KnownHosts => {
                 let controller = self.controllers.trusted_hosts.clone();
-                controller
-                    .read(cx)
-                    .render_trusted_known_host_sidebar(controller.clone(), window, cx)
-                    .into_any_element()
+                controller.read(cx).render_trusted_known_host_sidebar(
+                    controller.clone(),
+                    window,
+                    cx,
+                )
             }
         }
     }
@@ -1608,7 +1614,7 @@ impl AppView {
         sidebar: PageEditorSidebarRenderState,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> DockedPanel {
         let exiting = self
             .shell
             .shell_state
@@ -1618,9 +1624,9 @@ impl AppView {
                     && transition.phase == PageEditorSidebarTransitionPhase::Exiting
             });
         let visible_width = EDITOR_DRAWER_WIDTH * sidebar.visibility;
-        let content = self.render_page_editor_sidebar_content(sidebar.kind, window, cx);
+        let panel = self.render_page_editor_sidebar_content(sidebar.kind, window, cx);
 
-        div()
+        let content = div()
             .relative()
             .h_full()
             .w(px(visible_width))
@@ -1637,7 +1643,7 @@ impl AppView {
                     .w(px(EDITOR_DRAWER_WIDTH))
                     .bottom_0()
                     .opacity(sidebar.visibility)
-                    .child(content),
+                    .child(panel.content),
             )
             // The old controls can still be visible after their draft was
             // cleared. Suppress clicks and keystrokes until they unmount.
@@ -1646,7 +1652,11 @@ impl AppView {
                     .capture_key_down(|_, _, cx| cx.stop_propagation())
                     .child(div().absolute().inset_0().occlude())
             })
-            .into_any_element()
+            .into_any_element();
+        DockedPanel {
+            content,
+            action: if exiting { None } else { panel.action },
+        }
     }
 
     fn render_primary_surface_layer(
@@ -1680,11 +1690,7 @@ impl AppView {
     }
 
     /// The page command docked at the trailing end of the bottom navigation bar.
-    fn bottom_navigation_action(
-        &self,
-        view: PrimaryViewKind,
-        cx: &App,
-    ) -> Option<layout::sidebar::DockAction> {
+    fn bottom_navigation_action(&self, view: PrimaryViewKind, cx: &App) -> Option<DockAction> {
         let PrimaryViewKind::Sidebar(section) = view else {
             return None;
         };
@@ -1733,7 +1739,7 @@ impl AppView {
             }
             SidebarSection::Settings => None,
         }?;
-        Some(layout::sidebar::DockAction { key, element })
+        Some(DockAction { key, element })
     }
 }
 

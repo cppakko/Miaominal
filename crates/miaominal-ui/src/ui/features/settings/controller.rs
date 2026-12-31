@@ -690,7 +690,6 @@ pub(in crate::ui) struct SettingsController {
     sync_passphrase_popup: Option<PendingSyncPassphrasePopupState>,
     ai_editor: Option<AiEditor>,
     ai_prompt: Option<AiPrompt>,
-    pub(super) ai_filter: Entity<InputState>,
     pub(super) ai_disabled_open: bool,
     web_search_config_popup: Option<PendingWebSearchConfigPopupState>,
     sync_provider_config_popup: Option<PendingSyncProviderConfigPopupState>,
@@ -1963,16 +1962,6 @@ impl SettingsController {
             sync_passphrase_popup: None,
             ai_editor: None,
             ai_prompt: None,
-            ai_filter: {
-                let input = new_input_state("", "", false, window, cx);
-                cx.subscribe(&input, |_, _, event, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify()
-                    }
-                })
-                .detach();
-                input
-            },
             ai_disabled_open: false,
             web_search_config_popup: None,
             sync_provider_config_popup: None,

@@ -3,15 +3,14 @@ use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::animation::render_basic_dialog;
 use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
+use crate::ui::components::dock::{self, DockedPanel};
 use crate::ui::components::empty_state::{EmptyState, EmptyStateSize, empty_state_tonal_action};
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
 use crate::ui::components::{
-    BasicDialogActionTone, badge, basic_dialog_action_button, dock_icon_action_button,
-    editor_footer_actions, icon_button, page_section_title,
+    BasicDialogActionTone, badge, basic_dialog_action_button, dock_icon_action_button, icon_button,
+    page_section_title,
 };
-use crate::ui::components::{
-    EditorFooterActionTone, TextInputSurface, editor_drawer as drawer, editor_footer_button,
-};
+use crate::ui::components::{TextInputSurface, editor_drawer as drawer};
 use crate::ui::components::{button::Button, view_mode_switcher};
 use crate::ui::features::trusted_hosts::{
     PendingKnownHostDeleteState, TrustedHostFilter, TrustedHostsController,
@@ -328,8 +327,9 @@ fn trusted_detail_panel(
     view: &TrustedKnownHostView,
     path: String,
     focus: gpui_kit::FocusHandle,
+    window: &gpui_kit::Window,
     cx: &App,
-) -> impl IntoElement {
+) -> DockedPanel {
     let roles = miaominal_settings::current_theme().material.roles;
     let address = view.address();
     let copy_fingerprint = view.entry.fingerprint.clone();
@@ -412,17 +412,29 @@ fn trusted_detail_panel(
         view.mark().emblem(Icon::new(AppIcon::FingerPrint), 44.),
         drawer::title(address),
         Some(
-            drawer::icon_action(
-                "known-host-copy-address",
-                AppIcon::Copy,
-                i18n::string("trusted.actions.copy_address"),
-            )
-            .on_click(move |_, _, cx| {
-                copy_addr.update(cx, |owner, cx| {
-                    owner.copy_known_host_address(copy_address_host.clone(), port, cx)
-                })
-            })
-            .into_any_element(),
+            h_flex()
+                .child(
+                    drawer::icon_action(
+                        "known-host-copy-address",
+                        AppIcon::Copy,
+                        i18n::string("trusted.actions.copy_address"),
+                    )
+                    .on_click(move |_, _, cx| {
+                        copy_addr.update(cx, |owner, cx| {
+                            owner.copy_known_host_address(copy_address_host.clone(), port, cx)
+                        })
+                    }),
+                )
+                .child(drawer::delete_action(
+                    "known-host-delete-detail",
+                    i18n::string("editor_drawer.remove"),
+                    move |cx| {
+                        controller.update(cx, |owner, cx| {
+                            owner.request_trusted_known_host_removal(remove_host.clone(), port, cx)
+                        })
+                    },
+                ))
+                .into_any_element(),
         ),
         move |_, cx| close.update(cx, |owner, cx| owner.close_trusted_known_host_sidebar(cx)),
     );
@@ -475,35 +487,20 @@ fn trusted_detail_panel(
             i18n::string("trusted.details.linked_profiles"),
             linked_profiles,
         ));
-    let footer = editor_footer_actions(vec![
-        editor_footer_button(
-            "known-host-delete-detail",
-            i18n::string("editor_drawer.remove"),
-            None,
-            EditorFooterActionTone::Destructive,
-            cx,
-            move |_, cx| {
-                controller.update(cx, |owner, cx| {
-                    owner.request_trusted_known_host_removal(remove_host.clone(), port, cx)
-                })
-            },
-        )
-        .into_any_element(),
-        div().flex_1().into_any_element(),
-        editor_footer_button(
-            "known-host-sidebar-close",
-            i18n::string("editor_drawer.close"),
-            None,
-            EditorFooterActionTone::Primary,
-            cx,
-            move |_, cx| {
-                close_footer_controller
-                    .update(cx, |owner, cx| owner.close_trusted_known_host_sidebar(cx))
-            },
-        )
-        .into_any_element(),
-    ]);
-    drawer::frame(
+    let commands = dock::button(
+        "known-host-sidebar-close",
+        i18n::string("editor_drawer.close"),
+        None,
+        dock::Action::Primary,
+        window,
+        cx,
+        move |_, cx| {
+            close_footer_controller
+                .update(cx, |owner, cx| owner.close_trusted_known_host_sidebar(cx))
+        },
+    )
+    .into_any_element();
+    let panel = drawer::frame(
         SharedString::from(format!(
             "known-host-{}-{}",
             view.address(),
@@ -511,7 +508,7 @@ fn trusted_detail_panel(
         )),
         header,
         drawer::scroll(details),
-        footer,
+        None,
     )
     .id("known-hosts-detail-sidebar")
     .test_support()
@@ -529,7 +526,8 @@ fn trusted_detail_panel(
             });
             cx.stop_propagation();
         }
-    })
+    });
+    DockedPanel::new(panel).with_action("known-host-detail", commands)
 }
 
 impl TrustedHostsController {
@@ -836,7 +834,7 @@ impl TrustedHostsController {
         controller: Entity<Self>,
         window: &mut gpui_kit::Window,
         cx: &App,
-    ) -> impl IntoElement {
+    ) -> DockedPanel {
         let entries = self.known_hosts_entries().clone();
         let profiles = self.catalog.profiles();
         let views = derive_trusted_known_hosts(&entries, &profiles);
@@ -851,18 +849,25 @@ impl TrustedHostsController {
         );
         selected_trusted_host(&views, selected.as_ref())
             .map(|view| {
-                trusted_detail_panel(controller, view, path, self.details_focus.clone(), cx)
-                    .into_any_element()
+                trusted_detail_panel(
+                    controller,
+                    view,
+                    path,
+                    self.details_focus.clone(),
+                    window,
+                    cx,
+                )
             })
             .unwrap_or_else(|| {
-                EmptyState::new(
-                    AppIcon::FingerPrint,
-                    i18n::string("trusted.details.empty_title"),
+                DockedPanel::new(
+                    EmptyState::new(
+                        AppIcon::FingerPrint,
+                        i18n::string("trusted.details.empty_title"),
+                    )
+                    .description(i18n::string("trusted.details.empty_copy"))
+                    .size(EmptyStateSize::Panel)
+                    .build_page(),
                 )
-                .description(i18n::string("trusted.details.empty_copy"))
-                .size(EmptyStateSize::Panel)
-                .build_page()
-                .into_any_element()
             })
     }
 }

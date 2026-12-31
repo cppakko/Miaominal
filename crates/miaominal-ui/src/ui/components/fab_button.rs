@@ -42,14 +42,24 @@ pub(crate) fn dock_icon_action_button(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Button {
     let label = label.into();
-    let colors = ShellColors::current();
-    let button = fab_base(id, label.clone(), cx, on_click)
+    dock_button_base(id, label.clone(), emphasized, cx, on_click)
         .tooltip(label)
         .w(space(ShellMetrics::NAV_INDICATOR_WIDTH))
-        .h(space(ShellMetrics::NAV_INDICATOR_HEIGHT))
-        .rounded_full()
         .p_0()
-        .child(Icon::new(icon).size(space(ShellMetrics::DOCK_ACTION_ICON_SIZE)));
+        .child(Icon::new(icon).size(space(ShellMetrics::DOCK_ACTION_ICON_SIZE)))
+}
+
+pub(super) fn dock_button_base(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    emphasized: bool,
+    cx: &App,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Button {
+    let colors = ShellColors::current();
+    let button = fab_base(id, label, cx, on_click)
+        .h(space(ShellMetrics::NAV_INDICATOR_HEIGHT))
+        .rounded_full();
     if emphasized {
         return button;
     }

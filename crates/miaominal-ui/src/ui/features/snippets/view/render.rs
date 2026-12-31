@@ -2,13 +2,14 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::CatalogLayout;
 use crate::ui::components::animation::drawer_presentation;
 use crate::ui::components::catalog_card::{self as card, CardSize, CatalogCard, Mark};
+use crate::ui::components::dock::{self, DockedPanel};
 use crate::ui::components::editor_drawer as drawer;
 use crate::ui::components::empty_state::{EmptyState, empty_state_tonal_action};
+use crate::ui::components::md3_select;
 use crate::ui::components::shell_tokens::{ShellMetrics, space};
-use crate::ui::components::{EditorFooterActionTone, editor_footer_button, md3_select};
 use crate::ui::components::{
-    TextInputSurface, dock_action_button, editor_footer_actions, field_label, icon_button,
-    page_section_title, surface_text_editor_stack, surface_text_input, view_mode_switcher,
+    TextInputSurface, dock_action_button, field_label, icon_button, page_section_title,
+    surface_text_editor_stack, surface_text_input, view_mode_switcher,
 };
 use crate::ui::features::snippets::SnippetsController;
 use crate::ui::i18n;
@@ -442,7 +443,7 @@ impl SnippetsController {
         on_save: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &App,
-    ) -> impl IntoElement {
+    ) -> DockedPanel {
         let roles = miaominal_settings::current_theme().material.roles;
         let (is_editing, revision) = drawer_presentation(
             "snippet-editor-mode",
@@ -458,7 +459,7 @@ impl SnippetsController {
 
         let more = is_editing.then(|| {
             let target = controller.clone();
-            drawer::more(
+            drawer::delete_action(
                 "snippets-editor-delete",
                 i18n::string("dialogs.snippet_delete.confirm"),
                 move |cx| {
@@ -474,17 +475,19 @@ impl SnippetsController {
                 &forms.description_input,
                 i18n::string("snippets.editor.action_description"),
             ),
-            more,
+            more.map(IntoElement::into_any_element),
             drawer::close_action(close),
         );
         let script = forms.script_input.clone();
         let copy = controller.clone();
-        let footer = editor_footer_actions(vec![
-            editor_footer_button(
+        let busy = self.saving.get();
+        let commands = dock::actions(vec![
+            dock::button(
                 "snippets-editor-copy",
                 i18n::string("workspace.menu.copy"),
                 Some(AppIcon::Copy),
-                EditorFooterActionTone::Tonal,
+                dock::Action::Secondary,
+                window,
                 cx,
                 move |_, cx| {
                     let text = script.read(cx).value().to_string();
@@ -492,21 +495,20 @@ impl SnippetsController {
                 },
             )
             .into_any_element(),
-            div().flex_1().into_any_element(),
-            editor_footer_button(
+            dock::cancel(
                 "snippets-editor-cancel",
                 i18n::string("snippets.editor.cancel"),
-                None,
-                EditorFooterActionTone::Text,
+                busy,
+                window,
                 cx,
                 drawer::close_action(controller.clone()),
-            )
-            .into_any_element(),
-            editor_footer_button(
+            ),
+            dock::button(
                 "snippets-editor-save",
                 i18n::string("snippets.editor.save"),
                 Some(AppIcon::Check),
-                EditorFooterActionTone::Primary,
+                dock::Action::Save { busy },
+                window,
                 cx,
                 on_save,
             )
@@ -569,13 +571,13 @@ impl SnippetsController {
                 true,
             ))
             .child(packages);
-        let footer = drawer::footer_with_error(footer, self.validation_error.borrow().clone());
-        drawer::frame(
+        let panel = drawer::frame(
             ("snippet-draft", revision as usize),
             header,
             drawer::scroll(contents),
-            footer,
+            drawer::error_feedback(self.validation_error.borrow().clone()),
         )
-        .id("snippets-editor-sidebar")
+        .id("snippets-editor-sidebar");
+        DockedPanel::new(panel).with_action("snippet-editor", commands)
     }
 }

@@ -39,6 +39,24 @@ struct AiProviderApiKeyLoadTaskResult {
     api_key: anyhow::Result<Option<String>>,
 }
 
+fn models_fetched_notification(ids: &[String], configured: &[AiModelConfig]) -> AppNotification {
+    let added: std::collections::HashSet<_> = configured.iter().map(|model| &model.id).collect();
+    let message = if ids.is_empty() {
+        "settings.ai_providers.notifications.empty"
+    } else if ids.iter().all(|id| added.contains(id)) {
+        "settings.ai_providers.notifications.all_added"
+    } else {
+        "settings.ai_providers.notifications.choose"
+    };
+    success_notification(
+        i18n::string_args(
+            "settings.ai_providers.notifications.found",
+            &[("count", &ids.len().to_string())],
+        ),
+        i18n::string(message),
+    )
+}
+
 fn append_model_ids(models: &mut Vec<AiModelConfig>, input: &str) {
     for id in input
         .split([',', '，', '\n'])
@@ -363,7 +381,7 @@ impl SettingsController {
         }
     }
 
-    pub(in crate::ui::features::settings) fn request_ai_leave(
+    pub(in crate::ui) fn request_ai_leave(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -668,20 +686,19 @@ impl SettingsController {
                                 owner.ai_provider_test_status = Some((false, err))
                             }
                             Some(Update::Models(list)) => {
-                                let count = list.ids.len();
                                 e.discovered = list.ids;
                                 e.show_count = 32;
                                 miaominal_agent::catalog::resolver::remember(
                                     &connection,
                                     list.records,
                                 );
-                                owner.ai_provider_test_status = Some((
-                                    true,
-                                    i18n::string_args(
-                                        "settings.ai_providers.ui.found",
-                                        &[("count", &count.to_string())],
+                                crate::ui::components::notifications::publish_app_notification(
+                                    models_fetched_notification(
+                                        &e.discovered,
+                                        &owner.forms.ai_models,
                                     ),
-                                ));
+                                    cx,
+                                );
                             }
                             Some(Update::Detected(result)) => {
                                 let msg = match result {
@@ -1567,6 +1584,32 @@ mod tests {
             auto_sync_control: AutoSyncControlPort::new(|_, _, _| false, |_| {}),
             persistence,
         }
+    }
+
+    #[test]
+    fn discovery_notification_counts_models_and_suggests_available_actions() {
+        let ids = vec!["a".to_owned(), "b".to_owned()];
+        let models: Vec<_> = ids
+            .iter()
+            .map(|id| AiModelConfig {
+                id: id.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let found = models_fetched_notification(&ids, &models[..1]);
+        assert!(found.title.contains('2'));
+        assert_eq!(
+            found.message,
+            i18n::string("settings.ai_providers.notifications.choose")
+        );
+        assert_eq!(
+            models_fetched_notification(&ids, &models).message,
+            i18n::string("settings.ai_providers.notifications.all_added")
+        );
+        assert_eq!(
+            models_fetched_notification(&[], &models).message,
+            i18n::string("settings.ai_providers.notifications.empty")
+        );
     }
 
     #[gpui_kit::test]

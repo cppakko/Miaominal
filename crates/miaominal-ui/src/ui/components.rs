@@ -22,6 +22,7 @@ mod card_surface;
 pub(in crate::ui) mod catalog_card;
 #[path = "components/dialog.rs"]
 mod dialog;
+pub(in crate::ui) mod dock;
 #[path = "components/editor_button.rs"]
 mod editor_button;
 pub(in crate::ui) mod editor_drawer;
@@ -64,9 +65,7 @@ pub(crate) use dialog::{
     basic_dialog_action_button, basic_dialog_panel, bottom_popup_panel,
 };
 pub(crate) use editor_button::{editor_button, editor_button_with_id};
-pub(crate) use editor_footer_actions::{
-    EditorFooterActionTone, editor_footer_actions, editor_footer_button,
-};
+pub(crate) use editor_footer_actions::{EditorFooterActionTone, editor_footer_button};
 pub(crate) use fab_button::{dock_action_button, dock_icon_action_button, fab_icon_button};
 pub(crate) use font_family_picker::{
     FontFamilyPickerState, font_family_picker, new_font_family_picker, sync_font_family_picker,

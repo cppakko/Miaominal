@@ -6,6 +6,7 @@ use crate::ui::components::{
     CatalogLayout, HintedInput,
     animation::{indicator_motion, transition_progress},
     button::{ButtonCustomVariant, HoverSurface, mix},
+    dock::DockedPanel,
     shell_tokens::{ShellColors, space},
 };
 use crate::ui::contracts::search::SearchTarget;
@@ -489,6 +490,7 @@ fn rail(
     nav: &Navigation,
     c: ShellColors,
     narrow: bool,
+    nav_clearance: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -509,8 +511,7 @@ fn rail(
         .w_full()
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .pb(space(8.));
+        .overflow_y_scroll();
     for page in PAGES {
         let sections = page.sections();
         let branch = !sections.is_empty() || page == Page::AiProviders;
@@ -775,7 +776,7 @@ fn rail(
                 .relative()
                 .flex()
                 .flex_col()
-                .child(list)
+                .child(list.child(div().flex_none().h(space(8. + nav_clearance))))
                 .vertical_scrollbar(&nav.rail_scroll),
         )
         .into_any_element()
@@ -993,11 +994,8 @@ impl Detail {
                 scroll.scroll_to_top_of_item(rows.len())
             }
             if group.id == Group::AiProviders {
-                if nav.reveal && nav.mark == Some("settings.ai_providers.saved.label") {
-                    scroll.scroll_to_top_of_item(0);
-                }
                 let providers = settings.update(cx, |owner, cx| {
-                    owner.render_provider_list(settings.clone(), self.width, c, window, cx)
+                    owner.render_provider_list(settings.clone(), c, window, cx)
                 });
                 rows.push(self.enter(providers, 0).into_any_element());
                 continue;
@@ -1201,7 +1199,7 @@ pub(in crate::ui) fn render_settings_page(
     layout: CatalogLayout,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> DockedPanel {
     let state = window.use_keyed_state(("app-settings", generation), cx, |window, cx| {
         Navigation::new(settings.downgrade(), destination, window, cx)
     });
@@ -1346,6 +1344,7 @@ pub(in crate::ui) fn render_settings_page(
     } else {
         detail.body(settings.clone(), &nav, &scroll, window, cx)
     };
+    // Both panes scroll behind the floating dock. Only their last items need clearance.
     let content = v_flex()
         .id("settings-content")
         .test_support()
@@ -1355,7 +1354,7 @@ pub(in crate::ui) fn render_settings_page(
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .children(rows)
-        .child(div().flex_none().h(space(12.)));
+        .child(div().flex_none().h(space(12. + layout.nav_clearance)));
     let panel = v_flex()
         .flex_1()
         .min_w_0()
@@ -1372,6 +1371,9 @@ pub(in crate::ui) fn render_settings_page(
                 .min_h_0()
                 .flex()
                 .flex_col()
+                // Put the scrollbar hit area in the page gutter, outside row actions.
+                .mr(space(-16.))
+                .pr(space(16.))
                 .child(content)
                 .vertical_scrollbar(&scroll),
         );
@@ -1392,15 +1394,18 @@ pub(in crate::ui) fn render_settings_page(
         .text_size(space(14.))
         .text_color(c.foreground)
         .gap(space(gap))
+        .pr(space(16.))
         .items_start();
     if !narrow {
-        root = root.child(
-            div()
-                .w(space(rail_width))
-                .flex_none()
-                .h_full()
-                .child(rail(&state, &nav, c, false, window, cx)),
-        );
+        root = root.child(div().w(space(rail_width)).flex_none().h_full().child(rail(
+            &state,
+            &nav,
+            c,
+            false,
+            layout.nav_clearance,
+            window,
+            cx,
+        )));
     }
     root = root.child(panel);
     if narrow && slide > 0. {
@@ -1431,16 +1436,30 @@ pub(in crate::ui) fn render_settings_page(
                     .bg(c.canvas)
                     .rounded_r(space(22.))
                     .p(space(12.))
-                    .child(rail(&state, &nav, c, true, window, cx)),
+                    .child(rail(
+                        &state,
+                        &nav,
+                        c,
+                        true,
+                        layout.nav_clearance,
+                        window,
+                        cx,
+                    )),
             );
     }
-    div()
+    let action = (provider_page && !open).then(|| {
+        settings
+            .read(cx)
+            .provider_dock_action(settings.clone(), window, cx)
+    });
+    let content = div()
         .id("settings-view")
         .size_full()
         .min_h_0()
         .max_w(space(1320.))
         .mx_auto()
-        .px(space(20.))
+        .pl(space(20.))
+        .pr(space(4.))
         .pt(space(5.))
         .capture_key_down(move |event: &KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
@@ -1486,7 +1505,8 @@ pub(in crate::ui) fn render_settings_page(
             cx.stop_propagation();
         })
         .child(root)
-        .into_any_element()
+        .into_any_element();
+    DockedPanel { content, action }
 }
 
 #[cfg(test)]
@@ -1504,7 +1524,8 @@ mod tests {
                 self.0.clone(),
                 generation,
                 destination,
-                CatalogLayout::new(f32::from(window.viewport_size().width) - 40., 0., 0.),
+                CatalogLayout::new(f32::from(window.viewport_size().width) - 40., 0., 0.)
+                    .with_bottom_navigation(),
                 window,
                 cx,
             );
@@ -1512,7 +1533,7 @@ mod tests {
             div()
                 .size_full()
                 .relative()
-                .child(page)
+                .child(page.test_surface())
                 .children(prompts.iter().map(|prompt| {
                     div()
                         .absolute()
@@ -1582,6 +1603,7 @@ mod tests {
                 );
                 p.id = name.into();
                 p.name = name.into();
+                p.enabled = true;
                 p.model = format!("{name}-chat");
                 p.base_url = "https://example.com/v1".into();
                 data.ai_providers.push(p);
@@ -1593,11 +1615,29 @@ mod tests {
                 window.render_frame(cx);
                 window.click("settings.pages.ai_providers.title", cx);
                 window.render_frame(cx);
-                let filter = settings.read(cx).ai_filter.clone();
-                set_input_value(&filter, "alpha-CHAT", window, cx);
+                assert!(window.find("ai-row-alpha").visible());
+                assert!(window.find("ai-row-beta").visible());
+                assert!(window.try_find("ai-edit-alpha").is_none());
+                window.click("ai-toggle-alpha", cx);
                 window.render_frame(cx);
-                assert!(window.try_find("ai-edit-beta").is_none());
-                window.click("ai-edit-alpha", cx);
+                assert!(!settings.read(cx).ai_editor_open());
+                assert!(!settings.read(cx).settings().ai_providers[0].enabled);
+                window.click("ai-disabled", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("ai-row-alpha").is_none());
+                assert!(window.find("ai-row-beta").visible());
+                window.click("ai-disabled", cx);
+                window.render_frame(cx);
+                window.click("ai-toggle-alpha", cx);
+                window.render_frame(cx);
+                let row = window.find("ai-row-alpha").bounds();
+                let switch = window.find("ai-toggle-alpha").bounds();
+                assert!(row.contains(&switch.center()));
+                window.click_at(
+                    "ai-row-alpha",
+                    gpui_kit::point(row.size.width - px(5.), row.size.height / 2.),
+                    cx,
+                );
                 window.render_frame(cx);
                 assert_eq!(settings.read(cx).ai_editor_id(), Some("alpha"));
                 assert!(window.try_find("ai-toggle-alpha").is_none());
@@ -1633,9 +1673,74 @@ mod tests {
                 window.click("ai-back", cx);
                 window.render_frame(cx);
                 assert!(!settings.read(cx).ai_editor_open());
-                assert!(window.find("ai-edit-alpha").visible());
+                assert!(window.find("ai-row-alpha").visible());
             })
             .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
+    fn provider_actions_stay_docked_while_the_form_scrolls(cx: &mut TestAppContext) {
+        use crate::ui::components::shell_tokens::ShellMetrics;
+        with_settings_window(cx, |cx, handle, settings| {
+            cx.update_window(handle, |_, window, cx| {
+                cx.set_reduce_motion(true);
+                window.render_frame(cx);
+                window.click("settings.pages.ai_providers.title", cx);
+                window.click("ai-provider-add", cx);
+            })
+            .unwrap();
+            cx.simulate_window_resize(handle, size(px(440.), px(380.)));
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                let scroll = settings.read(cx).ai_editor_scroll().unwrap();
+                assert!(scroll.max_offset().y > px(0.));
+                let save = window.find("ai-save").bounds();
+                let top = window.viewport_size().height - px(ShellMetrics::NAV_BAR_HEIGHT);
+                assert!(save.top() >= top);
+                assert!(window.find("ai-cancel").bounds().right() <= save.left());
+                assert!(window.try_find("ai-delete").is_none());
+                scroll.scroll_to_bottom();
+                window.render_frame(cx);
+                assert_eq!(window.find("ai-save").bounds(), save);
+                assert!(window.find("ai-manual").bounds().bottom() <= top);
+            })
+            .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
+    fn manually_added_badges_enter_independently(cx: &mut TestAppContext) {
+        with_settings_window(cx, |cx, handle, settings| {
+            cx.update_window(handle, |_, window, cx| {
+                cx.set_reduce_motion(false);
+                window.render_frame(cx);
+                window.click("settings.pages.ai_providers.title", cx);
+                window.click("ai-provider-add", cx);
+            })
+            .unwrap();
+            for (index, name) in ["a", "b"].into_iter().enumerate() {
+                cx.background_executor
+                    .advance_clock(Duration::from_millis(400));
+                cx.update_window(handle, |_, window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.render_frame(cx);
+                    window.click("ai-manual", cx);
+                    let input = settings.read(cx).forms().ai_provider_model_input;
+                    set_input_value(&input, name, window, cx);
+                    window.click("ai-add-model", cx);
+                    window.render_frame(cx);
+                    let baseline = window.find("ai-manual").bounds().center().y;
+                    assert!(window.find(("ai-chip", index)).bounds().center().y > baseline);
+                    if index > 0 {
+                        assert_eq!(
+                            window.find(("ai-chip", 0usize)).bounds().center().y,
+                            baseline
+                        );
+                    }
+                })
+                .unwrap();
+            }
         });
     }
 

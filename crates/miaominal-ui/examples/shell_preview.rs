@@ -7,6 +7,15 @@ use gpui_kit::{
 use miaominal_core::profile::SessionProfile;
 use std::{borrow::Cow, path::PathBuf, time::Duration};
 
+fn assert_docked(window: &gpui_kit::Window, id: &str) {
+    let dock = window.find("bottom-navigation-dock").bounds();
+    let action = window.find(gpui_kit::SharedString::from(id.to_owned()));
+    let bounds = action.bounds();
+    assert!(action.visible() && bounds.left() >= dock.left() && bounds.right() <= dock.right()
+        && bounds.top() >= dock.top() && bounds.bottom() <= dock.bottom(),
+        "{id} is outside the navigation dock: {bounds:?}, {dock:?}");
+}
+
 fn assert_catalog_grid(window: &gpui_kit::Window, grid_id: &str, card_ids: &[String]) {
     let scale = f32::from(window.rem_size()) / 14.0;
     let grid = window
@@ -171,6 +180,15 @@ fn main() {
     }
     if reference_font.is_some() {
         settings.push_str("font_family = \"Roboto Flex\"\nfont_fallbacks = [\"Microsoft YaHei UI\", \"Microsoft YaHei\"]\n");
+    }
+    if matches!(scenario.as_str(), "provider-dock" | "provider-save") {
+        settings.push_str(r#"
+[[ai_providers]]
+id = "fixture"
+name = "My Relay"
+base_url = "https://api.example.com/v1"
+models = [{id = "gpt-5.4"}, {id = "claude-sonnet-4-6"}]
+"#);
     }
     std::fs::write(data.join("settings.toml"), settings).unwrap();
     let names = [
@@ -550,11 +568,12 @@ fn main() {
                                         window.click("host-filter-menu", cx);
                                     }
                                 }
-                                "editor" | "editor-validation" | "editor-name" => window.click("hosts-create-fab", cx),
+                                "editor" | "editor-validation" | "editor-name" | "drawer-dock" => window.click("hosts-create-fab", cx),
                                 "tag-editor" | "tag-editor-input" => window.click("library-host-preview-0:edit", cx),
                                 "forwarding" | "vault-unlock" => window.click("sidebar-forwarding", cx),
                                 "keychain" | "deploy-drawer" => window.click("sidebar-keychain", cx),
                                 "snippets" => window.click("sidebar-snippets", cx),
+                                "provider-dock" | "provider-save" => window.click("sidebar-settings", cx),
                                 "known-hosts" => window.click("sidebar-known-hosts", cx),
                                 "list" => window.click("hosts-view-mode-list", cx),
                                 "fusion-group" => window.click("library-host-preview-2:group", cx),
@@ -593,6 +612,44 @@ fn main() {
                 for _ in 0..20 {
                     cx.background_executor().timer(Duration::from_millis(35)).await;
                     handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                }
+                if matches!(scenario.as_str(), "provider-dock" | "provider-save") {
+                    verify_provider_dock(handle, cx).await;
+                    if scenario == "provider-save" {
+                        handle.update(cx, |_, window, cx| window.click("ai-manual", cx)).unwrap();
+                        settle_dock(handle, cx).await;
+                        handle.update(cx, |_, window, cx| {
+                            assert!(window.find("ai-add-model").visible());
+                            window.render_to_image().unwrap().save(output.with_extension("manual.png")).unwrap();
+                            window.input("example-model", cx);
+                            window.render_frame(cx);
+                            window.click("ai-add-model", cx);
+                        }).unwrap();
+                        settle_dock(handle, cx).await;
+                        handle.update(cx, |_, window, cx| {
+                            assert!(window.find(("ai-chip", 2usize)).visible());
+                            assert_docked(window, "ai-cancel");
+                            let before = window.find("ai-save").bounds();
+                            assert!(window.try_find("dock-save-spinner").is_none());
+                            window.click("ai-save", cx);
+                            window.render_frame(cx);
+                            window.render_to_image().unwrap().save(output.with_extension("loading.png")).unwrap();
+                            assert!(window.try_find("ai-cancel").is_none_or(|action| !action.visible()));
+                            let spinner = window.find("dock-save-spinner").bounds();
+                            assert_eq!(window.find("ai-save").bounds(), before);
+                            assert!((spinner.center().x - before.center().x).abs() <= px(1.));
+                            assert!((spinner.center().y - before.center().y).abs() <= px(1.));
+                        }).unwrap();
+                        settle_dock(handle, cx).await;
+                        handle.update(cx, |_, window, _| {
+                            assert!(window.try_find("dock-save-spinner").is_none());
+                            assert_docked(window, "ai-provider-add");
+                        }).unwrap();
+                        println!("PASS: manual model entry and centered save animation with stable bounds");
+                    }
+                }
+                if scenario == "drawer-dock" {
+                    verify_drawer_dock(handle, cx).await;
                 }
                 if scenario == "deploy-drawer" {
                     handle.update(cx, |_,window,cx|window.click("deploy-key-card-0",cx)).unwrap();
@@ -1125,13 +1182,11 @@ fn main() {
                         }
                         cx.update(|cx| { handle.update(cx, |_, window, _| {
                             assert_catalog_grid(window, grid, &cards);
-                            if scenario == "adaptive-cards" {
-                                window.render_to_image().unwrap().save(output.with_file_name(format!("{page}-drawer.png"))).unwrap();
-                            }
+                            window.render_to_image().unwrap().save(output.with_file_name(format!("{page}-drawer.png"))).unwrap();
                         }).unwrap(); });
-                        // The bottom navigation is intentionally hidden while an editor
-                        // drawer is open. Close it before navigating to the next page.
                         cx.update(|cx| { handle.update(cx, |_, window, cx| {
+                            assert_docked(window, &editor_close);
+                            assert!(window.find("sidebar-settings").visible());
                             if scenario == "drawer-cards" && page == "sidebar-known-hosts" {
                                 window.press("escape", cx);
                             } else {
@@ -1142,7 +1197,7 @@ fn main() {
                             "sidebar-forwarding" => "forwarding-editor-delete",
                             "sidebar-snippets" => "snippets-editor-delete",
                             "sidebar-known-hosts" => "known-hosts-detail-sidebar",
-                            _ => "keychain-editor-footer-cancel",
+                            _ => "keychain-editor-sidebar",
                         };
                         let mut closing = vec![end];
                         for _ in 0..14 {
@@ -1377,10 +1432,9 @@ fn main() {
                                 "a preview interaction must never open a connection"
                             );
                             if matches!(scenario.as_str(), "editor" | "hover-edit") {
-                                assert!(
-                                    window.try_find("host-editor-save").is_some(),
-                                    "host actions must open the editor"
-                                );
+                                assert_docked(window, "host-editor-save");
+                                assert_docked(window, "host-editor-cancel");
+                                assert!(window.try_find("hosts-create-fab").is_none());
                             }
                             // Capture the settled surface after the transition wait.
                             window.render_frame(cx);
@@ -1459,6 +1513,92 @@ fn main() {
         });
 }
 
+async fn settle_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {
+    for _ in 0..16 {
+        cx.background_executor().timer(Duration::from_millis(30)).await;
+        handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+    }
+}
+
+async fn verify_drawer_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {
+    handle.update(cx, |_, window, cx| {
+        assert_docked(window, "host-editor-save");
+        window.click("drawer-rename", cx);
+        window.render_frame(cx);
+        window.input("Edited draft", cx);
+    }).unwrap();
+    for choice in ["prompt-action-0", "prompt-action-1"] {
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, cx| {
+            assert_docked(window, "host-editor-cancel");
+            window.click("sidebar-snippets", cx);
+        }).unwrap();
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, cx| {
+            assert!(window.has_active_prompt());
+            assert_eq!(window.find("sidebar-hosts").selected(), Some(true));
+            window.click(choice, cx);
+        }).unwrap();
+    }
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, _| {
+        assert_eq!(window.find("sidebar-snippets").selected(), Some(true));
+        assert!(window.try_find("host-editor-save").is_none());
+    }).unwrap();
+    println!("PASS: cancelling navigation retains a modified drawer, discarding opens the destination");
+}
+
+async fn verify_provider_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {
+    let narrow = handle.update(cx, |_, window, _| window.try_find("settings-categories").is_some()).unwrap();
+    if narrow {
+        handle.update(cx, |_, window, cx| window.click("settings-categories", cx)).unwrap();
+        settle_dock(handle, cx).await;
+    }
+    handle.update(cx, |_, window, cx| window.click("settings.pages.ai_providers.title", cx)).unwrap();
+    settle_dock(handle, cx).await;
+    if narrow {
+        handle.update(cx, |_, window, cx| window.click(("ai-nav", 0usize), cx)).unwrap();
+        settle_dock(handle, cx).await;
+    }
+    handle.update(cx, |_, window, cx| {
+        assert_docked(window, "ai-provider-add");
+        window.click("ai-row-fixture", cx);
+    }).unwrap();
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, cx| {
+        assert!(window.try_find("ai-provider-add").is_none());
+        assert_docked(window, "ai-cancel");
+        assert_docked(window, "ai-save");
+        assert!(window.find("ai-delete").bounds().bottom() <= window.find("settings-content").bounds().top());
+        window.click("ai-delete", cx);
+    }).unwrap();
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, cx| {
+        assert!(window.find("ai-confirm").visible());
+        window.click("ai-provider-popup-cancel", cx);
+    }).unwrap();
+    settle_dock(handle, cx).await;
+
+    // A cancelled navigation must leave the modified draft intact.
+    handle.update(cx, |_, window, cx| window.click(("ai-remove", 1usize), cx)).unwrap();
+    for target in ["ai-confirm", "sidebar-hosts", "ai-provider-popup-cancel", "ai-undo"] {
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, cx| {
+            if target == "ai-provider-popup-cancel" {
+                assert!(window.find("ai-discard").visible());
+            }
+            if target == "ai-undo" {
+                assert!(window.try_find(("ai-chip", 1usize)).is_none());
+                assert_docked(window, "ai-save");
+            }
+            window.click(target, cx);
+        }).unwrap();
+    }
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, _| assert!(window.find(("ai-chip", 1usize)).visible())).unwrap();
+    println!("PASS: provider dock, delete confirmation and guarded navigation");
+}
+
 /// Compare profile-motion with profile-motion-many on the same build and
 /// viewport. Time forced frames only, excluding menu clicks and PNG readback.
 /// Frame costs are diagnostics, geometry and interaction are the assertions.
@@ -1512,12 +1652,7 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
                     let elapsed = start.elapsed();
                     let catalog = window.find("hosts-collection-scroll").bounds();
                     let width = catalog.size.width;
-                    if let Some(dock) = window.try_find("bottom-navigation-dock") {
-                        assert!(
-                            dock.bounds().right() <= catalog.right(),
-                            "the dock covered editor actions during {action}"
-                        );
-                    }
+                    assert!(window.find("bottom-navigation-dock").visible());
                     let complete = if opening {
                         window.try_find("host-editor-save").is_some()
                             && window.try_find("hosts-create-fab").is_none()
@@ -1545,7 +1680,7 @@ async fn verify_profile_motion(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_
                     "{action} jumped from {previous} to {width}"
                 );
             }
-            // The dock fades out early. Wait for the catalog to stop moving.
+            // Commands change before the catalog has finished moving.
             settled = complete && previous == width && samples.len() > 2;
             if settled {
                 break;

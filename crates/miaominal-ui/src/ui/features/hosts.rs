@@ -3775,21 +3775,24 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let save_controller = self.controller.clone();
-            div()
-                .size_full()
-                .child(self.controller.read(cx).render_hosts_editor_sidebar(
-                    self.controller.clone(),
-                    HostConnectionTest::new(false, |_| {}),
-                    |_, _| {},
-                    move |window, cx| {
-                        save_controller.update(cx, |controller, cx| {
-                            controller.request_profile_save(false, window, cx)
-                        })
-                    },
-                    |_, _| {},
-                    window,
-                    cx,
-                ))
+            div().size_full().child(
+                self.controller
+                    .read(cx)
+                    .render_hosts_editor_sidebar(
+                        self.controller.clone(),
+                        HostConnectionTest::new(false, |_| {}),
+                        |_, _| {},
+                        move |window, cx| {
+                            save_controller.update(cx, |controller, cx| {
+                                controller.request_profile_save(false, window, cx)
+                            })
+                        },
+                        |_, _| {},
+                        window,
+                        cx,
+                    )
+                    .test_surface(),
+            )
         }
     }
 

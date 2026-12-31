@@ -866,29 +866,32 @@ impl SettingsController {
                 .child(div().flex_1())
             })
             .child(
-                Button::new("ai-provider-popup-cancel")
-                    .rounded_full()
-                    .bg(rgb(roles.surface_container_highest))
-                    .label(i18n::string(if leaving {
+                basic_dialog_action_button(
+                    "ai-provider-popup-cancel",
+                    i18n::string(if leaving {
                         "settings.ai_providers.confirm.stay"
                     } else {
                         "settings.sync.dialogs.common.cancel"
-                    }))
-                    .on_click(move |_, _, cx| {
-                        cancel.update(cx, |owner, cx| owner.cancel_ai_prompt(cx));
                     }),
+                    BasicDialogActionTone::Default,
+                )
+                .on_click(move |_, _, cx| {
+                    cancel.update(cx, |owner, cx| owner.cancel_ai_prompt(cx));
+                }),
             )
             .child(
-                Button::new("ai-confirm")
-                    .primary()
-                    .rounded_full()
-                    .when(!leaving, |button| {
-                        button.bg(rgb(roles.error)).text_color(rgb(roles.on_error))
-                    })
-                    .label(i18n::string(action))
-                    .on_click(move |_, window, cx| {
-                        entity.update(cx, |owner, cx| owner.resolve_ai_prompt(false, window, cx));
-                    }),
+                basic_dialog_action_button(
+                    "ai-confirm",
+                    i18n::string(action),
+                    if leaving {
+                        BasicDialogActionTone::Default
+                    } else {
+                        BasicDialogActionTone::Destructive
+                    },
+                )
+                .on_click(move |_, window, cx| {
+                    entity.update(cx, |owner, cx| owner.resolve_ai_prompt(false, window, cx));
+                }),
             );
         render_basic_dialog_with_config(
             "ai-provider-confirm",

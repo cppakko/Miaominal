@@ -2,18 +2,20 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::button::{Button, ButtonCustomVariant};
 use crate::ui::components::shell_tokens::{ShellColors, ShellMetrics, ShellTypography, space};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
-use gpui_kit::{
-    AnyElement, App, Div, ElementId, FontWeight, ParentElement, SharedString, Styled, Window, div,
-};
+use gpui_kit::{App, ElementId, FontWeight, ParentElement, SharedString, Styled, Window};
 
 pub(crate) const EDITOR_FOOTER_ACTION_HEIGHT: f32 = 32.0;
 
+// Only the embedded desktop connection screens use secondary actions.
+#[cfg_attr(
+    not(any(feature = "embedded-rdp", feature = "embedded-vnc")),
+    allow(dead_code)
+)]
 #[derive(Clone, Copy)]
 pub(crate) enum EditorFooterActionTone {
     Text,
     Tonal,
     Primary,
-    Destructive,
 }
 
 pub(crate) fn editor_footer_button(
@@ -30,7 +32,6 @@ pub(crate) fn editor_footer_button(
         EditorFooterActionTone::Primary => colors.on_primary,
         EditorFooterActionTone::Text => colors.primary,
         EditorFooterActionTone::Tonal => colors.on_primary_container,
-        EditorFooterActionTone::Destructive => colors.danger,
     };
     let background = if matches!(tone, EditorFooterActionTone::Tonal) {
         colors.primary_container
@@ -81,15 +82,4 @@ pub(crate) fn editor_footer_button(
         .accessibility_label(label.clone())
         .child(content.child(label))
         .on_click(move |_, window, cx| on_click(window, cx))
-}
-
-pub(crate) fn editor_footer_actions(actions: impl IntoIterator<Item = AnyElement>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(space(8.0))
-        .flex_wrap()
-        .children(actions)
 }

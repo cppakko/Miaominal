@@ -619,8 +619,6 @@ title = "Configured providers"
 description = "Add a provider to connect your first model service."
 
 [settings.ai_providers.saved]
-label = "Custom providers"
-description = "Enable a provider to make its models available in the AI assistant."
 summary = "{protocol} · Models: {count}"
 
 [settings.ai_providers.editor_group]
@@ -629,7 +627,7 @@ description = "Select a model to set its context and output limits."
 
 [settings.ai_providers.ui]
 all = "All providers"
-filter = "Find a provider or model"
+filter = "Search models"
 enabled = "Enabled"
 disabled = "Disabled"
 dirty = "Unsaved"
@@ -662,7 +660,6 @@ undo = "Undo"
 
 auto = "Use automatic"
 charge = "Sends a short message. Usage charges may apply."
-found = "Found {count} models. Select a name to add it."
 both = "Both protocols available. Kept current selection."
 unknown = "Protocol unclear. Kept current selection."
 auth = "Authentication failed. Check the key."
@@ -732,6 +729,10 @@ max_tokens = "Auto"
 context_window = "Auto"
 
 [settings.ai_providers.notifications]
+found = "Models retrieved: {count}"
+choose = "Select a model name to add it."
+all_added = "All returned models have already been added."
+empty = "The provider returned no models. You can add one manually."
 saved_title = "AI provider saved"
 saved_message = "Saved AI provider."
 deleted_title = "AI provider deleted"
