@@ -49,7 +49,7 @@ pub fn agent_reasoning_support(kind: AiProviderKind, model: &str) -> AgentReason
                 AgentReasoningSupport::Unknown
             }
         }
-        AiProviderKind::Anthropic => {
+        AiProviderKind::Anthropic | AiProviderKind::CustomAnthropic => {
             if anthropic_thinking_mode(&model).is_some() {
                 AgentReasoningSupport::Supported
             } else if contains_any(
@@ -161,7 +161,7 @@ pub(crate) fn plan_reasoning_request(profile: &ModelProfile) -> AgentResult<Reas
                 _ => "high",
             }
         }),
-        AiProviderKind::Anthropic => {
+        AiProviderKind::Anthropic | AiProviderKind::CustomAnthropic => {
             let mode = anthropic_thinking_mode(&model).unwrap_or(AnthropicThinkingMode::Adaptive);
             let params = match mode {
                 AnthropicThinkingMode::Adaptive => json!({

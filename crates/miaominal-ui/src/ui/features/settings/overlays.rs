@@ -12,7 +12,7 @@ pub(super) enum SettingsOverlay {
     LocalDataResetConfirmationPopup(PendingLocalDataResetConfirmationPopupState),
     SyncPassphraseClearConfirmPopup(PendingSyncPassphraseClearConfirmPopupState),
     SyncPassphrasePopup(PendingSyncPassphrasePopupState),
-    AiProviderPopup(PendingAiProviderPopupState),
+    AiProviderPopup(AiPrompt),
     WebSearchConfigPopup(PendingWebSearchConfigPopupState),
     SyncProviderConfigPopup(PendingSyncProviderConfigPopupState),
     ProxyConfigPopup(PendingProxyConfigPopupState),
@@ -31,7 +31,7 @@ impl SettingsOverlay {
             Self::LocalDataResetConfirmationPopup(..) => "local-data-reset-confirmation",
             Self::SyncPassphraseClearConfirmPopup(..) => "sync-passphrase-clear-confirm",
             Self::SyncPassphrasePopup(..) => "sync-passphrase",
-            Self::AiProviderPopup(..) => "ai-provider",
+            Self::AiProviderPopup(..) => "ai-provider-confirm",
             Self::WebSearchConfigPopup(..) => "web-search-config",
             Self::SyncProviderConfigPopup(..) => "sync-provider-config",
             Self::ProxyConfigPopup(..) => "proxy-config",
@@ -110,7 +110,7 @@ impl SettingsController {
                 cx,
             ));
         }
-        if let Some(prompt) = self.ai_provider_popup {
+        if let Some(prompt) = self.ai_prompt.clone() {
             snapshots.push(self.overlay_snapshot(
                 SettingsOverlay::AiProviderPopup(prompt),
                 entity.clone(),
@@ -167,7 +167,7 @@ impl SettingsController {
                 self.sync_passphrase_clear_confirm_popup.is_some()
             }
             SettingsOverlay::SyncPassphrasePopup(..) => self.sync_passphrase_popup.is_some(),
-            SettingsOverlay::AiProviderPopup(..) => self.ai_provider_popup.is_some(),
+            SettingsOverlay::AiProviderPopup(..) => self.ai_prompt.is_some(),
             SettingsOverlay::WebSearchConfigPopup(..) => self.web_search_config_popup.is_some(),
             SettingsOverlay::SyncProviderConfigPopup(..) => {
                 self.sync_provider_config_popup.is_some()
@@ -239,9 +239,7 @@ impl SettingsController {
             SettingsOverlay::SyncPassphrasePopup(..) => {
                 Some(self.forms.sync_passphrase_input.focus_handle(cx))
             }
-            SettingsOverlay::AiProviderPopup(..) => {
-                Some(self.forms.ai_provider_name_input.focus_handle(cx))
-            }
+            SettingsOverlay::AiProviderPopup(..) => None,
             SettingsOverlay::WebSearchConfigPopup(..) => {
                 Some(self.forms.web_search_api_key_input.focus_handle(cx))
             }
@@ -259,8 +257,7 @@ impl SettingsController {
 
         if matches!(
             prompt,
-            SettingsOverlay::AiProviderPopup(..)
-                | SettingsOverlay::WebSearchConfigPopup(..)
+            SettingsOverlay::WebSearchConfigPopup(..)
                 | SettingsOverlay::SyncProviderConfigPopup(..)
                 | SettingsOverlay::LocalVaultPassphrasePopup(..)
         ) {
@@ -274,9 +271,6 @@ impl SettingsController {
                         return;
                     }
                     match &submit_prompt {
-                        SettingsOverlay::AiProviderPopup(..) => {
-                            this.submit_ai_provider_save(window, cx);
-                        }
                         SettingsOverlay::WebSearchConfigPopup(..) => {
                             this.submit_web_search_settings_save(window, cx);
                         }
@@ -365,14 +359,9 @@ impl SettingsController {
                 viewport_height,
                 cx,
             ),
-            SettingsOverlay::AiProviderPopup(prompt) => self.render_ai_provider_popup(
-                entity,
-                presentation,
-                *prompt,
-                exit_progress,
-                viewport_height,
-                cx,
-            ),
+            SettingsOverlay::AiProviderPopup(prompt) => {
+                self.render_ai_provider_popup(entity, prompt, exit_progress)
+            }
             SettingsOverlay::WebSearchConfigPopup(prompt) => self.render_web_search_config_popup(
                 entity,
                 presentation,
@@ -445,7 +434,7 @@ impl SettingsController {
                 self.close_sync_passphrase_popup(window, cx);
             }
             SettingsOverlay::AiProviderPopup(..) => {
-                self.close_ai_provider_popup(window, cx);
+                self.cancel_ai_prompt(cx);
             }
             SettingsOverlay::WebSearchConfigPopup(..) => {
                 self.close_web_search_config_popup(window, cx);
@@ -474,9 +463,6 @@ pub(super) struct SettingsOverlayPresentation {
     sync_passphrase_label: String,
     sync_passphrase_operation: Option<SyncPassphraseOperation>,
     sync_provider_operation: Option<SyncProviderConfigSaveOperation>,
-    ai_provider_id: Option<String>,
-    ai_provider_save_in_progress: bool,
-    ai_provider_key_load_target: Option<String>,
     web_search_save_in_progress: bool,
     secret_visibility: SecretVisibilityState,
     proxy_resolve_dns: bool,
@@ -496,9 +482,6 @@ impl SettingsOverlayPresentation {
             sync_passphrase_label: owner.sync_passphrase_action_label(),
             sync_passphrase_operation: owner.sync.sync_passphrase_operation,
             sync_provider_operation: owner.sync.sync_provider_config_save_operation,
-            ai_provider_id: owner.editing_ai_provider_id.clone(),
-            ai_provider_save_in_progress: owner.ai_provider_save_in_progress,
-            ai_provider_key_load_target: owner.ai_provider_api_key_load_in_progress.clone(),
             web_search_save_in_progress: owner.web_search_save_in_progress,
             secret_visibility: owner.secret_visibility.clone(),
             proxy_resolve_dns: owner.proxy_resolve_dns_through_proxy,
@@ -543,15 +526,6 @@ impl SettingsOverlayPresentation {
             }
             SyncProvider::None => false,
         }
-    }
-    pub(super) fn editing_ai_provider_id(&self) -> Option<&str> {
-        self.ai_provider_id.as_deref()
-    }
-    pub(super) fn ai_provider_save_in_progress(&self) -> bool {
-        self.ai_provider_save_in_progress
-    }
-    pub(super) fn ai_provider_api_key_load_in_progress_for(&self, provider: &str) -> bool {
-        self.ai_provider_key_load_target.as_deref() == Some(provider)
     }
     pub(super) fn web_search_save_in_progress(&self) -> bool {
         self.web_search_save_in_progress

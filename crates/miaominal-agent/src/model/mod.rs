@@ -183,6 +183,20 @@ pub trait ModelClient: Send + Sync {
     fn stream(&self, request: ModelRequest) -> BoxFuture<'_, AgentResult<ModelEventStream>>;
 }
 
+/// Endpoints are base paths. Clients append the protocol-specific route.
+pub fn valid_provider_base_url(value: &str) -> bool {
+    let value = value.trim();
+    (value.starts_with("https://") || value.starts_with("http://"))
+        && !value.chars().any(char::is_whitespace)
+        && reqwest::Url::parse(value).is_ok_and(|url| {
+            url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+}
+
 impl ModelProfile {
     /// Resolve a Settings provider entry. Fails for providers that need
     /// sign-in flows not supported yet (ChatGPT/Copilot OAuth) and for
@@ -219,7 +233,16 @@ impl ModelProfile {
             api_key,
             temperature: config.temperature,
             max_tokens: config.max_tokens,
-            reasoning_effort: config.reasoning_effort,
+            // A different model on this provider may have enabled reasoning.
+            // Keep that preference, but omit it on incompatible models.
+            reasoning_effort: if !config.models.is_empty()
+                && agent_reasoning_support(config.kind, &config.model)
+                    == AgentReasoningSupport::Unsupported
+            {
+                AiReasoningEffort::Default
+            } else {
+                config.reasoning_effort
+            },
             context_window: config.context_window,
         })
     }

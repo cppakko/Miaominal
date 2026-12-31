@@ -2383,24 +2383,75 @@ quit = "退出 Miaominal"
 
 [settings.ai_providers.providers_group]
 title = "已配置提供商"
-description = "供 AI 助手使用的模型提供商。"
+description = "点击「添加提供商」接入第一个模型服务。"
 
 [settings.ai_providers.saved]
-label = "提供商"
-description = "选择提供商进行修改；删除提供商时也会移除已保存的 API 密钥。"
+label = "自定义提供商"
+description = "启用后，可在 AI 助手中选择该提供商的模型。"
+summary = "{protocol} · {count} 个模型"
 
 [settings.ai_providers.editor_group]
-title = "提供商配置"
-description = "添加或更新 AI 助手使用的模型提供商。"
+title = "模型设置"
+description = "点击模型标签，单独设置上下文窗口和最大输出。"
+
+[settings.ai_providers.ui]
+all = "全部提供商"
+filter = "搜索提供商或模型"
+enabled = "已启用"
+disabled = "未启用"
+dirty = "未保存"
+connection = "接入配置"
+name_hint = "在模型选择器中显示的提供商名称。"
+openai_hint = "使用 Chat Completions 接口。"
+anthropic_hint = "使用 Messages 接口。"
+url_hint = "填写接口前缀，通常以 /v1 结尾。"
+root_hint = "填写根地址，无需附加 /v1/messages。"
+key_hint = "本地服务无需鉴权时可留空。"
+show = "显示密钥"
+hide = "隐藏密钥"
+detect = "检测协议"
+fetch = "获取模型"
+pending = "暂不可用"
+manual = "手动添加"
+empty = "手动添加一个或多个模型。"
+collapse = "收起"
+reset = "重置"
+vision = "图片输入"
+effort = "推理等级"
+low = "低"
+medium = "中"
+high = "高"
+xhigh = "很高"
+max = "最高"
+prompt = "系统提示词"
+prompt_hint = "暂不支持为单个模型设置显示名称、图片输入、推理等级和系统提示词。"
+pending_models = "保存时将添加 {models}"
+removed = "已移除 {model}"
+undo = "撤销"
+
+[settings.ai_providers.confirm]
+leave = "要保存修改吗？"
+unsaved = "「{name}」有未保存的修改。放弃后将无法恢复。"
+save_leave = "保存并离开"
+stay = "继续编辑"
+discard = "放弃修改"
+remove = "移除模型？"
+remove_detail = "将移除「{model}」及其独立设置，其他模型不受影响。"
+remove_action = "移除"
+delete = "删除提供商"
+delete_detail = "将删除「{name}」的接入配置、已保存的密钥和 {count} 个模型的设置。此操作无法撤销。"
+delete_action = "确认删除"
 
 [settings.ai_providers.kind]
-label = "提供商"
+label = "API 协议"
+openai = "OpenAI 兼容"
+anthropic = "Anthropic 兼容"
 
 [settings.ai_providers.name]
 label = "显示名称"
 
 [settings.ai_providers.model]
-label = "默认模型"
+label = "模型"
 
 [settings.ai_providers.base_url]
 label = "基础 URL"
@@ -2408,50 +2459,33 @@ label = "基础 URL"
 [settings.ai_providers.api_key]
 label = "API 密钥"
 
-[settings.ai_providers.temperature]
-label = "温度"
-
 [settings.ai_providers.max_tokens]
-label = "最大输出 Token 数"
+label = "最大输出"
 
 [settings.ai_providers.context_window]
 label = "上下文窗口"
 
 [settings.ai_providers.actions]
-save = "保存提供商"
-delete = "删除"
+add = "添加提供商"
+edit = "编辑 {provider}"
+add_model = "添加"
+edit_model = "设置模型参数"
+remove_model = "移除 {model}"
+save = "保存"
+delete = "删除提供商"
 test_connection = "测试连接"
 
 [settings.ai_providers.test_connection]
-succeeded = "连接成功（{ms} ms）。"
-failed = "连接失败：{error}"
-
-[settings.ai_providers.kinds]
-anthropic = "Anthropic"
-chat_gpt = "ChatGPT"
-cohere = "Cohere"
-copilot = "Copilot"
-deepseek = "DeepSeek"
-gemini = "Gemini"
-hugging_face = "Hugging Face"
-mistral = "Mistral"
-open_ai = "OpenAI"
-open_router = "OpenRouter"
-together = "Together AI"
-xai = "xAI"
-custom = "自定义"
+succeeded = "已连接 {model}（{ms} ms）"
+failed = "{model} 连接失败：{error}"
 
 [settings.ai_providers.placeholders]
 name = "提供商名称"
-model = "默认模型"
+model = "输入模型名称，多个用逗号分隔"
 base_url = "https://api.example.com/v1"
 api_key = "API 密钥"
-temperature = "0.7"
-max_tokens = "4096"
-context_window = "128000"
-
-[settings.ai_providers.status]
-kind_selected = "提供商类型：{kind}"
+max_tokens = "自动"
+context_window = "自动"
 
 [settings.ai_providers.notifications]
 saved_title = "AI 提供商已保存"
@@ -2460,11 +2494,11 @@ deleted_title = "AI 提供商已删除"
 deleted_message = "已删除 AI 提供商，并清除了已保存的 API 密钥。"
 
 [settings.ai_providers.validation]
+model_required = "请至少添加一个模型。"
 name_required = "请填写显示名称。"
 base_url_required = "自定义提供商请填写基础 URL。"
-base_url_invalid = "基础 URL 必须以 http:// 或 https:// 开头。"
+base_url_invalid = "请填写有效的 HTTP 或 HTTPS 基础地址，不含账号、查询参数或片段。"
 api_key_required = "请填写 API 密钥。"
-temperature_range = "温度必须在 {min} 到 {max} 之间。"
 max_tokens_range = "最大输出 Token 数必须至少为 {min}。"
 context_window_range = "上下文窗口必须至少为 {min}。"
 

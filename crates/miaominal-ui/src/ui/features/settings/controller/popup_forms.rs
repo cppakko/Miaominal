@@ -15,7 +15,6 @@ impl SettingsController {
                 (&mut self.forms.ai_provider_model_input, false),
                 (&mut self.forms.ai_provider_base_url_input, false),
                 (&mut self.forms.ai_provider_api_key_input, true),
-                (&mut self.forms.ai_provider_temperature_input, false),
                 (&mut self.forms.ai_provider_max_tokens_input, false),
                 (&mut self.forms.ai_provider_context_window_input, false),
             ],
@@ -61,29 +60,36 @@ impl SettingsController {
         let mut subscriptions = Vec::new();
         match key {
             "ai-provider" => {
-                let options = AiProviderKind::all()
-                    .iter()
-                    .copied()
-                    .filter(|kind| ai_provider_kind_chat_supported(*kind))
-                    .map(|kind| {
-                        SelectOption::new(kind, i18n::string(ai_provider_kind_label_key(kind)))
-                    })
-                    .collect::<Vec<_>>();
-                self.forms.ai_provider_kind_select =
-                    cx.new(|cx| SelectState::new(options, None, window, cx));
                 subscriptions.push(cx.subscribe_in(
-                    &self.forms.ai_provider_kind_select,
+                    &self.forms.ai_provider_model_input,
                     window,
-                    |this: &mut Self, source, event, window, cx| {
-                        if source.entity_id() != this.forms.ai_provider_kind_select.entity_id() {
-                            return;
-                        }
-                        let SelectEvent::Confirm(selected) = event;
-                        if let Some(kind) = selected.as_ref().copied() {
-                            this.on_ai_provider_kind_changed(kind, window, cx);
+                    |this: &mut Self, _, event, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. })
+                            && this.ai_editor.is_some()
+                            && this.ai_prompt.is_none()
+                            && !this.ai_provider_save_in_progress
+                        {
+                            this.add_ai_models(window, cx);
                         }
                     },
                 ));
+                self.forms.ai_models.clear();
+                self.forms.ai_editing_model = None;
+                self.forms.ai_protocol = miaominal_agent::model::WireProtocol::OpenAiChat;
+                for input in [
+                    &self.forms.ai_provider_name_input,
+                    &self.forms.ai_provider_base_url_input,
+                    &self.forms.ai_provider_api_key_input,
+                    &self.forms.ai_provider_model_input,
+                    &self.forms.ai_provider_max_tokens_input,
+                    &self.forms.ai_provider_context_window_input,
+                ] {
+                    subscriptions.push(cx.subscribe(input, |this: &mut Self, _, event, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            this.reset_provider_test(cx);
+                        }
+                    }));
+                }
             }
             "web-search-config" => {
                 let options = WebSearchProviderKind::all()

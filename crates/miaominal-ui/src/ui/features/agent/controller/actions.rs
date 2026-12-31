@@ -1099,21 +1099,11 @@ impl AgentController {
 
     pub(super) fn selected_ai_provider_id(&self) -> Option<String> {
         let settings = self.settings();
-        settings
-            .selected_ai_provider_id
-            .filter(|selected_id| {
-                settings
-                    .ai_providers
-                    .iter()
-                    .any(|provider| provider.id == *selected_id && provider.enabled)
-            })
-            .or_else(|| {
-                settings
-                    .ai_providers
-                    .iter()
-                    .find(|provider| provider.enabled)
-                    .map(|provider| provider.id.clone())
-            })
+        crate::ui::contracts::preferences::selected_chat_provider(
+            &settings.ai_providers,
+            settings.selected_ai_provider_id.as_deref(),
+        )
+        .map(|p| p.id.clone())
     }
 
     fn session_agent_requires_local_vault_unlock(&self, provider_id: &str) -> bool {

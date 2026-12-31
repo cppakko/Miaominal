@@ -34,6 +34,11 @@ pub fn provider_preset(kind: AiProviderKind) -> ProviderPreset {
         AiProviderKind::Xai => openai("https://api.x.ai/v1"),
         AiProviderKind::HuggingFace => openai("https://router.huggingface.co/v1"),
         AiProviderKind::Custom => openai(""),
+        AiProviderKind::CustomAnthropic => ProviderPreset {
+            protocol: WireProtocol::Anthropic,
+            default_base_url: "",
+            supported: true,
+        },
         AiProviderKind::ChatGpt | AiProviderKind::Copilot => ProviderPreset {
             protocol: WireProtocol::OpenAiChat,
             default_base_url: "",
@@ -80,7 +85,7 @@ pub fn supports_vision(kind: AiProviderKind, model: &str) -> bool {
                 .any(|prefix| model.starts_with(prefix))
                 || is_o_series(&model)
         }
-        AiProviderKind::Anthropic => {
+        AiProviderKind::Anthropic | AiProviderKind::CustomAnthropic => {
             model.contains("claude") && !model.contains("claude-2") && !model.contains("instant")
         }
         AiProviderKind::Gemini | AiProviderKind::OpenRouter => true,
@@ -129,7 +134,7 @@ mod tests {
             let expect_supported =
                 !matches!(kind, AiProviderKind::ChatGpt | AiProviderKind::Copilot);
             assert_eq!(preset.supported, expect_supported, "{kind:?}");
-            if expect_supported && *kind != AiProviderKind::Custom {
+            if expect_supported && kind.requires_api_key() {
                 assert!(preset.default_base_url.starts_with("https://"), "{kind:?}");
                 assert!(!preset.default_base_url.ends_with('/'), "{kind:?}");
             }
@@ -147,6 +152,44 @@ mod tests {
             }
         );
         assert_eq!(provider_preset(AiProviderKind::Custom).default_base_url, "");
+    }
+
+    #[test]
+    fn custom_profiles_use_the_selected_models_limits_and_protocol() {
+        use miaominal_settings::{AiModelConfig, AiProviderConfig};
+        for (kind, protocol) in [
+            (AiProviderKind::Custom, WireProtocol::OpenAiChat),
+            (AiProviderKind::CustomAnthropic, WireProtocol::Anthropic),
+        ] {
+            let mut config = AiProviderConfig::new(kind);
+            assert!(ModelProfile::from_provider(&config, String::new()).is_err());
+            config.base_url = "http://localhost:9000/v1/".into();
+            config.models = vec![
+                AiModelConfig {
+                    id: "a".into(),
+                    ..Default::default()
+                },
+                AiModelConfig {
+                    id: "b".into(),
+                    max_tokens: Some(256),
+                    context_window: Some(8192),
+                },
+            ];
+            assert!(config.select_model("b"));
+            config.reasoning_effort = AiReasoningEffort::High;
+            let profile = ModelProfile::from_provider(&config, String::new()).unwrap();
+            assert_eq!(profile.protocol, protocol);
+            if kind == AiProviderKind::Custom {
+                assert_eq!(profile.reasoning_effort, AiReasoningEffort::Default);
+                assert_eq!(config.reasoning_effort, AiReasoningEffort::High);
+            }
+            assert_eq!(profile.base_url, "http://localhost:9000/v1");
+            assert_eq!(profile.model, "b");
+            assert_eq!(profile.max_tokens, Some(256));
+            assert_eq!(profile.context_window, Some(8192));
+            assert!(profile.api_key.is_empty());
+            assert!(profile.temperature.is_none());
+        }
     }
 
     #[test]

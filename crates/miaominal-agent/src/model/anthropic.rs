@@ -52,13 +52,15 @@ impl ModelClient for AnthropicClient {
     fn stream(&self, request: ModelRequest) -> BoxFuture<'_, AgentResult<ModelEventStream>> {
         Box::pin(async move {
             let body = build_request_body(&self.profile, &self.plan, &request);
-            let http_request = self
+            let mut http_request = self
                 .http
                 .post(&self.url)
-                .header("x-api-key", self.profile.api_key.trim())
                 .header("anthropic-version", ANTHROPIC_VERSION)
                 .header(reqwest::header::ACCEPT, "text/event-stream")
                 .json(&body);
+            if !self.profile.api_key.trim().is_empty() {
+                http_request = http_request.header("x-api-key", self.profile.api_key.trim());
+            }
             let response = send_checked(http_request).await?;
             Ok(model_events(
                 sse_events(response),

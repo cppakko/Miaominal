@@ -76,11 +76,34 @@ impl SettingsPatch {
             key_bindings.open_settings
         );
         for provider in &new.ai_providers {
-            if old
-                .ai_providers
-                .iter()
-                .any(|p| p.id == provider.id && p.reasoning_effort != provider.reasoning_effort)
-            {
+            let Some(previous) = old.ai_providers.iter().find(|p| p.id == provider.id) else {
+                continue;
+            };
+            if previous.enabled != provider.enabled {
+                let id = provider.id.clone();
+                let enabled = provider.enabled;
+                patch.0.push((
+                    format!("enabled/{id}"),
+                    Arc::new(move |s| {
+                        if let Some(p) = s.ai_providers.iter_mut().find(|p| p.id == id) {
+                            p.enabled = enabled;
+                        }
+                    }),
+                ));
+            }
+            if previous.model != provider.model {
+                let id = provider.id.clone();
+                let model = provider.model.clone();
+                patch.0.push((
+                    format!("model/{id}"),
+                    Arc::new(move |s| {
+                        if let Some(p) = s.ai_providers.iter_mut().find(|p| p.id == id) {
+                            p.select_model(&model);
+                        }
+                    }),
+                ));
+            }
+            if previous.reasoning_effort != provider.reasoning_effort {
                 let effort = provider.reasoning_effort;
                 let id = provider.id.clone();
                 patch.0.push((
@@ -378,6 +401,39 @@ mod tests {
         assert_eq!(saved.font_fallbacks, ["990"]);
         assert!(prefs.deadlines.is_empty());
         assert!(prefs.pending.0.is_empty());
+    }
+
+    #[test]
+    fn provider_preferences_use_updated_model_limits_and_skip_removed_entries() {
+        use miaominal_settings::{AiModelConfig, AiProviderConfig, AiProviderKind};
+        let mut provider = AiProviderConfig::new(AiProviderKind::Custom);
+        provider.models = ["a", "b"]
+            .map(|id| AiModelConfig {
+                id: id.into(),
+                ..Default::default()
+            })
+            .into();
+        provider.sanitize();
+        let mut disk = AppSettings {
+            ai_providers: vec![provider],
+            ..Default::default()
+        };
+        let mut edit = disk.clone();
+        edit.ai_providers[0].enabled = false;
+        assert!(edit.ai_providers[0].select_model("b"));
+        let patch = SettingsPatch::between(&disk, &edit);
+
+        disk.ai_providers[0].name = "Edited elsewhere".into();
+        disk.ai_providers[0].models[1].context_window = Some(8192);
+        patch.apply(&mut disk);
+        let saved = &disk.ai_providers[0];
+        assert_eq!(saved.name, "Edited elsewhere");
+        assert!(!saved.enabled);
+        assert_eq!(saved.model, "b");
+        assert_eq!(saved.context_window, Some(8192));
+        disk.ai_providers.clear();
+        patch.apply(&mut disk);
+        assert!(disk.ai_providers.is_empty());
     }
 
     #[test]

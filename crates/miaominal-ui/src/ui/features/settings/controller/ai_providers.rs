@@ -2,8 +2,9 @@ use super::*;
 use crate::ui::components::forms::set_input_masked;
 use crate::ui::contracts::settings::SettingsPublication;
 use gpui_kit::App;
+use miaominal_agent::model::{WireProtocol, provider_preset};
 use miaominal_secrets::SecretKind;
-use miaominal_settings::{AiProviderConfig, AiProviderKind};
+use miaominal_settings::{AiModelConfig, AiProviderConfig, AiProviderKind};
 
 struct AiProviderSaveTaskResult {
     store: SettingsStore,
@@ -18,38 +19,19 @@ struct AiProviderApiKeyLoadTaskResult {
     api_key: anyhow::Result<Option<String>>,
 }
 
-fn parse_optional_ai_provider_temperature(value: &str) -> Result<Option<f64>, ValidationFailure> {
-    let trimmed_value = value.trim();
-    if trimmed_value.is_empty() {
-        return Ok(None);
-    }
-
-    let range_error = || {
-        ValidationFailure::invalid(i18n::string_args(
-            "settings.ai_providers.validation.temperature_range",
-            &[
-                (
-                    "min",
-                    &miaominal_settings::AI_PROVIDER_TEMPERATURE_MIN.to_string(),
-                ),
-                (
-                    "max",
-                    &miaominal_settings::AI_PROVIDER_TEMPERATURE_MAX.to_string(),
-                ),
-            ],
-        ))
-    };
-    let temperature = trimmed_value.parse::<f64>().map_err(|_| range_error())?;
-
-    if !temperature.is_finite()
-        || !(miaominal_settings::AI_PROVIDER_TEMPERATURE_MIN
-            ..=miaominal_settings::AI_PROVIDER_TEMPERATURE_MAX)
-            .contains(&temperature)
+fn append_model_ids(models: &mut Vec<AiModelConfig>, input: &str) {
+    for id in input
+        .split([',', '，', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
     {
-        return Err(range_error());
+        if !models.iter().any(|model| model.id == id) {
+            models.push(AiModelConfig {
+                id: id.to_owned(),
+                ..Default::default()
+            });
+        }
     }
-
-    Ok(Some(temperature))
 }
 
 fn parse_optional_ai_provider_positive_u64(
@@ -70,13 +52,68 @@ fn parse_optional_ai_provider_positive_u64(
             )],
         ))
     };
-    let number = trimmed_value.parse::<u64>().map_err(|_| range_error())?;
+    let (digits, multiplier) = match trimmed_value.as_bytes().last() {
+        Some(b'k' | b'K') => (&trimmed_value[..trimmed_value.len() - 1], 1_000),
+        Some(b'm' | b'M') => (&trimmed_value[..trimmed_value.len() - 1], 1_000_000),
+        _ => (trimmed_value, 1),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let mut number = whole
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(multiplier))
+        .ok_or_else(range_error)?;
+    if digits.contains('.') {
+        let decimals = match multiplier {
+            1_000 => 3,
+            1_000_000 => 6,
+            _ => return Err(range_error()),
+        };
+        if fraction.is_empty()
+            || fraction.len() > decimals
+            || !fraction.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(range_error());
+        }
+        let extra = fraction.parse::<u64>().map_err(|_| range_error())?
+            * 10u64.pow((decimals - fraction.len()) as u32);
+        number = number.checked_add(extra).ok_or_else(range_error)?;
+    }
 
     if number < miaominal_settings::AI_PROVIDER_POSITIVE_INTEGER_MIN {
         return Err(range_error());
     }
 
     Ok(Some(number))
+}
+
+type AfterLeave =
+    Box<dyn FnOnce(&mut SettingsController, &mut Window, &mut Context<SettingsController>)>;
+
+pub(super) struct AiEditor {
+    name: String,
+    url: String,
+    protocol: WireProtocol,
+    models: Vec<AiModelConfig>,
+    pub(super) key: zeroize::Zeroizing<String>,
+    pub(super) connection: bool,
+    pub(super) manual: bool,
+    pub(super) removed: Option<(usize, AiModelConfig)>,
+    pub(super) next: Option<AfterLeave>,
+    scroll: gpui_kit::ScrollHandle,
+    pub(super) entered: Instant,
+    pub(super) panel_entered: Instant,
+}
+
+#[derive(Clone)]
+pub(super) enum AiPrompt {
+    Leave(String),
+    Delete {
+        id: String,
+        name: String,
+        count: usize,
+    },
+    Remove(String),
 }
 
 impl SettingsController {
@@ -89,44 +126,15 @@ impl SettingsController {
             .collect()
     }
 
-    pub(in crate::ui) fn selected_ai_provider_id(&self, cx: &App) -> Option<String> {
-        self.forms
-            .ai_provider_select
-            .read(cx)
-            .selected_value()
-            .cloned()
-    }
-
     pub(in crate::ui) fn start_new_ai_provider(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> PendingAiProviderPopupState {
+    ) {
         self.renew_popup_forms("ai-provider", window, cx);
         self.editing_ai_provider_id = None;
-        let kind = AiProviderKind::OpenAi;
-        self.forms.ai_provider_kind_select.update(cx, |select, cx| {
-            select.set_selected_value(&kind, window, cx);
-        });
-        set_input_value(
-            &self.forms.ai_provider_name_input,
-            i18n::string(ai_provider_kind_label_key(kind)),
-            window,
-            cx,
-        );
-        set_input_value(
-            &self.forms.ai_provider_model_input,
-            kind.default_model(),
-            window,
-            cx,
-        );
-        set_input_value(&self.forms.ai_provider_base_url_input, "", window, cx);
-        set_input_value(&self.forms.ai_provider_api_key_input, "", window, cx);
-        set_input_value(&self.forms.ai_provider_temperature_input, "", window, cx);
-        set_input_value(&self.forms.ai_provider_max_tokens_input, "", window, cx);
-        set_input_value(&self.forms.ai_provider_context_window_input, "", window, cx);
         self.clear_ai_provider_api_key_visibility(window, cx);
-        self.open_ai_provider_popup(window, cx)
+        self.open_ai_editor(window, cx)
     }
 
     pub(in crate::ui) fn edit_ai_provider(
@@ -134,7 +142,7 @@ impl SettingsController {
         provider_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<PendingAiProviderPopupState> {
+    ) -> Option<()> {
         let provider = self
             .settings_store
             .settings()
@@ -152,105 +160,230 @@ impl SettingsController {
 
         self.renew_popup_forms("ai-provider", window, cx);
         self.editing_ai_provider_id = Some(provider.id.clone());
-        self.forms.ai_provider_kind_select.update(cx, |select, cx| {
-            select.set_selected_value(&provider.kind, window, cx);
-        });
+        let preset = provider_preset(provider.kind);
+        self.forms.ai_protocol = preset.protocol;
+        self.forms.ai_models = provider.configured_models();
         set_input_value(
             &self.forms.ai_provider_name_input,
             provider.name.clone(),
             window,
             cx,
         );
-        set_input_value(
-            &self.forms.ai_provider_model_input,
-            provider.model.clone(),
-            window,
-            cx,
-        );
-        set_input_value(
-            &self.forms.ai_provider_base_url_input,
-            provider.base_url.clone(),
-            window,
-            cx,
-        );
-        set_input_value(&self.forms.ai_provider_api_key_input, "", window, cx);
-        set_input_value(
-            &self.forms.ai_provider_temperature_input,
-            provider
-                .temperature
-                .map(|temperature| temperature.to_string())
-                .unwrap_or_default(),
-            window,
-            cx,
-        );
-        set_input_value(
-            &self.forms.ai_provider_max_tokens_input,
-            provider
-                .max_tokens
-                .map(|max_tokens| max_tokens.to_string())
-                .unwrap_or_default(),
-            window,
-            cx,
-        );
-        set_input_value(
-            &self.forms.ai_provider_context_window_input,
-            provider
-                .context_window
-                .map(|context_window| context_window.to_string())
-                .unwrap_or_default(),
-            window,
-            cx,
-        );
+        let url = if provider.base_url.is_empty() {
+            preset.default_base_url
+        } else {
+            &provider.base_url
+        };
+        set_input_value(&self.forms.ai_provider_base_url_input, url, window, cx);
         self.set_ai_provider_api_key_visibility(&provider.id, false, false, window, cx);
 
-        let popup = self.open_ai_provider_popup(window, cx);
+        self.open_ai_editor(window, cx);
         if provider.has_api_key {
             self.spawn_ai_provider_api_key_load(provider.id, cx);
         } else {
             self.ai_provider_api_key_load_in_progress = None;
         }
         cx.notify();
-        Some(popup)
+        Some(())
     }
 
-    fn open_ai_provider_popup(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PendingAiProviderPopupState {
+    fn open_ai_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai_provider_editor_revision = self.ai_provider_editor_revision.wrapping_add(1);
         self.ai_provider_api_key_load_tasks.clear();
         self.ai_provider_api_key_load_in_progress = None;
-        let popup = PendingAiProviderPopupState;
+        self.ai_provider_key_loaded = false;
+        self.reset_provider_test(cx);
         self.overlay_revisions.begin("ai-provider");
-        self.ai_provider_popup = Some(popup);
-        self.forms
-            .ai_provider_name_input
-            .update(cx, |input, cx| input.focus(window, cx));
+        self.ai_prompt = None;
+        let new = self.editing_ai_provider_id.is_none();
+        self.ai_editor = Some(AiEditor {
+            name: self
+                .forms
+                .ai_provider_name_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned(),
+            url: self
+                .forms
+                .ai_provider_base_url_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned(),
+            protocol: self.forms.ai_protocol,
+            models: self.forms.ai_models.clone(),
+            key: Default::default(),
+            connection: new,
+            manual: false,
+            removed: None,
+            next: None,
+            scroll: gpui_kit::ScrollHandle::new(),
+            entered: cx.background_executor().now(),
+            panel_entered: cx.background_executor().now(),
+        });
+        if new {
+            self.forms
+                .ai_provider_name_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
         cx.notify();
-        popup
     }
 
-    pub(in crate::ui) fn close_ai_provider_popup(
+    pub(in crate::ui::features::settings) fn ai_editor_open(&self) -> bool {
+        self.ai_editor.is_some()
+    }
+    pub(in crate::ui::features::settings) fn ai_editor_scroll(
+        &self,
+    ) -> Option<gpui_kit::ScrollHandle> {
+        self.ai_editor.as_ref().map(|editor| editor.scroll.clone())
+    }
+
+    pub(in crate::ui::features::settings) fn ai_editor_id(&self) -> Option<&str> {
+        self.editing_ai_provider_id.as_deref()
+    }
+    pub(in crate::ui::features::settings) fn ai_dirty(&self, cx: &App) -> bool {
+        let Some(original) = &self.ai_editor else {
+            return false;
+        };
+        self.forms.ai_provider_name_input.read(cx).value().trim() != original.name
+            || self
+                .forms
+                .ai_provider_base_url_input
+                .read(cx)
+                .value()
+                .trim()
+                != original.url
+            || self.forms.ai_protocol != original.protocol
+            || self
+                .forms
+                .ai_provider_api_key_input
+                .read(cx)
+                .value()
+                .as_str()
+                != original.key.as_str()
+            || !self
+                .forms
+                .ai_provider_model_input
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty()
+            || !self
+                .draft_models(cx)
+                .is_ok_and(|models| models == original.models)
+    }
+
+    pub(super) fn show_ai_prompt(&mut self, prompt: AiPrompt, cx: &mut Context<Self>) {
+        if self.ai_editor.is_none() || self.ai_provider_save_in_progress || self.ai_prompt.is_some()
+        {
+            return;
+        }
+        self.overlay_revisions.begin("ai-provider-confirm");
+        self.ai_prompt = Some(prompt);
+        cx.notify();
+    }
+
+    fn take_ai_prompt(&mut self, cx: &mut Context<Self>) -> Option<AiPrompt> {
+        let prompt = self.ai_prompt.take()?;
+        cx.emit(AppCommand::OverlayDismissed(self.overlay_snapshot(
+            SettingsOverlay::AiProviderPopup(prompt.clone()),
+            cx.entity(),
+            cx,
+        )));
+        cx.notify();
+        Some(prompt)
+    }
+
+    pub(super) fn cancel_ai_prompt(&mut self, cx: &mut Context<Self>) {
+        self.take_ai_prompt(cx);
+        if let Some(editor) = &mut self.ai_editor {
+            editor.next = None;
+        }
+    }
+
+    pub(super) fn resolve_ai_prompt(
+        &mut self,
+        discard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.take_ai_prompt(cx) {
+            Some(AiPrompt::Leave(_)) if discard => self.leave_ai_editor(window, cx),
+            Some(AiPrompt::Leave(_)) => self.submit_ai_provider_save(window, cx),
+            Some(AiPrompt::Delete { id, .. })
+                if self.editing_ai_provider_id.as_ref() == Some(&id) =>
+            {
+                self.delete_ai_provider(id, window, cx)
+            }
+            Some(AiPrompt::Remove(id)) => {
+                if self.forms.ai_editing_model.as_ref() == Some(&id)
+                    && let Ok(models) = self.draft_models(cx)
+                {
+                    self.forms.ai_models = models;
+                }
+                self.remove_ai_model(&id, cx)
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::ui::features::settings) fn request_ai_leave(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<PendingAiProviderPopupState> {
-        self.ai_provider_editor_revision = self.ai_provider_editor_revision.wrapping_add(1);
-        self.ai_provider_api_key_load_tasks.clear();
-        self.ai_provider_api_key_load_in_progress = None;
+        next: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.ai_provider_save_in_progress || self.ai_prompt.is_some() {
+            return;
+        }
+        if self.ai_dirty(cx) {
+            self.ai_editor.as_mut().unwrap().next = Some(Box::new(next));
+            let name = self.forms.ai_provider_name_input.read(cx).value();
+            let name = if name.trim().is_empty() {
+                i18n::string("settings.ai_providers.actions.add")
+            } else {
+                name.trim().to_owned()
+            };
+            self.show_ai_prompt(AiPrompt::Leave(name), cx);
+        } else {
+            if self.ai_editor.is_some() {
+                self.close_ai_editor(window, cx);
+            }
+            next(self, window, cx);
+        }
+    }
+
+    pub(in crate::ui::features::settings) fn navigate_provider(
+        &mut self,
+        target: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ai_editor.is_some() && self.editing_ai_provider_id == target {
+            return;
+        }
+        self.request_ai_leave(window, cx, move |owner, window, cx| {
+            if let Some(id) = target {
+                owner.edit_ai_provider(id, window, cx);
+            } else {
+                owner.start_new_ai_provider(window, cx);
+            }
+        });
+    }
+
+    fn leave_ai_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.ai_editor.as_mut().and_then(|e| e.next.take());
+        self.close_ai_editor(window, cx);
+        if let Some(next) = next {
+            next(self, window, cx)
+        }
+    }
+
+    fn close_ai_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         set_input_value(&self.forms.ai_provider_api_key_input, "", window, cx);
         self.clear_ai_provider_api_key_visibility(window, cx);
-        let popup = self.ai_provider_popup.take();
-        if let Some(popup) = popup {
-            cx.emit(AppCommand::OverlayDismissed(self.overlay_snapshot(
-                SettingsOverlay::AiProviderPopup(popup),
-                cx.entity(),
-                cx,
-            )));
-            cx.notify();
-        }
-        popup
+        self.dismiss_ai_editor(cx);
     }
 
     pub(in crate::ui) fn submit_ai_provider_save(
@@ -258,13 +391,18 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ai_provider_save_in_progress {
+        if self.ai_provider_save_in_progress || self.ai_provider_api_key_load_in_progress.is_some()
+        {
             return;
         }
 
         let draft = match self.ai_provider_save_draft(cx) {
             Ok(draft) => draft,
             Err(failure) => {
+                if let Some(editor) = &mut self.ai_editor {
+                    editor.connection = true;
+                    editor.next = None;
+                }
                 self.notify_ai_provider_validation_failure(failure, window, cx);
                 return;
             }
@@ -287,7 +425,7 @@ impl SettingsController {
     ) {
         if self.ai_provider_save_in_progress
             || draft.editor_revision() != self.ai_provider_editor_revision
-            || self.ai_provider_popup.is_none()
+            || self.ai_editor.is_none()
         {
             return;
         }
@@ -302,14 +440,24 @@ impl SettingsController {
         self.spawn_ai_provider_save_operation(draft, cx);
     }
 
+    pub(super) fn ai_draft_kind(&self) -> AiProviderKind {
+        let protocol = self.forms.ai_protocol;
+        self.settings()
+            .ai_providers
+            .iter()
+            .find(|p| Some(&p.id) == self.editing_ai_provider_id.as_ref())
+            .map(|p| p.kind)
+            .filter(|kind| {
+                let preset = provider_preset(*kind);
+                preset.supported && preset.protocol == protocol
+            })
+            .unwrap_or(match protocol {
+                WireProtocol::OpenAiChat => AiProviderKind::Custom,
+                WireProtocol::Anthropic => AiProviderKind::CustomAnthropic,
+            })
+    }
+
     fn ai_provider_save_draft(&self, cx: &App) -> Result<AiProviderSaveDraft, ValidationFailure> {
-        let kind = self
-            .forms
-            .ai_provider_kind_select
-            .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or(AiProviderKind::OpenAi);
         let existing = self.editing_ai_provider_id.as_ref().and_then(|id| {
             self.settings_store
                 .settings()
@@ -337,48 +485,30 @@ impl SettingsController {
             .value()
             .trim()
             .to_string();
-        let model = self
-            .forms
-            .ai_provider_model_input
-            .read(cx)
-            .value()
-            .to_string();
+        // A failed or interrupted key read must not turn a blank field into a deletion.
+        if existing.as_ref().is_some_and(|p| p.has_api_key)
+            && !self.ai_provider_key_loaded
+            && api_key.is_empty()
+        {
+            return Err(ValidationFailure::required(i18n::string(
+                "settings.ai_providers.validation.api_key_required",
+            )));
+        }
+        let kind = self.ai_draft_kind();
+        let mut models = self.draft_models(cx)?;
+        append_model_ids(
+            &mut models,
+            &self.forms.ai_provider_model_input.read(cx).value(),
+        );
         let base_url = self
             .forms
             .ai_provider_base_url_input
             .read(cx)
             .value()
-            .to_string();
-        let temperature = self
-            .forms
-            .ai_provider_temperature_input
-            .read(cx)
-            .value()
-            .to_string();
-        let max_tokens = self
-            .forms
-            .ai_provider_max_tokens_input
-            .read(cx)
-            .value()
-            .to_string();
-        let context_window = self
-            .forms
-            .ai_provider_context_window_input
-            .read(cx)
-            .value()
-            .to_string();
-
-        let draft = Self::validate_ai_provider_save_draft(
-            existing,
-            kind,
-            name,
-            model,
-            base_url,
-            api_key,
-            &temperature,
-            &max_tokens,
-            &context_window,
-        )?;
+            .trim()
+            .to_owned();
+        let draft =
+            Self::validate_ai_provider_save_draft(existing, kind, name, models, base_url, api_key)?;
         Ok(draft.with_editor_revision(self.ai_provider_editor_revision))
     }
 
@@ -395,6 +525,10 @@ impl SettingsController {
             }
         };
         let (mut provider, mut api_key, _, _, _) = draft.into_parts();
+        if let Some(id) = &self.forms.ai_editing_model {
+            provider.select_model(id);
+        }
+        let tested_model = provider.model.clone();
         let secrets = self.secrets.clone();
         let client = crate::ui::application::persistence::read(cx, move || {
             if api_key.is_empty() && provider.has_api_key {
@@ -460,14 +594,14 @@ impl SettingsController {
                         true,
                         i18n::string_args(
                             "settings.ai_providers.test_connection.succeeded",
-                            &[("ms", &ms.to_string())],
+                            &[("model", &tested_model), ("ms", &ms.to_string())],
                         ),
                     ),
                     Err(error) => (
                         false,
                         i18n::string_args(
                             "settings.ai_providers.test_connection.failed",
-                            &[("error", &error.to_string())],
+                            &[("model", &tested_model), ("error", &error.to_string())],
                         ),
                     ),
                 });
@@ -477,17 +611,95 @@ impl SettingsController {
         self.ai_provider_test_task = Some(task);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    pub(super) fn reset_provider_test(&mut self, cx: &mut Context<Self>) {
+        self.ai_provider_test_task = None;
+        self.ai_provider_test_in_progress = false;
+        self.ai_provider_test_status = None;
+        cx.notify();
+    }
+
+    fn draft_models(&self, cx: &App) -> Result<Vec<AiModelConfig>, ValidationFailure> {
+        let mut models = self.forms.ai_models.clone();
+        if let Some(model) = models
+            .iter_mut()
+            .find(|m| Some(&m.id) == self.forms.ai_editing_model.as_ref())
+        {
+            model.max_tokens = parse_optional_ai_provider_positive_u64(
+                &self.forms.ai_provider_max_tokens_input.read(cx).value(),
+                "settings.ai_providers.validation.max_tokens_range",
+            )?;
+            model.context_window = parse_optional_ai_provider_positive_u64(
+                &self.forms.ai_provider_context_window_input.read(cx).value(),
+                "settings.ai_providers.validation.context_window_range",
+            )?;
+        }
+        Ok(models)
+    }
+
+    pub(super) fn add_ai_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        append_model_ids(
+            &mut self.forms.ai_models,
+            &self.forms.ai_provider_model_input.read(cx).value(),
+        );
+        set_input_value(&self.forms.ai_provider_model_input, "", window, cx);
+        if let Some(editor) = &mut self.ai_editor {
+            editor.manual = false;
+            editor.removed = None;
+            editor.panel_entered = cx.background_executor().now();
+        }
+        self.reset_provider_test(cx);
+    }
+
+    pub(super) fn remove_ai_model(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.forms.ai_models.iter().position(|m| m.id == id)
+            && let Some(editor) = &mut self.ai_editor
+        {
+            editor.removed = Some((index, self.forms.ai_models.remove(index)));
+        }
+        if self.forms.ai_editing_model.as_deref() == Some(id) {
+            self.forms.ai_editing_model = None;
+        }
+        self.reset_provider_test(cx);
+    }
+
+    pub(super) fn edit_ai_model(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.draft_models(cx) {
+            Ok(models) => self.forms.ai_models = models,
+            Err(error) => return self.notify_ai_provider_validation_failure(error, window, cx),
+        }
+        if let Some(editor) = &mut self.ai_editor {
+            editor.manual = false;
+            editor.panel_entered = cx.background_executor().now();
+        }
+        if self.forms.ai_editing_model.as_deref() == Some(id) {
+            self.forms.ai_editing_model = None;
+        } else if let Some(model) = self.forms.ai_models.iter().find(|m| m.id == id) {
+            self.forms.ai_editing_model = Some(model.id.clone());
+            for (input, value) in [
+                (&self.forms.ai_provider_max_tokens_input, model.max_tokens),
+                (
+                    &self.forms.ai_provider_context_window_input,
+                    model.context_window,
+                ),
+            ] {
+                set_input_value(
+                    input,
+                    value.map(|n| n.to_string()).unwrap_or_default(),
+                    window,
+                    cx,
+                );
+            }
+        }
+        self.reset_provider_test(cx);
+    }
+
     fn validate_ai_provider_save_draft(
         existing: Option<AiProviderConfig>,
         kind: AiProviderKind,
         name: String,
-        model: String,
+        models: Vec<AiModelConfig>,
         base_url: String,
         api_key: String,
-        temperature: &str,
-        max_tokens: &str,
-        context_window: &str,
     ) -> Result<AiProviderSaveDraft, ValidationFailure> {
         if name.is_empty() {
             return Err(ValidationFailure::required(i18n::string(
@@ -495,20 +707,27 @@ impl SettingsController {
             )));
         }
         let trimmed_base_url = base_url.trim();
-        if kind == AiProviderKind::Custom && trimmed_base_url.is_empty() {
+        if trimmed_base_url.is_empty() {
             return Err(ValidationFailure::required(i18n::string(
                 "settings.ai_providers.validation.base_url_required",
             )));
         }
-        if !trimmed_base_url.is_empty()
-            && !trimmed_base_url.starts_with("http://")
-            && !trimmed_base_url.starts_with("https://")
-        {
+        if !miaominal_agent::model::valid_provider_base_url(trimmed_base_url) {
             return Err(ValidationFailure::invalid(i18n::string(
                 "settings.ai_providers.validation.base_url_invalid",
             )));
         }
-        if kind.requires_api_key() && api_key.is_empty() {
+        if models.is_empty() {
+            return Err(ValidationFailure::required(i18n::string(
+                "settings.ai_providers.validation.model_required",
+            )));
+        }
+        if kind.requires_api_key()
+            && api_key.is_empty()
+            && !existing
+                .as_ref()
+                .is_some_and(|p| !p.api_key_env.is_empty() && !p.has_api_key)
+        {
             return Err(ValidationFailure::required(i18n::string(
                 "settings.ai_providers.validation.api_key_required",
             )));
@@ -523,20 +742,9 @@ impl SettingsController {
         let mut provider = existing.unwrap_or_else(|| AiProviderConfig::new(kind));
         provider.kind = kind;
         provider.name = name;
-        provider.model = model;
+        provider.models = models;
         provider.base_url = base_url;
-        provider.temperature = parse_optional_ai_provider_temperature(temperature)?;
-        provider.max_tokens = parse_optional_ai_provider_positive_u64(
-            max_tokens,
-            "settings.ai_providers.validation.max_tokens_range",
-        )?;
-        provider.context_window = parse_optional_ai_provider_positive_u64(
-            context_window,
-            "settings.ai_providers.validation.context_window_range",
-        )?;
-        if api_key.is_empty() && (!existing_has_api_key || clears_existing_api_key) {
-            provider.api_key_env = provider.api_key_env.trim().to_string();
-        }
+        // New entries leave temperature unset. Preserve the value on legacy profiles.
         provider.has_api_key =
             !api_key.is_empty() || (kind.requires_api_key() && existing_has_api_key);
         provider.sanitize();
@@ -547,94 +755,6 @@ impl SettingsController {
         )
     }
 
-    pub(super) fn on_ai_provider_kind_changed(
-        &mut self,
-        kind: AiProviderKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ai_provider_test_status = None;
-        if self.editing_ai_provider_id.is_some() {
-            return;
-        }
-        let current_name = self
-            .forms
-            .ai_provider_name_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        let name_is_default = current_name.is_empty()
-            || AiProviderKind::all().iter().any(|candidate| {
-                current_name == i18n::string(ai_provider_kind_label_key(*candidate))
-                    || current_name == miaominal_settings::ai_provider_kind_label(*candidate)
-            });
-        if name_is_default {
-            set_input_value(
-                &self.forms.ai_provider_name_input,
-                i18n::string(ai_provider_kind_label_key(kind)),
-                window,
-                cx,
-            );
-        }
-
-        let current_model = self
-            .forms
-            .ai_provider_model_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        let model_is_default = current_model.is_empty()
-            || AiProviderKind::all()
-                .iter()
-                .any(|candidate| current_model == candidate.default_model());
-        if model_is_default {
-            set_input_value(
-                &self.forms.ai_provider_model_input,
-                kind.default_model(),
-                window,
-                cx,
-            );
-        }
-
-        cx.emit(AppCommand::Feedback(i18n::string_args(
-            "settings.ai_providers.status.kind_selected",
-            &[("kind", &i18n::string(ai_provider_kind_label_key(kind)))],
-        )));
-        cx.notify();
-    }
-
-    fn refresh_ai_provider_select(
-        &mut self,
-        selected_provider_id: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = self.settings_store.settings().clone();
-        let options = ai_provider_select_options(&settings);
-        let fallback_id = options.first().map(|option| option.value().clone());
-        let selected_id = selected_provider_id
-            .filter(|id| options.iter().any(|option| option.value().as_str() == *id))
-            .map(ToOwned::to_owned)
-            .or(fallback_id);
-
-        if selected_id != settings.selected_ai_provider_id {
-            self.change_preference(cx, |settings| {
-                settings.selected_ai_provider_id = selected_id.clone();
-            });
-        }
-
-        self.forms.ai_provider_select.update(cx, |select, cx| {
-            select.set_items(options, window, cx);
-            if let Some(selected_id) = selected_id.as_ref() {
-                select.set_selected_value(selected_id, window, cx);
-            } else {
-                select.set_selected_index(None, window, cx);
-            }
-        });
-    }
-
     fn apply_ai_provider_save_result(
         &mut self,
         task_result: AiProviderSaveTaskResult,
@@ -643,25 +763,23 @@ impl SettingsController {
     ) {
         let provider_id = task_result.provider.id.clone();
         let matches_editor = task_result.editor_revision == self.ai_provider_editor_revision
-            && self.ai_provider_popup.is_some();
+            && self.ai_editor.is_some();
         self.settings_store =
             crate::ui::application::persistence::effective_store(cx, task_result.store);
-        if task_result.changed {
-            let selected_id = if matches_editor {
-                Some(provider_id.clone())
-            } else {
-                self.settings_store
-                    .settings()
-                    .selected_ai_provider_id
-                    .clone()
-            };
-            self.refresh_ai_provider_select(selected_id.as_deref(), window, cx);
+        if task_result.changed
+            && matches_editor
+            && task_result.provider.enabled
+            && self.settings().selected_ai_provider_id.is_none()
+        {
+            self.change_preference(cx, |s| {
+                s.selected_ai_provider_id = Some(provider_id.clone())
+            });
         }
         if matches_editor {
-            self.editing_ai_provider_id = Some(provider_id.clone());
-            set_input_value(&self.forms.ai_provider_api_key_input, "", window, cx);
-            self.set_ai_provider_api_key_visibility(&provider_id, false, false, window, cx);
-            self.dismiss_ai_provider_popup(cx);
+            if !task_result.provider.enabled {
+                self.ai_disabled_open = true;
+            }
+            self.leave_ai_editor(window, cx);
         }
 
         let message = i18n::string("settings.ai_providers.notifications.saved_message");
@@ -686,7 +804,12 @@ impl SettingsController {
         self.ai_provider_save_in_progress = false;
         match result {
             Ok(task_result) => self.apply_ai_provider_save_result(task_result, window, cx),
-            Err(error) => self.notify_ai_provider_save_failed(window, &error, cx),
+            Err(error) => {
+                if let Some(editor) = &mut self.ai_editor {
+                    editor.next = None
+                }
+                self.notify_ai_provider_save_failed(window, &error, cx)
+            }
         }
         cx.notify();
     }
@@ -704,12 +827,12 @@ impl SettingsController {
                 self.settings_store =
                     crate::ui::application::persistence::effective_store(cx, task_result.store);
                 if task_result.editor_revision == self.ai_provider_editor_revision
-                    && self.ai_provider_popup.is_some()
+                    && self.ai_editor.is_some()
                 {
                     self.editing_ai_provider_id = Some(provider_id.clone());
                     self.secret_visibility
                         .set_visible(SecretRevealTarget::AiProviderApiKey(provider_id), false);
-                    self.dismiss_ai_provider_popup(cx);
+                    self.dismiss_ai_editor(cx);
                 }
                 i18n::string("settings.ai_providers.notifications.saved_message")
             }
@@ -741,16 +864,21 @@ impl SettingsController {
             let _sync_guard = miaominal_secrets::lock_sync_data();
             let changed = (|| {
                 settings_store.reload_from_disk()?;
-                if requires_existing_target
-                    && !settings_store
+                if requires_existing_target {
+                    let Some(current) = settings_store
                         .settings()
                         .ai_providers
                         .iter()
-                        .any(|current| current.id == provider.id)
-                {
-                    anyhow::bail!(
-                        "AI provider was deleted while its editor was waiting for vault unlock"
-                    );
+                        .find(|current| current.id == provider.id)
+                    else {
+                        anyhow::bail!(
+                            "AI provider was deleted while its editor was waiting for vault unlock"
+                        );
+                    };
+                    // These preferences are changed outside the editor, possibly in another window.
+                    provider.enabled = current.enabled;
+                    provider.reasoning_effort = current.reasoning_effort;
+                    provider.select_model(&current.model);
                 }
                 let changed = SettingsService::persist_ai_provider(
                     &mut settings_store,
@@ -912,6 +1040,10 @@ impl SettingsController {
         }
         match result.api_key {
             Ok(Some(api_key)) => {
+                self.ai_provider_key_loaded = true;
+                if let Some(editor) = &mut self.ai_editor {
+                    editor.key = zeroize::Zeroizing::new(api_key.clone());
+                }
                 set_input_value(&self.forms.ai_provider_api_key_input, api_key, window, cx);
             }
             Ok(None) => {
@@ -958,7 +1090,7 @@ impl SettingsController {
         provider_id: &str,
     ) -> bool {
         editor_revision == self.ai_provider_editor_revision
-            && self.ai_provider_popup.is_some()
+            && self.ai_editor.is_some()
             && self.editing_ai_provider_id.as_deref() == Some(provider_id)
             && self.ai_provider_api_key_load_in_progress.as_deref() == Some(provider_id)
     }
@@ -980,6 +1112,8 @@ impl SettingsController {
             return;
         }
 
+        self.ai_provider_save_in_progress = true;
+        cx.notify();
         let mut store = self.settings_store.clone();
         let secrets = self.secrets.clone();
         let id = provider_id.clone();
@@ -994,7 +1128,10 @@ impl SettingsController {
                     secrets.delete(&id, kind)?;
                 }
                 let result = store.update_unpublished(|settings| {
-                    settings.ai_providers.retain(|item| item.id != id)
+                    settings.ai_providers.retain(|item| item.id != id);
+                    if settings.selected_ai_provider_id.as_deref() == Some(id.as_str()) {
+                        settings.selected_ai_provider_id = None;
+                    }
                 });
                 if result.is_err()
                     && let Some(key) = previous
@@ -1009,6 +1146,8 @@ impl SettingsController {
                 ))
             })
             .in_window(self, window, cx, move |owner, result, window, cx| {
+                owner.ai_provider_save_in_progress = false;
+                cx.notify();
                 let (store, removed) = match result {
                     Ok(v) => v,
                     Err(error) => {
@@ -1028,9 +1167,8 @@ impl SettingsController {
                 if owner.editing_ai_provider_id.as_deref() == Some(provider_id.as_str()) {
                     owner.editing_ai_provider_id = None;
                     set_input_value(&owner.forms.ai_provider_api_key_input, "", window, cx);
-                    owner.dismiss_ai_provider_popup(cx);
+                    owner.dismiss_ai_editor(cx);
                 }
-                owner.refresh_ai_provider_select(None, window, cx);
 
                 if removed {
                     let message =
@@ -1049,17 +1187,14 @@ impl SettingsController {
             });
     }
 
-    fn dismiss_ai_provider_popup(&mut self, cx: &mut Context<Self>) {
+    fn dismiss_ai_editor(&mut self, cx: &mut Context<Self>) {
         self.ai_provider_editor_revision = self.ai_provider_editor_revision.wrapping_add(1);
         self.ai_provider_api_key_load_tasks.clear();
         self.ai_provider_api_key_load_in_progress = None;
-        if let Some(popup) = self.ai_provider_popup.take() {
-            cx.emit(AppCommand::OverlayDismissed(self.overlay_snapshot(
-                SettingsOverlay::AiProviderPopup(popup),
-                cx.entity(),
-                cx,
-            )));
-        }
+        self.ai_editor = None;
+        self.editing_ai_provider_id = None;
+        self.ai_provider_key_loaded = false;
+        self.reset_provider_test(cx);
     }
 
     fn clear_ai_provider_api_key_visibility(
@@ -1463,7 +1598,11 @@ mod tests {
                     cx,
                 );
             });
+            owner.update(cx, |owner, cx| {
+                owner.request_ai_leave(window, cx, |_, _, _| {})
+            });
             let retained = owner.read(cx).overlay_snapshots(owner.clone(), cx).pop();
+            assert!(retained.is_some());
             AiEditorHarness { owner, retained }
         });
         let owner = view.read_with(cx, |view, _| view.owner.clone());
@@ -1512,7 +1651,7 @@ mod tests {
             window.render_frame(cx);
             window.click("ai-provider-popup-cancel", cx);
             let owner = owner.read(cx);
-            assert!(owner.ai_provider_popup.is_some());
+            assert!(owner.ai_editor.is_some());
             assert_eq!(owner.editing_ai_provider_id.as_deref(), Some("bravo"));
             assert_eq!(
                 owner.forms.ai_provider_api_key_input.read(cx).value(),
@@ -1522,14 +1661,18 @@ mod tests {
     }
 
     #[test]
-    fn parse_optional_ai_provider_temperature_rejects_out_of_range_values() {
-        assert!(parse_optional_ai_provider_temperature("-0.1").is_err());
-        assert!(parse_optional_ai_provider_temperature("2.1").is_err());
-        assert_eq!(
-            parse_optional_ai_provider_temperature("0.7").unwrap(),
-            Some(0.7)
-        );
-        assert_eq!(parse_optional_ai_provider_temperature("   ").unwrap(), None);
+    fn token_limit_suffixes_are_decimal_and_checked() {
+        let parse = |value: &str| {
+            parse_optional_ai_provider_positive_u64(
+                value,
+                "settings.ai_providers.validation.max_tokens_range",
+            )
+        };
+        assert_eq!(parse("922K").unwrap(), Some(922_000));
+        assert_eq!(parse("1.25m").unwrap(), Some(1_250_000));
+        for bad in ["0K", "-3", "1.2", "1.0001K", "18446744073709551616M"] {
+            assert!(parse(bad).is_err());
+        }
     }
 
     #[test]
@@ -1560,96 +1703,67 @@ mod tests {
     }
 
     #[test]
-    fn custom_provider_allows_empty_api_key_and_requires_http_base_url() {
-        let missing_url = SettingsController::validate_ai_provider_save_draft(
-            None,
-            AiProviderKind::Custom,
-            "Ollama".into(),
-            "qwen2.5".into(),
-            String::new(),
-            String::new(),
+    fn custom_provider_requires_valid_url_and_models_but_not_a_key() {
+        let validate = |kind, url: &str, ids: &str| {
+            let mut models = Vec::new();
+            append_model_ids(&mut models, ids);
+            SettingsController::validate_ai_provider_save_draft(
+                None,
+                kind,
+                "Relay".into(),
+                models,
+                url.into(),
+                String::new(),
+            )
+        };
+        for url in [
             "",
-            "",
-            "",
-        );
-        assert!(missing_url.is_err());
-
-        let invalid_url = SettingsController::validate_ai_provider_save_draft(
-            None,
-            AiProviderKind::Custom,
-            "Ollama".into(),
-            "qwen2.5".into(),
-            "localhost:11434/v1".into(),
-            String::new(),
-            "",
-            "",
-            "",
-        );
-        assert!(invalid_url.is_err());
-
-        let valid = SettingsController::validate_ai_provider_save_draft(
-            None,
-            AiProviderKind::Custom,
-            "Ollama".into(),
-            "qwen2.5".into(),
-            "http://localhost:11434/v1".into(),
-            String::new(),
-            "",
-            "",
-            "",
-        )
-        .expect("keyless custom provider with HTTP base URL should validate");
-        assert!(!valid.requires_vault_unlock());
-        let (provider, api_key, _, _, clears_key) = valid.into_parts();
-        assert!(!provider.has_api_key);
-        assert!(api_key.is_empty());
-        assert!(!clears_key);
-
-        let openai_without_key = SettingsController::validate_ai_provider_save_draft(
-            None,
-            AiProviderKind::OpenAi,
-            "OpenAI".into(),
-            "gpt-4o".into(),
-            String::new(),
-            String::new(),
-            "",
-            "",
-            "",
-        );
-        assert!(openai_without_key.is_err());
+            "localhost:8080",
+            "http://",
+            "https://bad host",
+            "http://user@server",
+        ] {
+            assert!(validate(AiProviderKind::Custom, url, "a").is_err());
+        }
+        for kind in [AiProviderKind::Custom, AiProviderKind::CustomAnthropic] {
+            let url = "http://localhost:8080/v1/";
+            assert!(validate(kind, url, " , ").is_err());
+            let draft = validate(kind, url, " a, b，a ").unwrap();
+            assert!(!draft.requires_vault_unlock());
+            let (p, key, _, _, clears) = draft.into_parts();
+            assert_eq!(p.models.len(), 2);
+            assert_eq!(p.model, "a");
+            assert_eq!(p.temperature, None);
+            assert!(!p.has_api_key && key.is_empty() && !clears);
+        }
+        assert!(validate(AiProviderKind::OpenAi, "https://example.com/v1", "a").is_err());
     }
 
     #[test]
     fn clearing_api_key_on_existing_custom_provider_marks_secret_deletion() {
         let mut existing = AiProviderConfig::new(AiProviderKind::Custom);
-        existing.name = "Local vLLM".into();
-        existing.base_url = "http://127.0.0.1:8000/v1".into();
-        existing.model = "meta-llama/Llama-3-8B".into();
         existing.has_api_key = true;
-
+        existing.enabled = false;
         let draft = SettingsController::validate_ai_provider_save_draft(
             Some(existing),
             AiProviderKind::Custom,
-            "Local vLLM".into(),
-            "meta-llama/Llama-3-8B".into(),
-            "http://127.0.0.1:8000/v1".into(),
+            "Local".into(),
+            vec![AiModelConfig {
+                id: "a".into(),
+                ..Default::default()
+            }],
+            "http://localhost:8000/v1".into(),
             String::new(),
-            "",
-            "",
-            "",
         )
-        .expect("clearing API key on custom provider should validate");
+        .unwrap();
         assert!(draft.requires_vault_unlock());
-        let (provider, _, _, requires_existing, clears_key) = draft.into_parts();
-        assert!(requires_existing);
-        assert!(!provider.has_api_key);
-        assert!(clears_key);
+        let (provider, _, _, requires_existing, clears) = draft.into_parts();
+        assert!(requires_existing && clears);
+        assert!(!provider.enabled && !provider.has_api_key);
     }
 
     #[gpui_kit::test]
-    async fn switching_new_ai_provider_kind_updates_unmodified_defaults_only(
-        cx: &mut TestAppContext,
-    ) {
+    async fn custom_provider_uses_independent_model_limits(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let directory = tempfile::tempdir().unwrap();
@@ -1681,28 +1795,73 @@ mod tests {
         cx.update(|window, cx| {
             owner.update(cx, |owner, cx| {
                 owner.start_new_ai_provider(window, cx);
-                owner.on_ai_provider_kind_changed(AiProviderKind::Anthropic, window, cx);
-                assert_eq!(
-                    owner.forms.ai_provider_name_input.read(cx).value(),
-                    i18n::string(ai_provider_kind_label_key(AiProviderKind::Anthropic))
+                assert!(
+                    owner
+                        .forms
+                        .ai_provider_name_input
+                        .read(cx)
+                        .value()
+                        .is_empty()
                 );
-                assert_eq!(
-                    owner.forms.ai_provider_model_input.read(cx).value(),
-                    AiProviderKind::Anthropic.default_model()
+                assert!(owner.forms.ai_models.is_empty());
+                set_input_value(&owner.forms.ai_provider_model_input, "a,b", window, cx);
+                owner.add_ai_models(window, cx);
+                owner.edit_ai_model("b", window, cx);
+                set_input_value(
+                    &owner.forms.ai_provider_max_tokens_input,
+                    "1024",
+                    window,
+                    cx,
                 );
-
-                // Custom name/model entered by the user must not be overwritten.
-                set_input_value(&owner.forms.ai_provider_name_input, "My Ollama", window, cx);
-                set_input_value(&owner.forms.ai_provider_model_input, "qwen2.5", window, cx);
-                owner.on_ai_provider_kind_changed(AiProviderKind::Custom, window, cx);
-                assert_eq!(
-                    owner.forms.ai_provider_name_input.read(cx).value(),
-                    "My Ollama"
+                owner.edit_ai_model("a", window, cx);
+                assert!(
+                    owner
+                        .forms
+                        .ai_provider_max_tokens_input
+                        .read(cx)
+                        .value()
+                        .is_empty()
                 );
+                owner.edit_ai_model("b", window, cx);
                 assert_eq!(
-                    owner.forms.ai_provider_model_input.read(cx).value(),
-                    "qwen2.5"
+                    owner.forms.ai_provider_max_tokens_input.read(cx).value(),
+                    "1024"
                 );
+                set_input_value(&owner.forms.ai_provider_name_input, "Local", window, cx);
+                set_input_value(
+                    &owner.forms.ai_provider_base_url_input,
+                    "http://localhost:8080/v1",
+                    window,
+                    cx,
+                );
+                owner.forms.ai_protocol = WireProtocol::Anthropic;
+                set_input_value(
+                    &owner.forms.ai_provider_context_window_input,
+                    "0",
+                    window,
+                    cx,
+                );
+                assert!(owner.ai_provider_save_draft(cx).is_err());
+                set_input_value(
+                    &owner.forms.ai_provider_context_window_input,
+                    "8192",
+                    window,
+                    cx,
+                );
+                // Saving without pressing Add must keep the pending model too.
+                set_input_value(&owner.forms.ai_provider_model_input, "c", window, cx);
+                let (mut saved, ..) = owner.ai_provider_save_draft(cx).unwrap().into_parts();
+                assert_eq!(saved.kind, AiProviderKind::CustomAnthropic);
+                assert_eq!(saved.model_ids().collect::<Vec<_>>(), ["a", "b", "c"]);
+                assert_eq!((saved.max_tokens, saved.context_window), (None, None));
+                assert!(saved.select_model("b"));
+                assert_eq!(
+                    (saved.max_tokens, saved.context_window),
+                    (Some(1024), Some(8192))
+                );
+                owner.remove_ai_model("b", cx);
+                assert!(owner.forms.ai_editing_model.is_none());
+                assert_eq!(owner.forms.ai_models.len(), 1);
             });
         });
     }

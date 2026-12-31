@@ -23,7 +23,7 @@ use crate::ui::contracts::auto_sync::AutoSyncControlPort;
 use crate::ui::contracts::catalog::CatalogQueryPort;
 use crate::ui::contracts::commands::{AppCommand, DeferredAppCommand, SettingsDeferredCommand};
 use crate::ui::contracts::navigation::{SettingsDestination, SidebarSection};
-use crate::ui::contracts::preferences::{SftpBrowserSide, ai_provider_kind_chat_supported};
+use crate::ui::contracts::preferences::SftpBrowserSide;
 use crate::ui::contracts::proxies::ProxyCommitPort;
 use crate::ui::contracts::security::{
     LocalVaultPassphrasePopupMode, LocalVaultStatus, SecretRevealTarget,
@@ -44,7 +44,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, Focusable, FontWeight, InteractiveElement,
     MouseButton, Render, SharedString, Styled, WeakEntity, Window, WindowControlArea, div, px, rgb,
 };
-use miaominal_settings::{AiProviderKind, WebSearchProviderKind};
+use miaominal_settings::WebSearchProviderKind;
 use miaominal_sync::SyncStatus;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};

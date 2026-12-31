@@ -1663,6 +1663,7 @@ impl DesktopFixture {
                 name: "P6 AI Provider".to_string(),
                 kind: miaominal_settings::AiProviderKind::OpenAi,
                 model: "gpt-test".to_string(),
+                models: Vec::new(),
                 base_url: String::new(),
                 api_key_env: String::new(),
                 has_api_key: false,

@@ -1,6 +1,5 @@
 use super::*;
 use crate::ui::components::md3_switch;
-use gpui_kit::AnimationExt as _;
 use gpui_kit::component::Disableable;
 use miaominal_core::proxy::{ProxyAuthMode, ProxyProtocol};
 
@@ -811,285 +810,99 @@ impl SettingsController {
     pub(super) fn render_ai_provider_popup(
         &self,
         entity: OverlayTarget<Self>,
-        presentation: &SettingsOverlayPresentation,
-        _popup: PendingAiProviderPopupState,
+        prompt: &AiPrompt,
         exit_progress: Option<f32>,
-        bottom_popup_viewport_height: f32,
-        cx: &App,
-    ) -> gpui_kit::AnyElement {
+    ) -> AnyElement {
+        use crate::ui::components::{
+            BasicDialogHeaderAlignment, BasicDialogIcon,
+            animation::{BasicDialogConfig, render_basic_dialog_with_config},
+        };
+        let (title, description, action, icon) = match prompt {
+            AiPrompt::Leave(name) => (
+                "settings.ai_providers.confirm.leave",
+                i18n::string_args("settings.ai_providers.confirm.unsaved", &[("name", name)]),
+                "settings.ai_providers.confirm.save_leave",
+                AppIcon::Notebook,
+            ),
+            AiPrompt::Remove(model) => (
+                "settings.ai_providers.confirm.remove",
+                i18n::string_args(
+                    "settings.ai_providers.confirm.remove_detail",
+                    &[("model", model)],
+                ),
+                "settings.ai_providers.confirm.remove_action",
+                AppIcon::Trash,
+            ),
+            AiPrompt::Delete { name, count, .. } => (
+                "settings.ai_providers.confirm.delete",
+                i18n::string_args(
+                    "settings.ai_providers.confirm.delete_detail",
+                    &[("name", name), ("count", &count.to_string())],
+                ),
+                "settings.ai_providers.confirm.delete_action",
+                AppIcon::Trash,
+            ),
+        };
+        let leaving = matches!(prompt, AiPrompt::Leave(_));
         let roles = miaominal_settings::current_theme().material.roles;
-        let settings_controller = entity.clone();
-        let settings_forms = presentation.forms.clone();
-        let kind_select = settings_forms.ai_provider_kind_select.clone();
-        let selected_kind = kind_select
-            .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or(miaominal_settings::AiProviderKind::OpenAi);
-        let base_url_required = selected_kind == miaominal_settings::AiProviderKind::Custom;
-        let api_key_required = selected_kind.requires_api_key();
-        let name_input = settings_forms.ai_provider_name_input.clone();
-        let model_input = settings_forms.ai_provider_model_input.clone();
-        let base_url_input = settings_forms.ai_provider_base_url_input.clone();
-        let api_key_input = settings_forms.ai_provider_api_key_input.clone();
-        let temperature_input = settings_forms.ai_provider_temperature_input.clone();
-        let max_tokens_input = settings_forms.ai_provider_max_tokens_input.clone();
-        let context_window_input = settings_forms.ai_provider_context_window_input.clone();
-        let editing_provider_id = presentation.editing_ai_provider_id().map(str::to_owned);
-        let provider_id = editing_provider_id.clone().unwrap_or_default();
-        let save_in_progress = presentation.ai_provider_save_in_progress();
-        let api_key_load_in_progress =
-            presentation.ai_provider_api_key_load_in_progress_for(&provider_id);
-        let operation_in_progress = save_in_progress || api_key_load_in_progress;
-        let target = SecretRevealTarget::AiProviderApiKey(provider_id);
-        let reveal_icon = presentation.secret_reveal_icon(&target);
-        let controller_cancel = settings_controller.clone();
-        let controller_submit = settings_controller.clone();
-        let controller_dismiss = settings_controller.clone();
-
-        let popup_body = v_flex()
-            .w_full()
-            .gap_5()
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(field_label(
-                        i18n::string("settings.ai_providers.kind.label"),
-                        true,
-                    ))
-                    .child(
-                        div().w_full().min_w(px(320.0)).child(
-                            md3_select(&kind_select)
-                                .large()
-                                .w_full()
-                                .bg(rgb(roles.surface_container_low)),
-                        ),
-                    ),
-            )
-            .child(surface_text_input_stack(
-                i18n::string("settings.ai_providers.name.label"),
-                name_input,
-                TextInputSurface::Low,
-                true,
-            ))
-            .child(surface_text_input_stack(
-                i18n::string("settings.ai_providers.model.label"),
-                model_input,
-                TextInputSurface::Low,
-                false,
-            ))
-            .child(surface_text_input_stack(
-                i18n::string("settings.ai_providers.base_url.label"),
-                base_url_input,
-                TextInputSurface::Low,
-                base_url_required,
-            ))
-            .child(surface_secret_text_input_stack(
-                i18n::string("settings.ai_providers.api_key.label"),
-                api_key_input,
-                crate::ui::components::SecretTextInputStackOptions {
-                    surface: TextInputSurface::Low,
-                    size: gpui_kit::component::Size::Large,
-                    required: api_key_required,
-                    disabled: operation_in_progress,
-                    trailing: api_key_load_in_progress.then(|| {
-                        div()
-                            .id("ai-provider-api-key-load-spinner")
-                            .size(px(30.0))
-                            .rounded(px(10.0))
-                            .bg(rgb(roles.surface_container_highest))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(crate::ui::components::md3_spinner(16.0))
-                            .into_any_element()
-                    }),
-                    reveal_icon,
-                },
-                {
-                    let controller = settings_controller.clone();
-                    move |window, cx| {
-                        let target = target.clone();
-                        controller.update(cx, |controller, cx| {
-                            controller.toggle_secret_visibility(target, window, cx);
-                        });
-                    }
-                },
-            ))
-            .child(surface_text_input_stack(
-                i18n::string("settings.ai_providers.temperature.label"),
-                temperature_input,
-                TextInputSurface::Low,
-                false,
-            ))
-            .child(surface_text_input_stack(
-                i18n::string("settings.ai_providers.max_tokens.label"),
-                max_tokens_input,
-                TextInputSurface::Low,
-                false,
-            ))
-            .child(surface_text_input_stack(
-                i18n::string("settings.ai_providers.context_window.label"),
-                context_window_input,
-                TextInputSurface::Low,
-                false,
-            ))
-            .when_some(
-                self.ai_provider_test_status.clone(),
-                |this, (ok, message)| {
-                    let (bg, fg) = if ok {
-                        (roles.secondary_container, roles.on_secondary_container)
-                    } else {
-                        (roles.error_container, roles.on_error_container)
-                    };
-                    this.child(
-                        div()
-                            .id("ai-provider-test-status")
-                            .border_1()
-                            .border_color(rgb(if ok { roles.secondary } else { roles.error }))
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(12.0))
-                            .bg(rgb(bg))
-                            .text_color(rgb(fg))
-                            .text_size(miaominal_settings::FontSize::Body.scaled())
-                            .child(gpui_kit::component::live_region::LiveRegion::new(
-                                "ai-provider-test-message",
-                                message,
-                            ))
-                            .with_animation(
-                                "ai-provider-status-enter",
-                                crate::ui::components::animation::short_feedback_animation(),
-                                |item, progress| item.opacity(progress),
-                            ),
-                    )
-                },
-            )
-            .into_any_element();
-
-        let test_in_progress = self.ai_provider_test_in_progress;
-        let controller_test = settings_controller.clone();
+        let cancel = entity.clone();
+        let discard = entity.clone();
         let actions = h_flex()
             .w_full()
-            .justify_between()
-            .gap_3()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .when_some(editing_provider_id, |this, provider_id| {
-                        let controller_delete = settings_controller.clone();
-                        this.child(
-                            Button::new("ai-provider-popup-delete")
-                                .ghost()
-                                .border_0()
-                                .rounded(px(20.0))
-                                .large()
-                                .disabled(operation_in_progress || test_in_progress)
-                                .text_color(rgb(roles.error))
-                                .label(i18n::string("settings.ai_providers.actions.delete"))
-                                .on_click(move |_, window, cx| {
-                                    let provider_id = provider_id.clone();
-                                    controller_delete.update(cx, |controller, cx| {
-                                        controller.delete_ai_provider(provider_id, window, cx);
-                                    });
-                                }),
-                        )
-                    })
-                    .child(if test_in_progress {
-                        div()
-                            .id("ai-provider-popup-test-spinner")
-                            .min_w(px(96.0))
-                            .min_h(px(32.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(crate::ui::components::md3_spinner(16.0))
-                            .into_any_element()
-                    } else {
-                        Button::new("ai-provider-popup-test")
-                            .ghost()
-                            .border_0()
-                            .rounded(px(20.0))
-                            .large()
-                            .disabled(operation_in_progress)
-                            .text_color(rgb(roles.on_surface))
-                            .label(i18n::string(
-                                "settings.ai_providers.actions.test_connection",
-                            ))
-                            .on_click(move |_, _, cx| {
-                                controller_test.update(cx, |controller, cx| {
-                                    controller.test_ai_provider_connection(cx);
-                                });
-                            })
-                            .into_any_element()
-                    }),
-            )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        Button::new("ai-provider-popup-cancel")
-                            .ghost()
-                            .border_0()
-                            .rounded(px(20.0))
-                            .large()
-                            .disabled(save_in_progress)
-                            .text_color(rgb(roles.on_surface_variant))
-                            .label(i18n::string("dialogs.common.cancel"))
-                            .on_click(move |_, window, cx| {
-                                controller_cancel.update(cx, |controller, cx| {
-                                    controller.close_ai_provider_popup(window, cx);
-                                });
-                            }),
+            .flex_wrap()
+            .justify_end()
+            .gap_2()
+            .when(leaving, |row| {
+                row.child(
+                    basic_dialog_action_button(
+                        "ai-discard",
+                        i18n::string("settings.ai_providers.confirm.discard"),
+                        BasicDialogActionTone::Destructive,
                     )
-                    .child(if save_in_progress {
-                        div()
-                            .id("ai-provider-popup-submit-spinner")
-                            .min_w(px(116.0))
-                            .min_h(px(32.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(crate::ui::components::md3_spinner(18.0))
-                            .into_any_element()
+                    .on_click(move |_, window, cx| {
+                        discard.update(cx, |owner, cx| owner.resolve_ai_prompt(true, window, cx));
+                    }),
+                )
+                .child(div().flex_1())
+            })
+            .child(
+                Button::new("ai-provider-popup-cancel")
+                    .rounded_full()
+                    .bg(rgb(roles.surface_container_highest))
+                    .label(i18n::string(if leaving {
+                        "settings.ai_providers.confirm.stay"
                     } else {
-                        Button::new("ai-provider-popup-submit")
-                            .ghost()
-                            .border_0()
-                            .rounded(px(20.0))
-                            .large()
-                            .disabled(operation_in_progress)
-                            .text_color(rgb(roles.primary))
-                            .label(i18n::string("settings.ai_providers.actions.save"))
-                            .on_click(move |_, window, cx| {
-                                controller_submit.update(cx, |controller, cx| {
-                                    controller.submit_ai_provider_save(window, cx);
-                                });
-                            })
-                            .into_any_element()
+                        "settings.sync.dialogs.common.cancel"
+                    }))
+                    .on_click(move |_, _, cx| {
+                        cancel.update(cx, |owner, cx| owner.cancel_ai_prompt(cx));
                     }),
             )
-            .into_any_element();
-
-        render_bottom_popup(
-            bottom_popup_panel(
-                i18n::string("settings.ai_providers.editor_group.title"),
-                Some(i18n::string(
-                    "settings.ai_providers.editor_group.description",
-                )),
-                Some(popup_body),
-                actions,
-                bottom_popup_viewport_height,
-            ),
-            "ai-provider",
-            exit_progress,
-            move |window, cx| {
-                controller_dismiss.update(cx, |controller, cx| {
-                    controller.close_ai_provider_popup(window, cx);
-                });
+            .child(
+                Button::new("ai-confirm")
+                    .primary()
+                    .rounded_full()
+                    .when(!leaving, |button| {
+                        button.bg(rgb(roles.error)).text_color(rgb(roles.on_error))
+                    })
+                    .label(i18n::string(action))
+                    .on_click(move |_, window, cx| {
+                        entity.update(cx, |owner, cx| owner.resolve_ai_prompt(false, window, cx));
+                    }),
+            );
+        render_basic_dialog_with_config(
+            "ai-provider-confirm",
+            BasicDialogConfig {
+                title: i18n::string(title),
+                supporting_text: Some(description),
+                body: None,
+                actions: actions.into_any_element(),
+                icon: Some(BasicDialogIcon {
+                    icon,
+                    tint: if leaving { roles.primary } else { roles.error },
+                }),
+                header_alignment: BasicDialogHeaderAlignment::Start,
+                exit_progress,
             },
         )
     }

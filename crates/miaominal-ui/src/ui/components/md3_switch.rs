@@ -16,9 +16,15 @@ pub(crate) struct Md3Switch {
     inner: Switch,
     checked: bool,
     disabled: bool,
+    borderless: bool,
 }
 
 impl Md3Switch {
+    pub(crate) fn borderless(mut self) -> Self {
+        self.borderless = true;
+        self
+    }
+
     pub(crate) fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
@@ -71,7 +77,11 @@ impl RenderOnce for Md3Switch {
         .clamp(0., 1.);
         let blend = |off, on| Hsla::from(rgb(off)).blend(Hsla::from(rgb(on)).opacity(progress));
         let track = blend(roles.surface_container_highest, roles.primary);
-        let border = blend(roles.outline, roles.primary);
+        let border = if self.borderless {
+            track
+        } else {
+            blend(roles.outline, roles.primary)
+        };
         let thumb = blend(roles.outline, roles.on_primary);
         let ink = blend(roles.on_surface, roles.primary);
         // The thumb grows around its centre as it travels between the two end caps.
@@ -125,6 +135,7 @@ pub(crate) fn md3_switch(id: impl Into<ElementId>) -> Md3Switch {
         id,
         checked: false,
         disabled: false,
+        borderless: false,
     }
 }
 

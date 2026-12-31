@@ -1,7 +1,6 @@
 use super::super::*;
 use super::session_agent_mentions;
 use crate::ui::components::icon_button_with_tooltip;
-use crate::ui::contracts::preferences::ai_provider_kind_chat_supported;
 use crate::ui::i18n;
 use gpui_kit::component::{Disableable as _, menu::DropdownMenu as _};
 use gpui_kit::{Animation, AnimationExt as _, ClipboardEntry};
@@ -9,7 +8,7 @@ use miaominal_agent::model::{
     AgentReasoningSupport, TokenUsage, agent_reasoning_support, supports_vision,
 };
 use miaominal_agent::policy::ApprovalMode;
-use miaominal_settings::{AiProviderConfig, AiReasoningEffort};
+use miaominal_settings::AiReasoningEffort;
 use std::time::Duration;
 
 const SESSION_AGENT_SEND_PULSE_DURATION: Duration = Duration::from_millis(1100);
@@ -53,25 +52,6 @@ pub(in crate::ui::features::agent) fn format_context_usage_tooltip(
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-fn selected_ai_provider(app_settings: &AgentPreferencesSnapshot) -> Option<AiProviderConfig> {
-    app_settings
-        .selected_provider_id()
-        .and_then(|selected_id| {
-            app_settings
-                .providers()
-                .iter()
-                .find(|provider| provider.id == selected_id && provider.enabled)
-        })
-        .or_else(|| {
-            app_settings
-                .providers()
-                .iter()
-                .find(|provider| provider.enabled && ai_provider_kind_chat_supported(provider.kind))
-        })
-        .filter(|provider| ai_provider_kind_chat_supported(provider.kind))
-        .cloned()
 }
 
 fn reasoning_effort_label_key(effort: AiReasoningEffort) -> &'static str {
@@ -143,37 +123,23 @@ fn render_session_agent_mode_menu(
 
 fn render_session_agent_provider_menu(
     settings: AgentPreferencesPort,
-    cx: &App,
+    preferences: AgentPreferencesSnapshot,
 ) -> gpui_kit::AnyElement {
     let roles = miaominal_settings::current_theme().material.roles;
-    let providers = {
-        let preferences = settings.snapshot(cx);
-        preferences
-            .providers()
-            .iter()
-            .filter(|provider| provider.enabled && ai_provider_kind_chat_supported(provider.kind))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let selected_provider = selected_ai_provider(&settings.snapshot(cx));
-    let selected_provider_id = selected_provider
-        .as_ref()
-        .map(|provider| provider.id.clone());
+    let selected_provider = preferences.selected_provider();
+    let selected_provider_id = selected_provider.map(|provider| provider.id.clone());
+    let reasoning_support = selected_provider.map_or(AgentReasoningSupport::Unknown, |provider| {
+        agent_reasoning_support(provider.kind, provider.model.as_str())
+    });
     let selected_effort = selected_provider
-        .as_ref()
+        .filter(|p| p.models.is_empty() || reasoning_support != AgentReasoningSupport::Unsupported)
         .map(|provider| provider.reasoning_effort)
         .unwrap_or_default();
-    let reasoning_support = selected_provider
-        .as_ref()
-        .map_or(AgentReasoningSupport::Unknown, |provider| {
-            agent_reasoning_support(provider.kind, provider.model.as_str())
-        });
     let effort_label = i18n::string(reasoning_effort_label_key(selected_effort));
     let provider_label = selected_provider
-        .as_ref()
-        .map(|provider| provider.name.clone())
+        .map(|provider| provider.model.clone())
         .unwrap_or_else(|| i18n::string("workspace.panel.agent.provider_menu.empty"));
-    let tooltip = selected_provider.as_ref().map_or_else(
+    let tooltip = selected_provider.map_or_else(
         || i18n::string("workspace.panel.agent.no_provider_configured"),
         |provider| match reasoning_support {
             AgentReasoningSupport::Supported => i18n::string_args(
@@ -202,9 +168,9 @@ fn render_session_agent_provider_menu(
         },
     );
     let has_provider = selected_provider_id.is_some();
-    let menu_settings = settings.clone();
-    let menu_providers = providers.clone();
+    let menu_settings = settings;
     let menu_selected_provider_id = selected_provider_id.clone();
+    let selected_model = selected_provider.map(|p| p.model.clone());
     let reasoning_submenu_label = if reasoning_support == AgentReasoningSupport::Unsupported {
         i18n::string_args(
             "workspace.panel.agent.provider_menu.reasoning_unsupported",
@@ -233,19 +199,22 @@ fn render_session_agent_provider_menu(
         .text_color(rgb(roles.on_surface))
         .dropdown_menu(move |menu, window, cx| {
             let mut menu = menu.min_w(180.0);
-            for provider in &menu_providers {
-                let provider_id = provider.id.clone();
-                let provider_settings = menu_settings.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(provider.name.clone())
-                        .checked(menu_selected_provider_id.as_deref() == Some(provider.id.as_str()))
-                        .on_click(move |_, window, cx| {
-                            let provider_id = provider_id.clone();
-                            provider_settings.select_provider(provider_id, window, cx);
-                        }),
-                );
+            for provider in preferences.providers() {
+                for model_id in provider.model_ids() {
+                    let model_id = model_id.to_owned();
+                    let id = provider.id.clone();
+                    let settings = menu_settings.clone();
+                    let checked = menu_selected_provider_id.as_ref() == Some(&id)
+                        && selected_model.as_ref() == Some(&model_id);
+                    menu = menu.item(
+                        PopupMenuItem::new(format!("{} · {}", provider.name, model_id))
+                            .checked(checked)
+                            .on_click(move |_, _, cx| {
+                                settings.select_provider(id.clone(), model_id.clone(), cx);
+                            }),
+                    );
+                }
             }
-
             let Some(provider_id) = menu_selected_provider_id.clone() else {
                 return menu;
             };
@@ -330,11 +299,11 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let pending_attachments = state.pending_attachments.clone();
     let exec_mode_is_pty = state.exec_mode.is_pty();
     let target_candidates = agent_controller.target_candidates();
-    let selected_provider = selected_ai_provider(&settings.snapshot(cx));
+    let preferences = settings.snapshot(cx);
+    let selected_provider = preferences.selected_provider();
     let has_provider = selected_provider.is_some();
     let image_text_fallback = has_pending_images
         && selected_provider
-            .as_ref()
             .is_some_and(|provider| !supports_vision(provider.kind, &provider.model));
 
     let badges = crate::ui::components::ContentMotion::badges(
@@ -479,7 +448,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 .max_w(px(112.0))
                                                 .child(render_session_agent_provider_menu(
                                                     settings.clone(),
-                                                    cx,
+                                                    preferences,
                                                 )),
                                         )
                                         .child(

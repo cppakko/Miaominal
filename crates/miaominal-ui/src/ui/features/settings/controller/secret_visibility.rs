@@ -78,7 +78,7 @@ impl SettingsController {
 
     fn secret_reveal_surface_is_active(&self, key: &'static str) -> bool {
         match key {
-            "ai-provider" => self.ai_provider_popup.is_some(),
+            "ai-provider" => self.ai_editor.is_some(),
             "web-search-config" => self.web_search_config_popup.is_some(),
             "sync-provider-config" => self.sync_provider_config_popup.is_some(),
             _ => false,
@@ -223,6 +223,12 @@ impl SettingsController {
                 Ok(mut value) => {
                     if key == "sync-provider-config" {
                         owner.sync_secret_loaded = Some(revision);
+                    }
+                    if key == "ai-provider"
+                        && let Some(editor) = &mut owner.ai_editor
+                    {
+                        owner.ai_provider_key_loaded = !value.is_empty();
+                        editor.key = value.clone();
                     }
                     set_input_value(&input, std::mem::take(&mut *value), window, cx);
                     if reveal {

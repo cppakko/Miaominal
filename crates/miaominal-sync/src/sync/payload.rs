@@ -1469,6 +1469,7 @@ mod tests {
             name: "OpenAI".into(),
             kind: miaominal_settings::AiProviderKind::OpenAi,
             model: "gpt-4o".into(),
+            models: Vec::new(),
             base_url: String::new(),
             api_key_env: String::new(),
             has_api_key: true,

@@ -2457,18 +2457,7 @@ impl Field for Stepper {
 
 fn ai_providers_page(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
     vec![
-        SettingGroup::new(SettingsGroupId::AiProviders)
-            .description(i18n::string(
-                "settings.ai_providers.providers_group.description",
-            ))
-            .item(
-                SettingItem::custom("settings.ai_providers.saved.label", {
-                    let settings = settings.clone();
-                    move |_, cx| render_ai_provider_selector(settings.clone(), Size::Medium, cx)
-                })
-                .stacked()
-                .description(i18n::string("settings.ai_providers.saved.description")),
-            ),
+        SettingGroup::new(SettingsGroupId::AiProviders),
         web_search_settings_group(settings.clone()),
         agent_safety_settings_group(settings),
     ]
@@ -2558,79 +2547,6 @@ fn render_web_search_config_field(settings: Entity<SettingsController>, cx: &App
             )
             .into_any_element()
         })
-        .into_any_element()
-}
-
-fn render_ai_provider_selector(
-    settings: Entity<SettingsController>,
-    size: Size,
-    cx: &App,
-) -> AnyElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-    let select = settings.read(cx).forms().ai_provider_select;
-    let selected_provider_id = settings.read(cx).selected_ai_provider_id(cx);
-    let settings_new = settings.clone();
-    let settings_edit = settings.clone();
-
-    v_flex()
-        .w_full()
-        .gap_3()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(260.0))
-                        .child(md3_select(&select).with_size(size).w_full()),
-                )
-                .child(icon_button(
-                    AppIcon::Plus,
-                    34.0,
-                    12.0,
-                    None,
-                    None,
-                    Some(roles.outline_variant),
-                    move |window, cx| {
-                        settings_new.update(cx, |controller, cx| {
-                            controller.start_new_ai_provider(window, cx);
-                        });
-                    },
-                ))
-                .child(if selected_provider_id.is_some() {
-                    icon_button(
-                        AppIcon::Edit,
-                        34.0,
-                        12.0,
-                        None,
-                        None,
-                        Some(roles.outline_variant),
-                        move |window, cx| {
-                            settings_edit.update(cx, |controller, cx| {
-                                if let Some(provider_id) = controller.selected_ai_provider_id(cx) {
-                                    controller.edit_ai_provider(provider_id, window, cx);
-                                }
-                            });
-                        },
-                    )
-                    .into_any_element()
-                } else {
-                    div()
-                        .size(px(34.0))
-                        .rounded(px(12.0))
-                        .bg(rgb(roles.surface_container_low))
-                        .border_color(rgb(roles.outline_variant))
-                        .opacity(0.45)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(rgb(roles.on_surface_variant))
-                        .child(Icon::new(AppIcon::Edit).small())
-                        .into_any_element()
-                }),
-        )
         .into_any_element()
 }
 

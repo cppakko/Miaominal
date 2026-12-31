@@ -24,6 +24,7 @@ pub enum AiProviderKind {
     Together,
     Xai,
     Custom,
+    CustomAnthropic,
 }
 
 impl AiProviderKind {
@@ -42,6 +43,7 @@ impl AiProviderKind {
             Self::ChatGpt,
             Self::Copilot,
             Self::Custom,
+            Self::CustomAnthropic,
         ]
     }
 
@@ -59,12 +61,12 @@ impl AiProviderKind {
             Self::OpenRouter => "openai/gpt-4o",
             Self::Together => "meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo",
             Self::Xai => "grok-2-latest",
-            Self::Custom => "",
+            Self::Custom | Self::CustomAnthropic => "",
         }
     }
 
     pub const fn requires_api_key(self) -> bool {
-        !matches!(self, Self::Custom)
+        !matches!(self, Self::Custom | Self::CustomAnthropic)
     }
 }
 
@@ -114,6 +116,15 @@ pub const AI_PROVIDER_TEMPERATURE_MIN: f64 = 0.0;
 pub const AI_PROVIDER_TEMPERATURE_MAX: f64 = 2.0;
 pub const AI_PROVIDER_POSITIVE_INTEGER_MIN: u64 = 1;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModelConfig {
+    pub id: String,
+    #[serde(default)]
+    pub max_tokens: Option<u64>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiProviderConfig {
     pub id: String,
@@ -121,6 +132,10 @@ pub struct AiProviderConfig {
     pub kind: AiProviderKind,
     #[serde(default)]
     pub model: String,
+    /// Configured models. The scalar model and limits mirror the last chat
+    /// selection so single-model clients can still read these settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<AiModelConfig>,
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
@@ -153,6 +168,7 @@ impl PartialEq for AiProviderConfig {
             && self.name == other.name
             && self.kind == other.kind
             && self.model == other.model
+            && self.models == other.models
             && self.base_url == other.base_url
             && self.api_key_env == other.api_key_env
             && self.has_api_key == other.has_api_key
@@ -167,12 +183,48 @@ impl PartialEq for AiProviderConfig {
 impl Eq for AiProviderConfig {}
 
 impl AiProviderConfig {
+    pub fn model_ids(&self) -> impl Iterator<Item = &str> {
+        self.models.iter().map(|model| model.id.as_str()).chain(
+            (self.models.is_empty() && !self.model.trim().is_empty())
+                .then_some(self.model.as_str()),
+        )
+    }
+
+    /// Expand the legacy single-model form when opening the editor.
+    pub fn configured_models(&self) -> Vec<AiModelConfig> {
+        if self.models.is_empty() && !self.model.trim().is_empty() {
+            vec![AiModelConfig {
+                id: self.model.clone(),
+                max_tokens: self.max_tokens,
+                context_window: self.context_window,
+            }]
+        } else {
+            self.models.clone()
+        }
+    }
+
+    pub fn select_model(&mut self, id: &str) -> bool {
+        let Some(index) = self.models.iter().position(|model| model.id == id) else {
+            return self.models.is_empty() && !id.is_empty() && self.model == id;
+        };
+        self.apply_model(index);
+        true
+    }
+
+    fn apply_model(&mut self, index: usize) {
+        let model = &self.models[index];
+        self.model.clone_from(&model.id);
+        self.max_tokens = model.max_tokens;
+        self.context_window = model.context_window;
+    }
+
     pub fn new(kind: AiProviderKind) -> Self {
         let mut provider = Self {
             id: uuid::Uuid::new_v4().to_string(),
             name: ai_provider_kind_label(kind).to_string(),
             kind,
             model: kind.default_model().to_string(),
+            models: Vec::new(),
             base_url: String::new(),
             api_key_env: String::new(),
             has_api_key: false,
@@ -196,6 +248,21 @@ impl AiProviderConfig {
             self.name = ai_provider_kind_label(self.kind).to_string();
         }
         self.model = self.model.trim().to_string();
+        let mut seen = std::collections::HashSet::new();
+        self.models.retain_mut(|model| {
+            model.id = model.id.trim().to_string();
+            model.max_tokens = model.max_tokens.filter(|n| *n > 0);
+            model.context_window = model.context_window.filter(|n| *n > 0);
+            !model.id.is_empty() && seen.insert(model.id.clone())
+        });
+        if !self.models.is_empty() {
+            let index = self
+                .models
+                .iter()
+                .position(|m| m.id == self.model)
+                .unwrap_or(0);
+            self.apply_model(index);
+        }
         if self.model.is_empty() {
             self.model = self.kind.default_model().to_string();
         }
@@ -237,7 +304,7 @@ pub fn ai_provider_kind_label(kind: AiProviderKind) -> &'static str {
         AiProviderKind::OpenRouter => "OpenRouter",
         AiProviderKind::Together => "Together AI",
         AiProviderKind::Xai => "xAI",
-        AiProviderKind::Custom => "Custom",
+        AiProviderKind::Custom | AiProviderKind::CustomAnthropic => "Custom",
     }
 }
 
@@ -1359,6 +1426,7 @@ mod tests {
                 name: "OpenAI prod".into(),
                 kind: AiProviderKind::OpenAi,
                 model: "gpt-4o".into(),
+                models: Vec::new(),
                 base_url: String::new(),
                 api_key_env: String::new(),
                 has_api_key: true,
@@ -1471,6 +1539,7 @@ model = "gpt-4o"
                 name: String::new(),
                 kind: AiProviderKind::Anthropic,
                 model: String::new(),
+                models: Vec::new(),
                 base_url: " https://api.example.com/ ".into(),
                 api_key_env: " ANTHROPIC_API_KEY ".into(),
                 has_api_key: false,
@@ -1496,12 +1565,41 @@ model = "gpt-4o"
     }
 
     #[test]
+    fn ai_models_preserve_limits_and_chat_selection_across_round_trips() {
+        let mut p = AiProviderConfig::new(AiProviderKind::Custom);
+        p.model = "a".into();
+        p.max_tokens = Some(321);
+        p.models = p.configured_models();
+        for id in [" b ", "b", "  "] {
+            p.models.push(AiModelConfig {
+                id: id.into(),
+                max_tokens: None,
+                context_window: Some(8192),
+            });
+        }
+        p.sanitize();
+        assert_eq!(p.models.len(), 2);
+        assert!(p.select_model("b"));
+        assert!(!p.select_model("missing"));
+        assert_eq!(p.max_tokens, None);
+        assert_eq!(p.context_window, Some(8192));
+        let mut restored: AiProviderConfig = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, restored);
+        restored.models.pop();
+        restored.sanitize();
+        assert_eq!(restored.model, "a");
+        assert_eq!(restored.max_tokens, Some(321));
+        assert_eq!(restored.context_window, None);
+    }
+
+    #[test]
     fn ai_provider_sanitize_clears_invalid_optional_limits() {
         let mut provider = AiProviderConfig {
             id: "provider-1".into(),
             name: "OpenAI".into(),
             kind: AiProviderKind::OpenAi,
             model: "gpt-4o".into(),
+            models: Vec::new(),
             base_url: String::new(),
             api_key_env: String::new(),
             has_api_key: true,

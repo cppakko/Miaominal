@@ -109,6 +109,7 @@ fn matches(query: &str) -> Vec<Hit> {
 
 #[derive(Clone)]
 struct Navigation {
+    settings: WeakEntity<SettingsController>,
     selection: Selection,
     input: Entity<InputState>,
     hits: Option<Rc<Vec<Hit>>>,
@@ -127,6 +128,7 @@ struct Navigation {
 
 impl Navigation {
     fn new(
+        settings: WeakEntity<SettingsController>,
         destination: Option<SettingsDestination>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -174,6 +176,7 @@ impl Navigation {
             mark = key;
         }
         Self {
+            settings,
             selection,
             input,
             hits: None,
@@ -269,6 +272,35 @@ impl Navigation {
     }
 
     fn select(
+        &mut self,
+        route: Route,
+        mark: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = self.route();
+        if old.page == Page::AiProviders
+            && (route != old || mark.is_some())
+            && let Some(settings) = self.settings.upgrade()
+            && settings.read(cx).ai_editor_open()
+        {
+            if settings.read(cx).ai_dirty(cx) || settings.read(cx).ai_busy() {
+                let nav = cx.weak_entity();
+                settings.update(cx, |owner, cx| {
+                    owner.request_ai_leave(window, cx, move |_, window, cx| {
+                        let _ = nav.update(cx, |nav, cx| nav.apply_route(route, mark, window, cx));
+                    })
+                });
+                return;
+            }
+            settings.update(cx, |owner, cx| {
+                owner.request_ai_leave(window, cx, |_, _, _| {})
+            });
+        }
+        self.apply_route(route, mark, window, cx);
+    }
+
+    fn apply_route(
         &mut self,
         route: Route,
         mark: Option<&'static str>,
@@ -481,7 +513,7 @@ fn rail(
         .pb(space(8.));
     for page in PAGES {
         let sections = page.sections();
-        let branch = !sections.is_empty();
+        let branch = !sections.is_empty() || page == Page::AiProviders;
         let selected = page == nav.selection.page;
         let expanded = selected && branch && !nav.selection.collapsed;
         let active = selected && nav.hits.is_none();
@@ -569,6 +601,88 @@ fn rail(
             cx,
         ) * 34.;
         if t <= 0. {
+            continue;
+        }
+        if page == Page::AiProviders
+            && let Some(settings) = nav.settings.upgrade()
+        {
+            let controller = settings.read(cx);
+            let current = controller.ai_editor_id();
+            let editing = controller.ai_editor_open();
+            let mut entries = vec![(i18n::string("settings.ai_providers.ui.all"), None)];
+            entries.extend(
+                controller
+                    .settings()
+                    .ai_providers
+                    .iter()
+                    .filter(|p| p.enabled || current == Some(p.id.as_str()))
+                    .map(|p| (p.name.clone(), Some(p.id.clone()))),
+            );
+            entries.push((i18n::string("settings.ai_providers.actions.add"), None));
+            let mut sub = v_flex().w_full().pl(space(34.)).gap(space(2.));
+            let height = entries.len() as f32 * 34. + 5.;
+            for (index, (label, id)) in entries.into_iter().enumerate() {
+                let chosen = active
+                    && if index == 0 {
+                        !editing
+                    } else {
+                        editing && current == id.as_deref()
+                    };
+                let fg = if chosen {
+                    c.on_selected
+                } else if index > 0 && id.is_none() {
+                    c.primary
+                } else {
+                    c.muted
+                };
+                let target = settings.clone();
+                let owner = state.clone();
+                sub = sub.child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .rounded_full()
+                        .when(chosen, |el| el.bg(c.selected))
+                        .child(
+                            nav_button(("ai-nav", index), &label, fg, cx)
+                                .h(space(32.))
+                                .aria_selected(chosen)
+                                .tab_stop(expanded)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .px(space(12.))
+                                        .text_size(space(13.))
+                                        .text_color(fg)
+                                        .child(label),
+                                )
+                                .on_click(move |_, window, cx| {
+                                    owner.update(cx, |nav, cx| {
+                                        nav.clear(window, cx);
+                                        nav.drawer = false;
+                                        cx.notify()
+                                    });
+                                    target.update(cx, |owner, cx| {
+                                        if index == 0 {
+                                            owner.request_ai_leave(window, cx, |_, _, _| {});
+                                        } else {
+                                            owner.navigate_provider(id.clone(), window, cx);
+                                        }
+                                    });
+                                }),
+                        ),
+                );
+            }
+            list = list.child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .h(space(height * t))
+                    .overflow_hidden()
+                    .opacity(t)
+                    .child(sub),
+            );
             continue;
         }
         let mut sub = v_flex()
@@ -862,6 +976,11 @@ impl Detail {
         let c = self.colors;
         let route = nav.route();
         let mut rows = Vec::new();
+        if route.page == Page::AiProviders && settings.read(cx).ai_editor_open() {
+            return vec![settings.update(cx, |owner, cx| {
+                owner.render_provider_editor(settings.clone(), self.width, c, window, cx)
+            })];
+        }
         let mut groups = groups_for(route.page, settings.clone());
         if let Some(section) = route.section() {
             groups.retain(|g| section.groups.contains(&g.id));
@@ -872,6 +991,16 @@ impl Detail {
             let marked = nav.mark == Some(title);
             if nav.reveal && marked {
                 scroll.scroll_to_top_of_item(rows.len())
+            }
+            if group.id == Group::AiProviders {
+                if nav.reveal && nav.mark == Some("settings.ai_providers.saved.label") {
+                    scroll.scroll_to_top_of_item(0);
+                }
+                let providers = settings.update(cx, |owner, cx| {
+                    owner.render_provider_list(settings.clone(), self.width, c, window, cx)
+                });
+                rows.push(self.enter(providers, 0).into_any_element());
+                continue;
             }
             let show_caption = route.section().is_none_or(|section| section.title != title);
             let mut heading = v_flex()
@@ -1074,16 +1203,20 @@ pub(in crate::ui) fn render_settings_page(
     cx: &mut App,
 ) -> AnyElement {
     let state = window.use_keyed_state(("app-settings", generation), cx, |window, cx| {
-        Navigation::new(destination, window, cx)
+        Navigation::new(settings.downgrade(), destination, window, cx)
     });
     let narrow = layout.width < 560.;
-    let (nav, scroll) = state.update(cx, |nav, _| {
+    let (nav, scroll) = state.update(cx, |nav, cx| {
         if !narrow {
             nav.drawer = false;
         }
         let route = nav.route();
         let scroll = if nav.hits.is_some() {
             nav.results_scroll.clone()
+        } else if route.page == Page::AiProviders
+            && let Some(scroll) = settings.read(cx).ai_editor_scroll()
+        {
+            scroll
         } else {
             let key = (route.page, route.section);
             if let Some(scroll) = nav.scrolls.get(&key) {
@@ -1169,40 +1302,49 @@ pub(in crate::ui) fn render_settings_page(
                 }),
         );
     }
-    let title = if nav.hits.is_some() {
-        "settings.navigation.results"
-    } else if let Some(section) = route.section() {
-        header = header
-            .child(
-                div()
-                    .text_color(c.muted)
-                    .text_size(space(15.))
-                    .child(i18n::string(search::page_title(route.page))),
-            )
-            .child(
-                Icon::new(AppIcon::Next)
-                    .size(space(15.))
-                    .text_color(c.muted),
-            );
-        section.title
+    let provider_page = route.page == Page::AiProviders && nav.hits.is_none();
+    if provider_page {
+        header = header.child(
+            settings
+                .read(cx)
+                .provider_header(settings.clone(), width, c, cx),
+        );
     } else {
-        search::page_title(route.page)
-    };
-    header = header.child(
-        detail.enter(
-            div()
-                .text_size(space(19.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(i18n::string(title)),
-            0,
-        ),
-    );
+        let title = if nav.hits.is_some() {
+            "settings.navigation.results"
+        } else if let Some(section) = route.section() {
+            header = header
+                .child(
+                    div()
+                        .text_color(c.muted)
+                        .text_size(space(15.))
+                        .child(i18n::string(search::page_title(route.page))),
+                )
+                .child(
+                    Icon::new(AppIcon::Next)
+                        .size(space(15.))
+                        .text_color(c.muted),
+                );
+            section.title
+        } else {
+            search::page_title(route.page)
+        };
+        header = header.child(
+            detail.enter(
+                div()
+                    .text_size(space(19.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(i18n::string(title)),
+                0,
+            ),
+        );
+    }
     let recording = settings.read(cx).recording_binding().is_some();
     let rows = if let Some(hits) = &nav.hits {
         detail.results(hits, &state, nav.cursor, cx)
     } else {
-        detail.body(settings, &nav, &scroll, window, cx)
+        detail.body(settings.clone(), &nav, &scroll, window, cx)
     };
     let content = v_flex()
         .id("settings-content")
@@ -1334,6 +1476,10 @@ pub(in crate::ui) fn render_settings_page(
                     }
                     cx.notify();
                 });
+            } else if key == "escape" && provider_page && settings.read(cx).ai_editor_open() {
+                settings.update(cx, |owner, cx| {
+                    owner.request_ai_leave(window, cx, |_, _, _| {})
+                });
             } else {
                 return;
             }
@@ -1354,20 +1500,31 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             window.set_rem_size(px(14.));
             let (generation, destination) = self.0.read(cx).settings_render_request();
-            render_settings_page(
+            let page = render_settings_page(
                 self.0.clone(),
                 generation,
                 destination,
                 CatalogLayout::new(f32::from(window.viewport_size().width) - 40., 0., 0.),
                 window,
                 cx,
-            )
+            );
+            let prompts = self.0.read(cx).overlay_snapshots(self.0.clone(), cx);
+            div()
+                .size_full()
+                .relative()
+                .child(page)
+                .children(prompts.iter().map(|prompt| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(prompt.render(None, 700., cx))
+                }))
         }
     }
 
-    #[gpui_kit::test]
-    fn settings_navigation_mounts_real_fields_and_preserves_search_targets(
+    fn with_settings_window(
         cx: &mut TestAppContext,
+        test: impl FnOnce(&mut TestAppContext, gpui_kit::AnyWindowHandle, Entity<SettingsController>),
     ) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -1406,144 +1563,282 @@ mod tests {
             },
         );
         let settings = cx.update(|cx| harness.read(cx).0.clone());
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let theme = window
-                .find("settings.appearance.theme_group.title")
-                .bounds();
-            let body = window.find("settings-content").bounds();
-            assert!(body.left() > theme.right());
-            assert!(
-                window
-                    .find("setting-row-settings.appearance.dark_mode.label")
-                    .visible()
-            );
-            window.click("settings.pages.connections.title", cx);
-            window.render_frame(cx);
-            assert!(
-                window
-                    .find("setting-row-settings.connections.ssh_keepalive_interval.label")
-                    .visible()
-            );
-        })
-        .unwrap();
-        cx.background_executor
-            .advance_clock(Duration::from_millis(350));
-        cx.update_window(handle, |_, window, cx| {
-            window.simulate_next_frame(cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("settings.navigation.ssh").selected(),
-                Some(true)
-            );
-            let before = settings.read(cx).settings().ssh_keepalive_max;
-            window.click("settings-keepalive-max-inc", cx);
-            assert_eq!(settings.read(cx).settings().ssh_keepalive_max, before + 1);
-            window.click("settings.navigation.ssh", cx);
-            window.render_frame(cx);
-            assert_eq!(window.find("settings.navigation.ssh").focused(), Some(true));
-            window.press("down", cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("settings.navigation.hosts").selected(),
-                Some(true)
-            );
-            window.render_frame(cx);
-            assert!(
-                window
-                    .find("setting-row-settings.connections.recent_count.label")
-                    .visible()
-            );
-            cx.set_reduce_motion(true);
-            window.click("settings.pages.appearance.title", cx);
-            window.render_frame(cx);
-            window.click("settings.appearance.typography_group.title", cx);
-            window.render_frame(cx);
-            assert!(window.find("settings-interface-font-family").visible());
-            window.click("settings.pages.connections.title", cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("settings.navigation.hosts").selected(),
-                Some(true)
-            );
-            window.click("settings-search", cx);
-            window.input("keepalive", cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.find(("settings-hit", 0usize)).visible());
-            window.press("enter", cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("settings.navigation.ssh").selected(),
-                Some(true)
-            );
-            for page in PAGES {
-                window.click(search::page_title(page), cx);
-                window.render_frame(cx);
-                assert_eq!(window.find(search::page_title(page)).selected(), Some(true));
-                let (row_id, control) = match page {
-                    Page::Sync => (
-                        "setting-row-settings.sync.status.state.label",
-                        window.find("settings-sync-state"),
-                    ),
-                    Page::Vault => {
-                        let row = "setting-row-settings.sync.vault.auto_lock_duration.label";
-                        (row, window.within(row).find("input"))
-                    }
-                    _ => continue,
-                };
-                let right = window.find(row_id).bounds().right() - px(16.);
-                assert!(
-                    (right - control.bounds().right()).abs() <= px(1.),
-                    "{page:?}: expected {right:?}, got {:?}",
-                    control.bounds()
+        test(cx, handle, settings);
+    }
+
+    #[gpui_kit::test]
+    fn saved_provider_navigation_and_delete_keep_the_original_until_confirmed(
+        cx: &mut TestAppContext,
+    ) {
+        with_settings_window(cx, |cx, handle, settings| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store =
+                miaominal_storage::SettingsStore::load_with_path(dir.path().join("settings.toml"))
+                    .unwrap();
+            let mut data = store.settings().clone();
+            for name in ["alpha", "beta"] {
+                let mut p = miaominal_settings::AiProviderConfig::new(
+                    miaominal_settings::AiProviderKind::Custom,
                 );
+                p.id = name.into();
+                p.name = name.into();
+                p.model = format!("{name}-chat");
+                p.base_url = "https://example.com/v1".into();
+                data.ai_providers.push(p);
             }
-            settings
-                .read(cx)
-                .request_settings_destination(SettingsDestination::SshBridgeSecurity);
-            window.render_frame(cx);
-            window.render_frame(cx);
-            assert!(
-                window
-                    .find("setting-row-settings.openssh_integration.security.pending_label")
-                    .visible()
-            );
-        })
-        .unwrap();
-        cx.simulate_window_resize(handle, size(px(480.), px(580.)));
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click("settings-categories", cx);
-            window.render_frame(cx);
-            window.click("settings.pages.connections.title", cx);
-            window.render_frame(cx);
-            window.click("settings.navigation.desktop", cx);
-            window.render_frame(cx);
-            assert!(window.find("setting-row-rdp.client").visible());
-            assert!(window.try_find("settings-rail").is_none());
-            let segment = |index: usize| {
-                gpui_kit::ElementId::from((
-                    gpui_kit::ElementId::from("settings-rdp-client"),
-                    format!("item-{index}"),
-                ))
-            };
-            assert_eq!(window.find(segment(0)).selected(), Some(true));
-            window.click(segment(1), cx);
-            window.render_frame(cx);
-            assert_eq!(window.find(segment(1)).selected(), Some(true));
-            assert!(window.find("rdp-browse").visible());
-            window.click(segment(0), cx);
-            window.render_frame(cx);
-            assert!(window.try_find("rdp-browse").is_none());
-        })
-        .unwrap();
+            store.replace(data).unwrap();
+            cx.update_window(handle, |_, window, cx| {
+                cx.set_reduce_motion(true);
+                settings.update(cx, |owner, cx| owner.replace_settings_store(store, cx));
+                window.render_frame(cx);
+                window.click("settings.pages.ai_providers.title", cx);
+                window.render_frame(cx);
+                let filter = settings.read(cx).ai_filter.clone();
+                set_input_value(&filter, "alpha-CHAT", window, cx);
+                window.render_frame(cx);
+                assert!(window.try_find("ai-edit-beta").is_none());
+                window.click("ai-edit-alpha", cx);
+                window.render_frame(cx);
+                assert_eq!(settings.read(cx).ai_editor_id(), Some("alpha"));
+                assert!(window.try_find("ai-toggle-alpha").is_none());
+                window.click("ai-delete", cx);
+                window.render_frame(cx);
+                assert!(window.find("ai-confirm").visible());
+                window.click("ai-provider-popup-cancel", cx);
+                window.render_frame(cx);
+                assert_eq!(settings.read(cx).settings().ai_providers.len(), 2);
+                window.click(("ai-chip", 0usize), cx);
+                window.render_frame(cx);
+                let limit = settings.read(cx).forms().ai_provider_context_window_input;
+                set_input_value(&limit, "128K", window, cx);
+                assert!(settings.read(cx).ai_dirty(cx));
+                set_input_value(&limit, "", window, cx);
+                assert!(!settings.read(cx).ai_dirty(cx));
+                set_input_value(&limit, "1M", window, cx);
+                window.render_frame(cx);
+                window.click(("ai-nav", 2usize), cx);
+                window.render_frame(cx);
+                assert_eq!(settings.read(cx).ai_editor_id(), Some("alpha"));
+                window.click("ai-discard", cx);
+                window.render_frame(cx);
+                assert_eq!(settings.read(cx).ai_editor_id(), Some("beta"));
+                assert!(!settings.read(cx).ai_dirty(cx));
+            })
+            .unwrap();
+            cx.simulate_window_resize(handle, size(px(420.), px(600.)));
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                let body = window.find("settings-content").bounds();
+                assert!(window.find("ai-manual").bounds().right() <= body.right());
+                window.click("ai-back", cx);
+                window.render_frame(cx);
+                assert!(!settings.read(cx).ai_editor_open());
+                assert!(window.find("ai-edit-alpha").visible());
+            })
+            .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
+    fn inline_provider_draft_guards_navigation_and_supports_undo(cx: &mut TestAppContext) {
+        with_settings_window(cx, |cx, handle, settings| {
+            cx.update_window(handle, |_, window, cx| {
+                cx.set_reduce_motion(true);
+                window.render_frame(cx);
+                window.click("settings.pages.ai_providers.title", cx);
+                window.render_frame(cx);
+                window.click("ai-provider-add", cx);
+                window.render_frame(cx);
+                assert!(window.find("ai-connection").visible());
+                assert!(!settings.read(cx).ai_dirty(cx));
+                window.click("ai-cancel", cx);
+                window.render_frame(cx);
+                assert!(!settings.read(cx).ai_editor_open());
+                window.click("ai-provider-add", cx);
+                window.render_frame(cx);
+                window.click("ai-manual", cx);
+                window.render_frame(cx);
+                let input = settings.read(cx).forms().ai_provider_model_input;
+                set_input_value(&input, "alpha,beta", window, cx);
+                window.render_frame(cx);
+                window.click("ai-add-model", cx);
+                window.render_frame(cx);
+                window.click("ai-connection", cx);
+                window.render_frame(cx);
+                window.click(("ai-chip", 0usize), cx);
+                window.render_frame(cx);
+                assert!(window.find("ai-reset-model").visible());
+                window.click(("ai-remove", 1usize), cx);
+                window.render_frame(cx);
+                window.click("ai-confirm", cx);
+                window.render_frame(cx);
+                window.click("ai-undo", cx);
+                window.render_frame(cx);
+                assert!(window.find(("ai-chip", 1usize)).visible());
+                window.click("ai-cancel", cx);
+                window.render_frame(cx);
+                window.click("ai-provider-popup-cancel", cx);
+                window.render_frame(cx);
+                assert!(settings.read(cx).ai_dirty(cx));
+                window.click("settings.pages.connections.title", cx);
+                window.render_frame(cx);
+                assert!(settings.read(cx).ai_editor_open());
+                window.click("ai-discard", cx);
+                window.render_frame(cx);
+                assert!(!settings.read(cx).ai_editor_open());
+                assert_eq!(
+                    window.find("settings.pages.connections.title").selected(),
+                    Some(true)
+                );
+            })
+            .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
+    fn settings_navigation_mounts_real_fields_and_preserves_search_targets(
+        cx: &mut TestAppContext,
+    ) {
+        with_settings_window(cx, |cx, handle, settings| {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                let theme = window
+                    .find("settings.appearance.theme_group.title")
+                    .bounds();
+                let body = window.find("settings-content").bounds();
+                assert!(body.left() > theme.right());
+                assert!(
+                    window
+                        .find("setting-row-settings.appearance.dark_mode.label")
+                        .visible()
+                );
+                window.click("settings.pages.connections.title", cx);
+                window.render_frame(cx);
+                assert!(
+                    window
+                        .find("setting-row-settings.connections.ssh_keepalive_interval.label")
+                        .visible()
+                );
+            })
+            .unwrap();
+            cx.background_executor
+                .advance_clock(Duration::from_millis(350));
+            cx.update_window(handle, |_, window, cx| {
+                window.simulate_next_frame(cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("settings.navigation.ssh").selected(),
+                    Some(true)
+                );
+                let before = settings.read(cx).settings().ssh_keepalive_max;
+                window.click("settings-keepalive-max-inc", cx);
+                assert_eq!(settings.read(cx).settings().ssh_keepalive_max, before + 1);
+                window.click("settings.navigation.ssh", cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("settings.navigation.ssh").focused(), Some(true));
+                window.press("down", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("settings.navigation.hosts").selected(),
+                    Some(true)
+                );
+                window.render_frame(cx);
+                assert!(
+                    window
+                        .find("setting-row-settings.connections.recent_count.label")
+                        .visible()
+                );
+                cx.set_reduce_motion(true);
+                window.click("settings.pages.appearance.title", cx);
+                window.render_frame(cx);
+                window.click("settings.appearance.typography_group.title", cx);
+                window.render_frame(cx);
+                assert!(window.find("settings-interface-font-family").visible());
+                window.click("settings.pages.connections.title", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("settings.navigation.hosts").selected(),
+                    Some(true)
+                );
+                window.click("settings-search", cx);
+                window.input("keepalive", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find(("settings-hit", 0usize)).visible());
+                window.press("enter", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("settings.navigation.ssh").selected(),
+                    Some(true)
+                );
+                for page in PAGES {
+                    window.click(search::page_title(page), cx);
+                    window.render_frame(cx);
+                    assert_eq!(window.find(search::page_title(page)).selected(), Some(true));
+                    let (row_id, control) = match page {
+                        Page::Sync => (
+                            "setting-row-settings.sync.status.state.label",
+                            window.find("settings-sync-state"),
+                        ),
+                        Page::Vault => {
+                            let row = "setting-row-settings.sync.vault.auto_lock_duration.label";
+                            (row, window.within(row).find("input"))
+                        }
+                        _ => continue,
+                    };
+                    let right = window.find(row_id).bounds().right() - px(16.);
+                    assert!(
+                        (right - control.bounds().right()).abs() <= px(1.),
+                        "{page:?}: expected {right:?}, got {:?}",
+                        control.bounds()
+                    );
+                }
+                settings
+                    .read(cx)
+                    .request_settings_destination(SettingsDestination::SshBridgeSecurity);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                assert!(
+                    window
+                        .find("setting-row-settings.openssh_integration.security.pending_label")
+                        .visible()
+                );
+            })
+            .unwrap();
+            cx.simulate_window_resize(handle, size(px(480.), px(580.)));
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("settings-categories", cx);
+                window.render_frame(cx);
+                window.click("settings.pages.connections.title", cx);
+                window.render_frame(cx);
+                window.click("settings.navigation.desktop", cx);
+                window.render_frame(cx);
+                assert!(window.find("setting-row-rdp.client").visible());
+                assert!(window.try_find("settings-rail").is_none());
+                let segment = |index: usize| {
+                    gpui_kit::ElementId::from((
+                        gpui_kit::ElementId::from("settings-rdp-client"),
+                        format!("item-{index}"),
+                    ))
+                };
+                assert_eq!(window.find(segment(0)).selected(), Some(true));
+                window.click(segment(1), cx);
+                window.render_frame(cx);
+                assert_eq!(window.find(segment(1)).selected(), Some(true));
+                assert!(window.find("rdp-browse").visible());
+                window.click(segment(0), cx);
+                window.render_frame(cx);
+                assert!(window.try_find("rdp-browse").is_none());
+            })
+            .unwrap();
+        });
     }
 }

@@ -17,9 +17,9 @@ impl SettingsController {
                     settings.selected_ai_provider_id.clone(),
                 )
             },
-            move |provider_id, window, cx| {
+            move |provider_id, model, cx| {
                 let _ = provider_writer.update(cx, |settings, cx| {
-                    settings.select_ai_provider(provider_id, window, cx);
+                    settings.select_ai_provider(provider_id, model, cx);
                 });
             },
             move |provider_id, effort, cx| {

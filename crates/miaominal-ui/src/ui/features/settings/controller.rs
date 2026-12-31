@@ -11,7 +11,7 @@ use crate::ui::contracts::overlay::OverlayRevisionState;
 use overlays::{SettingsOverlay, SettingsOverlayPresentation};
 
 use super::{AppCommand, CatalogQueryPort};
-use crate::ui::contracts::preferences::ai_provider_kind_chat_supported;
+use crate::ui::contracts::preferences::ai_provider_available;
 use crate::ui::contracts::settings::{ProfileImportCallback, ProfileImportReport};
 use crate::ui::i18n;
 use anyhow::{Result, anyhow};
@@ -38,7 +38,7 @@ use miaominal_services::{
     ProxyPasswordUpdate, ProxyService, SettingsService, SshBridgeService, SyncExecutor,
 };
 use miaominal_settings::{
-    AiProviderKind, AiReasoningEffort, AppLanguage, AppSettings, KeyBinding, LastTabCloseBehavior,
+    AiReasoningEffort, AppLanguage, AppSettings, KeyBinding, LastTabCloseBehavior,
     LocalVaultAutoLockDuration, MonitorHistoryDuration, OpenSshIntegrationMode,
     TerminalKeyBindings, TerminalRightClickBehavior, ThemeId, WebSearchProviderKind,
     WindowCloseBehavior,
@@ -147,13 +147,15 @@ fn apply_open_ssh_integration_mode_change(
     Ok(result)
 }
 
-fn select_ai_provider_setting(settings: &mut AppSettings, provider_id: &str) -> bool {
-    let is_available = settings.ai_providers.iter().any(|provider| {
-        provider.id == provider_id
-            && provider.enabled
-            && ai_provider_kind_chat_supported(provider.kind)
-    });
-    if !is_available {
+fn select_ai_provider_setting(settings: &mut AppSettings, provider_id: &str, model: &str) -> bool {
+    let Some(provider) = settings
+        .ai_providers
+        .iter_mut()
+        .find(|p| p.id == provider_id && ai_provider_available(p))
+    else {
+        return false;
+    };
+    if !provider.select_model(model) {
         return false;
     }
     settings.selected_ai_provider_id = Some(provider_id.to_string());
@@ -197,6 +199,8 @@ fn proxy_management_label(proxy: &ProxyProfile) -> String {
 }
 
 mod ai_providers;
+mod provider_view;
+use ai_providers::{AiEditor, AiPrompt};
 mod local_data_reset;
 mod local_vault;
 mod onboarding_appearance;
@@ -457,9 +461,6 @@ pub(in crate::ui) struct PendingSyncPassphraseClearConfirmPopupState;
 pub(in crate::ui) struct PendingSyncPassphrasePopupState;
 
 #[derive(Debug, Clone, Copy)]
-pub(in crate::ui) struct PendingAiProviderPopupState;
-
-#[derive(Debug, Clone, Copy)]
 pub(in crate::ui) struct PendingWebSearchConfigPopupState;
 
 #[derive(Debug, Clone, Copy)]
@@ -596,9 +597,9 @@ pub(in crate::ui) struct SettingsForms {
     pub(in crate::ui) profile_import_source_select:
         Entity<SelectState<Vec<SelectOption<ImportSourceKind>>>>,
     pub(in crate::ui) sync_provider_select: Entity<SelectState<Vec<SelectOption<SyncProvider>>>>,
-    pub(in crate::ui) ai_provider_select: Entity<SelectState<Vec<SelectOption<String>>>>,
-    pub(in crate::ui) ai_provider_kind_select:
-        Entity<SelectState<Vec<SelectOption<AiProviderKind>>>>,
+    ai_protocol: miaominal_agent::model::WireProtocol,
+    ai_models: Vec<miaominal_settings::AiModelConfig>,
+    ai_editing_model: Option<String>,
     pub(in crate::ui) web_search_kind_select:
         Entity<SelectState<Vec<SelectOption<WebSearchProviderKind>>>>,
     pub(in crate::ui) proxy_management_select: Entity<SelectState<Vec<SelectOption<String>>>>,
@@ -625,7 +626,6 @@ pub(in crate::ui) struct SettingsForms {
     pub(in crate::ui) ai_provider_model_input: Entity<InputState>,
     pub(in crate::ui) ai_provider_base_url_input: Entity<InputState>,
     pub(in crate::ui) ai_provider_api_key_input: Entity<InputState>,
-    pub(in crate::ui) ai_provider_temperature_input: Entity<InputState>,
     pub(in crate::ui) ai_provider_max_tokens_input: Entity<InputState>,
     pub(in crate::ui) ai_provider_context_window_input: Entity<InputState>,
     pub(in crate::ui) web_search_api_key_input: Entity<InputState>,
@@ -717,7 +717,10 @@ pub(in crate::ui) struct SettingsController {
     local_data_reset_confirmation_popup: Option<PendingLocalDataResetConfirmationPopupState>,
     sync_passphrase_clear_confirm_popup: Option<PendingSyncPassphraseClearConfirmPopupState>,
     sync_passphrase_popup: Option<PendingSyncPassphrasePopupState>,
-    ai_provider_popup: Option<PendingAiProviderPopupState>,
+    ai_editor: Option<AiEditor>,
+    ai_prompt: Option<AiPrompt>,
+    pub(super) ai_filter: Entity<InputState>,
+    pub(super) ai_disabled_open: bool,
     web_search_config_popup: Option<PendingWebSearchConfigPopupState>,
     sync_provider_config_popup: Option<PendingSyncProviderConfigPopupState>,
     secret_requests: std::collections::HashMap<&'static str, u64>,
@@ -733,6 +736,7 @@ pub(in crate::ui) struct SettingsController {
     ai_provider_api_key_load_in_progress: Option<String>,
     ai_provider_api_key_load_tasks: std::collections::HashMap<u64, gpui_kit::Task<()>>,
     next_ai_provider_api_key_load_task_id: u64,
+    ai_provider_key_loaded: bool,
     ai_provider_editor_revision: u64,
     local_data_reset_in_progress: bool,
     secret_visibility: SecretVisibilityState,
@@ -866,27 +870,6 @@ impl SettingsController {
         let selected_sync_provider = sync_provider_options
             .iter()
             .position(|provider| *provider.value() == sync_engine.config_store.config.provider)
-            .map(|index| IndexPath::default().row(index));
-        let ai_provider_options = ai_provider_select_options(settings);
-        let selected_ai_provider = settings
-            .selected_ai_provider_id
-            .as_ref()
-            .and_then(|persisted_id| {
-                ai_provider_options
-                    .iter()
-                    .position(|option| option.value() == persisted_id)
-            })
-            .map(|index| IndexPath::default().row(index))
-            .or_else(|| (!ai_provider_options.is_empty()).then(|| IndexPath::default().row(0)));
-        let ai_provider_kind_options = AiProviderKind::all()
-            .iter()
-            .copied()
-            .filter(|kind| ai_provider_kind_chat_supported(*kind))
-            .map(|kind| SelectOption::new(kind, i18n::string(ai_provider_kind_label_key(kind))))
-            .collect::<Vec<_>>();
-        let selected_ai_provider_kind = ai_provider_kind_options
-            .iter()
-            .position(|provider| *provider.value() == AiProviderKind::OpenAi)
             .map(|index| IndexPath::default().row(index));
         let web_search_kind_options = WebSearchProviderKind::all()
             .iter()
@@ -1023,16 +1006,9 @@ impl SettingsController {
             sync_provider_select: cx.new(|cx| {
                 SelectState::new(sync_provider_options, selected_sync_provider, window, cx)
             }),
-            ai_provider_select: cx
-                .new(|cx| SelectState::new(ai_provider_options, selected_ai_provider, window, cx)),
-            ai_provider_kind_select: cx.new(|cx| {
-                SelectState::new(
-                    ai_provider_kind_options,
-                    selected_ai_provider_kind,
-                    window,
-                    cx,
-                )
-            }),
+            ai_protocol: miaominal_agent::model::WireProtocol::OpenAiChat,
+            ai_models: Vec::new(),
+            ai_editing_model: None,
             web_search_kind_select: cx.new(|cx| {
                 SelectState::new(
                     web_search_kind_options,
@@ -1190,7 +1166,7 @@ impl SettingsController {
             ),
             ai_provider_model_input: new_input_state(
                 i18n::string("settings.ai_providers.placeholders.model"),
-                AiProviderKind::OpenAi.default_model(),
+                "",
                 false,
                 window,
                 cx,
@@ -1206,13 +1182,6 @@ impl SettingsController {
                 i18n::string("settings.ai_providers.placeholders.api_key"),
                 "",
                 true,
-                window,
-                cx,
-            ),
-            ai_provider_temperature_input: new_input_state(
-                i18n::string("settings.ai_providers.placeholders.temperature"),
-                "",
-                false,
                 window,
                 cx,
             ),
@@ -1333,10 +1302,6 @@ impl SettingsController {
             (
                 &self.forms.ai_provider_api_key_input,
                 "settings.ai_providers.placeholders.api_key",
-            ),
-            (
-                &self.forms.ai_provider_temperature_input,
-                "settings.ai_providers.placeholders.temperature",
             ),
             (
                 &self.forms.ai_provider_max_tokens_input,
@@ -1744,7 +1709,6 @@ impl SettingsController {
         let open_ssh_integration_mode_select = forms.open_ssh_integration_mode_select.clone();
         let ssh_bridge_security_level_select = forms.ssh_bridge_security_level_select.clone();
         let sync_provider_select = forms.sync_provider_select.clone();
-        let ai_provider_select = forms.ai_provider_select.clone();
         let language_select = forms.language_select.clone();
         let font_family_picker = forms.font_family_picker.clone();
         let terminal_font_family_picker = forms.terminal_font_family_picker.clone();
@@ -1912,14 +1876,6 @@ impl SettingsController {
                     this.select_sync_provider(provider, cx);
                 }
             });
-        let ai_provider_select_subscription =
-            cx.subscribe(&ai_provider_select, |this: &mut Self, _, event, cx| {
-                let SelectEvent::Confirm(selected) = event;
-                let Some(provider_id) = selected.as_ref().map(|item| (*item).clone()) else {
-                    return;
-                };
-                this.persist_selected_ai_provider(provider_id, cx);
-            });
         let language_select_subscription =
             cx.subscribe(&language_select, |this: &mut Self, _, event, cx| {
                 let SelectEvent::Confirm(selected) = event;
@@ -2031,7 +1987,19 @@ impl SettingsController {
             local_data_reset_confirmation_popup: None,
             sync_passphrase_clear_confirm_popup: None,
             sync_passphrase_popup: None,
-            ai_provider_popup: None,
+            ai_editor: None,
+            ai_prompt: None,
+            ai_filter: {
+                let input = new_input_state("", "", false, window, cx);
+                cx.subscribe(&input, |_, _, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify()
+                    }
+                })
+                .detach();
+                input
+            },
+            ai_disabled_open: false,
             web_search_config_popup: None,
             sync_provider_config_popup: None,
             secret_requests: Default::default(),
@@ -2047,6 +2015,7 @@ impl SettingsController {
             ai_provider_api_key_load_in_progress: None,
             ai_provider_api_key_load_tasks: std::collections::HashMap::new(),
             next_ai_provider_api_key_load_task_id: 0,
+            ai_provider_key_loaded: false,
             ai_provider_editor_revision: 0,
             local_data_reset_in_progress: false,
             secret_visibility: SecretVisibilityState::default(),
@@ -2067,7 +2036,6 @@ impl SettingsController {
                 open_ssh_integration_mode_subscription,
                 ssh_bridge_security_level_subscription,
                 sync_provider_select_subscription,
-                ai_provider_select_subscription,
                 language_select_subscription,
                 font_family_subscription,
                 terminal_font_family_subscription,
@@ -2511,33 +2479,39 @@ impl SettingsController {
             .into_any_element()
     }
 
-    fn persist_selected_ai_provider(
-        &mut self,
-        provider_id: String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let mut selected = false;
-        if self.change_preference(cx, |settings| {
-            selected = select_ai_provider_setting(settings, &provider_id);
-        }) {
-            cx.notify();
-        }
-        selected
-    }
-
     pub(in crate::ui) fn select_ai_provider(
         &mut self,
         provider_id: String,
-        window: &mut Window,
+        model: String,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.persist_selected_ai_provider(provider_id.clone(), cx) {
-            return false;
+    ) {
+        if self.change_preference(cx, |settings| {
+            select_ai_provider_setting(settings, &provider_id, &model);
+        }) {
+            cx.notify();
         }
-        self.forms.ai_provider_select.update(cx, |select, cx| {
-            select.set_selected_value(&provider_id, window, cx);
-        });
-        true
+    }
+
+    pub(super) fn set_ai_provider_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.change_preference(cx, |settings| {
+            if let Some(provider) = settings.ai_providers.iter_mut().find(|p| p.id == id) {
+                provider.enabled = enabled;
+            }
+            if !enabled && settings.selected_ai_provider_id.as_deref() == Some(id) {
+                settings.selected_ai_provider_id = settings
+                    .ai_providers
+                    .iter()
+                    .find(|p| ai_provider_available(p))
+                    .map(|p| p.id.clone());
+            }
+        }) {
+            cx.notify();
+        }
     }
 
     pub(in crate::ui) fn set_ai_provider_reasoning_effort(
@@ -3085,33 +3059,6 @@ impl SettingsController {
                     window,
                     cx,
                 );
-            });
-        }
-        if old.ai_providers != settings.ai_providers
-            || old.selected_ai_provider_id != settings.selected_ai_provider_id
-        {
-            let ai_provider_options = ai_provider_select_options(&settings);
-            let selected_ai_provider = settings
-                .selected_ai_provider_id
-                .as_ref()
-                .filter(|selected| {
-                    ai_provider_options
-                        .iter()
-                        .any(|option| option.value() == *selected)
-                })
-                .cloned()
-                .or_else(|| {
-                    ai_provider_options
-                        .first()
-                        .map(|option| option.value().clone())
-                });
-            self.forms.ai_provider_select.update(cx, |select, cx| {
-                select.set_items(ai_provider_options, window, cx);
-                if let Some(selected) = selected_ai_provider.as_ref() {
-                    select.set_selected_value(selected, window, cx);
-                } else {
-                    select.set_selected_index(None, window, cx);
-                }
             });
         }
         if old.web_search.kind != settings.web_search.kind && self.web_search_config_popup.is_none()
@@ -3941,7 +3888,7 @@ impl EventEmitter<AppCommand> for SettingsController {}
 mod tests {
     use super::*;
     use miaominal_core::profile::SessionProfile;
-    use miaominal_settings::{AiProviderConfig, SshBridgeConfig};
+    use miaominal_settings::{AiProviderConfig, AiProviderKind, SshBridgeConfig};
     use miaominal_ssh::SshBridgeEndpoint;
     use miaominal_storage::{BridgeAuditLog, BridgeSecuritySettingsStore, KnownHostsStore};
     use tokio::runtime::Runtime;
@@ -4333,19 +4280,31 @@ mod tests {
             ..AppSettings::default()
         };
 
-        assert!(select_ai_provider_setting(&mut settings, "openai"));
+        assert!(select_ai_provider_setting(
+            &mut settings,
+            "openai",
+            AiProviderKind::OpenAi.default_model()
+        ));
         assert!(set_ai_provider_reasoning_effort_setting(
             &mut settings,
             "openai",
             AiReasoningEffort::Low
         ));
-        assert!(select_ai_provider_setting(&mut settings, "anthropic"));
+        assert!(select_ai_provider_setting(
+            &mut settings,
+            "anthropic",
+            AiProviderKind::Anthropic.default_model()
+        ));
         assert!(set_ai_provider_reasoning_effort_setting(
             &mut settings,
             "anthropic",
             AiReasoningEffort::High
         ));
-        assert!(select_ai_provider_setting(&mut settings, "openai"));
+        assert!(select_ai_provider_setting(
+            &mut settings,
+            "openai",
+            AiProviderKind::OpenAi.default_model()
+        ));
 
         assert_eq!(settings.selected_ai_provider_id.as_deref(), Some("openai"));
         assert_eq!(

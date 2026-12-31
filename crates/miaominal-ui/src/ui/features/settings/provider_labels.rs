@@ -1,34 +1,5 @@
 use super::*;
 
-pub(in crate::ui) fn ai_provider_kind_label_key(kind: AiProviderKind) -> &'static str {
-    match kind {
-        AiProviderKind::Anthropic => "settings.ai_providers.kinds.anthropic",
-        AiProviderKind::ChatGpt => "settings.ai_providers.kinds.chat_gpt",
-        AiProviderKind::Cohere => "settings.ai_providers.kinds.cohere",
-        AiProviderKind::Copilot => "settings.ai_providers.kinds.copilot",
-        AiProviderKind::DeepSeek => "settings.ai_providers.kinds.deepseek",
-        AiProviderKind::Gemini => "settings.ai_providers.kinds.gemini",
-        AiProviderKind::HuggingFace => "settings.ai_providers.kinds.hugging_face",
-        AiProviderKind::Mistral => "settings.ai_providers.kinds.mistral",
-        AiProviderKind::OpenAi => "settings.ai_providers.kinds.open_ai",
-        AiProviderKind::OpenRouter => "settings.ai_providers.kinds.open_router",
-        AiProviderKind::Together => "settings.ai_providers.kinds.together",
-        AiProviderKind::Xai => "settings.ai_providers.kinds.xai",
-        AiProviderKind::Custom => "settings.ai_providers.kinds.custom",
-    }
-}
-
-pub(in crate::ui) fn ai_provider_select_options(
-    settings: &miaominal_settings::AppSettings,
-) -> Vec<SelectOption<String>> {
-    settings
-        .ai_providers
-        .iter()
-        .filter(|provider| provider.enabled && ai_provider_kind_chat_supported(provider.kind))
-        .map(|provider| SelectOption::new(provider.id.clone(), provider.name.clone()))
-        .collect()
-}
-
 pub(in crate::ui) fn web_search_provider_kind_label_key(
     kind: WebSearchProviderKind,
 ) -> &'static str {

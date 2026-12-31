@@ -616,33 +616,81 @@ description = "Jump to the next command prompt in the terminal."
 
 [settings.ai_providers.providers_group]
 title = "Configured providers"
-description = "Model providers available to the AI assistant."
+description = "Add a provider to connect your first model service."
 
 [settings.ai_providers.saved]
-label = "Providers"
-description = "Select a provider to edit it. Delete removes its saved API key as well."
+label = "Custom providers"
+description = "Enable a provider to make its models available in the AI assistant."
+summary = "{protocol} · Models: {count}"
 
 [settings.ai_providers.editor_group]
-title = "Provider settings"
-description = "Add or update a model provider for the AI assistant."
+title = "Model settings"
+description = "Select a model to set its context and output limits."
+
+[settings.ai_providers.ui]
+all = "All providers"
+filter = "Find a provider or model"
+enabled = "Enabled"
+disabled = "Disabled"
+dirty = "Unsaved"
+connection = "Connection"
+name_hint = "Shown in the model picker."
+openai_hint = "Uses the Chat Completions API."
+anthropic_hint = "Uses the Messages API."
+url_hint = "Usually ends in /v1."
+root_hint = "Omit /v1/messages from the URL."
+key_hint = "Optional for local services without authentication."
+show = "Show API key"
+hide = "Hide API key"
+detect = "Detect protocol"
+fetch = "Fetch models"
+pending = "Not available yet"
+manual = "Add manually"
+empty = "Enter one or more model names."
+collapse = "Collapse"
+reset = "Reset"
+vision = "Image input"
+effort = "Reasoning effort"
+low = "Low"
+medium = "Medium"
+high = "High"
+xhigh = "Very high"
+max = "Max"
+prompt = "System prompt"
+prompt_hint = "Per-model names, image input, reasoning levels and system prompts are not available yet."
+pending_models = "Will add {models} on save"
+removed = "Removed {model}"
+undo = "Undo"
+
+[settings.ai_providers.confirm]
+leave = "Save changes?"
+unsaved = "Unsaved changes to “{name}” will be lost if you discard them."
+save_leave = "Save and leave"
+stay = "Keep editing"
+discard = "Discard changes"
+remove = "Remove model?"
+remove_detail = "This will remove “{model}” and its settings. Other models will stay unchanged."
+remove_action = "Remove"
+delete = "Delete provider"
+delete_detail = "This will permanently delete “{name}”, its saved key and the settings for {count} model(s)."
+delete_action = "Delete provider"
 
 [settings.ai_providers.kind]
-label = "Provider"
+label = "API protocol"
+openai = "OpenAI Chat"
+anthropic = "Anthropic Messages"
 
 [settings.ai_providers.name]
 label = "Display name"
 
 [settings.ai_providers.model]
-label = "Default model"
+label = "Models"
 
 [settings.ai_providers.base_url]
 label = "Base URL"
 
 [settings.ai_providers.api_key]
 label = "API key"
-
-[settings.ai_providers.temperature]
-label = "Temperature"
 
 [settings.ai_providers.max_tokens]
 label = "Max tokens"
@@ -651,40 +699,26 @@ label = "Max tokens"
 label = "Context window"
 
 [settings.ai_providers.actions]
-save = "Save provider"
-delete = "Delete"
+add = "Add provider"
+edit = "Edit {provider}"
+add_model = "Add"
+edit_model = "Edit model limits"
+remove_model = "Remove {model}"
+save = "Save"
+delete = "Delete provider"
 test_connection = "Test connection"
 
 [settings.ai_providers.test_connection]
-succeeded = "Connection succeeded ({ms} ms)."
-failed = "Connection failed: {error}"
-
-[settings.ai_providers.kinds]
-anthropic = "Anthropic"
-chat_gpt = "ChatGPT"
-cohere = "Cohere"
-copilot = "Copilot"
-deepseek = "DeepSeek"
-gemini = "Gemini"
-hugging_face = "Hugging Face"
-mistral = "Mistral"
-open_ai = "OpenAI"
-open_router = "OpenRouter"
-together = "Together AI"
-xai = "xAI"
-custom = "Custom"
+succeeded = "Connected to {model} ({ms} ms)"
+failed = "Could not connect to {model}: {error}"
 
 [settings.ai_providers.placeholders]
 name = "Provider name"
-model = "Default model"
+model = "Model names separated by commas"
 base_url = "https://api.example.com/v1"
 api_key = "API key"
-temperature = "0.7"
-max_tokens = "4096"
-context_window = "128000"
-
-[settings.ai_providers.status]
-kind_selected = "Provider kind: {kind}"
+max_tokens = "Auto"
+context_window = "Auto"
 
 [settings.ai_providers.notifications]
 saved_title = "AI provider saved"
@@ -693,11 +727,11 @@ deleted_title = "AI provider deleted"
 deleted_message = "Deleted AI provider and cleared its saved API key."
 
 [settings.ai_providers.validation]
+model_required = "Add at least one model."
 name_required = "Display name is required."
 base_url_required = "Base URL is required for custom providers."
-base_url_invalid = "Base URL must start with http:// or https://."
+base_url_invalid = "Enter an HTTP or HTTPS base URL without credentials, query parameters or fragments."
 api_key_required = "API key is required."
-temperature_range = "Temperature must be between {min} and {max}."
 max_tokens_range = "Max tokens must be at least {min}."
 context_window_range = "Context window must be at least {min}."
 

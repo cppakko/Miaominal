@@ -3,9 +3,9 @@
 //! Settings owns preference persistence. Shell supplies a weak Settings adapter
 //! when it wires Agent; consumers retain no Settings controller or form handles.
 
-use gpui_kit::{App, Window};
+use gpui_kit::App;
 use miaominal_core::profile::RdpOpenMode;
-use miaominal_settings::{AiProviderConfig, AiProviderKind, AiReasoningEffort};
+use miaominal_settings::{AiProviderConfig, AiReasoningEffort};
 use std::rc::Rc;
 
 /// An explicit embedded preference must surface an error on external-only builds.
@@ -48,11 +48,12 @@ impl AgentPreferencesSnapshot {
         }
     }
 
-    pub(in crate::ui) fn providers(&self) -> &[AiProviderConfig] {
-        &self.providers
+    pub(in crate::ui) fn providers(&self) -> impl Iterator<Item = &AiProviderConfig> {
+        self.providers.iter().filter(|p| ai_provider_available(p))
     }
-    pub(in crate::ui) fn selected_provider_id(&self) -> Option<&str> {
-        self.selected_provider_id.as_deref()
+
+    pub(in crate::ui) fn selected_provider(&self) -> Option<&AiProviderConfig> {
+        selected_chat_provider(&self.providers, self.selected_provider_id.as_deref())
     }
 }
 
@@ -63,23 +64,52 @@ pub(in crate::ui) enum SftpBrowserSide {
 }
 
 type ReadPreferences = dyn Fn(&App) -> AgentPreferencesSnapshot;
-type SelectProvider = dyn Fn(String, &mut Window, &mut App);
+type SelectProvider = dyn Fn(String, String, &mut App);
 type SetReasoningEffort = dyn Fn(&str, AiReasoningEffort, &mut App);
 
-pub(in crate::ui) const fn ai_provider_kind_chat_supported(kind: AiProviderKind) -> bool {
-    matches!(
-        kind,
-        AiProviderKind::Anthropic
-            | AiProviderKind::Cohere
-            | AiProviderKind::DeepSeek
-            | AiProviderKind::Gemini
-            | AiProviderKind::HuggingFace
-            | AiProviderKind::Mistral
-            | AiProviderKind::OpenAi
-            | AiProviderKind::OpenRouter
-            | AiProviderKind::Together
-            | AiProviderKind::Xai
-    )
+pub(in crate::ui) fn ai_provider_available(provider: &AiProviderConfig) -> bool {
+    let preset = miaominal_agent::model::provider_preset(provider.kind);
+    provider.enabled
+        && preset.supported
+        && !provider.model.trim().is_empty()
+        && (!provider.base_url.trim().is_empty() || !preset.default_base_url.is_empty())
+}
+
+pub(in crate::ui) fn selected_chat_provider<'a>(
+    providers: &'a [AiProviderConfig],
+    selected: Option<&str>,
+) -> Option<&'a AiProviderConfig> {
+    let mut available = providers.iter().filter(|p| ai_provider_available(p));
+    available
+        .clone()
+        .find(|p| Some(p.id.as_str()) == selected)
+        .or_else(|| available.next())
+}
+
+#[test]
+fn provider_selection_skips_disabled_and_incomplete_entries() {
+    use miaominal_settings::AiProviderKind;
+    let mut local = AiProviderConfig::new(AiProviderKind::Custom);
+    local.base_url = "http://localhost:8888".into();
+    let mut disabled = AiProviderConfig::new(AiProviderKind::OpenAi);
+    disabled.enabled = false;
+    let available = AiProviderConfig::new(AiProviderKind::Anthropic);
+    let mut providers = [disabled, local, available];
+    let selected = providers[1].id.clone();
+    assert_eq!(
+        selected_chat_provider(&providers, Some(&selected)),
+        Some(&providers[2])
+    );
+    providers[1].model = "local".into();
+    assert_eq!(
+        selected_chat_provider(&providers, Some(&selected)),
+        Some(&providers[1])
+    );
+    providers[1].enabled = false;
+    assert_eq!(
+        selected_chat_provider(&providers, Some(&selected)),
+        Some(&providers[2])
+    );
 }
 
 #[derive(Clone)]
@@ -92,7 +122,7 @@ pub(in crate::ui) struct AgentPreferencesPort {
 impl AgentPreferencesPort {
     pub(in crate::ui) fn new(
         read: impl Fn(&App) -> AgentPreferencesSnapshot + 'static,
-        select_provider: impl Fn(String, &mut Window, &mut App) + 'static,
+        select_provider: impl Fn(String, String, &mut App) + 'static,
         set_reasoning_effort: impl Fn(&str, AiReasoningEffort, &mut App) + 'static,
     ) -> Self {
         Self {
@@ -106,13 +136,8 @@ impl AgentPreferencesPort {
         (self.read)(cx)
     }
 
-    pub(in crate::ui) fn select_provider(
-        &self,
-        provider_id: String,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        (self.select_provider)(provider_id, window, cx);
+    pub(in crate::ui) fn select_provider(&self, provider_id: String, model: String, cx: &mut App) {
+        (self.select_provider)(provider_id, model, cx);
     }
 
     pub(in crate::ui) fn set_reasoning_effort(
