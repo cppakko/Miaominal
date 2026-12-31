@@ -241,6 +241,10 @@ impl Button {
         self.inner = self.inner.toggled(value);
         self
     }
+    pub(crate) fn aria_expanded(mut self, value: bool) -> Self {
+        self.inner = self.inner.aria_expanded(value);
+        self
+    }
     pub(crate) fn aria_selected(mut self, value: bool) -> Self {
         self.inner = self.inner.aria_selected(value);
         self

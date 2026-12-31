@@ -12,7 +12,7 @@ struct SearchGroup {
     items: &'static [&'static str],
 }
 
-// Group order mirrors each settings page; destinations resolve through named IDs.
+// Navigation and search resolve through stable IDs, independently of presentation order.
 const GROUPS: &[SearchGroup] = &[
     SearchGroup {
         page: SettingsPageId::Appearance,
@@ -105,7 +105,11 @@ const GROUPS: &[SearchGroup] = &[
         page: SettingsPageId::Connections,
         group: SettingsGroupId::Vnc,
         title: "vnc.title",
-        items: &["vnc.actual_default", "vnc.read_only_default"],
+        items: &[
+            "vnc.actual_default",
+            "vnc.read_only_default",
+            "rdp.desktop.shortcuts",
+        ],
     },
     SearchGroup {
         page: SettingsPageId::OpenSshIntegration,
@@ -157,6 +161,8 @@ const GROUPS: &[SearchGroup] = &[
             "settings.key_bindings.slots.copy.label",
             "settings.key_bindings.slots.paste.label",
             "settings.key_bindings.slots.search.label",
+            "settings.key_bindings.slots.prev_command.label",
+            "settings.key_bindings.slots.next_command.label",
             "settings.key_bindings.slots.split_right.label",
             "settings.key_bindings.slots.split_down.label",
             "settings.key_bindings.slots.close_pane.label",
@@ -251,7 +257,7 @@ const GROUPS: &[SearchGroup] = &[
         page: SettingsPageId::About,
         group: SettingsGroupId::Licenses,
         title: "settings.about.licenses.title",
-        items: &[],
+        items: &["settings.about.licenses.third_party"],
     },
     SearchGroup {
         page: SettingsPageId::About,
@@ -273,7 +279,7 @@ const GROUPS: &[SearchGroup] = &[
     },
 ];
 
-fn page_title(page: SettingsPageId) -> &'static str {
+pub(super) fn page_title(page: SettingsPageId) -> &'static str {
     match page {
         SettingsPageId::Appearance => "settings.pages.appearance.title",
         SettingsPageId::Connections => "settings.pages.connections.title",
@@ -286,12 +292,12 @@ fn page_title(page: SettingsPageId) -> &'static str {
     }
 }
 
-pub(super) fn groups_for_page(page: SettingsPageId) -> Vec<SettingsGroupId> {
+pub(super) fn group_title(id: SettingsGroupId) -> &'static str {
     GROUPS
         .iter()
-        .filter(|group| group.page == page)
-        .map(|group| group.group)
-        .collect()
+        .find(|g| g.group == id)
+        .expect("registered settings group")
+        .title
 }
 
 pub(super) fn search_destination(id: &str) -> Option<(SettingsPageId, SettingsGroupId)> {

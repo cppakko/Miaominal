@@ -1106,7 +1106,7 @@ fn security_step(
         .into_any_element()
 }
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ui::contracts::catalog::CatalogReader;
     use crate::ui::contracts::proxies::{ProxyCommitOperation, ProxyCommitter};
@@ -1175,7 +1175,7 @@ mod tests {
         }
     }
 
-    struct EmptyCatalog;
+    pub(in crate::ui::features::settings) struct EmptyCatalog;
     impl CatalogReader for EmptyCatalog {
         fn profiles(&self) -> Vec<SessionProfile> {
             Vec::new()
@@ -1225,7 +1225,7 @@ mod tests {
         }
     }
 
-    fn onboarding_test_settings_args(
+    pub(in crate::ui::features::settings) fn test_settings_args(
         root: &std::path::Path,
         runtime: &tokio::runtime::Runtime,
         settings_store: SettingsStore,
@@ -1523,7 +1523,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let settings_path = directory.path().join("settings.toml");
         let store = SettingsStore::load_with_path(settings_path).unwrap();
-        let args = onboarding_test_settings_args(
+        let args = test_settings_args(
             directory.path(),
             &runtime,
             store,

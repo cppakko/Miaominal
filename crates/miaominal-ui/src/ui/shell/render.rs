@@ -869,6 +869,7 @@ impl AppView {
                     settings,
                     settings_instance_generation,
                     destination,
+                    layout,
                     window,
                     cx,
                 )

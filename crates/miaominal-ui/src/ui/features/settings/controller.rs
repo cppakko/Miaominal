@@ -306,7 +306,7 @@ pub(in crate::ui) enum KeyBindingSlot {
 }
 
 impl KeyBindingSlot {
-    fn label_key(self) -> &'static str {
+    pub(super) fn label_key(self) -> &'static str {
         match self {
             Self::NextTab => "settings.key_bindings.slots.next_tab.label",
             Self::CloseTab => "settings.key_bindings.slots.close_tab.label",
@@ -585,10 +585,7 @@ pub(in crate::ui) struct SettingsForms {
         Entity<SelectState<Vec<SelectOption<MonitorHistoryDuration>>>>,
     pub(in crate::ui) terminal_color_scheme_select:
         Entity<SelectState<Vec<SelectOption<miaominal_settings::TerminalColorScheme>>>>,
-    pub(in crate::ui) terminal_cursor_style_select:
-        Entity<SelectState<Vec<SelectOption<miaominal_settings::TerminalCursorStyle>>>>,
     pub(in crate::ui) ssh_keepalive_interval_select: Entity<SelectState<Vec<SelectOption<u64>>>>,
-    pub(in crate::ui) ssh_keepalive_max_select: Entity<SelectState<Vec<SelectOption<u32>>>>,
     pub(in crate::ui) ssh_connect_timeout_select: Entity<SelectState<Vec<SelectOption<u64>>>>,
     pub(in crate::ui) terminal_right_click_behavior_select:
         Entity<SelectState<Vec<SelectOption<TerminalRightClickBehavior>>>>,
@@ -816,20 +813,10 @@ impl SettingsController {
             .iter()
             .position(|option| *option.value() == settings.terminal_color_scheme)
             .map(|index| IndexPath::default().row(index));
-        let terminal_cursor_style_options = terminal_cursor_style_select_options();
-        let selected_terminal_cursor_style = terminal_cursor_style_options
-            .iter()
-            .position(|option| *option.value() == settings.terminal_cursor_style)
-            .map(|index| IndexPath::default().row(index));
         let ssh_keepalive_interval_options = ssh_keepalive_interval_select_options();
         let selected_ssh_keepalive_interval = ssh_keepalive_interval_options
             .iter()
             .position(|option| *option.value() == settings.ssh_keepalive_interval_secs)
-            .map(|index| IndexPath::default().row(index));
-        let ssh_keepalive_max_options = ssh_keepalive_max_select_options();
-        let selected_ssh_keepalive_max = ssh_keepalive_max_options
-            .iter()
-            .position(|option| *option.value() == settings.ssh_keepalive_max)
             .map(|index| IndexPath::default().row(index));
         let ssh_connect_timeout_options = ssh_connect_timeout_select_options();
         let selected_ssh_connect_timeout = ssh_connect_timeout_options
@@ -985,26 +972,10 @@ impl SettingsController {
                     cx,
                 )
             }),
-            terminal_cursor_style_select: cx.new(|cx| {
-                SelectState::new(
-                    terminal_cursor_style_options,
-                    selected_terminal_cursor_style,
-                    window,
-                    cx,
-                )
-            }),
             ssh_keepalive_interval_select: cx.new(|cx| {
                 SelectState::new(
                     ssh_keepalive_interval_options,
                     selected_ssh_keepalive_interval,
-                    window,
-                    cx,
-                )
-            }),
-            ssh_keepalive_max_select: cx.new(|cx| {
-                SelectState::new(
-                    ssh_keepalive_max_options,
-                    selected_ssh_keepalive_max,
                     window,
                     cx,
                 )
@@ -1433,22 +1404,10 @@ impl SettingsController {
                 select.set_selected_value(&settings.terminal_color_scheme, window, cx);
             });
         self.forms
-            .terminal_cursor_style_select
-            .update(cx, |select, cx| {
-                select.set_items(terminal_cursor_style_select_options(), window, cx);
-                select.set_selected_value(&settings.terminal_cursor_style, window, cx);
-            });
-        self.forms
             .ssh_keepalive_interval_select
             .update(cx, |select, cx| {
                 select.set_items(ssh_keepalive_interval_select_options(), window, cx);
                 select.set_selected_value(&settings.ssh_keepalive_interval_secs, window, cx);
-            });
-        self.forms
-            .ssh_keepalive_max_select
-            .update(cx, |select, cx| {
-                select.set_items(ssh_keepalive_max_select_options(), window, cx);
-                select.set_selected_value(&settings.ssh_keepalive_max, window, cx);
             });
         self.forms
             .ssh_connect_timeout_select
@@ -1778,9 +1737,7 @@ impl SettingsController {
             forms.local_vault_auto_lock_duration_select.clone();
         let monitor_history_select = forms.monitor_history_select.clone();
         let terminal_color_scheme_select = forms.terminal_color_scheme_select.clone();
-        let terminal_cursor_style_select = forms.terminal_cursor_style_select.clone();
         let ssh_keepalive_interval_select = forms.ssh_keepalive_interval_select.clone();
-        let ssh_keepalive_max_select = forms.ssh_keepalive_max_select.clone();
         let ssh_connect_timeout_select = forms.ssh_connect_timeout_select.clone();
         let terminal_right_click_behavior_select =
             forms.terminal_right_click_behavior_select.clone();
@@ -1889,30 +1846,12 @@ impl SettingsController {
                 }
             },
         );
-        let terminal_cursor_style_subscription = cx.subscribe(
-            &terminal_cursor_style_select,
-            |this: &mut Self, _, event, cx| {
-                let SelectEvent::Confirm(selected) = event;
-                if let Some(style) = selected.as_ref().copied() {
-                    this.set_terminal_cursor_style(style, cx);
-                }
-            },
-        );
         let ssh_keepalive_interval_subscription = cx.subscribe(
             &ssh_keepalive_interval_select,
             |this: &mut Self, _, event, cx| {
                 let SelectEvent::Confirm(selected) = event;
                 if let Some(secs) = selected.as_ref().copied() {
                     this.set_ssh_keepalive_interval_secs(secs, cx);
-                }
-            },
-        );
-        let ssh_keepalive_max_subscription = cx.subscribe(
-            &ssh_keepalive_max_select,
-            |this: &mut Self, _, event, cx| {
-                let SelectEvent::Confirm(selected) = event;
-                if let Some(count) = selected.as_ref().copied() {
-                    this.set_ssh_keepalive_max(count, cx);
                 }
             },
         );
@@ -2122,9 +2061,7 @@ impl SettingsController {
                 local_vault_auto_lock_duration_subscription,
                 monitor_history_subscription,
                 terminal_color_scheme_subscription,
-                terminal_cursor_style_subscription,
                 ssh_keepalive_interval_subscription,
-                ssh_keepalive_max_subscription,
                 ssh_connect_timeout_subscription,
                 terminal_right_click_behavior_subscription,
                 open_ssh_integration_mode_subscription,
@@ -3107,25 +3044,11 @@ impl SettingsController {
                     select.set_selected_value(&settings.terminal_color_scheme, window, cx);
                 });
         }
-        if old.terminal_cursor_style != settings.terminal_cursor_style {
-            self.forms
-                .terminal_cursor_style_select
-                .update(cx, |select, cx| {
-                    select.set_selected_value(&settings.terminal_cursor_style, window, cx);
-                });
-        }
         if old.ssh_keepalive_interval_secs != settings.ssh_keepalive_interval_secs {
             self.forms
                 .ssh_keepalive_interval_select
                 .update(cx, |select, cx| {
                     select.set_selected_value(&settings.ssh_keepalive_interval_secs, window, cx);
-                });
-        }
-        if old.ssh_keepalive_max != settings.ssh_keepalive_max {
-            self.forms
-                .ssh_keepalive_max_select
-                .update(cx, |select, cx| {
-                    select.set_selected_value(&settings.ssh_keepalive_max, window, cx);
                 });
         }
         if old.ssh_connect_timeout_secs != settings.ssh_connect_timeout_secs {
@@ -3661,7 +3584,9 @@ pub(super) fn terminal_color_scheme_select_options()
         .collect()
 }
 
-fn terminal_cursor_style_label(style: miaominal_settings::TerminalCursorStyle) -> String {
+pub(super) fn terminal_cursor_style_label(
+    style: miaominal_settings::TerminalCursorStyle,
+) -> String {
     match style {
         miaominal_settings::TerminalCursorStyle::Block => {
             i18n::string("settings.appearance.terminal_cursor_styles.block")
@@ -3673,15 +3598,6 @@ fn terminal_cursor_style_label(style: miaominal_settings::TerminalCursorStyle) -
             i18n::string("settings.appearance.terminal_cursor_styles.underline")
         }
     }
-}
-
-pub(super) fn terminal_cursor_style_select_options()
--> Vec<SelectOption<miaominal_settings::TerminalCursorStyle>> {
-    miaominal_settings::TerminalCursorStyle::ALL
-        .iter()
-        .copied()
-        .map(|style| SelectOption::new(style, terminal_cursor_style_label(style)))
-        .collect()
 }
 
 pub(super) fn ssh_keepalive_interval_select_options() -> Vec<SelectOption<u64>> {
@@ -3698,13 +3614,6 @@ pub(super) fn ssh_keepalive_interval_select_options() -> Vec<SelectOption<u64>> 
             };
             SelectOption::new(secs, label)
         })
-        .collect()
-}
-
-pub(super) fn ssh_keepalive_max_select_options() -> Vec<SelectOption<u32>> {
-    [1u32, 3, 5, 10]
-        .into_iter()
-        .map(|count| SelectOption::new(count, count.to_string()))
         .collect()
 }
 

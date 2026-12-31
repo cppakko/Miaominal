@@ -4,6 +4,20 @@ activation_failed = "Another Miaominal instance is using this data directory, bu
 startup_failed_title = "Miaominal could not start"
 startup_failed = "Single-instance coordination could not be initialized.\n\n{error}"
 
+[settings.navigation]
+attempts = "{count}"
+search = "Search settings"
+results = "Search results"
+empty = "No matching settings"
+categories = "Settings categories"
+ssh = "SSH & monitoring"
+hosts = "Hosts & tabs"
+desktop = "Remote desktop"
+import = "Proxies & import"
+terminal = "Terminal"
+interface_text = "Interface text"
+terminal_text = "Terminal text"
+
 [settings.pages.appearance]
 title = "Appearance"
 description = "Configure fonts, layout, and themes for the terminal and application interface."

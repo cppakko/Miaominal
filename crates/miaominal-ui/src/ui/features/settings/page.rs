@@ -5,24 +5,22 @@ use crate::ui::components::{
     md3_spinner, md3_switch,
 };
 use crate::ui::i18n;
-use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Size,
-    group_box::GroupBoxVariant,
-    select::SelectItem as _,
-    setting::{
-        RenderOptions, SelectIndex, SettingField, SettingFieldElement, SettingGroup, SettingItem,
-        SettingPage, Settings, SettingsState,
-    },
-};
-use gpui_kit::{Axis, KeyDownEvent};
+use gpui_kit::KeyDownEvent;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Size, select::SelectItem as _};
+
+mod navigation;
+mod view;
 use miaominal_core::ssh_bridge_security::{
     BridgePeerIdentity, BridgePendingPhase, BridgeProcessCaptureStatus, BridgeSecurityLevel,
 };
 use miaominal_settings::{self, KeyBinding, OpenSshIntegrationMode, ThemeId};
 use miaominal_ssh::SshBridgeStatus;
 use miaominal_sync::SyncProvider;
+pub(super) use view::Field;
+pub(in crate::ui) use view::render_settings_page;
+use view::{SettingGroup, SettingItem};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SettingsPageId {
     Appearance,
     Connections,
@@ -34,7 +32,7 @@ pub(super) enum SettingsPageId {
     About,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SettingsGroupId {
     Language,
     Typography,
@@ -78,345 +76,161 @@ fn switch_setting(
 ) -> SettingItem {
     let title = SharedString::from(i18n::string(label));
     let controller = controller.clone();
-    SettingItem::new(
-        title.clone(),
-        SettingField::render(move |options, _, cx| {
-            let controller = controller.clone();
-            md3_switch(label)
-                .accessibility_label(title.clone())
-                .checked(value(controller.read(cx)))
-                .disabled(options.is_disabled())
-                .on_click(move |checked, _, cx| {
-                    controller.update(cx, |this, cx| set_value(this, *checked, cx));
-                })
-        }),
-    )
-}
-
-struct NamedSettingPage {
-    id: SettingsPageId,
-    group_ids: Vec<SettingsGroupId>,
-    page: SettingPage,
-}
-
-impl NamedSettingPage {
-    fn new(id: SettingsPageId, page: SettingPage) -> Self {
-        Self {
-            id,
-            group_ids: super::search::groups_for_page(id),
-            page,
-        }
-    }
-}
-
-macro_rules! named_setting_groups {
-    ($( $id:expr => $group:expr ),+ $(,)?) => {{
-        let mut ids = Vec::new();
-        let mut groups = Vec::new();
-        $(
-            ids.push($id);
-            groups.push($group);
-        )+
-        (ids, groups)
-    }};
-}
-
-fn settings_destination_index(
-    pages: &[NamedSettingPage],
-    destination: SettingsDestination,
-) -> Option<SelectIndex> {
-    let (page_id, group_id) = match destination {
-        SettingsDestination::SshBridgeSecurity => (
-            SettingsPageId::OpenSshIntegration,
-            SettingsGroupId::SshBridgeSecurityPending,
-        ),
-        SettingsDestination::SearchItem(id) => super::search::search_destination(id)?,
-        SettingsDestination::Sync => {
-            let page_ix = pages
-                .iter()
-                .position(|page| page.id == SettingsPageId::Sync)?;
-            return Some(SelectIndex {
-                page_ix,
-                group_ix: None,
-            });
-        }
-    };
-    let page_ix = pages.iter().position(|page| page.id == page_id)?;
-    let group_ix = pages[page_ix]
-        .group_ids
-        .iter()
-        .position(|group| *group == group_id)?;
-    Some(SelectIndex {
-        page_ix,
-        group_ix: Some(group_ix),
+    SettingItem::custom(label, move |_, cx| {
+        let controller = controller.clone();
+        md3_switch(label)
+            .accessibility_label(title.clone())
+            .checked(value(controller.read(cx)))
+            .on_click(move |checked, _, cx| {
+                controller.update(cx, |this, cx| set_value(this, *checked, cx));
+            })
     })
 }
 
-pub(in crate::ui) fn render_settings_page(
-    settings: Entity<SettingsController>,
-    settings_instance_generation: u64,
-    destination: Option<SettingsDestination>,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui_kit::AnyElement {
-    let mut initial_pages = None;
-    let settings_id = format!("app-settings-{settings_instance_generation}");
-    // Blend the built-in settings sidebar into the shell canvas: drop its own
-    // panel background and right border so it reads as a continuation of the
-    // navigation rail instead of a separate block.
-    let sidebar_style = gpui_kit::StyleRefinement::default()
-        .bg(gpui_kit::transparent_black())
-        .border_0();
-    let header_style = gpui_kit::StyleRefinement::default().pt_2().pb_1();
-    let state = window.use_keyed_state(settings_id.clone(), cx, |window, cx| {
-        let mut state = SettingsState::new(window, cx);
-        if let Some(destination) = destination {
-            let pages = setting_pages(settings.clone(), PageMotion(1.));
-            if let Some(selection) = settings_destination_index(&pages, destination) {
-                state.set_selected_index(selection, cx);
-            }
-            initial_pages = Some(pages);
-        }
-        state
-    });
-    let page = state.read(cx).selected_index().page_ix;
-    let motion = PageMotion(crate::ui::components::ContentMotion::progress(
-        ("settings-page", settings_instance_generation),
-        page,
-        window,
-        cx,
-    ));
-    let pages = initial_pages.unwrap_or_else(|| setting_pages(settings, motion));
-    let settings = Settings::new(settings_id)
-        .state(&state)
-        .with_size(Size::Large)
-        .with_group_variant(GroupBoxVariant::Outline)
-        .sidebar_width(px(220.0))
-        .sidebar_style(&sidebar_style)
-        .header_style(&header_style);
-    settings
-        .pages(pages.into_iter().map(|page| {
-            page.page
-                .header_style(&motion.style(gpui_kit::StyleRefinement::default()))
-        }))
-        .into_any_element()
-}
-
-// Keep the sidebar, its search field and the scroll state stationary. Only a
-// page selection changes this timeline, not group selection while scrolling.
-#[derive(Clone, Copy)]
-struct PageMotion(f32);
-
-impl PageMotion {
-    fn style<T: Styled>(self, element: T) -> T {
-        element
-            .relative()
-            .top(px(8. * (1. - self.0)))
-            .opacity(0.24 + 0.76 * self.0)
-    }
-
-    fn groups(self, groups: Vec<SettingGroup>) -> impl Iterator<Item = SettingGroup> {
-        groups.into_iter().map(move |group| self.style(group))
+fn groups_for(page: SettingsPageId, settings: Entity<SettingsController>) -> Vec<SettingGroup> {
+    match page {
+        SettingsPageId::Appearance => appearance_page(settings),
+        SettingsPageId::Connections => connections_page(settings),
+        SettingsPageId::OpenSshIntegration => openssh_page(settings),
+        SettingsPageId::KeyBindings => key_bindings_page(settings),
+        SettingsPageId::AiProviders => ai_providers_page(settings),
+        SettingsPageId::Sync => sync_groups(settings),
+        SettingsPageId::Vault => vec![sync_vault_group(settings)],
+        SettingsPageId::About => about_page(settings),
     }
 }
 
-fn setting_pages(
-    settings: Entity<SettingsController>,
-    motion: PageMotion,
-) -> Vec<NamedSettingPage> {
-    vec![
-        NamedSettingPage::new(
-            SettingsPageId::Appearance,
-            appearance_page(settings.clone(), motion),
-        ),
-        connections_page(settings.clone(), motion),
-        openssh_page(settings.clone(), motion),
-        NamedSettingPage::new(
-            SettingsPageId::KeyBindings,
-            key_bindings_page(settings.clone(), motion),
-        ),
-        NamedSettingPage::new(
-            SettingsPageId::AiProviders,
-            ai_providers_page(settings.clone(), motion),
-        ),
-        NamedSettingPage::new(SettingsPageId::Sync, sync_page(settings.clone(), motion)),
-        NamedSettingPage::new(SettingsPageId::Vault, vault_page(settings.clone(), motion)),
-        NamedSettingPage::new(SettingsPageId::About, about_page(settings, motion)),
-    ]
-}
-
-fn appearance_page(entity: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
+fn appearance_page(entity: Entity<SettingsController>) -> Vec<SettingGroup> {
     let default_font_family = miaominal_settings::default_font_family();
     let font_size_min = format!("{:.1}", miaominal_settings::FONT_SIZE_MIN);
     let font_size_max = format!("{:.1}", miaominal_settings::FONT_SIZE_MAX);
     let line_height_min = format!("{:.1}", miaominal_settings::LINE_HEIGHT_MIN);
     let line_height_max = format!("{:.1}", miaominal_settings::LINE_HEIGHT_MAX);
 
-    SettingPage::new(i18n::string("settings.pages.appearance.title"))
-        .description(i18n::string("settings.pages.appearance.description"))
-        .default_open(true)
-        .resettable(false)
-        .groups(motion.groups(vec![
-            SettingGroup::new()
-                .title(i18n::string("settings.appearance.language_group.title"))
+    vec![
+        SettingGroup::new(SettingsGroupId::Language)
+            .description(i18n::string(
+                "settings.appearance.language_group.description",
+            ))
+            .item(
+                SettingItem::new(
+                    "settings.appearance.language.label",
+                    AppLanguageField::new(entity.clone()),
+                )
+                .description(i18n::string("settings.appearance.language.description")),
+            ),
+        SettingGroup::new(SettingsGroupId::Typography)
+            .description(i18n::string(
+                "settings.appearance.typography_group.description",
+            ))
+            .items(vec![
+                SettingItem::new(
+                    "settings.appearance.font_family.label",
+                    FontFamilyField::new(entity.clone()),
+                )
+                .stacked()
+                .description(i18n::string_args(
+                    "settings.appearance.font_family.description",
+                    &[(
+                        "font",
+                        &i18n::string("settings.appearance.font_picker.system"),
+                    )],
+                )),
+                SettingItem::new(
+                    "settings.appearance.terminal_font_family.label",
+                    TerminalFontFamilyField::new(entity.clone()),
+                )
+                .stacked()
+                .description(i18n::string_args(
+                    "settings.appearance.terminal_font_family.description",
+                    &[("font", &default_font_family)],
+                )),
+                SettingItem::new(
+                    "settings.appearance.font_fallbacks.label",
+                    FontFallbacksField::new(entity.clone()),
+                )
+                .stacked()
                 .description(i18n::string(
-                    "settings.appearance.language_group.description",
-                ))
-                .item(
-                    SettingItem::new(
-                        i18n::string("settings.appearance.language.label"),
-                        SettingField::element(AppLanguageField::new(entity.clone())),
-                    )
-                    .description(i18n::string("settings.appearance.language.description")),
-                ),
-            SettingGroup::new()
-                .title(i18n::string("settings.appearance.typography_group.title"))
+                    "settings.appearance.font_fallbacks.description",
+                )),
+                SettingItem::new(
+                    "settings.appearance.interface_font_size.label",
+                    Stepper::Interface(entity.clone()),
+                )
+                .description(i18n::string_args(
+                    "settings.appearance.interface_font_size.description",
+                    &[("min", &font_size_min), ("max", &font_size_max)],
+                )),
+                SettingItem::new(
+                    "settings.appearance.terminal_font_size.label",
+                    Stepper::Terminal(entity.clone()),
+                )
+                .description(i18n::string_args(
+                    "settings.appearance.terminal_font_size.description",
+                    &[("min", &font_size_min), ("max", &font_size_max)],
+                )),
+                SettingItem::new(
+                    "settings.appearance.line_height.label",
+                    Stepper::Line(entity.clone()),
+                )
+                .description(i18n::string_args(
+                    "settings.appearance.line_height.description",
+                    &[("min", &line_height_min), ("max", &line_height_max)],
+                )),
+            ]),
+        SettingGroup::new(SettingsGroupId::Theme)
+            .description(i18n::string("settings.appearance.theme_group.description"))
+            .items(vec![
+                switch_setting(
+                    &entity,
+                    "settings.appearance.dark_mode.label",
+                    |this| this.settings().theme_id == ThemeId::Dark,
+                    |this, enabled, cx| {
+                        this.set_theme(
+                            if enabled {
+                                ThemeId::Dark
+                            } else {
+                                ThemeId::Light
+                            },
+                            cx,
+                        )
+                    },
+                )
+                .description(i18n::string("settings.appearance.dark_mode.description")),
+                SettingItem::new(
+                    "settings.appearance.seed_color.label",
+                    SeedColorField::new(entity.clone()),
+                )
+                .description(i18n::string("settings.appearance.seed_color.description")),
+                SettingItem::new(
+                    "settings.appearance.terminal_color_scheme.label",
+                    TerminalColorSchemeField::new(entity.clone()),
+                )
                 .description(i18n::string(
-                    "settings.appearance.typography_group.description",
-                ))
-                .items(vec![
-                    SettingItem::new(
-                        i18n::string("settings.appearance.font_family.label"),
-                        SettingField::element(FontFamilyField::new(entity.clone())),
-                    )
-                    .layout(Axis::Vertical)
-                    .description(i18n::string_args(
-                        "settings.appearance.font_family.description",
-                        &[(
-                            "font",
-                            &i18n::string("settings.appearance.font_picker.system"),
-                        )],
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.terminal_font_family.label"),
-                        SettingField::element(TerminalFontFamilyField::new(entity.clone())),
-                    )
-                    .layout(Axis::Vertical)
-                    .description(i18n::string_args(
-                        "settings.appearance.terminal_font_family.description",
-                        &[("font", &default_font_family)],
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.font_fallbacks.label"),
-                        SettingField::element(FontFallbacksField::new(entity.clone())),
-                    )
-                    .layout(Axis::Vertical)
-                    .description(i18n::string(
-                        "settings.appearance.font_fallbacks.description",
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.interface_font_size.label"),
-                        SettingField::render({
-                            let entity = entity.clone();
-                            move |options, _, cx| {
-                                let size = options.size();
-                                let id_prefix = SharedString::from(format!(
-                                    "settings-interface-font-size-{}-{}-{}",
-                                    options.page_ix(),
-                                    options.group_ix(),
-                                    options.item_ix()
-                                ));
-                                render_interface_font_size_stepper(
-                                    entity.clone(),
-                                    id_prefix,
-                                    size,
-                                    cx,
-                                )
-                            }
-                        }),
-                    )
-                    .description(i18n::string_args(
-                        "settings.appearance.interface_font_size.description",
-                        &[("min", &font_size_min), ("max", &font_size_max)],
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.terminal_font_size.label"),
-                        SettingField::render({
-                            let entity = entity.clone();
-                            move |options, _, cx| {
-                                let size = options.size();
-                                let id_prefix = SharedString::from(format!(
-                                    "settings-terminal-font-size-{}-{}-{}",
-                                    options.page_ix(),
-                                    options.group_ix(),
-                                    options.item_ix()
-                                ));
-                                render_terminal_font_size_stepper(
-                                    entity.clone(),
-                                    id_prefix,
-                                    size,
-                                    cx,
-                                )
-                            }
-                        }),
-                    )
-                    .description(i18n::string_args(
-                        "settings.appearance.terminal_font_size.description",
-                        &[("min", &font_size_min), ("max", &font_size_max)],
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.line_height.label"),
-                        SettingField::render({
-                            let entity = entity.clone();
-                            move |options, _, cx| {
-                                let size = options.size();
-                                let id_prefix = SharedString::from(format!(
-                                    "settings-line-height-{}-{}-{}",
-                                    options.page_ix(),
-                                    options.group_ix(),
-                                    options.item_ix()
-                                ));
-                                render_line_height_stepper(entity.clone(), id_prefix, size, cx)
-                            }
-                        }),
-                    )
-                    .description(i18n::string_args(
-                        "settings.appearance.line_height.description",
-                        &[("min", &line_height_min), ("max", &line_height_max)],
-                    )),
-                ]),
-            SettingGroup::new()
-                .title(i18n::string("settings.appearance.theme_group.title"))
-                .description(i18n::string("settings.appearance.theme_group.description"))
-                .items(vec![
-                    switch_setting(
-                        &entity,
-                        "settings.appearance.dark_mode.label",
-                        |this| this.settings().theme_id == ThemeId::Dark,
-                        |this, enabled, cx| {
-                            this.set_theme(
-                                if enabled {
-                                    ThemeId::Dark
-                                } else {
-                                    ThemeId::Light
-                                },
-                                cx,
-                            )
-                        },
-                    )
-                    .description(i18n::string("settings.appearance.dark_mode.description")),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.seed_color.label"),
-                        SettingField::element(SeedColorField::new(entity.clone())),
-                    )
-                    .layout(Axis::Vertical)
-                    .description(i18n::string("settings.appearance.seed_color.description")),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.terminal_color_scheme.label"),
-                        SettingField::element(TerminalColorSchemeField::new(entity.clone())),
-                    )
-                    .description(i18n::string(
-                        "settings.appearance.terminal_color_scheme.description",
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.appearance.terminal_cursor_style.label"),
-                        SettingField::element(TerminalCursorStyleField::new(entity.clone())),
-                    )
-                    .description(i18n::string(
-                        "settings.appearance.terminal_cursor_style.description",
-                    )),
-                ]),
-        ]))
+                    "settings.appearance.terminal_color_scheme.description",
+                )),
+                SettingItem::new(
+                    "settings.appearance.terminal_cursor_style.label",
+                    CursorField(entity.clone()),
+                )
+                .description(i18n::string(
+                    "settings.appearance.terminal_cursor_style.description",
+                )),
+            ]),
+    ]
+}
+
+// Select's root fills its parent even when the visible trigger has an explicit
+// width. Give it an intrinsic-width wrapper so the row aligns the trigger itself.
+fn settings_select<D: gpui_kit::component::select::SelectDelegate + 'static>(
+    state: &Entity<SelectState<D>>,
+    labels: impl IntoIterator<Item = SharedString>,
+) -> AnyElement {
+    div()
+        .flex_none()
+        .max_w_full()
+        .child(md3_select_for_options(state, labels).with_size(Size::Medium))
+        .into_any_element()
 }
 
 macro_rules! settings_select_field {
@@ -432,21 +246,14 @@ macro_rules! settings_select_field {
             }
         }
 
-        impl SettingFieldElement for $name {
+        impl Field for $name {
             type Element = AnyElement;
 
-            fn render_field(
-                &self,
-                options: &RenderOptions,
-                _window: &mut Window,
-                cx: &mut App,
-            ) -> Self::Element {
+            fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
                 let select_state = self.controller.read(cx).forms.$field.clone();
                 let select_options = $options_fn();
 
-                md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-                    .with_size(options.size())
-                    .into_any_element()
+                settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
             }
         }
     };
@@ -462,15 +269,10 @@ impl TerminalColorSchemeField {
     }
 }
 
-impl SettingFieldElement for TerminalColorSchemeField {
+impl Field for TerminalColorSchemeField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, window: &mut Window, cx: &mut App) -> Self::Element {
         let (select_state, current_scheme) = {
             let controller = self.controller.read(cx);
             (
@@ -485,26 +287,14 @@ impl SettingFieldElement for TerminalColorSchemeField {
         }
 
         let select_options = super::controller::terminal_color_scheme_select_options();
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
 settings_select_field!(
-    TerminalCursorStyleField,
-    terminal_cursor_style_select,
-    super::controller::terminal_cursor_style_select_options
-);
-settings_select_field!(
     SshKeepaliveIntervalField,
     ssh_keepalive_interval_select,
     super::controller::ssh_keepalive_interval_select_options
-);
-settings_select_field!(
-    SshKeepaliveMaxField,
-    ssh_keepalive_max_select,
-    super::controller::ssh_keepalive_max_select_options
 );
 settings_select_field!(
     SshConnectTimeoutField,
@@ -512,32 +302,16 @@ settings_select_field!(
     super::controller::ssh_connect_timeout_select_options
 );
 
-fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) -> NamedSettingPage {
-    let (group_ids, groups) = named_setting_groups![
-        SettingsGroupId::RecentConnections => SettingGroup::new()
-            .title(i18n::string("settings.connections.recent_group.title"))
+fn connections_page(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
+    let groups = vec![
+        SettingGroup::new(SettingsGroupId::RecentConnections)
             .description(i18n::string(
                 "settings.connections.recent_group.description",
             ))
             .items(vec![
                 SettingItem::new(
-                    i18n::string("settings.connections.recent_count.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |options, _, cx| {
-                            let size = options.size();
-                            let id_prefix = SharedString::from(format!(
-                                "settings-recent-count-{}-{}-{}",
-                                options.page_ix(), options.group_ix(), options.item_ix()
-                            ));
-                            render_recent_connections_stepper(
-                                entity.clone(),
-                                id_prefix,
-                                size,
-                                cx,
-                            )
-                        }
-                    }),
+                    "settings.connections.recent_count.label",
+                    Stepper::Recent(settings.clone()),
                 )
                 .description(i18n::string_args(
                     "settings.connections.recent_count.description",
@@ -547,36 +321,34 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
                     )],
                 )),
             ]),
-        SettingsGroupId::SshNetwork => SettingGroup::new()
-            .title(i18n::string("settings.connections.ssh_network_group.title"))
+        SettingGroup::new(SettingsGroupId::SshNetwork)
             .description(i18n::string(
                 "settings.connections.ssh_network_group.description",
             ))
             .items(vec![
                 SettingItem::new(
-                    i18n::string("settings.connections.ssh_keepalive_interval.label"),
-                    SettingField::element(SshKeepaliveIntervalField::new(settings.clone())),
+                    "settings.connections.ssh_keepalive_interval.label",
+                    SshKeepaliveIntervalField::new(settings.clone()),
                 )
                 .description(i18n::string(
                     "settings.connections.ssh_keepalive_interval.description",
                 )),
                 SettingItem::new(
-                    i18n::string("settings.connections.ssh_keepalive_max.label"),
-                    SettingField::element(SshKeepaliveMaxField::new(settings.clone())),
+                    "settings.connections.ssh_keepalive_max.label",
+                    Stepper::Keepalive(settings.clone()),
                 )
                 .description(i18n::string(
                     "settings.connections.ssh_keepalive_max.description",
                 )),
                 SettingItem::new(
-                    i18n::string("settings.connections.ssh_connect_timeout.label"),
-                    SettingField::element(SshConnectTimeoutField::new(settings.clone())),
+                    "settings.connections.ssh_connect_timeout.label",
+                    SshConnectTimeoutField::new(settings.clone()),
                 )
                 .description(i18n::string(
                     "settings.connections.ssh_connect_timeout.description",
                 )),
             ]),
-        SettingsGroupId::Monitoring => SettingGroup::new()
-            .title(i18n::string("settings.connections.monitor_group.title"))
+        SettingGroup::new(SettingsGroupId::Monitoring)
             .description(i18n::string(
                 "settings.connections.monitor_group.description",
             ))
@@ -593,48 +365,50 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
                     "settings.connections.auto_collect_monitoring.description",
                 )),
                 SettingItem::new(
-                    i18n::string("settings.connections.monitor_history.label"),
-                    SettingField::element(MonitorHistoryDurationField::new(settings.clone())),
+                    "settings.connections.monitor_history.label",
+                    MonitorHistoryDurationField::new(settings.clone()),
                 )
                 .description(i18n::string(
                     "settings.connections.monitor_history.description",
                 )),
             ]),
-        SettingsGroupId::Tabs => SettingGroup::new()
-            .title(i18n::string("settings.connections.tabs_group.title"))
+        SettingGroup::new(SettingsGroupId::Tabs)
             .description(i18n::string("settings.connections.tabs_group.description"))
             .items(closing_behavior_items(settings.clone())),
-        SettingsGroupId::Rdp => SettingGroup::new()
-            .title(i18n::string("rdp.settings_title"))
+        SettingGroup::new(SettingsGroupId::Rdp)
             .description(super::rdp::settings_description())
-            .item(SettingItem::new(i18n::string("rdp.client"), SettingField::element(super::rdp::RdpClientField::new(settings.clone()))).layout(Axis::Vertical)),
-        SettingsGroupId::Proxies => SettingGroup::new()
-            .title(i18n::string("settings.proxies.group.title"))
+            .item(
+                SettingItem::new(
+                    "rdp.client",
+                    super::rdp::RdpClientField::new(settings.clone()),
+                )
+                .stacked(),
+            ),
+        SettingGroup::new(SettingsGroupId::Proxies)
             .description(i18n::string("settings.proxies.group.description"))
             .item(
                 SettingItem::new(
-                    i18n::string("settings.proxies.saved.label"),
-                    SettingField::element(ProxyManagementField::new(settings.clone())),
+                    "settings.proxies.saved.label",
+                    ProxyManagementField::new(settings.clone()),
                 )
-                .layout(Axis::Vertical)
+                .stacked()
                 .description(i18n::string("settings.proxies.saved.description")),
             ),
-        SettingsGroupId::Import => SettingGroup::new()
-            .title(i18n::string("settings.connections.import_group.title"))
+        SettingGroup::new(SettingsGroupId::Import)
             .description(i18n::string(
                 "settings.connections.import_group.description",
             ))
             .items(vec![
                 SettingItem::new(
-                    i18n::string("settings.connections.import_source.label"),
-                    SettingField::element(ProfileImportSourceField::new(settings.clone())),
+                    "settings.connections.import_source.label",
+                    ProfileImportSourceField::new(settings.clone()),
                 )
                 .description(i18n::string(
                     "settings.connections.import_source.description",
                 )),
                 SettingItem::new(
-                    i18n::string("settings.connections.import_action.label"),
-                    SettingField::element(ProfileImportActionField::new(settings.clone())),
+                    "settings.connections.import_action.label",
+                    ProfileImportActionField::new(settings.clone()),
                 )
                 .description(i18n::string(
                     "settings.connections.import_action.description",
@@ -642,12 +416,10 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
             ]),
     ];
     #[cfg(feature = "embedded-vnc")]
-    let (group_ids, groups) = {
-        let (mut ids, mut groups) = (group_ids, groups);
-        ids.push(SettingsGroupId::Vnc);
+    let groups = {
+        let mut groups = groups;
         groups.push(
-            SettingGroup::new()
-                .title(i18n::string("vnc.title"))
+            SettingGroup::new(SettingsGroupId::Vnc)
                 .description(i18n::string("vnc.preferences"))
                 .items(vec![
                     switch_setting(
@@ -668,64 +440,49 @@ fn connections_page(settings: Entity<SettingsController>, motion: PageMotion) ->
                             cx.notify();
                         },
                     ),
-                    SettingItem::new(
-                        i18n::string("rdp.desktop.shortcuts"),
-                        SettingField::render({
-                            let controller = settings.clone();
-                            move |options, _, cx| {
-                                use gpui_kit::component::Selectable as _;
-                                use miaominal_core::rdp::RdpShortcuts;
-                                let current = controller.read(cx).settings().vnc_shortcuts;
-                                let mut row = h_flex().gap_2().flex_wrap();
-                                for (mode, label) in [
-                                    (RdpShortcuts::Local, "rdp.desktop.on_device"),
-                                    (RdpShortcuts::Remote, "rdp.desktop.on_remote"),
-                                    (RdpShortcuts::Fullscreen, "rdp.desktop.only_fullscreen"),
-                                ] {
-                                    let controller = controller.clone();
-                                    row =
-                                        row.child(
-                                            Button::new(SharedString::from(format!(
-                                                "vnc-shortcuts-{mode:?}"
-                                            )))
-                                            .label(i18n::string(label))
-                                            .ghost()
-                                            .selected(current == mode)
-                                            .disabled(options.is_disabled())
-                                            .on_click(move |_, _, cx| {
-                                                controller.update(cx, |owner, cx| {
-                                                    owner.change_preference(cx, |s| {
-                                                        s.vnc_shortcuts = mode
-                                                    });
-                                                    cx.notify();
-                                                });
-                                            }),
-                                        );
-                                }
-                                row.into_any_element()
-                            }
-                        }),
-                    )
+                    SettingItem::custom("rdp.desktop.shortcuts", {
+                        let controller = settings.clone();
+                        move |_, cx| {
+                            use miaominal_core::rdp::RdpShortcuts;
+                            let modes = [
+                                RdpShortcuts::Local,
+                                RdpShortcuts::Remote,
+                                RdpShortcuts::Fullscreen,
+                            ];
+                            let current = controller.read(cx).settings().vnc_shortcuts;
+                            let selected = modes
+                                .iter()
+                                .position(|mode| *mode == current)
+                                .unwrap_or_default();
+                            let controller = controller.clone();
+                            SegmentedSwitch::new("settings-vnc-shortcuts")
+                                .width(312.)
+                                .item(i18n::string("rdp.desktop.on_device"))
+                                .item(i18n::string("rdp.desktop.on_remote"))
+                                .item(i18n::string("rdp.desktop.only_fullscreen"))
+                                .selected_index(selected)
+                                .on_click(move |index, _, cx| {
+                                    controller.update(cx, |owner, cx| {
+                                        owner.change_preference(cx, |s| {
+                                            s.vnc_shortcuts = modes[index]
+                                        });
+                                        cx.notify();
+                                    });
+                                })
+                        }
+                    })
                     .description(i18n::string("rdp.desktop.shortcut_hint")),
                 ]),
         );
-        (ids, groups)
+        groups
     };
-    let page = SettingPage::new(i18n::string("settings.pages.connections.title"))
-        .description(i18n::string("settings.pages.connections.description"))
-        .resettable(false)
-        .groups(motion.groups(groups));
-    NamedSettingPage {
-        id: SettingsPageId::Connections,
-        group_ids,
-        page,
-    }
+    groups
 }
 
 fn closing_behavior_items(settings: Entity<SettingsController>) -> Vec<SettingItem> {
     let last_tab_item = SettingItem::new(
-        i18n::string("settings.connections.last_tab_close_behavior.label"),
-        SettingField::element(LastTabCloseBehaviorField::new(settings.clone())),
+        "settings.connections.last_tab_close_behavior.label",
+        LastTabCloseBehaviorField::new(settings.clone()),
     )
     .description(i18n::string(
         "settings.connections.last_tab_close_behavior.description",
@@ -734,8 +491,8 @@ fn closing_behavior_items(settings: Entity<SettingsController>) -> Vec<SettingIt
     {
         vec![
             SettingItem::new(
-                i18n::string("settings.connections.window_close_behavior.label"),
-                SettingField::element(WindowCloseBehaviorField::new(settings)),
+                "settings.connections.window_close_behavior.label",
+                WindowCloseBehaviorField::new(settings),
             )
             .description(i18n::string(
                 "settings.connections.window_close_behavior.description",
@@ -749,182 +506,116 @@ fn closing_behavior_items(settings: Entity<SettingsController>) -> Vec<SettingIt
     }
 }
 
-fn openssh_page(settings: Entity<SettingsController>, motion: PageMotion) -> NamedSettingPage {
-    let (group_ids, groups) = named_setting_groups![
-        SettingsGroupId::SshBridgeIntegration => SettingGroup::new()
-            .title(i18n::string("settings.openssh_integration.group.title"))
-            .items(vec![
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.mode.label"),
-                    SettingField::element(OpenSshIntegrationModeField::new(settings.clone())),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.status.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            render_text_action_field(
-                                ssh_bridge_status_label(entity.read(cx).ssh_bridge_status()),
-                                None,
-                            )
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.endpoint.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            render_text_action_field(
-                                entity.read(cx).ssh_bridge_endpoint(),
-                                None,
-                            )
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.config_path.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            render_text_action_field(
-                                entity.read(cx).open_ssh_config_path(),
-                                None,
-                            )
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.profiles.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            let (exported, skipped) =
-                                ssh_bridge_profile_counts(entity.read(cx));
-                            let exported = exported.to_string();
-                            let skipped = skipped.to_string();
-                            render_text_action_field(
-                                i18n::string_args(
-                                    "settings.openssh_integration.profiles.value",
-                                    &[("exported", &exported), ("skipped", &skipped)],
-                                ),
-                                None,
-                            )
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.active_clients.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            render_text_action_field(
-                                ssh_bridge_active_clients(entity.read(cx).ssh_bridge_status())
-                                    .to_string(),
-                                None,
-                            )
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.credentials.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            let key = ssh_bridge_credentials_key(
-                                entity.read(cx).local_vault_status(),
-                            );
-                            render_text_action_field(i18n::string(key), None)
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.validation.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            let diagnostics =
-                                entity.read(cx).ssh_bridge_validation_diagnostics();
-                            let value = if diagnostics.is_empty() {
-                                i18n::string("settings.openssh_integration.validation.ready")
-                            } else {
-                                let count = diagnostics.len().to_string();
-                                i18n::string_args(
-                                    "settings.openssh_integration.validation.skipped",
-                                    &[("count", &count), ("error", &diagnostics[0])],
-                                )
-                            };
-                            render_text_action_field(value, None)
-                        }
-                    }),
-                ),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.last_error.label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| {
-                            render_text_action_field(
-                                ssh_bridge_last_error(entity.read(cx).ssh_bridge_status()),
-                                None,
-                            )
-                        }
-                    }),
-                ),
-            ]),
-        SettingsGroupId::SshBridgeSecurityPolicy => SettingGroup::new()
-            .title(i18n::string(
-                "settings.openssh_integration.security_policy_group.title",
-            ))
+fn openssh_page(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
+    let groups = vec![
+        SettingGroup::new(SettingsGroupId::SshBridgeIntegration).items(vec![
+            SettingItem::new(
+                "settings.openssh_integration.mode.label",
+                OpenSshIntegrationModeField::new(settings.clone()),
+            ),
+            SettingItem::custom("settings.openssh_integration.status.label", {
+                let entity = settings.clone();
+                move |_, cx| {
+                    render_text_action_field(
+                        ssh_bridge_status_label(entity.read(cx).ssh_bridge_status()),
+                        None,
+                    )
+                }
+            }),
+            SettingItem::custom("settings.openssh_integration.endpoint.label", {
+                let entity = settings.clone();
+                move |_, cx| render_text_action_field(entity.read(cx).ssh_bridge_endpoint(), None)
+            }),
+            SettingItem::custom("settings.openssh_integration.config_path.label", {
+                let entity = settings.clone();
+                move |_, cx| render_text_action_field(entity.read(cx).open_ssh_config_path(), None)
+            }),
+            SettingItem::custom("settings.openssh_integration.profiles.label", {
+                let entity = settings.clone();
+                move |_, cx| {
+                    let (exported, skipped) = ssh_bridge_profile_counts(entity.read(cx));
+                    let exported = exported.to_string();
+                    let skipped = skipped.to_string();
+                    render_text_action_field(
+                        i18n::string_args(
+                            "settings.openssh_integration.profiles.value",
+                            &[("exported", &exported), ("skipped", &skipped)],
+                        ),
+                        None,
+                    )
+                }
+            }),
+            SettingItem::custom("settings.openssh_integration.active_clients.label", {
+                let entity = settings.clone();
+                move |_, cx| {
+                    render_text_action_field(
+                        ssh_bridge_active_clients(entity.read(cx).ssh_bridge_status()).to_string(),
+                        None,
+                    )
+                }
+            }),
+            SettingItem::custom("settings.openssh_integration.credentials.label", {
+                let entity = settings.clone();
+                move |_, cx| {
+                    let key = ssh_bridge_credentials_key(entity.read(cx).local_vault_status());
+                    render_text_action_field(i18n::string(key), None)
+                }
+            }),
+            SettingItem::custom("settings.openssh_integration.validation.label", {
+                let entity = settings.clone();
+                move |_, cx| {
+                    let diagnostics = entity.read(cx).ssh_bridge_validation_diagnostics();
+                    let value = if diagnostics.is_empty() {
+                        i18n::string("settings.openssh_integration.validation.ready")
+                    } else {
+                        let count = diagnostics.len().to_string();
+                        i18n::string_args(
+                            "settings.openssh_integration.validation.skipped",
+                            &[("count", &count), ("error", &diagnostics[0])],
+                        )
+                    };
+                    render_text_action_field(value, None)
+                }
+            }),
+            SettingItem::custom("settings.openssh_integration.last_error.label", {
+                let entity = settings.clone();
+                move |_, cx| {
+                    render_text_action_field(
+                        ssh_bridge_last_error(entity.read(cx).ssh_bridge_status()),
+                        None,
+                    )
+                }
+            }),
+        ]),
+        SettingGroup::new(SettingsGroupId::SshBridgeSecurityPolicy)
             .description(i18n::string(
                 "settings.openssh_integration.security_policy_group.description",
             ))
             .items(vec![
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.security.health_label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| render_ssh_bridge_security_health(entity.read(cx))
-                    }),
-                )
-                .layout(Axis::Vertical),
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.security.policies_label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| render_ssh_bridge_policy(entity.clone(), cx)
-                    }),
-                )
-                .layout(Axis::Vertical),
+                SettingItem::custom("settings.openssh_integration.security.health_label", {
+                    let entity = settings.clone();
+                    move |_, cx| render_ssh_bridge_security_health(entity.read(cx))
+                })
+                .stacked(),
+                SettingItem::custom("settings.openssh_integration.security.policies_label", {
+                    let entity = settings.clone();
+                    move |_, cx| render_ssh_bridge_policy(entity.clone(), cx)
+                })
+                .stacked(),
             ]),
-        SettingsGroupId::SshBridgeSecurityPending => SettingGroup::new()
-            .title(i18n::string(
-                "settings.openssh_integration.security_pending_group.title",
-            ))
+        SettingGroup::new(SettingsGroupId::SshBridgeSecurityPending)
             .description(i18n::string(
                 "settings.openssh_integration.security_pending_group.description",
             ))
             .item(
-                SettingItem::new(
-                    i18n::string("settings.openssh_integration.security.pending_label"),
-                    SettingField::render({
-                        let entity = settings.clone();
-                        move |_, _, cx| render_ssh_bridge_pending(entity.clone(), cx)
-                    }),
-                )
-                .layout(Axis::Vertical),
+                SettingItem::custom("settings.openssh_integration.security.pending_label", {
+                    let entity = settings.clone();
+                    move |_, cx| render_ssh_bridge_pending(entity.clone(), cx)
+                })
+                .stacked(),
             ),
     ];
-    let page = SettingPage::new(i18n::string("settings.pages.openssh_integration.title"))
-        .description(i18n::string(
-            "settings.pages.openssh_integration.description",
-        ))
-        .resettable(false)
-        .groups(motion.groups(groups));
-    NamedSettingPage {
-        id: SettingsPageId::OpenSshIntegration,
-        group_ids,
-        page,
-    }
+    groups
 }
 
 #[derive(Clone)]
@@ -971,15 +662,10 @@ fn open_ssh_integration_mode_tooltip(mode: OpenSshIntegrationMode) -> String {
     })
 }
 
-impl SettingFieldElement for OpenSshIntegrationModeField {
+impl Field for OpenSshIntegrationModeField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        _options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let selected_index = open_ssh_integration_mode_index(
             self.controller
                 .read(cx)
@@ -1628,65 +1314,6 @@ mod ssh_bridge_tests {
         );
         assert_eq!(bridge_security_level_at(3, approval), None);
     }
-
-    #[test]
-    fn ssh_bridge_destination_follows_named_page_and_group_order() {
-        let pages = vec![
-            NamedSettingPage::new(SettingsPageId::About, SettingPage::new("About moved first")),
-            NamedSettingPage {
-                id: SettingsPageId::OpenSshIntegration,
-                group_ids: vec![
-                    SettingsGroupId::SshBridgeIntegration,
-                    SettingsGroupId::SshBridgeSecurityPolicy,
-                    SettingsGroupId::SshBridgeSecurityPending,
-                ],
-                page: SettingPage::new("OpenSSH integration"),
-            },
-        ];
-        let index = settings_destination_index(&pages, SettingsDestination::SshBridgeSecurity)
-            .expect("named SSH Bridge destination should resolve");
-        assert_eq!(index.page_ix, 1);
-        assert_eq!(index.group_ix, Some(2));
-    }
-
-    #[test]
-    fn sync_destination_selects_sync_page_without_a_group() {
-        let pages = vec![
-            NamedSettingPage::new(SettingsPageId::About, SettingPage::new("About")),
-            NamedSettingPage::new(SettingsPageId::Sync, SettingPage::new("Sync")),
-        ];
-        let index = settings_destination_index(&pages, SettingsDestination::Sync)
-            .expect("named sync destination should resolve");
-        assert_eq!(index.page_ix, 1);
-        assert_eq!(index.group_ix, None);
-    }
-
-    #[test]
-    fn search_destinations_follow_named_pages_and_groups_after_reordering() {
-        let pages = vec![
-            NamedSettingPage::new(SettingsPageId::Sync, SettingPage::new("Sync")),
-            NamedSettingPage {
-                id: SettingsPageId::Appearance,
-                group_ids: vec![
-                    SettingsGroupId::Theme,
-                    SettingsGroupId::Language,
-                    SettingsGroupId::Typography,
-                ],
-                page: SettingPage::new("Appearance"),
-            },
-        ];
-        let index = settings_destination_index(
-            &pages,
-            SettingsDestination::SearchItem("settings.appearance.interface_font_size.label"),
-        )
-        .unwrap();
-        assert_eq!(index.page_ix, 1);
-        assert_eq!(index.group_ix, Some(2));
-        assert!(
-            settings_destination_index(&pages, SettingsDestination::SearchItem("deleted-setting"))
-                .is_none()
-        );
-    }
 }
 
 #[derive(Clone)]
@@ -1700,15 +1327,10 @@ impl ProxyManagementField {
     }
 }
 
-impl SettingFieldElement for ProxyManagementField {
+impl Field for ProxyManagementField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let roles = miaominal_settings::current_theme().material.roles;
         let controller = self.controller.read(cx);
         let forms = controller.forms();
@@ -1731,7 +1353,7 @@ impl SettingFieldElement for ProxyManagementField {
                         md3_select(&forms.proxy_management_select)
                             .id("settings-proxy-management")
                             .w_full()
-                            .with_size(options.size())
+                            .with_size(Size::Medium)
                             .search_placeholder(i18n::string(
                                 "settings.proxies.picker.search_placeholder",
                             ))
@@ -1841,121 +1463,103 @@ impl SettingFieldElement for ProxyManagementField {
     }
 }
 
-fn about_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
+fn about_page(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
     let settings_onboarding = settings.clone();
     let settings_reset_local = settings.clone();
 
-    SettingPage::new(i18n::string("settings.pages.about.title"))
-        .description(i18n::string("settings.pages.about.description"))
-        .resettable(false)
-        .groups(motion.groups(vec![
-            SettingGroup::new()
-                .title(i18n::string("settings.about.overview.title"))
-                .item(SettingItem::render(|_, _, _| {
-                    let material = miaominal_settings::current_theme().material;
-                    let roles = material.roles;
-                    let text_muted = crate::ui::theme::palette_tone_rgb(
-                        material.palettes.neutral_variant,
-                        if material.dark { 65 } else { 50 },
-                    );
+    vec![
+        SettingGroup::new(SettingsGroupId::Overview).item(SettingItem::custom("", |_, _| {
+            let material = miaominal_settings::current_theme().material;
+            let roles = material.roles;
+            let text_muted = crate::ui::theme::palette_tone_rgb(
+                material.palettes.neutral_variant,
+                if material.dark { 65 } else { 50 },
+            );
 
-                    v_flex()
+            v_flex()
+                .w_full()
+                .gap_2()
+                .child(
+                    div()
                         .w_full()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .justify_center()
-                                .text_color(rgb(roles.primary))
-                                .child(Icon::from(AppIcon::Miaominal).size(px(96.0))),
-                        )
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Title.scaled())
-                                .text_color(rgb(roles.on_surface))
-                                .child("Miaominal"),
-                        )
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Input.scaled())
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(i18n::string_args(
-                                    "settings.about.overview.version",
-                                    &[("version", env!("CARGO_PKG_VERSION"))],
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(miaominal_settings::FontSize::Input.scaled())
-                                .text_color(rgb(text_muted))
-                                .child(i18n::string("settings.about.overview.description")),
-                        )
-                        .into_any_element()
-                })),
-            SettingGroup::new()
-                .title(i18n::string("settings.about.licenses.title"))
-                .item(
-                    SettingItem::new(
-                        "GPL-3.0-only",
-                        SettingField::element(LicenseDocumentField(
-                            crate::ui::licenses::LicenseDocument::Project,
-                        )),
-                    )
-                    .description(i18n::string("settings.about.licenses.project_description")),
+                        .flex()
+                        .justify_center()
+                        .text_color(rgb(roles.primary))
+                        .child(Icon::from(AppIcon::Miaominal).size(px(96.0))),
                 )
-                .item(
-                    SettingItem::new(
-                        i18n::string("settings.about.licenses.third_party"),
-                        SettingField::element(LicenseDocumentField(
-                            crate::ui::licenses::LicenseDocument::ThirdParty,
+                .child(
+                    div()
+                        .text_size(miaominal_settings::FontSize::Title.scaled())
+                        .text_color(rgb(roles.on_surface))
+                        .child("Miaominal"),
+                )
+                .child(
+                    div()
+                        .text_size(miaominal_settings::FontSize::Input.scaled())
+                        .text_color(rgb(roles.on_surface_variant))
+                        .child(i18n::string_args(
+                            "settings.about.overview.version",
+                            &[("version", env!("CARGO_PKG_VERSION"))],
                         )),
-                    )
-                    .description(i18n::string(
-                        "settings.about.licenses.third_party_description",
-                    )),
-                ),
-            SettingGroup::new()
-                .title(i18n::string("settings.about.onboarding.title"))
-                .item(
-                    SettingItem::new(
-                        i18n::string("settings.about.onboarding.label"),
-                        SettingField::element(OnboardingActionField::new(settings_onboarding)),
-                    )
-                    .description(i18n::string("settings.about.onboarding.description")),
-                ),
-            SettingGroup::new()
-                .title(i18n::string("settings.about.data_directory.title"))
-                .description(i18n::string("settings.about.data_directory.description"))
-                .item(
-                    SettingItem::new(
-                        i18n::string("settings.about.data_directory.label"),
-                        SettingField::element(DataDirectoryField),
-                    )
-                    .layout(Axis::Vertical)
+                )
+                .child(
+                    div()
+                        .text_size(miaominal_settings::FontSize::Input.scaled())
+                        .text_color(rgb(text_muted))
+                        .child(i18n::string("settings.about.overview.description")),
+                )
+                .into_any_element()
+        })),
+        SettingGroup::new(SettingsGroupId::Licenses)
+            .item(
+                SettingItem::new(
+                    "GPL-3.0-only",
+                    LicenseDocumentField(crate::ui::licenses::LicenseDocument::Project),
+                )
+                .description(i18n::string("settings.about.licenses.project_description")),
+            )
+            .item(
+                SettingItem::new(
+                    "settings.about.licenses.third_party",
+                    LicenseDocumentField(crate::ui::licenses::LicenseDocument::ThirdParty),
+                )
+                .description(i18n::string(
+                    "settings.about.licenses.third_party_description",
+                )),
+            ),
+        SettingGroup::new(SettingsGroupId::Onboarding).item(
+            SettingItem::new(
+                "settings.about.onboarding.label",
+                OnboardingActionField::new(settings_onboarding),
+            )
+            .description(i18n::string("settings.about.onboarding.description")),
+        ),
+        SettingGroup::new(SettingsGroupId::DataDirectory)
+            .description(i18n::string("settings.about.data_directory.description"))
+            .item(
+                SettingItem::new("settings.about.data_directory.label", DataDirectoryField)
+                    .stacked()
                     .description(i18n::string(
                         "settings.about.data_directory.item_description",
                     )),
-                ),
-            SettingGroup::new()
-                .title(i18n::string("settings.about.reset_local.title"))
-                .item(
-                    SettingItem::new(
-                        i18n::string("settings.about.reset_local.label"),
-                        SettingField::element(ResetLocalDataActionField::new(settings_reset_local)),
-                    )
-                    .description(i18n::string("settings.about.reset_local.description")),
-                ),
-        ]))
+            ),
+        SettingGroup::new(SettingsGroupId::Reset).item(
+            SettingItem::new(
+                "settings.about.reset_local.label",
+                ResetLocalDataActionField::new(settings_reset_local),
+            )
+            .description(i18n::string("settings.about.reset_local.description")),
+        ),
+    ]
 }
 
 #[derive(Clone)]
 struct LicenseDocumentField(crate::ui::licenses::LicenseDocument);
 
-impl SettingFieldElement for LicenseDocumentField {
+impl Field for LicenseDocumentField {
     type Element = Button;
 
-    fn render_field(&self, _: &RenderOptions, _: &mut Window, _: &mut App) -> Self::Element {
+    fn render_field(&self, _: &mut Window, _: &mut App) -> Self::Element {
         let document = self.0;
         let (id, label) = match document {
             crate::ui::licenses::LicenseDocument::Project => (
@@ -1990,21 +1594,14 @@ impl AppLanguageField {
     }
 }
 
-impl SettingFieldElement for AppLanguageField {
+impl Field for AppLanguageField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self.controller.read(cx).forms.language_select.clone();
         let select_options = super::controller::language_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -2019,15 +1616,10 @@ impl MonitorHistoryDurationField {
     }
 }
 
-impl SettingFieldElement for MonitorHistoryDurationField {
+impl Field for MonitorHistoryDurationField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self
             .controller
             .read(cx)
@@ -2036,9 +1628,7 @@ impl SettingFieldElement for MonitorHistoryDurationField {
             .clone();
         let select_options = super::controller::monitor_history_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -2053,15 +1643,10 @@ impl LocalVaultAutoLockDurationField {
     }
 }
 
-impl SettingFieldElement for LocalVaultAutoLockDurationField {
+impl Field for LocalVaultAutoLockDurationField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self
             .controller
             .read(cx)
@@ -2070,9 +1655,7 @@ impl SettingFieldElement for LocalVaultAutoLockDurationField {
             .clone();
         let select_options = super::controller::local_vault_auto_lock_duration_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -2095,15 +1678,10 @@ impl WindowCloseBehaviorField {
     }
 }
 
-impl SettingFieldElement for WindowCloseBehaviorField {
+impl Field for WindowCloseBehaviorField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self
             .controller
             .read(cx)
@@ -2112,9 +1690,7 @@ impl SettingFieldElement for WindowCloseBehaviorField {
             .clone();
         let select_options = super::controller::window_close_behavior_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -2124,15 +1700,10 @@ impl LastTabCloseBehaviorField {
     }
 }
 
-impl SettingFieldElement for LastTabCloseBehaviorField {
+impl Field for LastTabCloseBehaviorField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self
             .controller
             .read(cx)
@@ -2141,9 +1712,7 @@ impl SettingFieldElement for LastTabCloseBehaviorField {
             .clone();
         let select_options = super::controller::last_tab_close_behavior_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -2158,15 +1727,10 @@ impl ProfileImportSourceField {
     }
 }
 
-impl SettingFieldElement for ProfileImportSourceField {
+impl Field for ProfileImportSourceField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self
             .controller
             .read(cx)
@@ -2175,9 +1739,7 @@ impl SettingFieldElement for ProfileImportSourceField {
             .clone();
         let select_options = super::controller::profile_import_source_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -2192,15 +1754,10 @@ impl ProfileImportActionField {
     }
 }
 
-impl SettingFieldElement for ProfileImportActionField {
+impl Field for ProfileImportActionField {
     type Element = Button;
 
-    fn render_field(
-        &self,
-        _options: &RenderOptions,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, _cx: &mut App) -> Self::Element {
         let controller = self.controller.clone();
 
         editor_button_with_id(
@@ -2229,21 +1786,16 @@ impl FontFamilyField {
     }
 }
 
-impl SettingFieldElement for FontFamilyField {
+impl Field for FontFamilyField {
     type Element = AnyElement;
 
-    fn render_field(&self, options: &RenderOptions, _: &mut Window, cx: &mut App) -> Self::Element {
+    fn render_field(&self, _: &mut Window, cx: &mut App) -> Self::Element {
         let controller = self.entity.read(cx);
         let picker = controller.forms.font_family_picker.clone();
         let entity = self.entity.clone();
 
         setting_field_with_reset_action(
-            font_family_picker(
-                "settings-interface-font-family",
-                &picker,
-                options.size(),
-                cx,
-            ),
+            font_family_picker("settings-interface-font-family", &picker, Size::Medium, cx),
             false,
             move |window, cx| {
                 entity.update(cx, |this, cx| {
@@ -2266,16 +1818,16 @@ impl TerminalFontFamilyField {
     }
 }
 
-impl SettingFieldElement for TerminalFontFamilyField {
+impl Field for TerminalFontFamilyField {
     type Element = AnyElement;
 
-    fn render_field(&self, options: &RenderOptions, _: &mut Window, cx: &mut App) -> Self::Element {
+    fn render_field(&self, _: &mut Window, cx: &mut App) -> Self::Element {
         let controller = self.entity.read(cx);
         let picker = controller.forms.terminal_font_family_picker.clone();
         let entity = self.entity.clone();
 
         setting_field_with_reset_action(
-            font_family_picker("settings-terminal-font-family", &picker, options.size(), cx),
+            font_family_picker("settings-terminal-font-family", &picker, Size::Medium, cx),
             false,
             move |window, cx| {
                 entity.update(cx, |this, cx| {
@@ -2298,10 +1850,10 @@ impl FontFallbacksField {
     }
 }
 
-impl SettingFieldElement for FontFallbacksField {
+impl Field for FontFallbacksField {
     type Element = AnyElement;
 
-    fn render_field(&self, options: &RenderOptions, _: &mut Window, cx: &mut App) -> Self::Element {
+    fn render_field(&self, _: &mut Window, cx: &mut App) -> Self::Element {
         let roles = miaominal_settings::current_theme().material.roles;
         let input = self.entity.read(cx).forms.font_fallbacks_input.clone();
         let entity = self.entity.clone();
@@ -2309,7 +1861,7 @@ impl SettingFieldElement for FontFallbacksField {
         setting_field_with_reset_action(
             div().flex_1().min_w(px(0.0)).child(
                 surface_text_input(&input, TextInputSurface::Highest)
-                    .with_size(options.size())
+                    .with_size(Size::Medium)
                     .text_color(rgb(roles.on_surface))
                     .into_any_element(),
             ),
@@ -2335,15 +1887,10 @@ impl SeedColorField {
     }
 }
 
-impl SettingFieldElement for SeedColorField {
+impl Field for SeedColorField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, window: &mut Window, cx: &mut App) -> Self::Element {
         let current = self.entity.read(cx).settings().clone();
         let picker = self.entity.read(cx).forms.seed_color_picker.clone();
         let entity = self.entity.clone();
@@ -2356,6 +1903,23 @@ impl SettingFieldElement for SeedColorField {
             });
         }
 
+        let palette_hint = [
+            ("settings.appearance.swatches.seed", material.source),
+            (
+                "settings.appearance.swatches.primary",
+                material.roles.primary,
+            ),
+            (
+                "settings.appearance.swatches.secondary",
+                material.roles.secondary,
+            ),
+            (
+                "settings.appearance.swatches.tertiary",
+                material.roles.tertiary,
+            ),
+        ]
+        .map(|(label, color)| format!("{}  #{:06X}", i18n::string(label), color & 0xffffff))
+        .join("\n");
         let featured_colors = vec![
             rgb(material.source).into(),
             rgb(material.roles.primary).into(),
@@ -2365,43 +1929,80 @@ impl SettingFieldElement for SeedColorField {
             rgb(material.extended.warning.color).into(),
         ];
 
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(setting_field_with_reset_action(
-                div().text_color(rgb(material.roles.on_surface)).child(
-                    ColorPicker::new(&picker)
-                        .with_size(options.size())
-                        .label(current.seed_color.clone())
-                        .featured_colors(featured_colors),
-                ),
-                true,
-                move |window, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.reset_seed_color(window, cx);
-                    });
-                },
-            ))
-            .child(
-                h_flex()
-                    .gap_4()
+        use crate::ui::components::{button::ButtonCustomVariant, shell_tokens::space};
+        use gpui_kit::base::motion::transition;
+        let colors = h_flex()
+            .gap(space(8.))
+            .flex_wrap()
+            .children(ACCENTS.into_iter().map(|(hex, color, key)| {
+                let selected = current.seed_color.eq_ignore_ascii_case(hex)
+                    && current.terminal_color_scheme
+                        == miaominal_settings::TerminalColorScheme::ThemeDefault;
+                let t = transition(
+                    (key, "seed"),
+                    if selected { 1f32 } else { 0. },
+                    crate::ui::components::animation::indicator_motion(cx),
+                    window,
+                    cx,
+                );
+                let settings = entity.clone();
+                div()
+                    .size(space(30.))
+                    .flex()
                     .items_center()
-                    .flex_wrap()
-                    .child(theme_swatch(
-                        "settings.appearance.swatches.seed",
-                        material.source,
-                    ))
-                    .child(theme_swatch(
-                        "settings.appearance.swatches.primary",
-                        material.roles.primary,
-                    ))
-                    .child(theme_swatch(
-                        "settings.appearance.swatches.secondary",
-                        material.roles.secondary,
-                    ))
-                    .child(theme_swatch(
-                        "settings.appearance.swatches.tertiary",
-                        material.roles.tertiary,
+                    .justify_center()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rgb(material.roles.primary).opacity(t))
+                    .child(
+                        Button::new(key)
+                            .rounded_full()
+                            .p_0()
+                            .size(space(22.))
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .color(rgb(color).into())
+                                    .foreground(rgb(0xffffff).into())
+                                    .hover(rgb(color).opacity(0.80).into()),
+                            )
+                            .aria_selected(selected)
+                            .tooltip(i18n::string(key))
+                            .accessibility_label(i18n::string(key))
+                            .child(
+                                div()
+                                    .opacity(t)
+                                    .child(Icon::new(AppIcon::Check).size(space(10. + 6. * t))),
+                            )
+                            .on_click(move |_, _, cx| {
+                                settings.update(cx, |owner, cx| {
+                                    owner.update_seed_color(hex.to_owned(), cx);
+                                })
+                            }),
+                    )
+            }));
+        h_flex()
+            .gap(space(12.))
+            .items_center()
+            .flex_wrap()
+            .justify_end()
+            .child(colors)
+            .child(
+                div()
+                    .id("settings-palette")
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(palette_hint.clone())
+                            .build(window, cx)
+                    })
+                    .child(setting_field_with_reset_action(
+                        ColorPicker::new(&picker)
+                            .with_size(Size::Medium)
+                            .featured_colors(featured_colors),
+                        false,
+                        move |window, cx| {
+                            entity.update(cx, |owner, cx| {
+                                owner.reset_seed_color(window, cx);
+                            })
+                        },
                     )),
             )
             .into_any_element()
@@ -2416,15 +2017,10 @@ struct OnboardingActionField {
 #[derive(Clone, Copy)]
 struct DataDirectoryField;
 
-impl SettingFieldElement for DataDirectoryField {
+impl Field for DataDirectoryField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        _options: &RenderOptions,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, _cx: &mut App) -> Self::Element {
         let roles = miaominal_settings::current_theme().material.roles;
         let context = miaominal_paths::initialization_outcome().ok();
         let portable = context
@@ -2626,10 +2222,10 @@ impl OnboardingActionField {
     }
 }
 
-impl SettingFieldElement for OnboardingActionField {
+impl Field for OnboardingActionField {
     type Element = Button;
 
-    fn render_field(&self, _options: &RenderOptions, _: &mut Window, _: &mut App) -> Self::Element {
+    fn render_field(&self, _: &mut Window, _: &mut App) -> Self::Element {
         let controller = self.controller.clone();
 
         settings_action_button(
@@ -2656,15 +2252,10 @@ impl ResetLocalDataActionField {
     }
 }
 
-impl SettingFieldElement for ResetLocalDataActionField {
+impl Field for ResetLocalDataActionField {
     type Element = Button;
 
-    fn render_field(
-        &self,
-        _options: &RenderOptions,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _: &mut Window, cx: &mut App) -> Self::Element {
         let controller = self.controller.clone();
         let disabled = controller.read(cx).local_data_reset_in_progress();
 
@@ -2714,213 +2305,177 @@ fn settings_data_directory_button(
         .min_h(px(34.0))
 }
 
-fn render_recent_connections_stepper(
-    entity: Entity<SettingsController>,
-    id_prefix: SharedString,
-    size: Size,
-    cx: &App,
-) -> AnyElement {
-    let count = entity.read(cx).settings().recent_connections_count;
-    let value = if count == 0 {
-        i18n::string("settings.values.off")
-    } else {
-        count.to_string()
-    };
-    let entity_for_dec = entity.clone();
-    let entity_for_inc = entity;
+struct CursorField(Entity<SettingsController>);
 
-    stepper_control(
-        id_prefix,
-        value,
-        size,
-        move |_, cx| {
-            let entity = entity_for_dec.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_recent_connections_count(-1, cx);
-            });
-        },
-        move |_, cx| {
-            let entity = entity_for_inc.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_recent_connections_count(1, cx);
-            });
-        },
-    )
-    .into_any_element()
+impl Field for CursorField {
+    type Element = SegmentedSwitch;
+    fn render_field(&self, _: &mut Window, cx: &mut App) -> Self::Element {
+        let styles = miaominal_settings::TerminalCursorStyle::ALL;
+        let current = self.0.read(cx).settings().terminal_cursor_style;
+        let mut switch = SegmentedSwitch::new("settings-cursor").width(204.);
+        for (i, style) in styles.into_iter().enumerate() {
+            switch = switch.item(terminal_cursor_style_label(style));
+            if style == current {
+                switch = switch.selected_index(i);
+            }
+        }
+        let settings = self.0.clone();
+        switch.on_click(move |i, _, cx| {
+            settings.update(cx, |owner, cx| {
+                owner.set_terminal_cursor_style(styles[i], cx)
+            })
+        })
+    }
 }
 
-fn render_interface_font_size_stepper(
-    entity: Entity<SettingsController>,
-    id_prefix: SharedString,
-    size: Size,
-    cx: &App,
-) -> AnyElement {
-    let value = format!("{:.1}", entity.read(cx).settings().interface_font_size);
-    let entity_for_dec = entity.clone();
-    let entity_for_inc = entity;
-
-    stepper_control(
-        id_prefix,
-        value,
-        size,
-        move |_, cx| {
-            let entity = entity_for_dec.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_interface_font_size(-miaominal_settings::STEP, cx);
-            });
-        },
-        move |_, cx| {
-            let entity = entity_for_inc.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_interface_font_size(miaominal_settings::STEP, cx);
-            });
-        },
-    )
-    .into_any_element()
+#[derive(Clone)]
+enum Stepper {
+    Interface(Entity<SettingsController>),
+    Terminal(Entity<SettingsController>),
+    Line(Entity<SettingsController>),
+    Recent(Entity<SettingsController>),
+    Keepalive(Entity<SettingsController>),
 }
 
-fn render_terminal_font_size_stepper(
-    entity: Entity<SettingsController>,
-    id_prefix: SharedString,
-    size: Size,
-    cx: &App,
-) -> AnyElement {
-    let value = format!("{:.1}", entity.read(cx).settings().terminal_font_size);
-    let entity_for_dec = entity.clone();
-    let entity_for_inc = entity;
-
-    stepper_control(
-        id_prefix,
-        value,
-        size,
-        move |_, cx| {
-            let entity = entity_for_dec.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_terminal_font_size(-miaominal_settings::STEP, cx);
-            });
-        },
-        move |_, cx| {
-            let entity = entity_for_inc.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_terminal_font_size(miaominal_settings::STEP, cx);
-            });
-        },
-    )
-    .into_any_element()
-}
-
-fn render_line_height_stepper(
-    entity: Entity<SettingsController>,
-    id_prefix: SharedString,
-    size: Size,
-    cx: &App,
-) -> AnyElement {
-    let value = format!("{:.1}", entity.read(cx).settings().line_height);
-    let entity_for_dec = entity.clone();
-    let entity_for_inc = entity;
-
-    stepper_control(
-        id_prefix,
-        value,
-        size,
-        move |_, cx| {
-            let entity = entity_for_dec.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_line_height(-miaominal_settings::STEP, cx);
-            });
-        },
-        move |_, cx| {
-            let entity = entity_for_inc.clone();
-            entity.update(cx, |this, cx| {
-                this.adjust_line_height(miaominal_settings::STEP, cx);
-            });
-        },
-    )
-    .into_any_element()
-}
-
-fn stepper_control(
-    id_prefix: SharedString,
-    value: String,
-    _size: Size,
-    on_decrement: impl Fn(&mut Window, &mut App) + 'static,
-    on_increment: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    h_flex()
-        .gap_2()
-        .items_center()
-        .child(settings_compact_button(
-            SharedString::from(format!("{}-dec", id_prefix)),
-            "-",
-            move |window, cx| on_decrement(window, cx),
-        ))
-        .child(
-            div()
-                .min_w(px(84.0))
-                .px_3()
-                .py_2()
-                .rounded(px(10.0))
-                .bg(rgb(roles.surface_container_high))
-                .text_color(rgb(roles.on_surface))
-                .text_size(miaominal_settings::FontSize::Subheading.scaled())
-                .text_center()
-                .child(value),
-        )
-        .child(settings_compact_button(
-            SharedString::from(format!("{}-inc", id_prefix)),
-            "+",
-            move |window, cx| on_increment(window, cx),
-        ))
-}
-
-fn theme_swatch(label_key: &'static str, color: u32) -> impl IntoElement {
-    let roles = miaominal_settings::current_theme().material.roles;
-
-    h_flex()
-        .gap_2()
-        .items_center()
-        .child(div().size(px(14.0)).rounded_full().bg(rgb(color)))
-        .child(
-            div()
-                .text_size(miaominal_settings::FontSize::Body.scaled())
-                .text_color(rgb(roles.on_surface_variant))
-                .child(i18n::string(label_key)),
-        )
-}
-
-fn ai_providers_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
-    SettingPage::new(i18n::string("settings.pages.ai_providers.title"))
-        .description(i18n::string("settings.pages.ai_providers.description"))
-        .resettable(false)
-        .groups(motion.groups(vec![
-            SettingGroup::new()
-                .title(i18n::string("settings.ai_providers.providers_group.title"))
-                .description(i18n::string(
-                    "settings.ai_providers.providers_group.description",
-                ))
-                .item(
-                    SettingItem::new(
-                        i18n::string("settings.ai_providers.saved.label"),
-                        SettingField::render({
-                            let settings = settings.clone();
-                            move |options, _, cx| {
-                                render_ai_provider_selector(settings.clone(), options.size(), cx)
+impl Field for Stepper {
+    type Element = gpui_kit::Div;
+    fn render_field(&self, window: &mut Window, cx: &mut App) -> Self::Element {
+        use crate::ui::components::{ContentMotion, shell_tokens::space};
+        use miaominal_settings::{
+            FONT_SIZE_MAX, FONT_SIZE_MIN, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN,
+            RECENT_CONNECTIONS_COUNT_MAX, RECENT_CONNECTIONS_COUNT_MIN, SSH_KEEPALIVE_MAX_MAX,
+            SSH_KEEPALIVE_MAX_MIN, STEP,
+        };
+        let (entity, id, value, min, max) = match self {
+            Self::Interface(e) => (
+                e,
+                "settings-interface-font-size",
+                e.read(cx).settings().interface_font_size,
+                FONT_SIZE_MIN,
+                FONT_SIZE_MAX,
+            ),
+            Self::Terminal(e) => (
+                e,
+                "settings-terminal-font-size",
+                e.read(cx).settings().terminal_font_size,
+                FONT_SIZE_MIN,
+                FONT_SIZE_MAX,
+            ),
+            Self::Line(e) => (
+                e,
+                "settings-line-height",
+                e.read(cx).settings().line_height,
+                LINE_HEIGHT_MIN,
+                LINE_HEIGHT_MAX,
+            ),
+            Self::Recent(e) => (
+                e,
+                "settings-recent-count",
+                e.read(cx).settings().recent_connections_count as f32,
+                RECENT_CONNECTIONS_COUNT_MIN as f32,
+                RECENT_CONNECTIONS_COUNT_MAX as f32,
+            ),
+            Self::Keepalive(e) => (
+                e,
+                "settings-keepalive-max",
+                e.read(cx).settings().ssh_keepalive_max as f32,
+                SSH_KEEPALIVE_MAX_MIN as f32,
+                SSH_KEEPALIVE_MAX_MAX as f32,
+            ),
+        };
+        let text = match self {
+            Self::Recent(_) if value == 0. => i18n::string("settings.values.off"),
+            Self::Recent(_) => value.to_string(),
+            Self::Keepalive(_) => i18n::string_args(
+                "settings.navigation.attempts",
+                &[("count", &value.to_string())],
+            ),
+            _ => format!("{value} px"),
+        };
+        let roles = miaominal_settings::current_theme().material.roles;
+        let t = ContentMotion::progress(id, value.to_bits() as usize, window, cx);
+        let step = |delta: i16, suffix: &str, icon, disabled| {
+            let entity = entity.clone();
+            let field = self.clone();
+            Button::new(SharedString::from(format!("{id}-{suffix}")))
+                .ghost()
+                .rounded_full()
+                .p_0()
+                .size(space(32.))
+                .accessibility_label(if delta < 0 { "−" } else { "+" })
+                .disabled(disabled)
+                .child(
+                    Icon::new(icon)
+                        .size(space(16.))
+                        .text_color(rgb(roles.primary)),
+                )
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |owner, cx| {
+                        let diff = delta as f32 * STEP;
+                        match field {
+                            Self::Interface(_) => {
+                                owner.adjust_interface_font_size(diff, cx);
                             }
-                        }),
-                    )
-                    .layout(Axis::Vertical)
-                    .description(i18n::string("settings.ai_providers.saved.description")),
-                ),
-            web_search_settings_group(settings.clone()),
-            agent_safety_settings_group(settings),
-        ]))
+                            Self::Terminal(_) => {
+                                owner.adjust_terminal_font_size(diff, cx);
+                            }
+                            Self::Line(_) => {
+                                owner.adjust_line_height(diff, cx);
+                            }
+                            Self::Recent(_) => owner.adjust_recent_connections_count(delta, cx),
+                            Self::Keepalive(_) => owner.set_ssh_keepalive_max(
+                                owner
+                                    .settings()
+                                    .ssh_keepalive_max
+                                    .saturating_add_signed(delta as i32),
+                                cx,
+                            ),
+                        }
+                    })
+                })
+        };
+        h_flex()
+            .w(space(154.))
+            .h(space(36.))
+            .px(space(3.))
+            .rounded_full()
+            .bg(rgb(roles.surface_container_highest))
+            .child(step(-1, "dec", AppIcon::Minimize, value <= min))
+            .child(
+                div()
+                    .flex_1()
+                    .text_center()
+                    .text_size(space(13.))
+                    .relative()
+                    .top(space(4. * (1. - t)))
+                    .opacity(0.35 + t * 0.65)
+                    .child(text),
+            )
+            .child(step(1, "inc", AppIcon::Plus, value >= max))
+    }
+}
+
+fn ai_providers_page(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
+    vec![
+        SettingGroup::new(SettingsGroupId::AiProviders)
+            .description(i18n::string(
+                "settings.ai_providers.providers_group.description",
+            ))
+            .item(
+                SettingItem::custom("settings.ai_providers.saved.label", {
+                    let settings = settings.clone();
+                    move |_, cx| render_ai_provider_selector(settings.clone(), Size::Medium, cx)
+                })
+                .stacked()
+                .description(i18n::string("settings.ai_providers.saved.description")),
+            ),
+        web_search_settings_group(settings.clone()),
+        agent_safety_settings_group(settings),
+    ]
 }
 
 fn agent_safety_settings_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.agent_safety.group.title"))
+    SettingGroup::new(SettingsGroupId::AgentSafety)
         .description(i18n::string("settings.agent_safety.group.description"))
         .item(
             switch_setting(
@@ -2936,8 +2491,7 @@ fn agent_safety_settings_group(settings: Entity<SettingsController>) -> SettingG
 }
 
 fn web_search_settings_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.web_search.group.title"))
+    SettingGroup::new(SettingsGroupId::WebSearch)
         .description(i18n::string("settings.web_search.group.description"))
         .items(vec![
             switch_setting(
@@ -2947,13 +2501,10 @@ fn web_search_settings_group(settings: Entity<SettingsController>) -> SettingGro
                 SettingsController::set_web_search_enabled,
             )
             .description(i18n::string("settings.web_search.enabled.description")),
-            SettingItem::new(
-                i18n::string("settings.web_search.kind.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| render_web_search_config_field(settings.clone(), cx)
-                }),
-            )
+            SettingItem::custom("settings.web_search.kind.label", {
+                let settings = settings.clone();
+                move |_, cx| render_web_search_config_field(settings.clone(), cx)
+            })
             .description(i18n::string("settings.web_search.kind.description")),
         ])
 }
@@ -3083,7 +2634,7 @@ fn render_ai_provider_selector(
         .into_any_element()
 }
 
-fn key_bindings_page(entity: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
+fn key_bindings_page(entity: Entity<SettingsController>) -> Vec<SettingGroup> {
     let workspace_slots = [
         KeyBindingSlot::NextTab,
         KeyBindingSlot::CloseTab,
@@ -3104,55 +2655,49 @@ fn key_bindings_page(entity: Entity<SettingsController>, motion: PageMotion) -> 
     let workspace_items = key_binding_items(entity.clone(), &workspace_slots);
     let terminal_items = key_binding_items(entity.clone(), &terminal_slots);
 
-    SettingPage::new(i18n::string("settings.pages.key_bindings.title"))
-        .description(i18n::string("settings.pages.key_bindings.description"))
-        .resettable(false)
-        .groups(motion.groups(vec![
-            SettingGroup::new()
-                .title(i18n::string("settings.key_bindings.workspace_group.title"))
+    vec![
+        SettingGroup::new(SettingsGroupId::WorkspaceKeys)
+            .description(i18n::string(
+                "settings.key_bindings.workspace_group.description",
+            ))
+            .items(workspace_items),
+        SettingGroup::new(SettingsGroupId::TerminalKeys)
+            .description(i18n::string(
+                "settings.key_bindings.terminal_group.description",
+            ))
+            .items(terminal_items),
+        SettingGroup::new(SettingsGroupId::Mouse)
+            .description(i18n::string(
+                "settings.key_bindings.mouse_group.description",
+            ))
+            .items(vec![
+                switch_setting(
+                    &entity,
+                    "settings.key_bindings.free_type_mode.label",
+                    |this| this.settings().terminal_free_type_mode,
+                    SettingsController::set_terminal_free_type_mode,
+                )
                 .description(i18n::string(
-                    "settings.key_bindings.workspace_group.description",
-                ))
-                .items(workspace_items),
-            SettingGroup::new()
-                .title(i18n::string("settings.key_bindings.terminal_group.title"))
+                    "settings.key_bindings.free_type_mode.description",
+                )),
+                SettingItem::new(
+                    "settings.key_bindings.right_click.label",
+                    TerminalRightClickBehaviorField::new(entity.clone()),
+                )
                 .description(i18n::string(
-                    "settings.key_bindings.terminal_group.description",
-                ))
-                .items(terminal_items),
-            SettingGroup::new()
-                .title(i18n::string("settings.key_bindings.mouse_group.title"))
+                    "settings.key_bindings.right_click.description",
+                )),
+                switch_setting(
+                    &entity,
+                    "settings.key_bindings.shift_right_click.label",
+                    |this| this.settings().terminal_shift_right_click_context_menu,
+                    SettingsController::set_terminal_shift_right_click_context_menu,
+                )
                 .description(i18n::string(
-                    "settings.key_bindings.mouse_group.description",
-                ))
-                .items(vec![
-                    switch_setting(
-                        &entity,
-                        "settings.key_bindings.free_type_mode.label",
-                        |this| this.settings().terminal_free_type_mode,
-                        SettingsController::set_terminal_free_type_mode,
-                    )
-                    .description(i18n::string(
-                        "settings.key_bindings.free_type_mode.description",
-                    )),
-                    SettingItem::new(
-                        i18n::string("settings.key_bindings.right_click.label"),
-                        SettingField::element(TerminalRightClickBehaviorField::new(entity.clone())),
-                    )
-                    .description(i18n::string(
-                        "settings.key_bindings.right_click.description",
-                    )),
-                    switch_setting(
-                        &entity,
-                        "settings.key_bindings.shift_right_click.label",
-                        |this| this.settings().terminal_shift_right_click_context_menu,
-                        SettingsController::set_terminal_shift_right_click_context_menu,
-                    )
-                    .description(i18n::string(
-                        "settings.key_bindings.shift_right_click.description",
-                    )),
-                ]),
-        ]))
+                    "settings.key_bindings.shift_right_click.description",
+                )),
+            ]),
+    ]
 }
 
 fn key_binding_items(
@@ -3164,8 +2709,8 @@ fn key_binding_items(
         .copied()
         .map(|slot| {
             SettingItem::new(
-                slot.label(),
-                SettingField::element(KeyBindingCaptureField::new(entity.clone(), slot)),
+                slot.label_key(),
+                KeyBindingCaptureField::new(entity.clone(), slot),
             )
             .description(slot.description())
         })
@@ -3183,15 +2728,10 @@ impl TerminalRightClickBehaviorField {
     }
 }
 
-impl SettingFieldElement for TerminalRightClickBehaviorField {
+impl Field for TerminalRightClickBehaviorField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self
             .controller
             .read(cx)
@@ -3200,9 +2740,7 @@ impl SettingFieldElement for TerminalRightClickBehaviorField {
             .clone();
         let select_options = super::controller::terminal_right_click_behavior_select_options();
 
-        md3_select_for_options(&select_state, select_options.iter().map(|opt| opt.title()))
-            .with_size(options.size())
-            .into_any_element()
+        settings_select(&select_state, select_options.iter().map(|opt| opt.title()))
     }
 }
 
@@ -3217,15 +2755,10 @@ impl SyncProviderField {
     }
 }
 
-impl SettingFieldElement for SyncProviderField {
+impl Field for SyncProviderField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let select_state = self.controller.read(cx).forms().sync_provider_select;
         let selected_provider = select_state
             .read(cx)
@@ -3243,7 +2776,7 @@ impl SettingFieldElement for SyncProviderField {
                 div()
                     .flex_1()
                     .min_w(px(240.0))
-                    .child(md3_select(&select_state).with_size(options.size()).w_full()),
+                    .child(md3_select(&select_state).with_size(Size::Medium).w_full()),
             )
             .child(if selected_provider == SyncProvider::None {
                 div()
@@ -3290,15 +2823,10 @@ impl KeyBindingCaptureField {
     }
 }
 
-impl SettingFieldElement for KeyBindingCaptureField {
+impl Field for KeyBindingCaptureField {
     type Element = AnyElement;
 
-    fn render_field(
-        &self,
-        options: &RenderOptions,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Self::Element {
+    fn render_field(&self, _window: &mut Window, cx: &mut App) -> Self::Element {
         let settings_controller = self.controller.read(cx);
         let settings = settings_controller.settings().clone();
         let is_recording = settings_controller.recording_binding() == Some(self.slot);
@@ -3329,6 +2857,7 @@ impl SettingFieldElement for KeyBindingCaptureField {
 
         let field = h_flex()
             .w_full()
+            .justify_end()
             .gap_3()
             .items_center()
             .when(is_recording, |this| {
@@ -3358,10 +2887,8 @@ impl SettingFieldElement for KeyBindingCaptureField {
                         .child(
                             div()
                                 .id(SharedString::from(format!(
-                                    "key-capture-{}-{}-{}",
-                                    options.page_ix(),
-                                    options.group_ix(),
-                                    options.item_ix()
+                                    "key-capture-{}",
+                                    slot.label_key()
                                 )))
                                 .track_focus(&capture_focus)
                                 .w_full()
@@ -3523,15 +3050,6 @@ fn format_keystroke_preview(ks: &gpui_kit::Keystroke) -> String {
     parts
 }
 
-fn sync_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
-    SettingPage::new(i18n::string("settings.pages.sync.title"))
-        .description(i18n::string("settings.pages.sync.description"))
-        .resettable(false)
-        .groups(motion.groups(sync_groups(settings)))
-}
-
-/// The local-only group has no items and is never shown, so the nav clearance
-/// goes on the last visible group before it.
 fn sync_groups(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
     let mut groups = vec![
         sync_status_group(settings.clone()),
@@ -3544,191 +3062,174 @@ fn sync_groups(settings: Entity<SettingsController>) -> Vec<SettingGroup> {
 }
 
 fn sync_local_only_group() -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.sync.local_only_group_title"))
+    SettingGroup::new(SettingsGroupId::LocalOnly)
         .description(i18n::string("settings.sync.local_only_hint"))
 }
 
-fn vault_page(settings: Entity<SettingsController>, motion: PageMotion) -> SettingPage {
-    SettingPage::new(i18n::string("settings.pages.vault.title"))
-        .description(i18n::string("settings.pages.vault.description"))
-        .resettable(false)
-        .groups(motion.groups(vec![sync_vault_group(settings)]))
-}
-
 fn sync_vault_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.sync.vault_group.title"))
+    SettingGroup::new(SettingsGroupId::Vault)
         .description(i18n::string("settings.sync.vault_group.description"))
         .items(vec![
-            SettingItem::new(
-                i18n::string("settings.sync.vault.status.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let controller = settings.read(cx);
-                        let disable_in_progress = controller.local_vault_disable_in_progress();
-                        let status_text = controller.local_vault_status_label();
-                        let show_lock =
-                            controller.local_vault_status() == LocalVaultStatus::Unlocked;
-                        let action = show_lock.then(|| {
-                            let settings = settings.clone();
+            SettingItem::custom("settings.sync.vault.status.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    let controller = settings.read(cx);
+                    let disable_in_progress = controller.local_vault_disable_in_progress();
+                    let status_text = controller.local_vault_status_label();
+                    let show_lock = controller.local_vault_status() == LocalVaultStatus::Unlocked;
+                    let action = show_lock.then(|| {
+                        let settings = settings.clone();
+                        settings_action_button(
+                            "local-vault-lock",
+                            i18n::string("settings.sync.vault.actions.lock"),
+                            false,
+                            move |_window, cx| {
+                                settings.update(cx, |controller, cx| {
+                                    controller.emit(
+                                        AppCommand::VaultActionRequested(
+                                            LocalVaultActionRequest::lock(),
+                                        ),
+                                        cx,
+                                    );
+                                });
+                            },
+                        )
+                        .disabled(disable_in_progress)
+                    });
+                    render_text_action_field(status_text, action)
+                }
+            })
+            .description(i18n::string("settings.sync.vault.status.description")),
+            SettingItem::custom("settings.sync.vault.passphrase.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    let controller = settings.read(cx);
+                    let disable_in_progress = controller.local_vault_disable_in_progress();
+                    let needs_passphrase = controller.local_vault_requires_passphrase();
+                    let can_change_passphrase = controller.local_vault_can_change_passphrase();
+                    if needs_passphrase || can_change_passphrase {
+                        let popup_mode = if needs_passphrase {
+                            LocalVaultPassphrasePopupMode::PrimaryAction
+                        } else {
+                            LocalVaultPassphrasePopupMode::ChangePassphrase
+                        };
+                        let action_label =
+                            controller.local_vault_passphrase_popup_title(popup_mode);
+                        let settings = settings.clone();
+                        render_supporting_action_field(
                             settings_action_button(
-                                "local-vault-lock",
-                                i18n::string("settings.sync.vault.actions.lock"),
+                                "local-vault-passphrase-sheet",
+                                action_label,
                                 false,
-                                move |_window, cx| {
+                                move |window, cx| {
                                     settings.update(cx, |controller, cx| {
-                                        controller.emit(
-                                            AppCommand::VaultActionRequested(
-                                                LocalVaultActionRequest::lock(),
-                                            ),
-                                            cx,
+                                        controller.open_local_vault_passphrase_popup(
+                                            popup_mode, window, cx,
                                         );
                                     });
                                 },
                             )
-                            .disabled(disable_in_progress)
-                        });
-                        render_text_action_field(status_text, action)
+                            .disabled(disable_in_progress),
+                        )
+                    } else {
+                        render_text_action_field(
+                            i18n::string("settings.sync.vault.passphrase.unlocked_hint"),
+                            None,
+                        )
                     }
-                }),
-            )
-            .description(i18n::string("settings.sync.vault.status.description")),
-            SettingItem::new(
-                i18n::string("settings.sync.vault.passphrase.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let controller = settings.read(cx);
-                        let disable_in_progress = controller.local_vault_disable_in_progress();
-                        let needs_passphrase = controller.local_vault_requires_passphrase();
-                        let can_change_passphrase = controller.local_vault_can_change_passphrase();
-                        if needs_passphrase || can_change_passphrase {
-                            let popup_mode = if needs_passphrase {
-                                LocalVaultPassphrasePopupMode::PrimaryAction
-                            } else {
-                                LocalVaultPassphrasePopupMode::ChangePassphrase
-                            };
-                            let action_label =
-                                controller.local_vault_passphrase_popup_title(popup_mode);
-                            let settings = settings.clone();
-                            render_supporting_action_field(
-                                settings_action_button(
-                                    "local-vault-passphrase-sheet",
-                                    action_label,
-                                    false,
-                                    move |window, cx| {
-                                        settings.update(cx, |controller, cx| {
-                                            controller.open_local_vault_passphrase_popup(
-                                                popup_mode, window, cx,
-                                            );
-                                        });
-                                    },
-                                )
-                                .disabled(disable_in_progress),
-                            )
-                        } else {
-                            render_text_action_field(
-                                i18n::string("settings.sync.vault.passphrase.unlocked_hint"),
-                                None,
-                            )
-                        }
-                    }
-                }),
-            )
+                }
+            })
             .description(i18n::string("settings.sync.vault.passphrase.description")),
             SettingItem::new(
-                i18n::string("settings.sync.vault.auto_lock_duration.label"),
-                SettingField::element(LocalVaultAutoLockDurationField::new(settings.clone())),
+                "settings.sync.vault.auto_lock_duration.label",
+                LocalVaultAutoLockDurationField::new(settings.clone()),
             )
             .description(i18n::string(
                 "settings.sync.vault.auto_lock_duration.description",
             )),
-            SettingItem::new(
-                i18n::string("settings.sync.vault.disable.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let controller = settings.read(cx);
-                        let disable_in_progress = controller.local_vault_disable_in_progress();
-                        if disable_in_progress {
-                            v_flex()
-                                .w_full()
-                                .gap_3()
-                                .child(
-                                    h_flex().w_full().justify_end().child(
-                                        div()
-                                            .id("local-vault-disable-spinner")
-                                            .min_w(px(116.0))
-                                            .min_h(px(32.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(md3_spinner(18.0)),
-                                    ),
-                                )
-                                .into_any_element()
-                        } else if controller.local_vault_can_disable() {
-                            let settings = settings.clone();
-                            settings_action_button(
-                                "local-vault-disable",
-                                i18n::string("settings.sync.vault.actions.disable"),
-                                false,
-                                move |window, cx| {
-                                    settings.update(cx, |controller, cx| {
-                                        controller.open_local_vault_disable_confirm(window, cx);
-                                    });
-                                },
+            SettingItem::custom("settings.sync.vault.disable.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    let controller = settings.read(cx);
+                    let disable_in_progress = controller.local_vault_disable_in_progress();
+                    if disable_in_progress {
+                        v_flex()
+                            .w_full()
+                            .gap_3()
+                            .child(
+                                h_flex().w_full().justify_end().child(
+                                    div()
+                                        .id("local-vault-disable-spinner")
+                                        .min_w(px(116.0))
+                                        .min_h(px(32.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(md3_spinner(18.0)),
+                                ),
                             )
                             .into_any_element()
-                        } else {
-                            editor_button_with_id(
-                                "local-vault-disable-disabled",
-                                i18n::string("settings.sync.vault.actions.disable"),
-                                false,
-                                true,
-                                true,
-                                |_, _| {},
-                            )
-                            .into_any_element()
-                        }
+                    } else if controller.local_vault_can_disable() {
+                        let settings = settings.clone();
+                        settings_action_button(
+                            "local-vault-disable",
+                            i18n::string("settings.sync.vault.actions.disable"),
+                            false,
+                            move |window, cx| {
+                                settings.update(cx, |controller, cx| {
+                                    controller.open_local_vault_disable_confirm(window, cx);
+                                });
+                            },
+                        )
+                        .into_any_element()
+                    } else {
+                        editor_button_with_id(
+                            "local-vault-disable-disabled",
+                            i18n::string("settings.sync.vault.actions.disable"),
+                            false,
+                            true,
+                            true,
+                            |_, _| {},
+                        )
+                        .into_any_element()
                     }
-                }),
-            )
+                }
+            })
             .description(i18n::string("settings.sync.vault.disable.description")),
         ])
 }
 
 fn sync_provider_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.sync.provider_group.title"))
+    SettingGroup::new(SettingsGroupId::SyncProvider)
         .description(i18n::string("settings.sync.provider_group.description"))
         .item(
             SettingItem::new(
-                i18n::string("settings.sync.provider.backend.label"),
-                SettingField::element(SyncProviderField::new(settings)),
+                "settings.sync.provider.backend.label",
+                SyncProviderField::new(settings),
             )
             .description(i18n::string("settings.sync.provider.backend.description")),
         )
 }
 
-fn render_text_action_field(text: String, action: Option<Button>) -> AnyElement {
+fn setting_value(text: String) -> gpui_kit::Div {
     let roles = miaominal_settings::current_theme().material.roles;
+    div()
+        .min_w_0()
+        .text_right()
+        .text_size(miaominal_settings::FontSize::Input.scaled())
+        .text_color(rgb(roles.on_surface_variant))
+        .child(text)
+}
 
-    let row = h_flex().w_full().gap_3().items_center().child(
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .text_size(miaominal_settings::FontSize::Input.scaled())
-            .text_color(rgb(roles.on_surface_variant))
-            .child(text),
-    );
-
-    match action {
-        Some(action) => row.child(action).into_any_element(),
-        None => row.into_any_element(),
-    }
+fn render_text_action_field(text: String, action: Option<Button>) -> AnyElement {
+    h_flex()
+        .w_full()
+        .justify_end()
+        .gap_3()
+        .items_center()
+        .child(setting_value(text))
+        .children(action)
+        .into_any_element()
 }
 
 fn render_supporting_action_field(action: Button) -> AnyElement {
@@ -3757,80 +3258,76 @@ fn render_text_actions_field(text: String, actions: Vec<AnyElement>) -> AnyEleme
 }
 
 fn sync_encryption_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.sync.encryption_group.title"))
+    SettingGroup::new(SettingsGroupId::SyncEncryption)
         .description(i18n::string("settings.sync.encryption_group.description"))
         .item(
-            SettingItem::new(
-                i18n::string("settings.sync.encryption.passphrase.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let configured = settings.read(cx).passphrase_is_set();
-                        let operation_in_progress =
-                            settings.read(cx).sync_passphrase_operation_in_progress();
-                        let status_text = i18n::string(if configured {
-                            "settings.sync.encryption.passphrase.configured_hint"
-                        } else {
-                            "settings.sync.encryption.passphrase.unconfigured_hint"
-                        });
+            SettingItem::custom("settings.sync.encryption.passphrase.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    let configured = settings.read(cx).passphrase_is_set();
+                    let operation_in_progress =
+                        settings.read(cx).sync_passphrase_operation_in_progress();
+                    let status_text = i18n::string(if configured {
+                        "settings.sync.encryption.passphrase.configured_hint"
+                    } else {
+                        "settings.sync.encryption.passphrase.unconfigured_hint"
+                    });
 
-                        if operation_in_progress {
-                            return render_text_actions_field(
-                                status_text,
-                                vec![
-                                    div()
-                                        .id("settings-sync-passphrase-spinner")
-                                        .min_w(px(116.0))
-                                        .min_h(px(32.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(md3_spinner(18.0))
-                                        .into_any_element(),
-                                ],
-                            );
-                        }
+                    if operation_in_progress {
+                        return render_text_actions_field(
+                            status_text,
+                            vec![
+                                div()
+                                    .id("settings-sync-passphrase-spinner")
+                                    .min_w(px(116.0))
+                                    .min_h(px(32.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(md3_spinner(18.0))
+                                    .into_any_element(),
+                            ],
+                        );
+                    }
 
-                        let action_label = settings.read(cx).sync_passphrase_action_label();
-                        let clear_label = settings.read(cx).sync_passphrase_clear_action_label();
-                        let settings_open = settings.clone();
-                        let mut actions = vec![
+                    let action_label = settings.read(cx).sync_passphrase_action_label();
+                    let clear_label = settings.read(cx).sync_passphrase_clear_action_label();
+                    let settings_open = settings.clone();
+                    let mut actions = vec![
+                        settings_action_button(
+                            "sync-passphrase-open",
+                            action_label,
+                            !configured,
+                            move |window, cx| {
+                                settings_open.update(cx, |controller, cx| {
+                                    controller.open_sync_passphrase_popup(window, cx);
+                                });
+                            },
+                        )
+                        .into_any_element(),
+                    ];
+
+                    if configured {
+                        let settings_clear = settings.clone();
+                        actions.push(
                             settings_action_button(
-                                "sync-passphrase-open",
-                                action_label,
-                                !configured,
-                                move |window, cx| {
-                                    settings_open.update(cx, |controller, cx| {
-                                        controller.open_sync_passphrase_popup(window, cx);
+                                "sync-passphrase-clear",
+                                clear_label,
+                                false,
+                                move |_window, cx| {
+                                    settings_clear.update(cx, |controller, cx| {
+                                        controller.open_sync_passphrase_clear_confirm_popup(cx);
                                     });
                                 },
                             )
                             .into_any_element(),
-                        ];
-
-                        if configured {
-                            let settings_clear = settings.clone();
-                            actions.push(
-                                settings_action_button(
-                                    "sync-passphrase-clear",
-                                    clear_label,
-                                    false,
-                                    move |_window, cx| {
-                                        settings_clear.update(cx, |controller, cx| {
-                                            controller.open_sync_passphrase_clear_confirm_popup(cx);
-                                        });
-                                    },
-                                )
-                                .into_any_element(),
-                            );
-                        }
-
-                        render_text_actions_field(status_text, actions)
+                        );
                     }
-                }),
-            )
-            .layout(Axis::Vertical)
+
+                    render_text_actions_field(status_text, actions)
+                }
+            })
+            .stacked()
             .description(i18n::string(
                 "settings.sync.encryption.passphrase.description",
             )),
@@ -3838,75 +3335,52 @@ fn sync_encryption_group(settings: Entity<SettingsController>) -> SettingGroup {
 }
 
 fn sync_status_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.sync.status_group.title"))
+    SettingGroup::new(SettingsGroupId::SyncStatus)
         .description(i18n::string("settings.sync.status_group.description"))
         .items(vec![
-            SettingItem::new(
-                i18n::string("settings.sync.status.last_synced.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let last_sync_at = settings.read(cx).sync_config().last_sync_at;
-                        let text = if last_sync_at == 0 {
-                            i18n::string("settings.sync.status.last_synced.never")
-                        } else {
-                            use std::time::{Duration, UNIX_EPOCH};
-                            let system_time = UNIX_EPOCH + Duration::from_secs(last_sync_at);
-                            format_local_timestamp(Some(system_time)).to_string()
-                        };
-                        let roles = miaominal_settings::current_theme().material.roles;
-                        div()
-                            .text_size(miaominal_settings::FontSize::Input.scaled())
-                            .text_color(rgb(roles.on_surface_variant))
-                            .child(text)
-                            .into_any_element()
-                    }
-                }),
-            )
+            SettingItem::custom("settings.sync.status.last_synced.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    let last_sync_at = settings.read(cx).sync_config().last_sync_at;
+                    let text = if last_sync_at == 0 {
+                        i18n::string("settings.sync.status.last_synced.never")
+                    } else {
+                        use std::time::{Duration, UNIX_EPOCH};
+                        let system_time = UNIX_EPOCH + Duration::from_secs(last_sync_at);
+                        format_local_timestamp(Some(system_time)).to_string()
+                    };
+                    setting_value(text)
+                }
+            })
             .description(i18n::string("settings.sync.status.last_synced.description")),
-            SettingItem::new(
-                i18n::string("settings.sync.status.state.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let sync_status = settings.read(cx).sync_status().clone();
-                        let status_text = sync_status_summary(&sync_status);
-                        let roles = miaominal_settings::current_theme().material.roles;
-                        div()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(miaominal_settings::FontSize::Input.scaled())
-                            .text_color(rgb(roles.on_surface_variant))
-                            .child(status_text)
-                            .into_any_element()
-                    }
-                }),
-            )
+            SettingItem::custom("settings.sync.status.state.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    use gpui_kit::TestSupportExt as _;
+                    setting_value(sync_status_summary(settings.read(cx).sync_status()))
+                        .id("settings-sync-state")
+                        .test_support()
+                }
+            })
             .description(i18n::string("settings.sync.status.state.description")),
-            SettingItem::new(
-                i18n::string("settings.sync.status.action.label"),
-                SettingField::render(move |_options, _, cx| {
-                    let settings = settings.clone();
-                    let disabled = matches!(settings.read(cx).sync_status(), SyncStatus::Syncing);
+            SettingItem::custom("settings.sync.status.action.label", move |_, cx| {
+                let settings = settings.clone();
+                let disabled = matches!(settings.read(cx).sync_status(), SyncStatus::Syncing);
 
-                    editor_button_with_id(
-                        "sync-now-button",
-                        i18n::string("settings.sync.status.action.label"),
-                        true,
-                        true,
-                        disabled,
-                        move |window, cx| {
-                            settings.update(cx, |controller, cx| {
-                                controller.trigger_sync_now(window, cx);
-                            });
-                        },
-                    )
-                    .into_any_element()
-                }),
-            )
+                editor_button_with_id(
+                    "sync-now-button",
+                    i18n::string("settings.sync.status.action.label"),
+                    true,
+                    true,
+                    disabled,
+                    move |window, cx| {
+                        settings.update(cx, |controller, cx| {
+                            controller.trigger_sync_now(window, cx);
+                        });
+                    },
+                )
+                .into_any_element()
+            })
             .description(i18n::string("settings.sync.status.action.description")),
         ])
 }
@@ -3936,8 +3410,7 @@ fn auto_sync_phase_label(phase: miaominal_services::AutoSyncPhase) -> String {
 }
 
 fn sync_auto_sync_group(settings: Entity<SettingsController>) -> SettingGroup {
-    SettingGroup::new()
-        .title(i18n::string("settings.sync.auto_sync_group.title"))
+    SettingGroup::new(SettingsGroupId::AutoSync)
         .description(i18n::string("settings.sync.auto_sync_group.description"))
         .items(vec![
             switch_setting(
@@ -3947,29 +3420,20 @@ fn sync_auto_sync_group(settings: Entity<SettingsController>) -> SettingGroup {
                 SettingsController::set_auto_sync_enabled,
             )
             .description(i18n::string("settings.sync.auto_sync.description")),
-            SettingItem::new(
-                i18n::string("settings.sync.auto_sync.status.label"),
-                SettingField::render({
-                    let settings = settings.clone();
-                    move |_, _, cx| {
-                        let snapshot = settings.read(cx).auto_sync_snapshot();
-                        let status_text = auto_sync_phase_label(snapshot.phase);
-                        let text = match snapshot.message.as_deref() {
-                            Some(message) if !message.is_empty() => {
-                                format!("{status_text} · {message}")
-                            }
-                            _ => status_text,
-                        };
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .text_size(miaominal_settings::FontSize::Input.scaled())
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                            .into_any_element()
-                    }
-                }),
-            )
+            SettingItem::custom("settings.sync.auto_sync.status.label", {
+                let settings = settings.clone();
+                move |_, cx| {
+                    let snapshot = settings.read(cx).auto_sync_snapshot();
+                    let status_text = auto_sync_phase_label(snapshot.phase);
+                    let text = match snapshot.message.as_deref() {
+                        Some(message) if !message.is_empty() => {
+                            format!("{status_text} · {message}")
+                        }
+                        _ => status_text,
+                    };
+                    setting_value(text)
+                }
+            })
             .description(i18n::string("settings.sync.auto_sync.status.description")),
         ])
 }

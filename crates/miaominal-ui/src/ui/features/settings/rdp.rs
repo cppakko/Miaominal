@@ -1,8 +1,7 @@
+use super::page::Field;
 use super::*;
-use gpui_kit::component::{
-    Selectable as _,
-    setting::{RenderOptions, SettingFieldElement},
-};
+use crate::ui::components::SegmentedSwitch;
+use gpui_kit::component::Size;
 use miaominal_settings::{RdpClientKind, RdpClientSettings};
 
 fn choices() -> Vec<(RdpClientKind, String)> {
@@ -90,27 +89,29 @@ impl RdpClientField {
         Self { entity }
     }
 }
-impl SettingFieldElement for RdpClientField {
+impl Field for RdpClientField {
     type Element = AnyElement;
-    fn render_field(&self, options: &RenderOptions, _: &mut Window, cx: &mut App) -> AnyElement {
+    fn render_field(&self, _: &mut Window, cx: &mut App) -> AnyElement {
         let controller = self.entity.read(cx);
         let kind = controller.settings().rdp_client.kind();
         let input = controller.forms.rdp_path_input.clone();
         let detection = controller.rdp_detection.clone();
         let roles = miaominal_settings::current_theme().material.roles;
-        let mut buttons = h_flex().gap_2().flex_wrap();
-        for (choice, label) in choices() {
-            let entity = self.entity.clone();
-            buttons = buttons.child(
-                Button::new(SharedString::from(format!("rdp-kind-{choice:?}")))
-                    .label(label)
-                    .ghost()
-                    .selected(kind == choice)
-                    .on_click(move |_, window, cx| {
-                        entity.update(cx, |owner, cx| owner.set_rdp_kind(choice, window, cx))
-                    }),
-            );
+        let clients = choices();
+        let mut selector =
+            SegmentedSwitch::new("settings-rdp-client").width(108. * clients.len() as f32);
+        for (index, (choice, label)) in clients.iter().enumerate() {
+            selector = selector.item(label.clone());
+            if kind == *choice {
+                selector = selector.selected_index(index);
+            }
         }
+        let client_owner = self.entity.clone();
+        let selector = selector.on_click(move |index, window, cx| {
+            client_owner.update(cx, |owner, cx| {
+                owner.set_rdp_kind(clients[index].0, window, cx)
+            });
+        });
         let entity = self.entity.clone();
         let browse_entity = self.entity.clone();
         let embed = crate::ui::contracts::preferences::use_embedded_rdp(
@@ -137,7 +138,7 @@ impl SettingFieldElement for RdpClientField {
                 )
             })
             .child(div().text_sm().child(i18n::string("rdp.external_path")))
-            .child(buttons)
+            .child(selector)
             .when(kind != RdpClientKind::Auto, |view| {
                 view.child(
                     h_flex()
@@ -147,7 +148,7 @@ impl SettingFieldElement for RdpClientField {
                         .child(
                             div().flex_1().min_w_0().child(
                                 surface_text_input(&input, TextInputSurface::Highest)
-                                    .with_size(options.size()),
+                                    .with_size(Size::Medium),
                             ),
                         )
                         .child(

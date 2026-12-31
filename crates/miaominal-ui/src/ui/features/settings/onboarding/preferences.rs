@@ -5,15 +5,6 @@ use miaominal_settings::TerminalRightClickBehavior;
 
 const ADVANCED_DURATION: Duration = Duration::from_millis(260);
 
-const ACCENTS: [(&str, u32, &str); 6] = [
-    ("#a75b23", 0xa75b23, "onboarding.preferences.amber"),
-    ("#2f6fed", 0x2f6fed, "onboarding.preferences.blue"),
-    ("#5568a4", 0x5568a4, "onboarding.preferences.indigo"),
-    ("#24785d", 0x24785d, "onboarding.preferences.jade"),
-    ("#915286", 0x915286, "onboarding.preferences.violet"),
-    ("#a6425b", 0xa6425b, "onboarding.preferences.rose"),
-];
-
 pub(super) fn color_name(seed: &str) -> String {
     ACCENTS
         .iter()

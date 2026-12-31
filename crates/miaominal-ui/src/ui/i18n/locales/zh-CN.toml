@@ -4,6 +4,20 @@ activation_failed = "另一个 Miaominal 实例正在使用此数据目录，但
 startup_failed_title = "Miaominal 无法启动"
 startup_failed = "无法初始化单实例协调。\n\n{error}"
 
+[settings.navigation]
+attempts = "{count} 次"
+search = "搜索设置"
+results = "搜索结果"
+empty = "没有找到匹配的设置"
+categories = "设置分类"
+ssh = "SSH 与监控"
+hosts = "主机与标签"
+desktop = "远程桌面"
+import = "代理与导入"
+terminal = "终端"
+interface_text = "界面文字"
+terminal_text = "终端文字"
+
 [settings.pages.appearance]
 title = "外观"
 description = "配置终端和应用界面的字体、布局与主题。"
