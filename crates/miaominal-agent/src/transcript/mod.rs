@@ -59,7 +59,17 @@ impl ModelSnapshot {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AgentJobState {
+    pub id: String,
+    pub target: String,
+    pub offset: u64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolExecution {
+    pub job: Option<AgentJobState>,
     pub target: String,
     pub duration_ms: u64,
     pub edited: Option<String>,

@@ -385,11 +385,35 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
             v_flex()
                 .w_full()
                 .gap_2()
+                .when(waiting || !state.recovered.is_empty() || state.version.is_some() || state.summary.is_some(),|el|{
+                    let mut controls=h_flex().gap_2().flex_wrap().text_color(rgb(text_muted)).text_size(miaominal_settings::scaled_font_size(12.));
+                    if waiting && !has_attachments && !has_targets{
+                        for (i,key) in [(0,"agent.flow.queue"),(3,"agent.flow.steer")]{
+                            let owner=agent.clone();
+                            controls=controls.child(div().id(("agent-queue",i)).cursor_pointer().rounded(px(8.)).px_1().hover(|s|s.bg(rgb(roles.surface_container_high))).child(i18n::string(key)).on_click(move|_,window,cx|owner.update(cx,|c,cx|if i==3{c.submit_session_agent_prompt(window,cx)}else{c.queue_prompt(i,window,cx)})));
+                        }
+                    }
+                    if state.queued>0 || !state.recovered.is_empty(){
+                        let owner=agent.clone();
+                        let (action,label)=if state.queued>0{(1,format!("{} {} ×",i18n::string("agent.flow.queued"),state.queued))}else{(2,i18n::string("agent.flow.queue_recover"))};
+                        controls=controls.child(div().id("queue-recover").cursor_pointer().child(label).on_click(move|_,window,cx|owner.update(cx,|c,cx|c.queue_prompt(action,window,cx))));
+                    }
+                    if let Some(version)=state.version.clone(){
+                        let owner=agent.clone();
+                        controls=controls.child(div().id("agent-version").cursor_pointer().child(i18n::string("agent.flow.version")).on_click(move|_,window,cx|owner.update(cx,|c,cx|c.open_chat_session(version.clone(),window,cx))));
+                    }
+                    if state.summary.is_some(){
+                        let owner=agent.clone();
+                        controls=controls.child(div().id("agent-summary").cursor_pointer().child(i18n::string("agent.flow.summary")).on_click(move|_,_,cx|owner.update(cx,|c,cx|c.toggle_summary(cx))));
+                    }
+                    el.child(controls)
+                })
+                .when_some(state.summary.as_ref().filter(|_|state.show_summary),|el,s|el.child(div().id("agent-summary-detail").max_h(px(142.)).overflow_y_scroll().p_2().child(s.clone())))
                 .when_some(state.manual.clone(),|el,m|{
                     let yes=agent.clone();let no=agent.clone();
                     el.child(v_flex().gap_1().p_2().rounded(px(12.)).bg(rgb(roles.surface_container_high))
                     .child(i18n::string("agent.flow.review"))
-                    .child(div().id("manual-review").max_h(px(165.)).overflow_y_scroll().text_size(miaominal_settings::scaled_font_size(12.)).child(format!("{} · {}\\n{:?} · {}\\n$ {}",m.target,m.cwd.unwrap_or_else(||i18n::string("agent.flow.default_dir")),m.risk,m.reason,m.command)))
+                    .child(div().id("manual-review").max_h(px(165.)).overflow_y_scroll().text_size(miaominal_settings::scaled_font_size(12.)).child(format!("{} · {}\n{:?} · {}\n$ {}",m.target,m.cwd.unwrap_or_else(||i18n::string("agent.flow.default_dir")),m.risk,m.reason,m.command)))
                     .child(h_flex().gap_2().child(Button::new("manual-cancel").ghost().small().label(i18n::string("agent.flow.cancel")).on_click(move|_,_,cx|no.update(cx,|c,cx|c.decide_manual(false,cx))))
                     .child(Button::new("manual-run").ghost().small().label(i18n::string("agent.flow.run")).on_click(move|_,_,cx|yes.update(cx,|c,cx|c.decide_manual(true,cx))))))
                 })

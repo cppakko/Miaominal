@@ -12,7 +12,7 @@ mod terminal;
 mod ssh_exec_tests;
 
 pub use edit::{new_file_diff, replace_exact, split_parent, unified_diff};
-pub use exec::ChannelToolRuntime;
+pub use exec::{ChannelToolRuntime, JobRegistry};
 pub use runtime::{
     ProgressSender, ToolAssessment, ToolInvocation, ToolOutcome, ToolProgress, ToolRuntime,
 };

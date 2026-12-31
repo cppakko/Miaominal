@@ -174,6 +174,7 @@ fn agent_mode_preference(mode: ApprovalMode) -> miaominal_settings::AiAgentMode 
 }
 
 pub(in crate::ui) struct AgentController {
+    history_load: u64,
     pub(super) model_picker: bool,
     pub(super) model_search: Entity<InputState>,
     pub(super) recent_models: Vec<miaominal_settings::ModelSelection>,
@@ -401,6 +402,7 @@ impl AgentController {
             ),
         ];
         let mut controller = Self {
+            history_load: 0,
             model_picker: false,
             model_search,
             recent_models: runtime.foreground.selection.clone().into_iter().collect(),

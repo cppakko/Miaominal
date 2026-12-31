@@ -79,6 +79,7 @@ impl AgentController {
         self.clear_conversation_search_state(cx);
         self.stash_foreground_session(cx);
         self.refresh_chat_sessions(cx);
+        self.history_load += 1;
         self.model_picker = false;
         if let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) {
             let ids = self
@@ -132,6 +133,7 @@ impl AgentController {
         self.release_conversation_view(cx);
         self.reset_conversation_search(cx);
         self.stash_foreground_session(cx);
+        self.history_load += 1;
         self.reset_foreground_chat(window, cx);
         cx.emit(AppCommand::Feedback(i18n::string(
             "workspace.panel.agent.new_chat_started",
@@ -139,12 +141,120 @@ impl AgentController {
         cx.notify();
     }
 
+    pub(in crate::ui) fn toggle_summary(&mut self, cx: &mut Context<Self>) {
+        let s = &mut self.runtime.get_mut().foreground;
+        s.show_summary = !s.show_summary;
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn branch_at(
+        &mut self,
+        index: usize,
+        action: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (parent, id, question, attachments, targets, has_tools) = {
+            let state = self.session_agent();
+            if state.is_busy() || state.unsaved > 0 {
+                return;
+            }
+            let Some(parent) = state.session_id.clone() else {
+                return;
+            };
+            let Some(row) = state.messages.get(index) else {
+                return;
+            };
+            let Some(user) = state.messages[..=index]
+                .iter()
+                .rev()
+                .find(|m| m.role == SessionAgentMessageRole::User)
+            else {
+                return;
+            };
+            let mutates = state
+                .messages
+                .iter()
+                .any(|m| m.trace.turn == row.trace.turn && m.tool_call.is_some());
+            let targets = row.trace.meta.targets.clone();
+            (
+                parent,
+                row.trace.id.clone(),
+                user.content.clone(),
+                user.attachments.to_vec(),
+                targets,
+                mutates,
+            )
+        };
+        let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) else {
+            cx.emit(AppCommand::Feedback(i18n::string("agent.flow.unsaved")));
+            return;
+        };
+        let child = uuid::Uuid::new_v4().to_string();
+        let keep = action >= 2;
+        let source = parent.clone();
+        let target = child.clone();
+        let job = cx.background_executor().spawn(async move {
+            service.fork_session(&source, &target, &id, keep, unix_timestamp())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |c, window, cx| {
+                if let Err(err) = result {
+                    cx.emit(AppCommand::Feedback(err.to_string()));
+                    return;
+                }
+                c.refresh_chat_sessions(cx);
+                if let Some(s) = c.runtime.get_mut().session_mut(&parent) {
+                    s.version = Some(child.clone());
+                }
+                if c.session_agent().session_id.as_ref() != Some(&parent)
+                    || c.session_agent().is_busy()
+                {
+                    return;
+                }
+                let safe_auto = action == 1
+                    && !has_tools
+                    && targets.is_empty()
+                    && c.capture_execution_context().is_none();
+                let value = match action {
+                    0 | 1 => question,
+                    2 => i18n::string("agent.flow.continue_prompt"),
+                    _ => String::new(),
+                };
+                c.open_saved_session(
+                    child,
+                    window,
+                    cx,
+                    Some((value, if keep { vec![] } else { attachments }, safe_auto)),
+                );
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::ui) fn open_chat_session(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_saved_session(id, window, cx, None)
+    }
+
+    fn open_saved_session(
         &mut self,
         session_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
+        branch: Option<(
+            String,
+            Vec<miaominal_core::chat_attachment::ChatAttachment>,
+            bool,
+        )>,
     ) {
+        self.history_load += 1;
+        let generation = self.history_load;
         self.release_conversation_view(cx);
         self.reset_conversation_search(cx);
         self.ensure_conversation_view(cx);
@@ -185,62 +295,75 @@ impl AgentController {
             return;
         }
 
-        let items = match self
-            .chat_service
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("chat history unavailable"))
-            .and_then(|service| service.load_transcript(&session_id))
-        {
-            Ok(items) => items,
-            Err(error) => {
-                let message = i18n::string_args(
-                    "workspace.panel.agent.messages.load_failed",
-                    &[("error", &error.to_string())],
-                );
-                self.runtime.get_mut().foreground.last_error = Some(message.clone());
-                cx.emit(AppCommand::Feedback(message));
+        let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) else {
+            cx.emit(AppCommand::Feedback(i18n::string("agent.flow.unsaved")));
+            return;
+        };
+        let id = session_id.clone();
+        let job = cx.background_executor().spawn(async move {
+            let items = service.load_transcript(&id)?;
+            let title = service.session_title(&id)?.filter(|t| !t.trim().is_empty());
+            let selection = service.load_model_selection(&id)?;
+            let config = service
+                .load_session_config(&id)?
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .unwrap_or_default();
+            let version = config["branch"]["parent"]
+                .as_str()
+                .or_else(|| config["latest_branch"].as_str())
+                .map(str::to_owned);
+            let draft = config["draft"].as_str().unwrap_or_default().to_string();
+            Ok::<_, anyhow::Error>((items, title, selection, version, draft))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |c, window, cx| {
+                if c.history_load != generation {
+                    return;
+                }
+                let (items, title, selection, version, draft) = match result {
+                    Ok(value) => value,
+                    Err(error) => {
+                        cx.emit(AppCommand::Feedback(i18n::string_args(
+                            "workspace.panel.agent.messages.load_failed",
+                            &[("error", &error.to_string())],
+                        )));
+                        return;
+                    }
+                };
+                let is_branch = branch.is_some();
+                let (draft, pending_attachments, submit) = branch.unwrap_or((draft, vec![], false));
+                let mut state = SessionAgentState {
+                    selection: selection.or_else(|| c.settings().last_model_selection),
+                    session_id: Some(session_id),
+                    version,
+                    title,
+                    draft: draft.clone(),
+                    pending_attachments,
+                    panel_view: ChatPanelView::Conversation,
+                    agent_mode: c.preferred_agent_mode,
+                    ..Default::default()
+                };
+                for item in &items {
+                    state.apply_committed_item(item.clone(), false);
+                }
+                state.transcript_seed = Some(items);
+                c.runtime.get_mut().foreground = state;
+                c.ensure_conversation_view(cx);
+                c.set_draft(draft, window, cx);
+                if submit {
+                    c.submit_session_agent_prompt(window, cx);
+                } else {
+                    cx.emit(AppCommand::Feedback(i18n::string(if is_branch {
+                        "agent.flow.branch_review"
+                    } else {
+                        "workspace.panel.agent.messages.history_loaded"
+                    })));
+                }
                 cx.notify();
-                return;
-            }
-        };
-        let title = self
-            .chat_session_title(&session_id)
-            .unwrap_or_else(|error| {
-                log::warn!("failed to load chat session title: {error:?}");
-                None
-            })
-            .filter(|title| !title.trim().is_empty());
-
-        let selection = match self
-            .chat_service
-            .as_ref()
-            .unwrap()
-            .load_model_selection(&session_id)
-        {
-            Ok(value) => value.or_else(|| self.settings().last_model_selection),
-            Err(err) => {
-                cx.emit(AppCommand::Feedback(err.to_string()));
-                None
-            }
-        };
-        let mut state = SessionAgentState {
-            selection,
-            session_id: Some(session_id),
-            title,
-            panel_view: ChatPanelView::Conversation,
-            agent_mode: self.preferred_agent_mode,
-            ..Default::default()
-        };
-        for item in &items {
-            state.apply_committed_item(item.clone(), false);
-        }
-        state.transcript_seed = Some(items);
-        self.runtime.get_mut().foreground = state;
-        self.ensure_conversation_view(cx);
-        cx.emit(AppCommand::Feedback(i18n::string(
-            "workspace.panel.agent.messages.history_loaded",
-        )));
-        cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(in crate::ui) fn request_chat_session_delete(
@@ -550,6 +673,15 @@ impl AgentController {
             && self.session_agent().session_id.is_none()
         {
             self.ensure_foreground_session(cx);
+        }
+        if let (Some(id), Some(service)) = (
+            &self.runtime.get_mut().foreground.session_id,
+            &self.chat_service,
+        ) {
+            let masked = miaominal_agent::toolkit::shape::redact_external(&draft);
+            if let Err(err) = service.set_session_field(id, "draft", masked.into()) {
+                cx.emit(AppCommand::Feedback(err.to_string()));
+            }
         }
         self.runtime.get_mut().foreground.draft = draft;
         let should_stash = {

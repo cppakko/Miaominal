@@ -703,3 +703,36 @@ async fn manual_result_is_not_a_model_call_or_model_context() {
     );
     assert_eq!(*h.tools.executed.lock().unwrap(), vec!["pwd".to_string()]);
 }
+
+#[tokio::test]
+async fn interrupted_turn_never_replays_queued_work() {
+    let mut h = start(
+        vec![Ok(call(
+            "c1",
+            "shell",
+            json!({"command":"systemctl restart nginx"}),
+        ))],
+        ApprovalMode::Standard,
+        FakeTools::default(),
+    );
+    h.handle.send(submit("restart"));
+    h.until_approval().await;
+    h.handle.send(AgentCommand::Queue {
+        text: "next".into(),
+        model: h.model.clone(),
+    });
+    h.handle.send(AgentCommand::Interrupt);
+    loop {
+        match h.next().await {
+            AgentEvent::QueueChanged { recovered, .. } if !recovered.is_empty() => {
+                assert_eq!(recovered, vec!["next"]);
+                break;
+            }
+            AgentEvent::TurnFinished { .. } => panic!("lost queued input"),
+            _ => {}
+        }
+    }
+    let (_, reason) = h.finish().await;
+    assert_eq!(reason, TurnEndReason::Interrupted);
+    assert!(h.tools.executed.lock().unwrap().is_empty());
+}

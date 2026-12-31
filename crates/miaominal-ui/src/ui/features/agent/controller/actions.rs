@@ -329,6 +329,56 @@ impl AgentController {
         }
     }
 
+    pub(in crate::ui) fn queue_prompt(
+        &mut self,
+        action: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.prompt_input().read(cx).value().to_string();
+        if action == 2 {
+            let mut texts = std::mem::take(&mut self.runtime.get_mut().foreground.recovered);
+            if !input.is_empty() {
+                texts.push(input);
+            }
+            self.set_draft(texts.join("\n\n"), window, cx);
+            cx.notify();
+            return;
+        }
+        if action == 1 {
+            if let Some(e) = self.session_agent().engine.as_ref() {
+                e.send(AgentCommand::ClearQueue);
+            }
+            return;
+        }
+        if input.trim().is_empty()
+            || !self.session_agent().pending_attachments.is_empty()
+            || !self.session_agent().selected_at_targets.is_empty()
+        {
+            return;
+        }
+        let Some(provider) = self.selected_ai_provider_id() else {
+            return;
+        };
+        let model = match self.model_client(&provider) {
+            Ok(m) => m,
+            Err(err) => {
+                cx.emit(AppCommand::Feedback(err));
+                return;
+            }
+        };
+        let sent = self.session_agent().engine.as_ref().is_some_and(|e| {
+            e.send(AgentCommand::Queue {
+                text: input.clone(),
+                model,
+            })
+        });
+        if sent {
+            self.record_prompt_history(&input);
+            self.clear_prompt_input(window, cx);
+        }
+    }
+
     pub(in crate::ui) fn submit_session_agent_prompt(
         &mut self,
         window: &mut Window,
@@ -465,6 +515,9 @@ impl AgentController {
             })
         });
         if sent {
+            if let Some(s) = &self.chat_service {
+                let _ = s.set_session_field(&session_id, "draft", "".into());
+            }
             let state = &mut self.runtime.get_mut().foreground;
             state.engine_busy = true;
             state.last_error = None;
@@ -1336,6 +1389,7 @@ impl AgentController {
         }
         let channel = channel.with_aux_channels(aux_channels);
         let runtime = ChannelToolRuntime::new(Some(channel), default_target, terminal)
+            .with_jobs(self.session_agent().jobs.clone())
             .with_binding(format!("{context:?}"));
         let targets = runtime.target_infos();
         Ok(PreparedTurn {

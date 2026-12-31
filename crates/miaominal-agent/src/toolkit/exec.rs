@@ -29,7 +29,33 @@ use crate::tools::{
     AgentToolCancellation, ListEntryType, ensure_directory, read_whole_file,
     run_cancellable_tool_worker,
 };
-use crate::transcript::{ToolDisplay, ToolResultStatus};
+use crate::transcript::{AgentJobState, ToolDisplay, ToolResultStatus};
+
+#[derive(Clone, Default)]
+pub struct JobRegistry(Arc<Mutex<HashMap<String, AgentJobState>>>);
+impl JobRegistry {
+    pub fn restore(&self, job: &AgentJobState) {
+        let mut job = job.clone();
+        job.status = "unknown".into();
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(job.id.clone(), job);
+    }
+    fn get(&self, id: &str) -> Option<AgentJobState> {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(id)
+            .cloned()
+    }
+    fn put(&self, job: AgentJobState) {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(job.id.clone(), job);
+    }
+}
 
 const READ_DEFAULT_LINES: usize = 400;
 const READ_MAX_BYTES: usize = 64 * 1024;
@@ -47,8 +73,7 @@ struct Inner {
     /// Name of the primary target (without `@`).
     default_target: String,
     terminal: Option<Arc<dyn TerminalContextSource>>,
-    /// job_id → (target, bytes already returned).
-    jobs: Mutex<HashMap<String, (Option<String>, u64)>>,
+    jobs: JobRegistry,
 }
 
 impl ChannelToolRuntime {
@@ -63,11 +88,17 @@ impl ChannelToolRuntime {
                 channel,
                 default_target: default_target.into().trim_start_matches('@').to_string(),
                 terminal,
-                jobs: Mutex::new(HashMap::new()),
+                jobs: Default::default(),
             }),
         }
     }
 
+    pub fn with_jobs(mut self, jobs: JobRegistry) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.jobs = jobs;
+        }
+        self
+    }
     pub fn with_binding(mut self, binding: String) -> Self {
         self.binding = Some(binding);
         self
@@ -230,6 +261,14 @@ fn patch_paths(patch: &str) -> Vec<String> {
 }
 
 impl ToolRuntime for ChannelToolRuntime {
+    fn job_state(&self, display: &ToolDisplay) -> Option<AgentJobState> {
+        let ToolDisplay::Text { title, .. } = display else {
+            return None;
+        };
+        self.inner
+            .jobs
+            .get(title.strip_prefix("job ")?.split(':').next()?)
+    }
     fn scope(&self) -> Vec<String> {
         let mut keys = self
             .target_infos()
@@ -1161,6 +1200,15 @@ async fn job_tool(
         ));
     }
     let arguments = &call.arguments;
+    let identity = format!(
+        "{:?}",
+        (
+            channel.profile_id(),
+            channel.host_and_user(),
+            channel.profile_port(),
+            route
+        )
+    );
     match call.name.as_str() {
         "job_start" => {
             let command = str_arg(arguments, "command").to_string();
@@ -1170,11 +1218,12 @@ async fn job_tool(
             let script =
                 job_start_script(&command, &dir, arguments.get("cwd").and_then(Value::as_str));
             channel.exec(posix_command(shell, &script)).await?;
-            inner
-                .jobs
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(job_id.clone(), (route, 0));
+            inner.jobs.put(AgentJobState {
+                id: job_id.clone(),
+                target: identity,
+                offset: 0,
+                status: "running".into(),
+            });
             Ok(ToolOutcome::ok(
                 format!("Started job {job_id}. Call job_poll with this job_id to read output."),
                 ToolDisplay::Text {
@@ -1188,25 +1237,45 @@ async fn job_tool(
             let Some(dir) = job_dir(&job_id) else {
                 return Ok(ToolOutcome::failed(format!("Unknown job_id `{job_id}`.")));
             };
-            let offset = inner
-                .jobs
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .get(&job_id)
-                .map(|(_, offset)| *offset)
-                .unwrap_or(0);
+            let Some(job) = inner.jobs.get(&job_id).filter(|job| job.target == identity) else {
+                return Ok(ToolOutcome::failed(
+                    "Job is not registered on this target in this session.",
+                ));
+            };
+            let offset = job.offset;
             if call.name == "job_stop" {
+                if job.status != "running" {
+                    return Ok(ToolOutcome::failed(
+                        "Poll this job on its original target before stopping it.",
+                    ));
+                }
+                // A stale pid file alone must never authorize signalling a process.
+                // The background sh script contains the unique exit-file path.
                 let script = format!(
                     "P=$(cat {dir}/pid 2>/dev/null) || exit 3; \
-                     kill -TERM -- -$P 2>/dev/null || {{ pkill -TERM -P $P 2>/dev/null; kill -TERM $P 2>/dev/null; }}; \
-                     [ -f {dir}/exit ] || echo 143 > {dir}/exit; echo stopped"
+                     case \"$P\" in ''|*[!0-9]*) exit 3;; esac; \
+                     [ \"$P\" -gt 1 ] && [ ! -f {dir}/exit ] || exit 3; \
+                     ps -p \"$P\" -o args= | grep -F '{job_id}' >/dev/null || exit 3; \
+                     kill -TERM -- -$P 2>/dev/null || {{ pkill -TERM -P $P 2>/dev/null; kill -TERM $P 2>/dev/null || exit 3; }}; \
+                     echo stop-requested"
                 );
                 return match channel.exec(posix_command(shell, &script)).await {
-                    Ok(_) => Ok(ToolOutcome::ok(
-                        format!("Job {job_id} stopped."),
-                        ToolDisplay::None,
+                    Ok(out) if out.contains("stop-requested") => {
+                        inner.jobs.put(AgentJobState {
+                            status: "stopping".into(),
+                            ..job
+                        });
+                        Ok(ToolOutcome::ok(
+                            format!("Stop requested for {job_id}. Poll to verify."),
+                            ToolDisplay::Text {
+                                title: format!("job {job_id}: stopping"),
+                                body: "SIGTERM".into(),
+                            },
+                        ))
+                    }
+                    _ => Ok(ToolOutcome::failed(
+                        "Job identity or termination could not be verified.",
                     )),
-                    Err(_) => Ok(ToolOutcome::failed(format!("Unknown job_id `{job_id}`."))),
                 };
             }
             let wait = arguments
@@ -1238,14 +1307,12 @@ async fn job_tool(
                 return Ok(ToolOutcome::failed(format!("Unknown job_id `{job_id}`.")));
             }
             let new_offset = (offset + chunk.len() as u64).min(size);
-            inner
-                .jobs
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .entry(job_id.clone())
-                .and_modify(|entry| entry.1 = new_offset)
-                .or_insert((None, new_offset));
             let status_text = status.trim_start_matches("STATUS ").to_string();
+            inner.jobs.put(AgentJobState {
+                offset: new_offset,
+                status: status_text.clone(),
+                ..job
+            });
             let remaining = size.saturating_sub(new_offset);
             let cleaned = clean_output(&chunk);
             let (shaped, _) = head_tail(cleaned.trim_end(), MODEL_OUTPUT_LIMIT);
@@ -1442,6 +1509,21 @@ mod tests {
         assert_eq!(web.risk, AgentRiskLevel::L0ReadOnly);
         let shell = runtime.assess_sync(&invocation("shell", json!({"command": "ls"})));
         assert!(shell.unwrap_err().contains("No execution target"));
+    }
+
+    #[test]
+    fn restored_jobs_require_a_new_observation_before_stop() {
+        let jobs = JobRegistry::default();
+        let job = AgentJobState {
+            id: "id".into(),
+            offset: 41,
+            target: "host".into(),
+            status: "running".into(),
+        };
+        jobs.restore(&job);
+        let restored = jobs.clone().get("id").unwrap();
+        assert_eq!(restored.offset, 41);
+        assert_eq!(restored.status, "unknown");
     }
 
     #[test]

@@ -210,6 +210,73 @@ impl ChatService {
             .map(serde_json::from_value)
             .transpose()?)
     }
+    /// Branches use the same encrypted session storage as normal chat. IDs
+    /// are global, so remap summaries and manual observations with the items.
+    pub fn fork_session(
+        &self,
+        parent: &str,
+        child: &str,
+        boundary: &str,
+        include: bool,
+        now: i64,
+    ) -> Result<()> {
+        use miaominal_agent::transcript::{ItemKind, new_id};
+        let mut items = self.load_transcript(parent)?;
+        let at = items
+            .iter()
+            .position(|i| i.id == boundary)
+            .context("branch message no longer available")?;
+        let turn = items[at].turn_id.clone();
+        if include {
+            let end = items[at..].iter().take_while(|i| i.turn_id == turn).count();
+            items.truncate(at + end);
+        } else {
+            items.truncate(items.iter().position(|i| i.turn_id == turn).unwrap_or(at));
+        }
+        let ids: std::collections::HashMap<_, _> = items
+            .iter_mut()
+            .map(|i| (std::mem::replace(&mut i.id, new_id()), i.id.clone()))
+            .collect();
+        for item in &mut items {
+            if let ItemKind::Summary {
+                first_item_id,
+                last_item_id,
+                ..
+            } = &mut item.kind
+            {
+                *first_item_id = ids
+                    .get(first_item_id)
+                    .context("incomplete summary")?
+                    .clone();
+                *last_item_id = ids.get(last_item_id).context("incomplete summary")?.clone();
+            }
+            if let Some(link) = item.meta.as_mut().and_then(|m| m.manual_parent.as_mut()) {
+                *link = ids.get(link).context("missing manual parent")?.clone();
+            }
+        }
+        let title = self.session_title(parent)?.unwrap_or_default();
+        let selection = self.load_model_selection(parent)?;
+        self.create_session_v2(child, now)?;
+        let result = (|| -> Result<()> {
+            self.append_transcript(child, &items)?;
+            self.update_session_title(child, &format!("{} ↗", title))?;
+            if let Some(selection) = selection {
+                self.save_model_selection(child, &selection)?;
+            }
+            self.set_session_field(
+                child,
+                "branch",
+                serde_json::json!({"parent":parent,"item":boundary}),
+            )?;
+            self.set_session_field(parent, "latest_branch", child.into())?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = self.delete_session(child);
+        }
+        result
+    }
+
     /// Merge desktop-only metadata into the encrypted session configuration.
     pub fn set_session_field(&self, id: &str, key: &str, value: serde_json::Value) -> Result<()> {
         let mut config: serde_json::Map<String, serde_json::Value> = self
@@ -319,6 +386,37 @@ mod tests {
         let second = load_or_create_key(&credentials, &database).unwrap();
 
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn branch_copies_only_the_selected_prefix() {
+        use miaominal_agent::transcript::ItemKind;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let svc = ChatService {
+            store: ChatStore::open(&path).unwrap(),
+            key: [4; 32],
+            path,
+        };
+        let rows = ["a", "b"].map(|turn| {
+            Item::new(
+                turn,
+                ItemKind::UserMessage {
+                    text: turn.into(),
+                    attachments: vec![],
+                    targets: vec![],
+                    context: None,
+                },
+            )
+        });
+        svc.append_transcript("parent", &rows).unwrap();
+        svc.fork_session("parent", "child", &rows[1].id, false, 2)
+            .unwrap();
+        let copy = svc.reopen().unwrap().load_transcript("child").unwrap();
+        assert_eq!(copy.len(), 1);
+        assert_ne!(copy[0].id, rows[0].id);
+        assert_eq!(copy[0].kind, rows[0].kind);
+        assert_eq!(svc.load_transcript("parent").unwrap().len(), 2);
     }
 
     #[test]

@@ -107,6 +107,9 @@ fn tool_status(status: &ToolResultStatus) -> SessionAgentToolStatus {
 fn result_note(status: &ToolResultStatus, model_text: &str, display: &ToolDisplay) -> String {
     match status {
         ToolResultStatus::Cancelled => {
+            if model_text.contains("unknown") {
+                return i18n::string("agent.flow.unknown");
+            }
             return i18n::string("workspace.panel.agent.messages.stopped_by_user");
         }
         ToolResultStatus::Denied {
@@ -312,6 +315,9 @@ impl SessionAgentState {
             ),
             ..Default::default()
         };
+        if !live && let Some(job) = trace.meta.tool.as_ref().and_then(|e| e.job.as_ref()) {
+            self.jobs.restore(job);
+        }
         let existing = self.item_messages.get(&item.id).copied();
         let mut changes = Vec::new();
         match item.kind {
@@ -491,7 +497,7 @@ impl SessionAgentState {
                 }
                 self.last_usage = Some(usage);
             }
-            ItemKind::Summary { .. } => {}
+            ItemKind::Summary { text, .. } => self.summary = Some(text),
         }
         if let Some(index) = self.item_messages.get(&item.id).copied() {
             self.messages[index].trace = trace;
@@ -514,6 +520,11 @@ impl SessionAgentState {
                     meta,
                     ..Default::default()
                 };
+            }
+            AgentEvent::QueueChanged { waiting, recovered } => {
+                self.queued = waiting;
+                self.recovered.extend(recovered);
+                changes.push(MessageChange::Generating);
             }
             AgentEvent::Persistence { pending } => self.unsaved = pending,
             AgentEvent::ToolStarted { call_id, target } => {

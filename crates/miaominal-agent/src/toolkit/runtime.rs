@@ -119,6 +119,10 @@ pub trait ToolRuntime: Send + Sync {
         Vec::new()
     }
 
+    fn job_state(&self, _: &ToolDisplay) -> Option<crate::transcript::AgentJobState> {
+        None
+    }
+
     /// Tool specs offered to the model for the given options.
     fn specs(&self, options: &super::ToolSetOptions) -> Vec<ToolSpec>;
 

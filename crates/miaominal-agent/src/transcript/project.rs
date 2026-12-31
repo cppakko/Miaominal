@@ -290,7 +290,7 @@ pub fn repair_dangling_tool_calls(items: &[Item]) -> Vec<Item> {
                         name: name.clone(),
                         status: ToolResultStatus::Cancelled,
                         model_text:
-                            "Cancelled: this call was interrupted before it produced a result."
+                            "Interrupted with unknown outcome. Check remote state before considering another action. Never automatically repeat a change."
                                 .into(),
                         display: Default::default(),
                         elided: false,

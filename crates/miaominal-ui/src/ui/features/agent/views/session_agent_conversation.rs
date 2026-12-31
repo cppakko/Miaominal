@@ -483,6 +483,16 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 current_match_block,
             );
             let header = projection.header(&message, entity.clone(), index);
+            let can_branch = !agent.session_agent().is_busy()
+                && message.trace.committed
+                && !message.trace.notice;
+            let show_actions =
+                can_branch
+                    && (message.role == SessionAgentMessageRole::User
+                        || (message.role == SessionAgentMessageRole::Assistant
+                            && !agent.session_agent().messages.get(index + 1).is_some_and(
+                                |next| next.trace.turn == message.trace.turn && !next.trace.notice,
+                            )));
             let hidden = projection.hidden;
             let results = agent
                 .session_agent()
@@ -499,6 +509,56 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 .track_focus(&row_focus_handle)
                 .when_some(header, |el, h| el.child(h))
                 .when(!hidden, |el| el.child(rendered))
+                .when(show_actions, |el| {
+                    let r = miaominal_settings::current_theme().material.roles;
+                    let mut actions = h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap_2()
+                        .px_1()
+                        .pb_1()
+                        .text_color(rgb(r.on_surface_variant))
+                        .text_size(miaominal_settings::scaled_font_size(11.));
+                    let user = message.role == SessionAgentMessageRole::User;
+                    if user {
+                        actions = actions.justify_end();
+                    }
+                    let available = if user {
+                        vec![(0, "agent.flow.edit")]
+                    } else {
+                        vec![
+                            (4, "workspace.menu.copy"),
+                            (1, "agent.flow.retry"),
+                            (2, "agent.flow.continue"),
+                            (3, "agent.flow.branch"),
+                        ]
+                    };
+                    for (i, key) in available {
+                        let owner = entity.clone();
+                        let view = message_view.clone();
+                        actions = actions.child(
+                            div()
+                                .id(("agent-answer-action", i))
+                                .cursor_pointer()
+                                .px_1()
+                                .py_1()
+                                .rounded(px(6.))
+                                .hover(|s| s.bg(rgb(r.surface_container_high)))
+                                .child(i18n::string(key))
+                                .on_click(move |_, window, cx| {
+                                    if i == 4 {
+                                        let body = view.read(cx).content().to_string();
+                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                            body,
+                                        ));
+                                    } else {
+                                        owner.update(cx, |c, cx| c.branch_at(index, i, window, cx));
+                                    }
+                                }),
+                        );
+                    }
+                    el.child(actions)
+                })
                 .children(results.into_iter().enumerate().map(move |(i, data)| {
                     let ctrl = result_ctrl.clone();
                     let r = miaominal_settings::current_theme().material.roles;

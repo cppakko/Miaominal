@@ -102,6 +102,12 @@ pub struct ManualCommand {
 
 pub enum AgentCommand {
     RunManual(ManualCommand),
+    /// Start a separate text turn on the current binding after success.
+    Queue {
+        text: String,
+        model: Arc<dyn ModelClient>,
+    },
+    ClearQueue,
     Submit {
         text: String,
         attachments: Vec<ChatAttachment>,
@@ -185,6 +191,10 @@ pub enum SessionStatus {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
+    QueueChanged {
+        waiting: usize,
+        recovered: Vec<String>,
+    },
     CompletionStarted {
         turn_id: String,
         meta: crate::transcript::TurnMetadata,

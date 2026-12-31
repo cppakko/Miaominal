@@ -50,6 +50,7 @@ enum Work {
 
 #[derive(Default)]
 struct Control {
+    queue: Mutex<Option<std::collections::VecDeque<(String, Arc<dyn ModelClient>)>>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
     steer: Mutex<Vec<String>>,
     patch: Mutex<Option<AgentConfigPatch>>,
@@ -102,6 +103,7 @@ pub fn spawn_session(
     let (work_tx, mut work_rx) = mpsc::unbounded_channel::<Work>();
     let control = Arc::new(Control::default());
 
+    let router_events = event_tx.clone();
     let mut worker = Worker {
         config,
         model: deps.model,
@@ -170,6 +172,36 @@ pub fn spawn_session(
                     if let Some(sender) = sender {
                         let _ = sender.send(Reply::Answer(answer));
                     }
+                }
+                AgentCommand::Queue { text, model } => {
+                    let mut slot = router_control
+                        .queue
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    let mut recovered = vec![];
+                    if let Some(q) = slot.as_mut().filter(|q| q.len() < 32) {
+                        q.push_back((text, model));
+                    } else {
+                        recovered.push(text);
+                    }
+                    let _ = router_events.send(AgentEvent::QueueChanged {
+                        waiting: slot.as_ref().map_or(0, |q| q.len()),
+                        recovered,
+                    });
+                }
+                AgentCommand::ClearQueue => {
+                    let mut slot = router_control
+                        .queue
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    let recovered = slot
+                        .as_mut()
+                        .map(|q| q.drain(..).map(|v| v.0).collect())
+                        .unwrap_or_default();
+                    let _ = router_events.send(AgentEvent::QueueChanged {
+                        waiting: 0,
+                        recovered,
+                    });
                 }
                 AgentCommand::Interrupt => router_control.interrupt(),
                 AgentCommand::Steer { text } => {
@@ -567,6 +599,11 @@ without attempting or simulating tool calls.</tools>",
         let turn_id = new_id();
         let cancel = self.begin_turn();
         self.invalid_streak = None;
+        self.control
+            .queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(Default::default);
 
         // A previous crash or interrupt may have left calls without results.
         let repairs = repair_dangling_tool_calls(&self.items);
@@ -601,27 +638,35 @@ without attempting or simulating tool calls.</tools>",
         // Steers that arrived after the last model request become the next turn.
         let leftover: Vec<String> =
             std::mem::take(&mut *self.control.steer.lock().unwrap_or_else(|p| p.into_inner()));
-        self.end_turn();
-        self.status(SessionStatus::Idle);
-        self.emit(AgentEvent::TurnFinished {
-            turn_id: turn_id.clone(),
-            reason,
-        });
-        if !leftover.is_empty() && reason == TurnEndReason::Completed {
-            Box::pin(self.run_turn(leftover.join("\n\n"), Vec::new(), Vec::new(), None)).await;
-        } else if !leftover.is_empty() {
-            for text in leftover {
-                self.commit(vec![Item::new(
-                    &turn_id,
-                    ItemKind::UserMessage {
-                        text,
-                        attachments: Vec::new(),
-                        context: None,
-                        targets: Vec::new(),
-                    },
-                )]);
+        let mut next = None;
+        {
+            let mut slot = self.control.queue.lock().unwrap_or_else(|p| p.into_inner());
+            let mut queue = slot.take().unwrap_or_default();
+            if !leftover.is_empty() {
+                queue.push_front((leftover.join("\n\n"), self.model.clone()));
+            }
+            if !queue.is_empty() {
+                let mut recovered = Vec::new();
+                if reason == TurnEndReason::Completed && !cancel.is_cancelled_runtime() {
+                    next = queue.pop_front();
+                    *slot = Some(queue);
+                } else {
+                    recovered = queue.into_iter().map(|v| v.0).collect();
+                }
+                self.emit(AgentEvent::QueueChanged {
+                    waiting: slot.as_ref().map_or(0, |q| q.len()),
+                    recovered,
+                });
             }
         }
+        self.end_turn();
+        if let Some((text, model)) = next {
+            self.model = model;
+            Box::pin(self.run_turn(text, Vec::new(), Vec::new(), None)).await;
+            return;
+        }
+        self.status(SessionStatus::Idle);
+        self.emit(AgentEvent::TurnFinished { turn_id, reason });
     }
 
     async fn turn_loop(&mut self, turn_id: &str, cancel: &AgentToolCancellation) -> TurnEndReason {
@@ -1413,6 +1458,7 @@ without attempting or simulating tool calls.</tools>",
                         });
                         let start = std::time::Instant::now();
                         let outcome = tools.execute(invocation, cancel, progress).await;
+                        execution.job = tools.job_state(&outcome.display);
                         execution.duration_ms = start.elapsed().as_millis() as u64;
                         let _ = events.send(AgentEvent::ToolFinished {
                             call_id: id,
@@ -1497,6 +1543,7 @@ without attempting or simulating tool calls.</tools>",
                 status: outcome.status.clone(),
                 duration_ms: execution.duration_ms,
             });
+            execution.job = self.tools.job_state(&outcome.display);
             let mut result = result_item(turn_id, &call, outcome);
             result.meta = Some(TurnMetadata {
                 tool: Some(execution),
