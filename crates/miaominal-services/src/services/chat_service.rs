@@ -183,6 +183,33 @@ impl ChatService {
         self.store.max_item_seq(session_id)
     }
 
+    pub fn save_model_selection(
+        &self,
+        id: &str,
+        selection: &miaominal_settings::ModelSelection,
+    ) -> Result<()> {
+        let mut config = self
+            .load_session_config(id)?
+            .map(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s))
+            .transpose()?
+            .unwrap_or_default();
+        config.insert("model_selection".into(), serde_json::to_value(selection)?);
+        self.save_session_config(id, &serde_json::to_string(&config)?)
+    }
+    pub fn load_model_selection(
+        &self,
+        id: &str,
+    ) -> Result<Option<miaominal_settings::ModelSelection>> {
+        let Some(text) = self.load_session_config(id)? else {
+            return Ok(None);
+        };
+        let value: serde_json::Value = serde_json::from_str(&text)?;
+        Ok(value
+            .get("model_selection")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?)
+    }
     pub fn save_session_config(&self, session_id: &str, config: &str) -> Result<()> {
         self.store
             .save_session_config(session_id, config, &self.key)
@@ -280,6 +307,48 @@ mod tests {
         let second = load_or_create_key(&credentials, &database).unwrap();
 
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn encrypted_selection_survives_reopening_without_overwriting_other_fields() {
+        use miaominal_settings::{ModelSelection, ReasoningLevel};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let open = || ChatService {
+            store: ChatStore::open(&path).unwrap(),
+            key: [3; 32],
+            path: path.clone(),
+        };
+        let service = open();
+        for id in ["a", "b"] {
+            service.create_session_v2(id, 1).unwrap();
+        }
+        service
+            .save_session_config("a", r#"{"mode":"standard"}"#)
+            .unwrap();
+        let selected = ModelSelection {
+            provider_id: "custom".into(),
+            model_id: "private-model".into(),
+            reasoning_effort: Some(ReasoningLevel::XHigh),
+        };
+        service.save_model_selection("a", &selected).unwrap();
+        drop(service);
+        assert!(
+            !std::fs::read(&path)
+                .unwrap()
+                .windows(13)
+                .any(|w| w == b"private-model")
+        );
+        let service = open();
+        assert_eq!(service.load_model_selection("a").unwrap(), Some(selected));
+        assert_eq!(service.load_model_selection("b").unwrap(), None);
+        assert!(
+            service
+                .load_session_config("a")
+                .unwrap()
+                .unwrap()
+                .contains("standard")
+        );
     }
 
     #[test]

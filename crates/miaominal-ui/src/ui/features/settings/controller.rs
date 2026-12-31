@@ -11,7 +11,7 @@ use crate::ui::contracts::overlay::OverlayRevisionState;
 use overlays::{SettingsOverlay, SettingsOverlayPresentation};
 
 use super::{AppCommand, CatalogQueryPort};
-use crate::ui::contracts::preferences::ai_provider_available;
+
 use crate::ui::contracts::settings::{ProfileImportCallback, ProfileImportReport};
 use crate::ui::i18n;
 use anyhow::{Result, anyhow};
@@ -38,10 +38,9 @@ use miaominal_services::{
     ProxyPasswordUpdate, ProxyService, SettingsService, SshBridgeService, SyncExecutor,
 };
 use miaominal_settings::{
-    AiReasoningEffort, AppLanguage, AppSettings, KeyBinding, LastTabCloseBehavior,
-    LocalVaultAutoLockDuration, MonitorHistoryDuration, OpenSshIntegrationMode,
-    TerminalKeyBindings, TerminalRightClickBehavior, ThemeId, WebSearchProviderKind,
-    WindowCloseBehavior,
+    AppLanguage, AppSettings, KeyBinding, LastTabCloseBehavior, LocalVaultAutoLockDuration,
+    MonitorHistoryDuration, OpenSshIntegrationMode, TerminalKeyBindings,
+    TerminalRightClickBehavior, ThemeId, WebSearchProviderKind, WindowCloseBehavior,
 };
 use miaominal_ssh::{SshBridgeStatus, SshBridgeSyncResult};
 use miaominal_storage::{ProxyStore, SettingsStore};
@@ -145,37 +144,6 @@ fn apply_open_ssh_integration_mode_change(
         };
     }
     Ok(result)
-}
-
-fn select_ai_provider_setting(settings: &mut AppSettings, provider_id: &str, model: &str) -> bool {
-    let Some(provider) = settings
-        .ai_providers
-        .iter_mut()
-        .find(|p| p.id == provider_id && ai_provider_available(p))
-    else {
-        return false;
-    };
-    if !provider.select_model(model) {
-        return false;
-    }
-    settings.selected_ai_provider_id = Some(provider_id.to_string());
-    true
-}
-
-fn set_ai_provider_reasoning_effort_setting(
-    settings: &mut AppSettings,
-    provider_id: &str,
-    effort: AiReasoningEffort,
-) -> bool {
-    let Some(provider) = settings
-        .ai_providers
-        .iter_mut()
-        .find(|provider| provider.id == provider_id && provider.enabled)
-    else {
-        return false;
-    };
-    provider.reasoning_effort = effort;
-    true
 }
 
 fn proxy_management_select_options(proxies: &[ProxyProfile]) -> Vec<SelectOption<String>> {
@@ -2485,19 +2453,6 @@ impl SettingsController {
             .into_any_element()
     }
 
-    pub(in crate::ui) fn select_ai_provider(
-        &mut self,
-        provider_id: String,
-        model: String,
-        cx: &mut Context<Self>,
-    ) {
-        if self.change_preference(cx, |settings| {
-            select_ai_provider_setting(settings, &provider_id, &model);
-        }) {
-            cx.notify();
-        }
-    }
-
     pub(super) fn set_ai_provider_enabled(
         &mut self,
         id: &str,
@@ -2508,32 +2463,9 @@ impl SettingsController {
             if let Some(provider) = settings.ai_providers.iter_mut().find(|p| p.id == id) {
                 provider.enabled = enabled;
             }
-            if !enabled && settings.selected_ai_provider_id.as_deref() == Some(id) {
-                settings.selected_ai_provider_id = settings
-                    .ai_providers
-                    .iter()
-                    .find(|p| ai_provider_available(p))
-                    .map(|p| p.id.clone());
-            }
         }) {
             cx.notify();
         }
-    }
-
-    pub(in crate::ui) fn set_ai_provider_reasoning_effort(
-        &mut self,
-        provider_id: &str,
-        effort: AiReasoningEffort,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let mut updated = false;
-        let changed = self.change_preference(cx, |settings| {
-            updated = set_ai_provider_reasoning_effort_setting(settings, provider_id, effort);
-        });
-        if changed {
-            cx.notify();
-        }
-        updated
     }
 
     pub(in crate::ui) fn request_profile_import(&self, cx: &mut Context<Self>) {
@@ -3894,7 +3826,7 @@ impl EventEmitter<AppCommand> for SettingsController {}
 mod tests {
     use super::*;
     use miaominal_core::profile::SessionProfile;
-    use miaominal_settings::{AiProviderConfig, AiProviderKind, SshBridgeConfig};
+    use miaominal_settings::SshBridgeConfig;
     use miaominal_ssh::SshBridgeEndpoint;
     use miaominal_storage::{BridgeAuditLog, BridgeSecuritySettingsStore, KnownHostsStore};
     use tokio::runtime::Runtime;
@@ -4273,53 +4205,5 @@ mod tests {
                 "{reason:?} must not offer the fallback"
             );
         }
-    }
-
-    #[test]
-    fn provider_selection_preserves_each_provider_reasoning_effort() {
-        let mut openai = AiProviderConfig::new(AiProviderKind::OpenAi);
-        openai.id = "openai".to_string();
-        let mut anthropic = AiProviderConfig::new(AiProviderKind::Anthropic);
-        anthropic.id = "anthropic".to_string();
-        let mut settings = AppSettings {
-            ai_providers: vec![openai, anthropic],
-            ..AppSettings::default()
-        };
-
-        assert!(select_ai_provider_setting(
-            &mut settings,
-            "openai",
-            AiProviderKind::OpenAi.default_model()
-        ));
-        assert!(set_ai_provider_reasoning_effort_setting(
-            &mut settings,
-            "openai",
-            AiReasoningEffort::Low
-        ));
-        assert!(select_ai_provider_setting(
-            &mut settings,
-            "anthropic",
-            AiProviderKind::Anthropic.default_model()
-        ));
-        assert!(set_ai_provider_reasoning_effort_setting(
-            &mut settings,
-            "anthropic",
-            AiReasoningEffort::High
-        ));
-        assert!(select_ai_provider_setting(
-            &mut settings,
-            "openai",
-            AiProviderKind::OpenAi.default_model()
-        ));
-
-        assert_eq!(settings.selected_ai_provider_id.as_deref(), Some("openai"));
-        assert_eq!(
-            settings.ai_providers[0].reasoning_effort,
-            AiReasoningEffort::Low
-        );
-        assert_eq!(
-            settings.ai_providers[1].reasoning_effort,
-            AiReasoningEffort::High
-        );
     }
 }

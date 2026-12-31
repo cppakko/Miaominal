@@ -5,26 +5,21 @@ impl SettingsController {
     pub(in crate::ui) fn agent_preferences_port(entity: &Entity<Self>) -> AgentPreferencesPort {
         let reader = entity.downgrade();
         let provider_writer = entity.downgrade();
-        let reasoning_writer = entity.downgrade();
+
         AgentPreferencesPort::new(
             move |cx| {
                 let Some(entity) = reader.upgrade() else {
                     return AgentPreferencesSnapshot::default();
                 };
                 let settings = entity.read(cx).settings();
-                AgentPreferencesSnapshot::new(
-                    settings.ai_providers.clone(),
-                    settings.selected_ai_provider_id.clone(),
-                )
+                AgentPreferencesSnapshot::new(settings.ai_providers.clone())
             },
-            move |provider_id, model, cx| {
-                let _ = provider_writer.update(cx, |settings, cx| {
-                    settings.select_ai_provider(provider_id, model, cx);
-                });
-            },
-            move |provider_id, effort, cx| {
-                let _ = reasoning_writer.update(cx, |settings, cx| {
-                    settings.set_ai_provider_reasoning_effort(provider_id, effort, cx);
+            move |selection, cx| {
+                let _ = provider_writer.update(cx, |owner, cx| {
+                    owner.change_preference(cx, |s| {
+                        s.last_model_selection = Some(selection.clone())
+                    });
+                    cx.notify();
                 });
             },
         )

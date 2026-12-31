@@ -202,6 +202,21 @@ impl AgentController {
             }
         };
 
+        if !prepared.model.capabilities().vision
+            && self
+                .session_agent()
+                .pending_attachments
+                .iter()
+                .any(|a| a.is_image())
+        {
+            retire_session_agent_pty_leases(&prepared.leases);
+            self.record_prompt_submission_error(
+                i18n::string("workspace.panel.agent.messages.image_attachments_text_fallback"),
+                false,
+                cx,
+            );
+            return;
+        }
         let session_id = self.ensure_foreground_session(cx);
         let attachments = {
             let state = &mut self.runtime.get_mut().foreground;
@@ -301,7 +316,7 @@ impl AgentController {
             )));
             return false;
         }
-        if self.session_agent().engine.is_none() {
+        {
             let prepared = match self.prepare_turn(&provider_id, &[], None) {
                 Ok(prepared) => prepared,
                 Err(message) => {
@@ -940,10 +955,15 @@ impl AgentController {
         first_message: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(provider_id) = self.selected_ai_provider_id() else {
+        let Some(selection) = self
+            .runtime
+            .borrow()
+            .session(&session_id)
+            .and_then(|s| s.selection.clone())
+        else {
             return;
         };
-        let Ok(model) = self.model_client(&provider_id) else {
+        let Ok(model) = self.client_for_selection(&selection) else {
             return;
         };
         let runtime = self.task_runtime.clone();
@@ -974,14 +994,41 @@ impl AgentController {
     }
 
     fn model_client(&self, provider_id: &str) -> Result<Arc<dyn ModelClient>, String> {
-        let provider = self
+        let missing = || i18n::string("workspace.panel.agent.provider_missing");
+        let selection = self
+            .session_agent()
+            .selection
+            .clone()
+            .filter(|s| s.provider_id == provider_id)
+            .ok_or_else(missing)?;
+        self.client_for_selection(&selection)
+    }
+
+    fn client_for_selection(
+        &self,
+        selection: &miaominal_settings::ModelSelection,
+    ) -> Result<Arc<dyn ModelClient>, String> {
+        let missing = || i18n::string("workspace.panel.agent.provider_missing");
+        let mut provider = self
             .settings()
             .ai_providers
             .into_iter()
-            .find(|provider| provider.id == provider_id && provider.enabled)
-            .ok_or_else(|| i18n::string("workspace.panel.agent.provider_missing"))?;
-        let profile =
+            .find(|p| {
+                p.id == selection.provider_id
+                    && crate::ui::contracts::preferences::ai_provider_available(p)
+            })
+            .ok_or_else(missing)?;
+        if !provider.select_model(&selection.model_id) {
+            return Err(missing());
+        }
+        let mut profile =
             ModelProfile::from_provider(&provider, String::new()).map_err(|e| e.to_string())?;
+        profile.effort = selection.reasoning_effort.filter(|level| {
+            profile
+                .resolved
+                .as_ref()
+                .is_some_and(|r| r.reasoning.accepts(*level))
+        });
         Ok(Arc::new(StoredModel {
             capabilities: miaominal_agent::model::model_capabilities(&profile),
             profile,
@@ -1099,12 +1146,18 @@ impl AgentController {
     }
 
     pub(super) fn selected_ai_provider_id(&self) -> Option<String> {
-        let settings = self.settings();
-        crate::ui::contracts::preferences::selected_chat_provider(
-            &settings.ai_providers,
-            settings.selected_ai_provider_id.as_deref(),
-        )
-        .map(|p| p.id.clone())
+        self.session_agent()
+            .selection
+            .as_ref()
+            .map(|s| s.provider_id.clone())
+    }
+    pub(super) fn allows_images(&self) -> bool {
+        let snapshot = crate::ui::contracts::preferences::AgentPreferencesSnapshot::new(
+            self.settings().ai_providers,
+        );
+        snapshot
+            .selected(self.session_agent().selection.as_ref())
+            .is_some_and(|(_, r)| r.vision)
     }
 
     fn session_agent_requires_local_vault_unlock(&self, provider_id: &str) -> bool {

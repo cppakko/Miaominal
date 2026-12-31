@@ -323,6 +323,7 @@ impl AgentController {
             agent_mode_from_preference(miaominal_settings::current_settings().agent_mode);
         let mut runtime = AgentRuntimeStore::default();
         runtime.foreground.agent_mode = preferred_agent_mode;
+        runtime.foreground.selection = miaominal_settings::current_settings().last_model_selection;
         let subscriptions = vec![
             cx.subscribe(
                 &prompt_input,

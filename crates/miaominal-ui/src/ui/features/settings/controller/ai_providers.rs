@@ -31,7 +31,6 @@ struct AiProviderSaveTaskResult {
     store: SettingsStore,
     provider: AiProviderConfig,
     editor_revision: u64,
-    changed: bool,
 }
 
 struct AiProviderApiKeyLoadTaskResult {
@@ -956,20 +955,10 @@ impl SettingsController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let provider_id = task_result.provider.id.clone();
         let matches_editor = task_result.editor_revision == self.ai_provider_editor_revision
             && self.ai_editor.is_some();
         self.settings_store =
             crate::ui::application::persistence::effective_store(cx, task_result.store);
-        if task_result.changed
-            && matches_editor
-            && task_result.provider.enabled
-            && self.settings().selected_ai_provider_id.is_none()
-        {
-            self.change_preference(cx, |s| {
-                s.selected_ai_provider_id = Some(provider_id.clone())
-            });
-        }
         if matches_editor {
             if !task_result.provider.enabled {
                 self.ai_disabled_open = true;
@@ -1072,8 +1061,6 @@ impl SettingsController {
                     };
                     // These preferences are changed outside the editor, possibly in another window.
                     provider.enabled = current.enabled;
-                    provider.reasoning_effort = current.reasoning_effort;
-                    provider.select_model(&current.model);
                 }
                 let changed = miaominal_services::provider_service::save_provider(
                     &mut settings_store,
@@ -1083,11 +1070,10 @@ impl SettingsController {
                 )?;
                 Ok(changed)
             })();
-            let result = changed.map(|changed| AiProviderSaveTaskResult {
+            let result = changed.map(|_| AiProviderSaveTaskResult {
                 store: settings_store.clone(),
                 provider,
                 editor_revision,
-                changed,
             });
 
             Ok((

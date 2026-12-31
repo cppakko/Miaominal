@@ -8,6 +8,37 @@ use gpui_kit::{Context, Window};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 impl AgentController {
+    pub(in crate::ui::features::agent) fn choose_model(
+        &mut self,
+        mut selection: miaominal_settings::ModelSelection,
+        settings: &crate::ui::contracts::preferences::AgentPreferencesPort,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = settings.snapshot(cx);
+        let Some((_, resolved)) = snapshot.selected(Some(&selection)) else {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "workspace.panel.agent.provider_missing",
+            )));
+            return;
+        };
+        selection.reasoning_effort = selection
+            .reasoning_effort
+            .filter(|l| resolved.reasoning.accepts(*l));
+        let state = &mut self.runtime.get_mut().foreground;
+        if let (Some(id), Some(service)) = (&state.session_id, &self.chat_service)
+            && let Err(error) = service.save_model_selection(id, &selection)
+        {
+            cx.emit(AppCommand::Feedback(error.to_string()));
+            return;
+        }
+        state.selection = Some(selection.clone());
+        if let Some((used, _)) = state.context_usage {
+            state.context_usage = Some((used, resolved.context_window));
+        }
+        settings.remember(selection, cx);
+        cx.notify();
+    }
+
     pub(in crate::ui) fn show_chat_history(&mut self, cx: &mut Context<Self>) {
         self.release_conversation_view(cx);
         self.clear_conversation_search_state(cx);
@@ -96,7 +127,20 @@ impl AgentController {
             })
             .filter(|title| !title.trim().is_empty());
 
+        let selection = match self
+            .chat_service
+            .as_ref()
+            .unwrap()
+            .load_model_selection(&session_id)
+        {
+            Ok(value) => value.or_else(|| self.settings().last_model_selection),
+            Err(err) => {
+                cx.emit(AppCommand::Feedback(err.to_string()));
+                None
+            }
+        };
         let mut state = SessionAgentState {
+            selection,
             session_id: Some(session_id),
             title,
             panel_view: ChatPanelView::Conversation,
@@ -231,6 +275,13 @@ impl AgentController {
         {
             log::warn!("failed to create chat session: {error:?}");
         }
+        if let (Some(service), Some(selection)) = (
+            &self.chat_service,
+            &self.runtime.get_mut().foreground.selection,
+        ) && let Err(error) = service.save_model_selection(&session_id, selection)
+        {
+            _cx.emit(AppCommand::Feedback(error.to_string()));
+        }
         self.runtime.get_mut().foreground.session_id = Some(session_id.clone());
         session_id
     }
@@ -315,6 +366,7 @@ impl AgentController {
             let state = &mut self.runtime.get_mut().foreground;
             state.clear_conversation_view(cx);
             state.session_id = None;
+            state.selection = miaominal_settings::current_settings().last_model_selection;
             state.messages.clear();
             state.conversation_view = None;
             state.conversation_view_observation = None;
@@ -427,6 +479,7 @@ fn reset_session_agent_state(state: &mut SessionAgentState, agent_mode: Approval
     state.conversation_view_observation = None;
     state.conversation_viewport = None;
     state.session_id = None;
+    state.selection = miaominal_settings::current_settings().last_model_selection;
     state.last_error = None;
     state.engine = None;
     state.transcript_seed = None;

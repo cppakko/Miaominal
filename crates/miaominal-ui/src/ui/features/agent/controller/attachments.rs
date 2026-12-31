@@ -53,18 +53,22 @@ impl AgentController {
             let state = self.session_agent();
             (state.session_id.clone(), state.turn_marker())
         };
-        let dialog = rfd::AsyncFileDialog::new()
-            .set_parent(window)
-            .add_filter("All files", &["*"])
-            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
-            .add_filter(
-                "Text files",
-                &[
-                    "txt", "md", "rs", "py", "js", "ts", "jsx", "tsx", "json", "yaml", "yml",
-                    "toml", "xml", "html", "css", "c", "cpp", "h", "hpp", "go", "java", "sh",
-                    "bash", "sql", "csv", "log", "ini", "cfg", "env", "diff", "patch",
-                ],
-            );
+        let dialog = rfd::AsyncFileDialog::new().set_parent(window);
+        let dialog = if self.allows_images() {
+            dialog
+                .add_filter("All files", &["*"])
+                .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+        } else {
+            dialog
+        };
+        let dialog = dialog.add_filter(
+            "Text files",
+            &[
+                "txt", "md", "rs", "py", "js", "ts", "jsx", "tsx", "json", "yaml", "yml", "toml",
+                "xml", "html", "css", "c", "cpp", "h", "hpp", "go", "java", "sh", "bash", "sql",
+                "csv", "log", "ini", "cfg", "env", "diff", "patch",
+            ],
+        );
         self.attachment_picker_task = Some(cx.spawn(async move |this, cx| {
             let files = match dialog.pick_files().await {
                 Some(files) if !files.is_empty() => files
@@ -246,6 +250,11 @@ impl AgentController {
             return None;
         }
 
+        if attachments.iter().any(|a| a.is_image()) && !self.allows_images() {
+            return Some(i18n::string(
+                "workspace.panel.agent.messages.image_attachments_text_fallback",
+            ));
+        }
         let state = &mut self.runtime.get_mut().foreground;
         let remaining = MAX_ATTACHMENTS_PER_MESSAGE.saturating_sub(state.pending_attachments.len());
         if remaining == 0 {

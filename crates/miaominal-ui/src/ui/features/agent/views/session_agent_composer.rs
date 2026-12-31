@@ -4,11 +4,9 @@ use crate::ui::components::icon_button_with_tooltip;
 use crate::ui::i18n;
 use gpui_kit::component::{Disableable as _, menu::DropdownMenu as _};
 use gpui_kit::{Animation, AnimationExt as _, ClipboardEntry};
-use miaominal_agent::model::{
-    AgentReasoningSupport, TokenUsage, agent_reasoning_support, supports_vision,
-};
+use miaominal_agent::model::TokenUsage;
 use miaominal_agent::policy::ApprovalMode;
-use miaominal_settings::AiReasoningEffort;
+use miaominal_settings::{ModelSelection, ReasoningLevel};
 use std::time::Duration;
 
 const SESSION_AGENT_SEND_PULSE_DURATION: Duration = Duration::from_millis(1100);
@@ -54,17 +52,17 @@ pub(in crate::ui::features::agent) fn format_context_usage_tooltip(
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn reasoning_effort_label_key(effort: AiReasoningEffort) -> &'static str {
-    match effort {
-        AiReasoningEffort::Default => "workspace.panel.agent.reasoning.default",
-        AiReasoningEffort::Low => "workspace.panel.agent.reasoning.low",
-        AiReasoningEffort::Medium => "workspace.panel.agent.reasoning.medium",
-        AiReasoningEffort::High => "workspace.panel.agent.reasoning.high",
-    }
-}
-
-fn reasoning_effort_selectable(support: AgentReasoningSupport, effort: AiReasoningEffort) -> bool {
-    effort == AiReasoningEffort::Default || support != AgentReasoningSupport::Unsupported
+fn effort_label(level: Option<ReasoningLevel>) -> String {
+    use ReasoningLevel::*;
+    i18n::string(match level {
+        None => "workspace.panel.agent.reasoning.default",
+        Some(Off) => "workspace.panel.agent.reasoning.off",
+        Some(Low) => "workspace.panel.agent.reasoning.low",
+        Some(Medium) => "workspace.panel.agent.reasoning.medium",
+        Some(High) => "workspace.panel.agent.reasoning.high",
+        Some(XHigh) => "settings.ai_providers.ui.xhigh",
+        Some(Max) => "settings.ai_providers.ui.max",
+    })
 }
 
 fn agent_mode_label_key(mode: ApprovalMode) -> &'static str {
@@ -122,67 +120,61 @@ fn render_session_agent_mode_menu(
 }
 
 fn render_session_agent_provider_menu(
+    agent: Entity<AgentController>,
+    selection: Option<ModelSelection>,
     settings: AgentPreferencesPort,
     preferences: AgentPreferencesSnapshot,
 ) -> gpui_kit::AnyElement {
     let roles = miaominal_settings::current_theme().material.roles;
-    let selected_provider = preferences.selected_provider();
-    let selected_provider_id = selected_provider.map(|provider| provider.id.clone());
-    let reasoning_support = selected_provider.map_or(AgentReasoningSupport::Unknown, |provider| {
-        agent_reasoning_support(provider.kind, provider.model.as_str())
-    });
-    let selected_effort = selected_provider
-        .filter(|p| p.models.is_empty() || reasoning_support != AgentReasoningSupport::Unsupported)
-        .map(|provider| provider.reasoning_effort)
+    let selected = preferences.selected(selection.as_ref());
+    let has_provider = preferences.providers().next().is_some();
+    let caps = selected
+        .as_ref()
+        .map(|(_, m)| m.reasoning.clone())
         .unwrap_or_default();
-    let effort_label = i18n::string(reasoning_effort_label_key(selected_effort));
-    let provider_label = selected_provider
-        .map(|provider| provider.model.clone())
+    let current = selection
+        .as_ref()
+        .and_then(|s| s.reasoning_effort)
+        .filter(|l| caps.accepts(*l));
+    let name = effort_label(current);
+    let provider_label = selected
+        .as_ref()
+        .map(|(_, m)| m.display_name.clone())
         .unwrap_or_else(|| i18n::string("workspace.panel.agent.provider_menu.empty"));
-    let tooltip = selected_provider.map_or_else(
-        || i18n::string("workspace.panel.agent.no_provider_configured"),
-        |provider| match reasoning_support {
-            AgentReasoningSupport::Supported => i18n::string_args(
-                "workspace.panel.agent.tooltips.provider_and_reasoning",
-                &[
-                    ("provider", provider.name.as_str()),
-                    ("level", effort_label.as_str()),
-                ],
-            ),
-            AgentReasoningSupport::Unsupported => i18n::string_args(
-                "workspace.panel.agent.tooltips.provider_reasoning_unsupported",
-                &[
-                    ("provider", provider.name.as_str()),
-                    ("model", provider.model.as_str()),
-                    ("level", effort_label.as_str()),
-                ],
-            ),
-            AgentReasoningSupport::Unknown => i18n::string_args(
-                "workspace.panel.agent.tooltips.provider_reasoning_unknown",
-                &[
-                    ("provider", provider.name.as_str()),
-                    ("model", provider.model.as_str()),
-                    ("level", effort_label.as_str()),
-                ],
-            ),
+    let tooltip = selected.as_ref().map_or_else(
+        || {
+            i18n::string(if selection.is_some() {
+                "workspace.panel.agent.provider_missing"
+            } else {
+                "workspace.panel.agent.no_provider_configured"
+            })
+        },
+        |(p, m)| {
+            if caps.levels.is_empty() {
+                i18n::string_args(
+                    if m.suggestions.is_empty() {
+                        "workspace.panel.agent.tooltips.provider_reasoning_unsupported"
+                    } else {
+                        "workspace.panel.agent.tooltips.provider_reasoning_unknown"
+                    },
+                    &[("provider", &p.name), ("model", &m.id), ("level", &name)],
+                )
+            } else {
+                i18n::string_args(
+                    "workspace.panel.agent.tooltips.provider_and_reasoning",
+                    &[("provider", &p.name), ("level", &name)],
+                )
+            }
         },
     );
-    let has_provider = selected_provider_id.is_some();
-    let menu_settings = settings;
-    let menu_selected_provider_id = selected_provider_id.clone();
-    let selected_model = selected_provider.map(|p| p.model.clone());
-    let reasoning_submenu_label = if reasoning_support == AgentReasoningSupport::Unsupported {
-        i18n::string_args(
-            "workspace.panel.agent.provider_menu.reasoning_unsupported",
-            &[("level", effort_label.as_str())],
-        )
-    } else {
-        i18n::string_args(
-            "workspace.panel.agent.provider_menu.reasoning",
-            &[("level", effort_label.as_str())],
-        )
-    };
-
+    let reasoning_submenu_label = i18n::string_args(
+        if caps.levels.is_empty() {
+            "workspace.panel.agent.provider_menu.reasoning_unsupported"
+        } else {
+            "workspace.panel.agent.provider_menu.reasoning"
+        },
+        &[("level", &name)],
+    );
     Button::new("session-agent-provider-menu")
         .ghost()
         .small()
@@ -198,47 +190,68 @@ fn render_session_agent_provider_menu(
         .bg(rgb(roles.surface_container_high))
         .text_color(rgb(roles.on_surface))
         .dropdown_menu(move |menu, window, cx| {
-            let mut menu = menu.min_w(180.0);
+            let mut menu = menu.min_w(200.);
             for provider in preferences.providers() {
-                for model_id in provider.model_ids() {
-                    let model_id = model_id.to_owned();
-                    let id = provider.id.clone();
-                    let settings = menu_settings.clone();
-                    let checked = menu_selected_provider_id.as_ref() == Some(&id)
-                        && selected_model.as_ref() == Some(&model_id);
-                    menu = menu.item(
-                        PopupMenuItem::new(format!("{} · {}", provider.name, model_id))
-                            .checked(checked)
-                            .on_click(move |_, _, cx| {
-                                settings.select_provider(id.clone(), model_id.clone(), cx);
-                            }),
-                    );
-                }
+                let p = provider.clone();
+                let port = settings.clone();
+                let target = agent.clone();
+                let selected = selection.clone();
+                menu = menu.submenu(provider.name.clone(), window, cx, move |mut menu, _, _| {
+                    for m in p.configured_models() {
+                        let r = miaominal_services::provider_service::resolve_model(&p, &m);
+                        let next = ModelSelection {
+                            provider_id: p.id.clone(),
+                            model_id: m.id.clone(),
+                            reasoning_effort: current.filter(|l| r.reasoning.accepts(*l)),
+                        };
+                        let checked = selected
+                            .as_ref()
+                            .is_some_and(|s| s.provider_id == p.id && s.model_id == m.id);
+                        let writer = port.clone();
+                        let controller = target.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(r.display_name)
+                                .checked(checked)
+                                .on_click(move |_, _, cx| {
+                                    controller.update(cx, |owner, cx| {
+                                        owner.choose_model(next.clone(), &writer, cx)
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                });
             }
-            let Some(provider_id) = menu_selected_provider_id.clone() else {
+            let Some(selected) = selection.clone() else {
                 return menu;
             };
-            let reasoning_settings = menu_settings.clone();
+            if caps.levels.is_empty() && !caps.supports_none {
+                return menu;
+            }
+            let levels = caps.levels.clone();
+            let supports_none = caps.supports_none;
+            let writer = settings.clone();
+            let target = agent.clone();
             menu.separator().submenu(
                 reasoning_submenu_label.clone(),
                 window,
                 cx,
-                move |menu, _, _| {
-                    let mut menu = menu;
-                    for effort in AiReasoningEffort::all() {
-                        let effort = *effort;
-                        let effort_settings = reasoning_settings.clone();
-                        let effort_provider_id = provider_id.clone();
+                move |mut menu, _, _| {
+                    for level in std::iter::once(None)
+                        .chain(supports_none.then_some(Some(ReasoningLevel::Off)))
+                        .chain(levels.iter().copied().map(Some))
+                    {
+                        let mut next = selected.clone();
+                        next.reasoning_effort = level;
+                        let controller = target.clone();
+                        let port = writer.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(i18n::string(reasoning_effort_label_key(effort)))
-                                .checked(selected_effort == effort)
-                                .disabled(!reasoning_effort_selectable(reasoning_support, effort))
+                            PopupMenuItem::new(effort_label(level))
+                                .checked(current == level)
                                 .on_click(move |_, _, cx| {
-                                    effort_settings.set_reasoning_effort(
-                                        &effort_provider_id,
-                                        effort,
-                                        cx,
-                                    );
+                                    controller.update(cx, |owner, cx| {
+                                        owner.choose_model(next.clone(), &port, cx)
+                                    });
                                 }),
                         );
                     }
@@ -264,8 +277,14 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let state = agent_controller.session_agent();
     let prompt_input = agent_controller.prompt_input();
     let selected_agent_mode = agent_controller.agent_mode();
+    let preferences = settings.snapshot(cx);
+    let selection = state.selection.clone();
+    let selected = preferences.selected(selection.as_ref());
+    let has_provider = selected.is_some();
+    let vision = selected.as_ref().is_some_and(|(_, r)| r.vision);
     let context_usage = agent_controller
         .context_usage()
+        .and_then(|(used, _)| selected.as_ref().map(|(_, m)| (used, m.context_window)))
         .filter(|(_, window)| *window > 0);
     let last_token_usage = agent_controller.last_token_usage();
     let can_compact_context = agent_controller.can_compact_session_agent_context();
@@ -299,13 +318,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let pending_attachments = state.pending_attachments.clone();
     let exec_mode_is_pty = state.exec_mode.is_pty();
     let target_candidates = agent_controller.target_candidates();
-    let preferences = settings.snapshot(cx);
-    let selected_provider = preferences.selected_provider();
-    let has_provider = selected_provider.is_some();
-    let image_text_fallback = has_pending_images
-        && selected_provider
-            .is_some_and(|provider| !supports_vision(provider.kind, &provider.model));
-
+    let image_text_fallback = has_pending_images && !vision;
+    let model_agent = agent.clone();
     let badges = crate::ui::components::ContentMotion::badges(
         "session-agent-badges",
         selected_at_targets.len() + pending_attachments.len(),
@@ -447,6 +461,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 .min_w(px(64.0))
                                                 .max_w(px(112.0))
                                                 .child(render_session_agent_provider_menu(
+                                                    model_agent,selection,
                                                     settings.clone(),
                                                     preferences,
                                                 )),
@@ -836,31 +851,8 @@ mod reasoning_menu_tests {
     use super::*;
 
     #[test]
-    fn unsupported_models_can_only_select_provider_default() {
-        assert!(reasoning_effort_selectable(
-            AgentReasoningSupport::Unsupported,
-            AiReasoningEffort::Default
-        ));
-        for effort in [
-            AiReasoningEffort::Low,
-            AiReasoningEffort::Medium,
-            AiReasoningEffort::High,
-        ] {
-            assert!(!reasoning_effort_selectable(
-                AgentReasoningSupport::Unsupported,
-                effort
-            ));
-        }
-    }
-
-    #[test]
-    fn unknown_models_keep_all_efforts_selectable() {
-        for effort in AiReasoningEffort::all() {
-            assert!(reasoning_effort_selectable(
-                AgentReasoningSupport::Unknown,
-                *effort
-            ));
-        }
+    fn explicit_off_is_distinct_from_an_unspecified_effort() {
+        assert_ne!(effort_label(Some(ReasoningLevel::Off)), effort_label(None));
     }
 
     #[test]

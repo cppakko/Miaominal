@@ -55,7 +55,7 @@ impl SettingsPatch {
             remote_sftp_hidden_columns,
             completed_onboarding_version,
             local_vault_auto_lock_duration,
-            selected_ai_provider_id,
+            last_model_selection,
             agent_mode,
             agent_auto_approve_dangerous,
             web_search.enabled,
@@ -87,30 +87,6 @@ impl SettingsPatch {
                     Arc::new(move |s| {
                         if let Some(p) = s.ai_providers.iter_mut().find(|p| p.id == id) {
                             p.enabled = enabled;
-                        }
-                    }),
-                ));
-            }
-            if previous.model != provider.model {
-                let id = provider.id.clone();
-                let model = provider.model.clone();
-                patch.0.push((
-                    format!("model/{id}"),
-                    Arc::new(move |s| {
-                        if let Some(p) = s.ai_providers.iter_mut().find(|p| p.id == id) {
-                            p.select_model(&model);
-                        }
-                    }),
-                ));
-            }
-            if previous.reasoning_effort != provider.reasoning_effort {
-                let effort = provider.reasoning_effort;
-                let id = provider.id.clone();
-                patch.0.push((
-                    format!("effort/{id}"),
-                    Arc::new(move |s| {
-                        if let Some(p) = s.ai_providers.iter_mut().find(|p| p.id == id) {
-                            p.reasoning_effort = effort
                         }
                     }),
                 ));
@@ -420,7 +396,11 @@ mod tests {
         };
         let mut edit = disk.clone();
         edit.ai_providers[0].enabled = false;
-        assert!(edit.ai_providers[0].select_model("b"));
+        edit.last_model_selection = Some(miaominal_settings::ModelSelection {
+            provider_id: edit.ai_providers[0].id.clone(),
+            model_id: "b".into(),
+            reasoning_effort: None,
+        });
         let patch = SettingsPatch::between(&disk, &edit);
 
         disk.ai_providers[0].name = "Edited elsewhere".into();
@@ -429,8 +409,9 @@ mod tests {
         let saved = &disk.ai_providers[0];
         assert_eq!(saved.name, "Edited elsewhere");
         assert!(!saved.enabled);
-        assert_eq!(saved.model, "b");
-        assert_eq!(saved.context_window, Some(8192));
+        assert_eq!(saved.model, "a");
+        assert_eq!(disk.last_model_selection.as_ref().unwrap().model_id, "b");
+        assert_eq!(saved.models[1].context_window, Some(8192));
         disk.ai_providers.clear();
         patch.apply(&mut disk);
         assert!(disk.ai_providers.is_empty());

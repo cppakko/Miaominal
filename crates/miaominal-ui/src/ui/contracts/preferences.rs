@@ -5,7 +5,7 @@
 
 use gpui_kit::App;
 use miaominal_core::profile::RdpOpenMode;
-use miaominal_settings::{AiProviderConfig, AiReasoningEffort};
+use miaominal_settings::{AiProviderConfig, ModelSelection};
 use std::rc::Rc;
 
 /// An explicit embedded preference must surface an error on external-only builds.
@@ -34,26 +34,34 @@ fn rdp_host_overrides_device_preference_and_missing_setting_follows_build() {
 #[derive(Clone, Default)]
 pub(in crate::ui) struct AgentPreferencesSnapshot {
     providers: Vec<AiProviderConfig>,
-    selected_provider_id: Option<String>,
 }
 
 impl AgentPreferencesSnapshot {
-    pub(in crate::ui) fn new(
-        providers: Vec<AiProviderConfig>,
-        selected_provider_id: Option<String>,
-    ) -> Self {
-        Self {
-            providers,
-            selected_provider_id,
-        }
+    pub(in crate::ui) fn new(providers: Vec<AiProviderConfig>) -> Self {
+        Self { providers }
     }
 
     pub(in crate::ui) fn providers(&self) -> impl Iterator<Item = &AiProviderConfig> {
         self.providers.iter().filter(|p| ai_provider_available(p))
     }
 
-    pub(in crate::ui) fn selected_provider(&self) -> Option<&AiProviderConfig> {
-        selected_chat_provider(&self.providers, self.selected_provider_id.as_deref())
+    pub(in crate::ui) fn selected(
+        &self,
+        selection: Option<&ModelSelection>,
+    ) -> Option<(
+        &AiProviderConfig,
+        miaominal_agent::catalog::resolver::ResolvedModel,
+    )> {
+        let selected = selection?;
+        let p = self.providers().find(|p| p.id == selected.provider_id)?;
+        let m = p
+            .configured_models()
+            .into_iter()
+            .find(|m| m.id == selected.model_id)?;
+        Some((
+            p,
+            miaominal_services::provider_service::resolve_model(p, &m),
+        ))
     }
 }
 
@@ -64,88 +72,66 @@ pub(in crate::ui) enum SftpBrowserSide {
 }
 
 type ReadPreferences = dyn Fn(&App) -> AgentPreferencesSnapshot;
-type SelectProvider = dyn Fn(String, String, &mut App);
-type SetReasoningEffort = dyn Fn(&str, AiReasoningEffort, &mut App);
+type SelectProvider = dyn Fn(ModelSelection, &mut App);
 
 pub(in crate::ui) fn ai_provider_available(provider: &AiProviderConfig) -> bool {
     let preset = miaominal_agent::model::provider_preset(provider.kind);
+    let url = if provider.base_url.is_empty() {
+        preset.default_base_url
+    } else {
+        &provider.base_url
+    };
     provider.enabled
         && preset.supported
-        && !provider.model.trim().is_empty()
-        && (!provider.base_url.trim().is_empty() || !preset.default_base_url.is_empty())
-}
-
-pub(in crate::ui) fn selected_chat_provider<'a>(
-    providers: &'a [AiProviderConfig],
-    selected: Option<&str>,
-) -> Option<&'a AiProviderConfig> {
-    let mut available = providers.iter().filter(|p| ai_provider_available(p));
-    available
-        .clone()
-        .find(|p| Some(p.id.as_str()) == selected)
-        .or_else(|| available.next())
-}
-
-#[test]
-fn provider_selection_skips_disabled_and_incomplete_entries() {
-    use miaominal_settings::AiProviderKind;
-    let mut local = AiProviderConfig::new(AiProviderKind::Custom);
-    local.base_url = "http://localhost:8888".into();
-    let mut disabled = AiProviderConfig::new(AiProviderKind::OpenAi);
-    disabled.enabled = false;
-    let available = AiProviderConfig::new(AiProviderKind::Anthropic);
-    let mut providers = [disabled, local, available];
-    let selected = providers[1].id.clone();
-    assert_eq!(
-        selected_chat_provider(&providers, Some(&selected)),
-        Some(&providers[2])
-    );
-    providers[1].model = "local".into();
-    assert_eq!(
-        selected_chat_provider(&providers, Some(&selected)),
-        Some(&providers[1])
-    );
-    providers[1].enabled = false;
-    assert_eq!(
-        selected_chat_provider(&providers, Some(&selected)),
-        Some(&providers[2])
-    );
+        && provider.model_ids().any(|id| !id.trim().is_empty())
+        && miaominal_agent::model::valid_provider_base_url(url)
+        && (!provider.kind.requires_api_key()
+            || provider.has_api_key
+            || !provider.api_key_env.is_empty())
 }
 
 #[derive(Clone)]
 pub(in crate::ui) struct AgentPreferencesPort {
     read: Rc<ReadPreferences>,
-    select_provider: Rc<SelectProvider>,
-    set_reasoning_effort: Rc<SetReasoningEffort>,
+    remember: Rc<SelectProvider>,
 }
-
 impl AgentPreferencesPort {
     pub(in crate::ui) fn new(
         read: impl Fn(&App) -> AgentPreferencesSnapshot + 'static,
-        select_provider: impl Fn(String, String, &mut App) + 'static,
-        set_reasoning_effort: impl Fn(&str, AiReasoningEffort, &mut App) + 'static,
+        remember: impl Fn(ModelSelection, &mut App) + 'static,
     ) -> Self {
         Self {
             read: Rc::new(read),
-            select_provider: Rc::new(select_provider),
-            set_reasoning_effort: Rc::new(set_reasoning_effort),
+            remember: Rc::new(remember),
         }
     }
-
     pub(in crate::ui) fn snapshot(&self, cx: &App) -> AgentPreferencesSnapshot {
         (self.read)(cx)
     }
-
-    pub(in crate::ui) fn select_provider(&self, provider_id: String, model: String, cx: &mut App) {
-        (self.select_provider)(provider_id, model, cx);
+    pub(in crate::ui) fn remember(&self, selection: ModelSelection, cx: &mut App) {
+        (self.remember)(selection, cx)
     }
+}
 
-    pub(in crate::ui) fn set_reasoning_effort(
-        &self,
-        provider_id: &str,
-        effort: AiReasoningEffort,
-        cx: &mut App,
-    ) {
-        (self.set_reasoning_effort)(provider_id, effort, cx);
-    }
+#[test]
+fn provider_selection_never_substitutes_another_endpoint() {
+    use miaominal_settings::AiProviderKind;
+    let mut p = AiProviderConfig::new(AiProviderKind::Custom);
+    p.model = "shared".into();
+    p.base_url = "http://localhost/v1".into();
+    let mut other = p.clone();
+    other.id = "other".into();
+    let mut snapshot = AgentPreferencesSnapshot::new(vec![p.clone(), other]);
+    let mut selection = ModelSelection {
+        provider_id: p.id,
+        model_id: p.model,
+        reasoning_effort: None,
+    };
+    assert!(snapshot.selected(None).is_none());
+    assert!(snapshot.selected(Some(&selection)).is_some());
+    snapshot.providers[0].enabled = false;
+    assert!(snapshot.selected(Some(&selection)).is_none());
+    selection.provider_id = "other".into();
+    selection.model_id = "removed".into();
+    assert!(snapshot.selected(Some(&selection)).is_none());
 }

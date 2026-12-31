@@ -251,6 +251,7 @@ pub(in crate::ui) struct SessionAgentExecutionContext {
 
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
+    pub(in crate::ui) selection: Option<miaominal_settings::ModelSelection>,
     pub(in crate::ui) session_id: Option<String>,
     pub(in crate::ui) messages: Vec<SessionAgentMessage>,
     pub(in crate::ui) conversation_view: Option<Entity<SessionAgentConversationView>>,
