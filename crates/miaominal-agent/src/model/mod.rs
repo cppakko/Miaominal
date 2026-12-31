@@ -247,3 +247,5 @@ pub fn client_for(profile: ModelProfile) -> AgentResult<Arc<dyn ModelClient>> {
         WireProtocol::Anthropic => Ok(Arc::new(anthropic::AnthropicClient::new(profile)?)),
     }
 }
+pub(crate) use capabilities::default_context_window;
+pub(crate) use reasoning::uses_thinking_budget;

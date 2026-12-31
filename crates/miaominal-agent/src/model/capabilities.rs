@@ -100,7 +100,7 @@ fn is_o_series(model: &str) -> bool {
     chars.next() == Some('o') && chars.next().is_some_and(|c| c.is_ascii_digit())
 }
 
-fn default_context_window(model: &str) -> u64 {
+pub(crate) fn default_context_window(model: &str) -> u64 {
     let model_name = model.rsplit('/').next().unwrap_or(model);
     if model.contains("claude") {
         200_000

@@ -1,4 +1,5 @@
 //! Offline-first models.dev data. Neither settings nor credentials enter the updater.
+pub mod resolver;
 use anyhow::{Result, ensure};
 use miaominal_paths::atomic_write_user_only as write;
 use serde::{Deserialize, Serialize};

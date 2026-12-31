@@ -504,3 +504,7 @@ pub(crate) mod tests {
         );
     }
 }
+
+pub(crate) fn uses_thinking_budget(model: &str) -> bool {
+    anthropic_thinking_mode(model) == Some(AnthropicThinkingMode::Budget)
+}
