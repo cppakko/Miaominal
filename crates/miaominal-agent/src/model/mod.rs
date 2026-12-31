@@ -152,6 +152,7 @@ pub enum FinishReason {
 /// for an index always follow its `ToolCallStart`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelEvent {
+    ResponseModel(String),
     TextDelta(String),
     ReasoningDelta(String),
     ReasoningSignature(String),
@@ -172,6 +173,16 @@ pub enum ModelEvent {
 pub type ModelEventStream = BoxStream<'static, AgentResult<ModelEvent>>;
 
 pub trait ModelClient: Send + Sync {
+    fn snapshot(&self) -> Option<crate::transcript::ModelSnapshot> {
+        self.resolved().map(|r| crate::transcript::ModelSnapshot {
+            requested: r.id.clone(),
+            display_name: r.display_name.clone(),
+            context_window: r.context_window,
+            vision: r.vision,
+            tools: r.tool_call,
+            ..Default::default()
+        })
+    }
     fn capabilities(&self) -> ModelCapabilities;
     fn resolved(&self) -> Option<&ResolvedModel> {
         None

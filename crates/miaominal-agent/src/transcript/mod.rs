@@ -26,8 +26,60 @@ pub fn now_unix() -> i64 {
         .unwrap_or_default()
 }
 
+/// Safe to retain with a message. Never serialize provider secrets or prompts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelSnapshot {
+    pub provider_id: String,
+    pub provider: String,
+    pub requested: String,
+    pub display_name: String,
+    pub response: Option<String>,
+    pub effort: Option<String>,
+    pub context_window: u64,
+    pub vision: bool,
+    pub tools: Option<bool>,
+}
+impl ModelSnapshot {
+    pub fn label(&self) -> &str {
+        if let Some(id) = self
+            .response
+            .as_deref()
+            .filter(|id| !id.is_empty() && *id != self.requested)
+        {
+            return id;
+        }
+        if self.display_name.is_empty() {
+            &self.requested
+        } else {
+            &self.display_name
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolExecution {
+    pub target: String,
+    pub duration_ms: u64,
+    pub edited: Option<String>,
+    pub mutation: bool,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TurnMetadata {
+    pub model: Option<ModelSnapshot>,
+    pub completion: String,
+    pub response_ms: u64,
+    pub targets: Vec<String>,
+    pub tool: Option<ToolExecution>,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<TurnMetadata>,
     pub id: String,
     /// All items produced by one user submission share a turn id.
     pub turn_id: String,
@@ -39,6 +91,7 @@ impl Item {
     pub fn new(turn_id: &str, kind: ItemKind) -> Self {
         Self {
             id: new_id(),
+            meta: None,
             turn_id: turn_id.to_string(),
             created_at: now_unix(),
             kind,

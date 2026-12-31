@@ -1343,6 +1343,24 @@ struct StoredModel {
     secrets: miaominal_secrets::SecretStore,
 }
 impl ModelClient for StoredModel {
+    fn snapshot(&self) -> Option<miaominal_agent::transcript::ModelSnapshot> {
+        let p = &self.profile;
+        Some(miaominal_agent::transcript::ModelSnapshot {
+            provider_id: p.provider_id.clone(),
+            provider: p.provider_name.clone(),
+            requested: p.model.clone(),
+            display_name: p
+                .resolved
+                .as_ref()
+                .map(|r| r.display_name.clone())
+                .unwrap_or_default(),
+            effort: p.effort.map(|e| format!("{e:?}")),
+            context_window: self.capabilities.context_window,
+            vision: self.capabilities.vision,
+            tools: p.resolved.as_ref().and_then(|r| r.tool_call),
+            response: None,
+        })
+    }
     fn resolved(&self) -> Option<&miaominal_agent::catalog::resolver::ResolvedModel> {
         self.profile.resolved.as_ref()
     }

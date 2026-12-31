@@ -327,6 +327,9 @@ impl StreamDecoder for AnthropicStreamDecoder {
         let mut events = Vec::new();
         match kind {
             "message_start" => {
+                if let Some(id) = value.get("message").and_then(|m| text_field(m, "model")) {
+                    events.push(ModelEvent::ResponseModel(id));
+                }
                 self.apply_usage(
                     value
                         .get("message")
@@ -524,6 +527,7 @@ data: {"type":"message_stop"}
         assert_eq!(
             ok_events(decode(THINKING_TOOL_USE).await),
             vec![
+                ModelEvent::ResponseModel("claude-sonnet-4-6".into()),
                 ModelEvent::ReasoningDelta("I should read ".into()),
                 ModelEvent::ReasoningDelta("the file.".into()),
                 ModelEvent::ReasoningSignature("EqQBCgIYAhIM1gbcDa9GJwZA2b3h".into()),

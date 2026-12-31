@@ -80,6 +80,7 @@ pub fn items_from_legacy(messages: Vec<LegacyMessage>) -> Vec<Item> {
             },
         };
         items.push(Item {
+            meta: None,
             id: new_id(),
             turn_id: turn_id.clone(),
             created_at: message.created_at,

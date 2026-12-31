@@ -30,6 +30,7 @@ use crate::transcript::{
     Item, ItemKind, NoticeLevel, PlanItem, PlanStatus, ProjectionBudget, ToolDisplay,
     ToolResultStatus, new_id, project, repair_dangling_tool_calls,
 };
+use crate::transcript::{ToolExecution, TurnMetadata};
 
 enum Reply {
     Decision(ApprovalDecision),
@@ -110,6 +111,8 @@ pub fn spawn_session(
         control: control.clone(),
         events: event_tx,
         budget: ProjectionBudget::default(),
+        pending_writes: Vec::new(),
+        metadata: TurnMetadata::default(),
         invalid_streak: None,
     };
 
@@ -225,6 +228,8 @@ pub(super) struct Worker {
     control: Arc<Control>,
     events: mpsc::UnboundedSender<AgentEvent>,
     pub(super) budget: ProjectionBudget,
+    pending_writes: Vec<Item>,
+    metadata: TurnMetadata,
     invalid_streak: Option<(String, usize)>,
 }
 
@@ -284,12 +289,28 @@ impl Worker {
         if items.is_empty() {
             return;
         }
-        if let Err(error) = self.store.append(&items) {
-            log::warn!("failed to persist agent items: {error}");
-            self.emit(AgentEvent::Info {
-                level: NoticeLevel::Error,
-                text: format!("保存会话记录失败：{error}"),
-            });
+        let recovering = !self.pending_writes.is_empty();
+        let batch = if recovering {
+            self.pending_writes.extend_from_slice(&items);
+            &self.pending_writes
+        } else {
+            &items
+        };
+        match self.store.append(batch) {
+            Err(error) => {
+                if !recovering {
+                    self.pending_writes.extend_from_slice(&items);
+                }
+                log::warn!("agent history write failed: {error}");
+                self.emit(AgentEvent::Persistence {
+                    pending: self.pending_writes.len(),
+                });
+            }
+            Ok(()) if recovering => {
+                self.pending_writes.clear();
+                self.emit(AgentEvent::Persistence { pending: 0 });
+            }
+            _ => {}
         }
         for item in items {
             self.emit(AgentEvent::ItemCommitted(item.clone()));
@@ -679,6 +700,18 @@ without attempting or simulating tool calls.</tools>",
         turn_id: &str,
         cancel: &AgentToolCancellation,
     ) -> Result<Vec<ToolCallRef>, StreamFailure> {
+        let start = std::time::Instant::now();
+        let completion_id = new_id();
+        self.metadata = TurnMetadata {
+            model: self.model.snapshot(),
+            completion: completion_id.clone(),
+            targets: self.config.targets.iter().map(|t| t.name.clone()).collect(),
+            ..Default::default()
+        };
+        self.emit(AgentEvent::CompletionStarted {
+            turn_id: turn_id.to_owned(),
+            meta: self.metadata.clone(),
+        });
         let request = self.build_request();
         let capabilities = self.model.capabilities();
         self.status(SessionStatus::Streaming);
@@ -692,7 +725,6 @@ without attempting or simulating tool calls.</tools>",
             Err(error) => return Err(classify_error(error)),
         };
 
-        let completion_id = new_id();
         let mut parts: Vec<Part> = Vec::new();
         let mut usage: Option<TokenUsage> = None;
         let mut finish: Option<FinishReason> = None;
@@ -842,11 +874,25 @@ without attempting or simulating tool calls.</tools>",
                     }
                 }
                 ModelEvent::Usage(value) => usage = Some(value),
+                ModelEvent::ResponseModel(id) => {
+                    if !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control) {
+                        self.metadata
+                            .model
+                            .get_or_insert_with(Default::default)
+                            .response = Some(id);
+                        self.emit(AgentEvent::CompletionStarted {
+                            turn_id: turn_id.into(),
+                            meta: self.metadata.clone(),
+                        });
+                    }
+                }
                 ModelEvent::Finish(reason) => finish = Some(reason),
             }
         };
         close_reasoning(&mut parts);
 
+        self.metadata.response_ms = start.elapsed().as_millis() as u64;
+        self.metadata.truncated = matches!(finish, Some(FinishReason::Length)) || failure.is_some();
         if let Some(failure) = failure {
             match failure {
                 StreamFailure::Interrupted => {
@@ -907,6 +953,9 @@ without attempting or simulating tool calls.</tools>",
                 context_used,
                 context_window: super::context_window(&capabilities),
             });
+        }
+        for item in &mut items {
+            item.meta = Some(self.metadata.clone());
         }
         self.commit(items);
         if truncated && calls.is_empty() {
@@ -979,6 +1028,7 @@ without attempting or simulating tool calls.</tools>",
             };
             let mut item = Item::new(turn_id, kind);
             item.id = id;
+            item.meta = Some(self.metadata.clone());
             items.push(item);
         }
         items
@@ -1033,6 +1083,7 @@ without attempting or simulating tool calls.</tools>",
             Run(ToolInvocation, ToolClass),
         }
 
+        let mut executions = HashMap::new();
         let mut plans: Vec<(ToolCallRef, Plan)> = Vec::new();
         let mut abort_invalid = false;
         let mut any_valid = false;
@@ -1105,6 +1156,14 @@ without attempting or simulating tool calls.</tools>",
                     continue;
                 }
             };
+            executions.insert(
+                call.call_id.clone(),
+                ToolExecution {
+                    target: assessment.target.clone(),
+                    mutation: assessment.risk > AgentRiskLevel::L0ReadOnly,
+                    ..Default::default()
+                },
+            );
             let mut verdict = self
                 .config
                 .approval
@@ -1208,20 +1267,40 @@ without attempting or simulating tool calls.</tools>",
                     let tools = self.tools.clone();
                     let cancel = cancel.clone();
                     let progress = progress_tx.clone();
+                    let events = self.events.clone();
+                    let mut execution = executions.remove(&invocation.call_id).unwrap_or_default();
                     futures.push(async move {
                         if cancel.is_cancelled_runtime() {
-                            return ToolOutcome::cancelled();
+                            return (ToolOutcome::cancelled(), execution);
                         }
-                        tools.execute(invocation, cancel, progress).await
+                        let id = invocation.call_id.clone();
+                        let _ = events.send(AgentEvent::ToolStarted {
+                            call_id: id.clone(),
+                            target: execution.target.clone(),
+                        });
+                        let start = std::time::Instant::now();
+                        let outcome = tools.execute(invocation, cancel, progress).await;
+                        execution.duration_ms = start.elapsed().as_millis() as u64;
+                        let _ = events.send(AgentEvent::ToolFinished {
+                            call_id: id,
+                            status: outcome.status.clone(),
+                            duration_ms: execution.duration_ms,
+                        });
+                        (outcome, execution)
                     });
                 }
-                let outcomes: Vec<ToolOutcome> = futures::stream::iter(futures)
+                let outcomes: Vec<_> = futures::stream::iter(futures)
                     .buffered(self.config.limits.max_parallel_reads.max(1))
                     .collect()
                     .await;
                 let mut results = Vec::new();
-                for ((call, _), outcome) in plans[index..end].iter().zip(outcomes) {
-                    results.push(result_item(turn_id, call, outcome));
+                for ((call, _), (outcome, execution)) in plans[index..end].iter().zip(outcomes) {
+                    let mut item = result_item(turn_id, call, outcome);
+                    item.meta = Some(TurnMetadata {
+                        tool: Some(execution),
+                        ..Default::default()
+                    });
+                    results.push(item);
                 }
                 self.commit(results);
                 index = end;
@@ -1234,6 +1313,16 @@ without attempting or simulating tool calls.</tools>",
                 name: plans[index].0.name.clone(),
                 arguments: plans[index].0.arguments.clone(),
             };
+            let mut execution = executions.remove(&call.call_id).unwrap_or_default();
+            let start = std::time::Instant::now();
+            if matches!(&plan, Some(Plan::Run(..) | Plan::Engine(_)))
+                && !cancel.is_cancelled_runtime()
+            {
+                self.emit(AgentEvent::ToolStarted {
+                    call_id: call.call_id.clone(),
+                    target: execution.target.clone(),
+                });
+            }
             let outcome = match plan {
                 Some(Plan::Done(outcome)) => outcome,
                 Some(Plan::Engine(arguments)) => {
@@ -1256,7 +1345,18 @@ without attempting or simulating tool calls.</tools>",
                 }
                 None => ToolOutcome::cancelled(),
             };
-            self.commit(vec![result_item(turn_id, &call, outcome)]);
+            execution.duration_ms = start.elapsed().as_millis() as u64;
+            self.emit(AgentEvent::ToolFinished {
+                call_id: call.call_id.clone(),
+                status: outcome.status.clone(),
+                duration_ms: execution.duration_ms,
+            });
+            let mut result = result_item(turn_id, &call, outcome);
+            result.meta = Some(TurnMetadata {
+                tool: Some(execution),
+                ..Default::default()
+            });
+            self.commit(vec![result]);
             index += 1;
         }
         drop(progress_tx);

@@ -394,6 +394,10 @@ impl SessionAgentState {
         let mut changes = Vec::new();
         let mut signals = Vec::new();
         match event {
+            AgentEvent::ToolFinished { .. }
+            | AgentEvent::CompletionStarted { .. }
+            | AgentEvent::ToolStarted { .. }
+            | AgentEvent::Persistence { .. } => {}
             AgentEvent::ItemStarted {
                 item_id,
                 hint,

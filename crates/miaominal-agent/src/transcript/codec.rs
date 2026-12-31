@@ -7,12 +7,23 @@ use miaominal_storage::chat_store::{
 };
 
 pub fn item_to_record(item: &Item, seq: i64) -> ChatItemRecord {
+    #[derive(serde::Serialize)]
+    struct Payload<'a> {
+        #[serde(flatten)]
+        kind: &'a ItemKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        metadata: Option<&'a super::TurnMetadata>,
+    }
     ChatItemRecord {
         id: item.id.clone(),
         seq,
         turn_id: item.turn_id.clone(),
         kind: item.kind_tag().to_string(),
-        payload: serde_json::to_string(&item.kind).unwrap_or_else(|_| "{}".into()),
+        payload: serde_json::to_string(&Payload {
+            kind: &item.kind,
+            metadata: item.meta.as_ref(),
+        })
+        .unwrap_or_else(|_| "{}".into()),
         created_at: item.created_at,
     }
 }
@@ -33,7 +44,17 @@ pub fn items_from_records(rows: Vec<LoadedChatItem>) -> (Vec<Item>, Vec<Item>) {
                     level: NoticeLevel::Error,
                     text: "[无法解密或解析的记录]".into(),
                 });
+            #[derive(serde::Deserialize)]
+            struct Extra {
+                metadata: Option<super::TurnMetadata>,
+            }
+            let meta = row
+                .payload
+                .as_deref()
+                .filter(|s| s.contains("metadata"))
+                .and_then(|s| serde_json::from_str::<Extra>(s).ok()?.metadata);
             Item {
+                meta,
                 id: row.id,
                 turn_id: row.turn_id,
                 created_at: row.created_at,
@@ -80,7 +101,7 @@ mod tests {
 
     #[test]
     fn round_trip_and_repair() {
-        let call = Item::new(
+        let mut call = Item::new(
             "t",
             ItemKind::ToolCall {
                 call_id: "c".into(),
@@ -89,7 +110,19 @@ mod tests {
                 completion_id: "x".into(),
             },
         );
+        call.meta = Some(super::super::TurnMetadata {
+            model: Some(super::super::ModelSnapshot {
+                requested: "relay".into(),
+                response: Some("actual".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
         let record = item_to_record(&call, 3);
+        assert_eq!(
+            serde_json::from_str::<ItemKind>(&record.payload).unwrap(),
+            call.kind
+        );
         assert_eq!(record.kind, "tool_call");
         let rows = vec![
             LoadedChatItem {

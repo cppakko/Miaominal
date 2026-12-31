@@ -177,6 +177,22 @@ pub enum SessionStatus {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
+    CompletionStarted {
+        turn_id: String,
+        meta: crate::transcript::TurnMetadata,
+    },
+    ToolFinished {
+        call_id: String,
+        status: crate::transcript::ToolResultStatus,
+        duration_ms: u64,
+    },
+    ToolStarted {
+        call_id: String,
+        target: String,
+    },
+    Persistence {
+        pending: usize,
+    },
     ItemStarted {
         item_id: String,
         hint: ItemHint,

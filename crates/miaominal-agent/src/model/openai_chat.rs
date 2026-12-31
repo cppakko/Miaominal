@@ -278,6 +278,7 @@ struct ToolCallState {
 /// Chat Completions SSE → [`ModelEvent`] state machine.
 #[derive(Debug, Default)]
 pub(crate) struct OpenAiStreamDecoder {
+    seen_model: bool,
     calls: Vec<ToolCallState>,
     /// Server-side tool call index → position in `calls`.
     slots: HashMap<u64, usize>,
@@ -414,6 +415,12 @@ impl StreamDecoder for OpenAiStreamDecoder {
             self.usage = Some(parse_usage(usage));
         }
         let mut events = Vec::new();
+        if !self.seen_model
+            && let Some(name) = non_empty_str(value.get("model"))
+        {
+            self.seen_model = true;
+            events.push(ModelEvent::ResponseModel(name));
+        }
         let Some(choice) = value
             .get("choices")
             .and_then(Value::as_array)
@@ -505,6 +512,7 @@ data: [DONE]
         assert_eq!(
             ok_events(decode(OPENAI_TEXT).await),
             vec![
+                ModelEvent::ResponseModel("gpt-4o".into()),
                 ModelEvent::TextDelta("Hello".into()),
                 ModelEvent::TextDelta(" world".into()),
                 ModelEvent::Usage(TokenUsage {
@@ -586,6 +594,7 @@ data: [DONE]
         assert_eq!(
             ok_events(decode(DEEPSEEK_REASONING_TOOL).await),
             vec![
+                ModelEvent::ResponseModel("deepseek-v4-pro".into()),
                 ModelEvent::ReasoningDelta("Need to list".into()),
                 ModelEvent::ReasoningDelta(" files.".into()),
                 ModelEvent::TextDelta("Checking.".into()),

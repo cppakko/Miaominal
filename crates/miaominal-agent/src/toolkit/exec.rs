@@ -619,6 +619,8 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
             Ok(ToolOutcome {
                 status: if result.timed_out {
                     ToolResultStatus::TimedOut
+                } else if result.exit_status != 0 {
+                    ToolResultStatus::Failed
                 } else {
                     ToolResultStatus::Ok
                 },
