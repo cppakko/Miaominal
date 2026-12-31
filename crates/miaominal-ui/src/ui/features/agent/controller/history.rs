@@ -7,7 +7,30 @@ use crate::ui::i18n;
 use gpui_kit::{Context, Window};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[derive(Default)]
+struct BranchDraft {
+    text: String,
+    attachments: Vec<miaominal_core::chat_attachment::ChatAttachment>,
+    references: Vec<String>,
+    submit: bool,
+}
+
+fn is_branch(config: &serde_json::Value) -> bool {
+    config["branch"]["parent"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty())
+}
+
 impl AgentController {
+    pub(in crate::ui::features::agent) fn branch_title(title: &str, branch: bool) -> &str {
+        // Earlier builds appended an arrow every time a session was forked.
+        if branch {
+            title.trim_end_matches(" ↗")
+        } else {
+            title
+        }
+    }
+
     /// Preserve write order even when a user sends, switches conversations
     /// and then returns before the background DB connection has opened.
     pub(super) fn save_text_field(
@@ -71,6 +94,7 @@ impl AgentController {
         &mut self,
         mut selection: miaominal_settings::ModelSelection,
         settings: &crate::ui::contracts::preferences::AgentPreferencesPort,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let snapshot = settings.snapshot(cx);
@@ -100,6 +124,7 @@ impl AgentController {
         self.recent_models.insert(0, selection.clone());
         self.recent_models.truncate(4);
         settings.remember(selection, cx);
+        window.focus(&self.forms.prompt_input.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -140,37 +165,56 @@ impl AgentController {
         self.refresh_chat_sessions(cx);
         self.history_load += 1;
         self.model_picker = false;
-        if let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) {
+        if let Some(connect) = self
+            .chat_service
+            .as_ref()
+            .map(|s| s.background_connection())
+        {
             let ids = self
                 .chat_sessions
                 .iter()
                 .map(|s| s.id.clone())
                 .collect::<Vec<_>>();
             let original = self.pins.clone();
+            let generation = self.history_load;
             cx.spawn(async move |this, cx| {
-                let pins = cx
+                let flags = cx
                     .background_executor()
                     .spawn(async move {
-                        ids.into_iter()
-                            .filter(|id| {
-                                service
-                                    .load_session_config(id)
-                                    .ok()
-                                    .flatten()
-                                    .and_then(|s| {
-                                        serde_json::from_str::<serde_json::Value>(&s).ok()
-                                    })
-                                    .is_some_and(|v| v["pinned"] == true)
-                            })
-                            .collect()
+                        let service = connect().ok()?;
+                        let mut pins = std::collections::HashSet::new();
+                        let mut branches = std::collections::HashSet::new();
+                        for id in ids {
+                            let Some(config) = service
+                                .load_session_config(&id)
+                                .ok()
+                                .flatten()
+                                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                            else {
+                                continue;
+                            };
+                            if config["pinned"] == true {
+                                pins.insert(id.clone());
+                            }
+                            if is_branch(&config) {
+                                branches.insert(id);
+                            }
+                        }
+                        Some((pins, branches))
                     })
                     .await;
-                let _ = this.update(cx, |c, cx| {
-                    if c.pins == original {
-                        c.pins = pins;
+                if let Some((pins, branches)) = flags {
+                    let _ = this.update(cx, |c, cx| {
+                        if c.history_load != generation {
+                            return;
+                        }
+                        if c.pins == original {
+                            c.pins = pins;
+                        }
+                        c.branches = branches;
                         cx.notify();
-                    }
-                });
+                    });
+                }
             })
             .detach();
         }
@@ -214,7 +258,7 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (parent, id, question, attachments, targets, has_tools) = {
+        let (parent, id, question, attachments, references, targets, has_tools) = {
             let state = self.session_agent();
             if state.is_busy() || state.unsaved > 0 {
                 return;
@@ -242,6 +286,7 @@ impl AgentController {
                 row.trace.id.clone(),
                 user.content.clone(),
                 user.attachments.to_vec(),
+                user.trace.references.to_vec(),
                 targets,
                 mutates,
             )
@@ -269,9 +314,7 @@ impl AgentController {
                     return;
                 }
                 c.refresh_chat_sessions(cx);
-                if let Some(s) = c.runtime.get_mut().session_mut(&parent) {
-                    s.version = Some(child.clone());
-                }
+                c.branches.insert(child.clone());
                 if c.session_agent().session_id.as_ref() != Some(&parent)
                     || c.session_agent().is_busy()
                 {
@@ -280,6 +323,7 @@ impl AgentController {
                 let safe_auto = action == 1
                     && !has_tools
                     && targets.is_empty()
+                    && references.is_empty()
                     && c.capture_execution_context().is_none();
                 let value = match action {
                     0 | 1 => question,
@@ -290,7 +334,12 @@ impl AgentController {
                     child,
                     window,
                     cx,
-                    Some((value, if keep { vec![] } else { attachments }, safe_auto)),
+                    Some(BranchDraft {
+                        text: value,
+                        attachments: if keep { vec![] } else { attachments },
+                        references: if action == 3 { vec![] } else { references },
+                        submit: safe_auto,
+                    }),
                 );
             });
         })
@@ -311,11 +360,7 @@ impl AgentController {
         session_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-        branch: Option<(
-            String,
-            Vec<miaominal_core::chat_attachment::ChatAttachment>,
-            bool,
-        )>,
+        branch: Option<BranchDraft>,
     ) {
         self.history_load += 1;
         let generation = self.history_load;
@@ -377,14 +422,14 @@ impl AgentController {
                 .load_session_config(&id)?
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .unwrap_or_default();
-            let version = config["branch"]["parent"]
-                .as_str()
-                .or_else(|| config["latest_branch"].as_str())
-                .map(str::to_owned);
+            let forked = is_branch(&config);
+            let title = title
+                .map(|s| Self::branch_title(&s, forked).to_owned())
+                .filter(|s| !s.trim().is_empty());
             let draft = config["draft"].as_str().unwrap_or_default().to_string();
             let recovered: Vec<String> =
                 serde_json::from_value(config["pending_text"].clone()).unwrap_or_default();
-            Ok::<_, anyhow::Error>((items, title, selection, version, draft, recovered))
+            Ok::<_, anyhow::Error>((items, title, selection, forked, draft, recovered))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
@@ -393,10 +438,11 @@ impl AgentController {
                     || c.session_agent().session_id.is_some()
                     || !c.forms.prompt_input.read(cx).value().is_empty()
                     || !c.session_agent().pending_attachments.is_empty()
+                    || !c.session_agent().selected_at_targets.is_empty()
                 {
                     return;
                 }
-                let (items, title, selection, version, draft, recovered) = match result {
+                let (items, title, selection, forked, draft, recovered) = match result {
                     Ok(value) => value,
                     Err(error) => {
                         cx.emit(AppCommand::Feedback(i18n::string_args(
@@ -406,12 +452,23 @@ impl AgentController {
                         return;
                     }
                 };
-                let is_branch = branch.is_some();
-                let (draft, pending_attachments, submit) = branch.unwrap_or((draft, vec![], false));
+                let just_forked = branch.is_some();
+                if forked {
+                    c.branches.insert(session_id.clone());
+                }
+                let BranchDraft {
+                    text: draft,
+                    attachments: pending_attachments,
+                    references,
+                    submit,
+                } = branch.unwrap_or_else(|| BranchDraft {
+                    text: draft,
+                    ..Default::default()
+                });
                 let mut state = SessionAgentState {
                     selection: selection.or_else(|| c.settings().last_model_selection),
                     session_id: Some(session_id),
-                    version,
+                    selected_at_targets: references,
                     title,
                     draft: draft.clone(),
                     recovered,
@@ -430,7 +487,7 @@ impl AgentController {
                 if submit {
                     c.submit_session_agent_prompt(window, cx);
                 } else {
-                    cx.emit(AppCommand::Feedback(i18n::string(if is_branch {
+                    cx.emit(AppCommand::Feedback(i18n::string(if just_forked {
                         "agent.flow.branch_review"
                     } else {
                         "workspace.panel.agent.messages.history_loaded"
@@ -651,6 +708,7 @@ impl AgentController {
             state.conversation_viewport = None;
             state.title = None;
         }
+        self.branches.remove(session_id);
         self.runtime.get_mut().remove_background_session(session_id);
         cx.emit(AppCommand::Feedback(i18n::string(
             "workspace.panel.agent.messages.deleted",
@@ -684,8 +742,8 @@ impl AgentController {
             )));
             return;
         }
-        if self.runtime.get_mut().foreground.session_id.as_deref() == Some(session_id) {
-            self.runtime.get_mut().foreground.title = Some(new_title);
+        if let Some(state) = self.runtime.get_mut().session_mut(session_id) {
+            state.title = Some(new_title);
         }
         cx.emit(AppCommand::Feedback(i18n::string(
             "workspace.panel.agent.messages.renamed",
@@ -733,7 +791,9 @@ impl AgentController {
     fn stash_foreground_session(&mut self, cx: &mut Context<Self>) {
         self.model_picker = false;
         let draft = self.forms.prompt_input.read(cx).value().to_string();
-        let has_draft = !draft.is_empty() || !self.session_agent().pending_attachments.is_empty();
+        let has_draft = !draft.is_empty()
+            || !self.session_agent().pending_attachments.is_empty()
+            || !self.session_agent().selected_at_targets.is_empty();
         if has_draft && self.session_agent().session_id.is_none() {
             self.ensure_foreground_session(cx);
         }
@@ -782,6 +842,14 @@ fn unix_timestamp() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_child_gets_a_branch_suffix() {
+        assert!(!is_branch(&serde_json::json!({"latest_branch":"child"})));
+        assert!(is_branch(&serde_json::json!({"branch":{"parent":"root"}})));
+        assert_eq!(AgentController::branch_title("Check ↗ ↗", true), "Check");
+        assert_eq!(AgentController::branch_title("Check ↗", false), "Check ↗");
+    }
 
     #[test]
     fn new_conversation_keeps_the_last_agent_mode() {

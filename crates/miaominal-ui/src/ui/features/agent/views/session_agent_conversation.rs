@@ -849,6 +849,48 @@ fn render_session_agent_markdown_block(
     )
 }
 
+fn reveal_search_match(
+    element: gpui_kit::Stateful<gpui_kit::Div>,
+    agent: &AgentController,
+    scroll_controller: Entity<AgentController>,
+    index: usize,
+    block_idx: usize,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let should_scroll = agent.session_agent().search_scroll_target == Some((index, block_idx))
+        && agent.panel_open()
+        && agent.session_agent().panel_view == ChatPanelView::Conversation
+        && agent.text_drag_conversation().is_none();
+
+    element.when(should_scroll, move |this| {
+        this.on_prepaint(move |bounds, _window, cx| {
+            let block_top = bounds.top();
+            let scroll_controller = scroll_controller.clone();
+            cx.defer(move |cx| {
+                scroll_controller.update(cx, |controller, cx| {
+                    let target = (index, block_idx);
+                    let conversation = {
+                        let state = controller.session_agent();
+                        if state.search_scroll_target != Some(target) {
+                            return;
+                        }
+                        state.conversation_view.as_ref().cloned()
+                    };
+                    let Some(conversation) = conversation else {
+                        return;
+                    };
+                    let list_state = conversation.read(cx).list_state();
+                    let Some(item_bounds) = list_state.bounds_for_item(index) else {
+                        return;
+                    };
+                    let offset = block_top - item_bounds.top();
+                    conversation.read(cx).scroll_to(index, offset.max(px(0.0)));
+                    controller.clear_conversation_search_scroll_target(target, cx);
+                });
+            });
+        })
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_session_agent_search_block(
     agent: &AgentController,
@@ -868,12 +910,6 @@ fn render_session_agent_search_block(
     let roles = miaominal_settings::current_theme().material.roles;
     let is_match = search_match_set.contains(&(index, block_idx));
     let is_current = current_match_block == Some((index, block_idx));
-    let should_scroll = agent.session_agent().search_scroll_target == Some((index, block_idx))
-        && agent.panel_open()
-        && agent.session_agent().panel_view == ChatPanelView::Conversation
-        && agent.text_drag_conversation().is_none();
-    let scroll_controller = entity.clone();
-
     let block = div()
         .id(SharedString::from(format!(
             "session-agent-search-block-{index}-{block_idx}"
@@ -901,7 +937,7 @@ fn render_session_agent_search_block(
                     message,
                     block,
                     fg,
-                    entity,
+                    entity.clone(),
                     window,
                     cx,
                 )),
@@ -909,35 +945,8 @@ fn render_session_agent_search_block(
         .when(is_current, |this| {
             this.bg(color_with_alpha(roles.primary, 0x12))
                 .rounded(px(6.0))
-        })
-        .when(should_scroll, move |this| {
-            this.on_prepaint(move |bounds, _window, cx| {
-                let block_top = bounds.top();
-                let scroll_controller = scroll_controller.clone();
-                cx.defer(move |cx| {
-                    scroll_controller.update(cx, |controller, cx| {
-                        let target = (index, block_idx);
-                        let conversation = {
-                            let state = controller.session_agent();
-                            if state.search_scroll_target != Some(target) {
-                                return;
-                            }
-                            state.conversation_view.as_ref().cloned()
-                        };
-                        let Some(conversation) = conversation else {
-                            return;
-                        };
-                        let list_state = conversation.read(cx).list_state();
-                        let Some(item_bounds) = list_state.bounds_for_item(index) else {
-                            return;
-                        };
-                        let offset = block_top - item_bounds.top();
-                        conversation.read(cx).scroll_to(index, offset.max(px(0.0)));
-                        controller.clear_conversation_search_scroll_target(target, cx);
-                    });
-                });
-            })
         });
+    let block = reveal_search_match(block, agent, entity, index, block_idx);
 
     if is_current {
         block
@@ -1154,7 +1163,22 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
                                         .sum::<f32>()
                                 })
                                 .fold(0f32, f32::max);
+                            let references_width = message
+                                .trace
+                                .references
+                                .iter()
+                                .map(|name| {
+                                    let units = name
+                                        .chars()
+                                        .map(|ch| if ch.is_ascii() { 0.65 } else { 1.0 })
+                                        .sum::<f32>();
+                                    (units + 1.)
+                                        * f32::from(miaominal_settings::scaled_font_size(12.))
+                                        + 49.
+                                })
+                                .fold(0f32, f32::max);
                             (units * f32::from(miaominal_settings::FontSize::Input.scaled()) + 56.)
+                                .max(references_width)
                                 .clamp(
                                     58.,
                                     (message_column_width * 0.94)
@@ -1171,6 +1195,57 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
                     .bg(rgb(bg))
                     .px_3()
                     .py_2()
+                    .when(is_user && !message.trace.references.is_empty(), |bubble| {
+                        bubble.child(
+                            h_flex().w_full().min_w_0().flex_wrap().gap_1().children(
+                                message
+                                    .trace
+                                    .references
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, name)| {
+                                        let label = format!("@{name}");
+                                        let opacity = if current_match_block == Some((index, i)) {
+                                            0.32
+                                        } else if search_match_set.contains(&(index, i)) {
+                                            0.21
+                                        } else {
+                                            0.10
+                                        };
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "agent-reference-{index}-{i}"
+                                            )))
+                                            .max_w_full()
+                                            .min_w_0()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded_full()
+                                            .bg(rgb(state_layer(fg, bg, opacity)))
+                                            .text_color(rgb(fg))
+                                            .text_size(miaominal_settings::scaled_font_size(12.))
+                                            .font_family(miaominal_settings::terminal_font_family())
+                                            .text_ellipsis()
+                                            .child(label.clone())
+                                            .tooltip(move |window, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(
+                                                    label.clone(),
+                                                )
+                                                .build(window, cx)
+                                            })
+                                            .when(search_active, |el| {
+                                                reveal_search_match(
+                                                    el,
+                                                    agent,
+                                                    entity.clone(),
+                                                    index,
+                                                    i,
+                                                )
+                                            })
+                                    }),
+                            ),
+                        )
+                    })
                     .when(is_error, |this| {
                         this.child(
                             div()
@@ -1204,7 +1279,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
                                             .min(SESSION_AGENT_USER_BUBBLE_MAX_WIDTH),
                                         terminal_originated_selection_drag_active,
                                         index,
-                                        block_idx,
+                                        message.trace.references.len() + block_idx,
                                         message,
                                         block.clone(),
                                         fg,

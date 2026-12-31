@@ -26,10 +26,36 @@ impl AgentController {
             updated_at: now - [0, 86400, 259200, 864000][i],
         })
         .collect();
+        let referenced = scene == "agent-references";
+        if referenced || scene == "agent-history" {
+            self.branches.insert("1".into());
+        }
+        if scene == "agent-terminal" {
+            self.runtime.get_mut().foreground.include_output = Some(true);
+            let preview = self.terminal_preview(
+                miaominal_agent::toolkit::TerminalSnapshot {
+                    target: "Cloud API".into(),
+                    cwd: Some("/srv/api".into()),
+                    tail: "$ curl -I http://127.0.0.1:3001\nHTTP/1.1 200 OK".into(),
+                    ..Default::default()
+                },
+                &SessionAgentExecutionContext {
+                    profile_id: "fixture".into(),
+                    exec_mode: AgentExecMode::ExecChannel,
+                    terminal_tab_id: None,
+                },
+                cx,
+            );
+            self.runtime.get_mut().foreground.context_preview = Some(preview);
+        }
         let state = &mut self.runtime.get_mut().foreground;
         state.panel_view = ChatPanelView::Conversation;
         state.context_usage = Some((21820, 128000));
         state.title = Some(self.chat_sessions[0].title.clone());
+        if referenced {
+            state.session_id = Some("1".into());
+        }
+        self.model_picker = false;
         state.selection = Some(miaominal_settings::ModelSelection {
             provider_id: "fixture".into(),
             model_id: "gpt-5.4".into(),
@@ -55,14 +81,25 @@ impl AgentController {
             state.apply_committed_item(item, false);
         };
         push(ItemKind::UserMessage {
-            text: "部署后一直报 502，帮我看看原因。".into(),
+            text: if referenced {
+                "?".into()
+            } else {
+                "部署后一直报 502，帮我看看原因。".into()
+            },
             attachments: vec![],
-            targets: vec![],
+            targets: if referenced {
+                vec!["prod-gateway-01".into()]
+            } else {
+                vec![]
+            },
             context: None,
         });
         let patch = "--- nginx.conf\n+++ nginx.conf\n@@ -1,3 +1,3 @@\n location / {\n-    proxy_pass http://127.0.0.1:3000;\n+    proxy_pass http://127.0.0.1:3001;\n }\n";
         for (id, cmd) in [("1", "nginx -T"), ("2", "ss -lntp")] {
-            if scene == "agent-chat" {
+            if matches!(
+                scene,
+                "agent-chat" | "agent-references" | "agent-provider" | "agent-terminal"
+            ) {
                 break;
             }
             let diff = scene == "agent-diff" && id == "2";
@@ -129,6 +166,8 @@ impl AgentController {
             });
         }
         match scene {
+            "agent-references" => push(ItemKind::AssistantText {text:"要检查这台主机的哪一项？可以先查看服务状态，或分析最近的错误日志。".into(),completion_id:"1".into()}),
+            "agent-provider" | "agent-terminal" => {},
             "agent-chat" => push(ItemKind::AssistantText {text:"502 表示网关没有收到上游服务的有效响应。\n\n可以先核对两处配置。\n\n- 应用实际监听的端口\n- Nginx 的 `proxy_pass` 地址\n\n如果刚部署过，优先检查端口是否发生变化。".into(),completion_id:"1".into()}),
             "agent-approval" => {
                 state.apply_engine_event(AgentEvent::ApprovalRequested(ApprovalRequest {

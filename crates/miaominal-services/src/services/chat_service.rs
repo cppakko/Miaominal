@@ -263,7 +263,8 @@ impl ChatService {
         self.create_session_v2(child, now)?;
         let result = (|| -> Result<()> {
             self.append_transcript(child, &items)?;
-            self.update_session_title(child, &format!("{} ↗", title))?;
+            // Localized branch markers belong to the view, not the editable title.
+            self.update_session_title(child, &title)?;
             if let Some(selection) = selection {
                 self.save_model_selection(child, &selection)?;
             }
@@ -272,7 +273,6 @@ impl ChatService {
                 "branch",
                 serde_json::json!({"parent":parent,"item":boundary}),
             )?;
-            self.set_session_field(parent, "latest_branch", child.into())?;
             Ok(())
         })();
         if result.is_err() {
@@ -508,15 +508,24 @@ mod tests {
                 ItemKind::UserMessage {
                     text: turn.into(),
                     attachments: vec![],
-                    targets: vec![],
+                    targets: vec!["prod-gateway-01".to_owned()],
                     context: None,
                 },
             )
         });
         svc.append_transcript("parent", &rows).unwrap();
+        svc.update_session_title("parent", "Service diagnostics")
+            .unwrap();
         svc.fork_session("parent", "child", &rows[1].id, false, 2)
             .unwrap();
         let copy = svc.reopen().unwrap().load_transcript("child").unwrap();
+        assert_eq!(
+            svc.session_title("child").unwrap().as_deref(),
+            Some("Service diagnostics")
+        );
+        let config: serde_json::Value =
+            serde_json::from_str(&svc.load_session_config("child").unwrap().unwrap()).unwrap();
+        assert_eq!(config["branch"]["parent"], "parent");
         assert_eq!(copy.len(), 1);
         assert_ne!(copy[0].id, rows[0].id);
         assert_eq!(copy[0].kind, rows[0].kind);

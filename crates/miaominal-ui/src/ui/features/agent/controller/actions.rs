@@ -143,65 +143,126 @@ pub(in crate::ui) struct ManualReview {
 }
 
 impl AgentController {
-    pub(in crate::ui) fn preview_context(&mut self, action: usize, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn preview_context(
+        &mut self,
+        action: TerminalAction,
+        cx: &mut Context<Self>,
+    ) {
+        use TerminalAction::*;
+        self.model_picker = false;
         let state = &mut self.runtime.get_mut().foreground;
         match action {
-            0 if state.context_preview.is_some() => {
+            TogglePanel if state.context_preview.is_some() => {
                 state.context_preview = None;
-                state.context_binding = None;
                 cx.notify();
                 return;
             }
-            1 => state.omit_terminal = !state.omit_terminal,
-            2 => state.include_latest = !state.include_latest,
-            3 => state.include_output = !state.include_output,
-            _ => {}
+            TogglePanel => {}
+            ToggleContent => state.omit_terminal = !state.omit_terminal,
+            ToggleCommand => state.include_latest = !state.include_latest,
+            ToggleOutput => {
+                state.include_output = Some(
+                    !state
+                        .context_preview
+                        .as_ref()
+                        .is_some_and(|p| p.include_output),
+                );
+            }
+            ToggleChannel => self.toggle_execution_mode(cx),
         }
-        let preview = self.capture_execution_context().and_then(|bound| {
-            self.capture_terminal_snapshot(&bound, cx)
-                .map(|s| self.context_text(s, &bound, cx))
-        });
         let binding = self.capture_execution_context();
-        let s = &mut self.runtime.get_mut().foreground;
-        s.context_binding = binding;
-        s.context_preview = preview;
+        let preview = binding
+            .as_ref()
+            .and_then(|bound| {
+                self.capture_terminal_snapshot(bound, cx)
+                    .map(|s| self.terminal_preview(s, bound, cx))
+            })
+            .unwrap_or_else(|| TerminalPreview {
+                binding,
+                ..Default::default()
+            });
+        self.runtime.get_mut().foreground.context_preview = Some(preview);
         cx.notify();
     }
 
-    fn context_text(
+    pub(super) fn terminal_preview(
         &self,
         mut snapshot: TerminalSnapshot,
         bound: &SessionAgentExecutionContext,
         cx: &App,
-    ) -> String {
+    ) -> TerminalPreview {
         use miaominal_agent::toolkit::shape::redact_external;
         let state = self.session_agent();
+        let mut preview = TerminalPreview {
+            binding: Some(bound.clone()),
+            target: Some(redact_external(&snapshot.target)),
+            include_output: state
+                .include_output
+                .unwrap_or_else(|| refers_to_terminal(&self.forms.prompt_input.read(cx).value())),
+            ..Default::default()
+        };
         if state.omit_terminal {
-            return i18n::string("agent.flow.exclude");
+            return preview;
         }
         let masked = redact_external(&snapshot.tail);
         let tail = last_lines(&masked, CONTEXT_TAIL_LINES).0;
         snapshot.tail = tail
             [tail.ceil_char_boundary(tail.len().saturating_sub(CONTEXT_TAIL_BYTES))..]
             .to_owned();
-        let mut text = render_context(
-            &snapshot,
-            state.include_output || refers_to_terminal(&self.forms.prompt_input.read(cx).value()),
-        );
+        let mut text = render_context(&snapshot, preview.include_output);
+        let mut lines = Vec::new();
+        if let Some(cwd) = snapshot.cwd.as_deref().filter(|s| !s.trim().is_empty()) {
+            lines.push(format!(
+                "{}  {cwd}",
+                i18n::string("agent.flow.terminal_directory")
+            ));
+        }
+        if let Some(selection) = snapshot
+            .selection
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            lines.push(format!(
+                "{}\n{selection}",
+                i18n::string("agent.flow.terminal_selection")
+            ));
+        }
+        if preview.include_output && !snapshot.tail.trim().is_empty() {
+            lines.push(format!(
+                "{}\n{}",
+                i18n::string("agent.flow.terminal_tail"),
+                snapshot.tail.trim_end()
+            ));
+        }
         if state.include_latest
             && let Some(tab) = bound.terminal_tab_id
             && let Some(block) = self.session_terminal.latest_command(tab, cx)
         {
             let output = redact_external(&block.output);
+            let output = &output
+                [output.ceil_char_boundary(output.len().saturating_sub(CONTEXT_TAIL_BYTES))..];
+            use miaominal_terminal::CommandBlockStatus;
+            let status = match block.status {
+                CommandBlockStatus::Running => i18n::string("agent.flow.running"),
+                CommandBlockStatus::Finished(code) => format!("exit {code}"),
+                CommandBlockStatus::FinishedUnknown => i18n::string("agent.flow.check_status"),
+            };
+            lines.push(format!(
+                "{} · {status}\n$ {}\n{}",
+                i18n::string("agent.flow.recent_command"),
+                block.command,
+                output
+            ));
             text.push_str(&format!(
                 "\n<terminal_command status=\"{:?}\">\n{}\n{}\n</terminal_command>",
                 block.status,
                 redact_external(&block.command),
-                &output
-                    [output.ceil_char_boundary(output.len().saturating_sub(CONTEXT_TAIL_BYTES))..]
+                output
             ));
         }
-        text
+        preview.text = Some(text);
+        preview.summary = redact_external(&lines.join("\n\n"));
+        preview
     }
 
     pub(in crate::ui) fn set_draft(
@@ -484,8 +545,11 @@ impl AgentController {
         }
 
         self.capture_prompt_execution_context();
-        if self.session_agent().context_preview.is_some()
-            && self.session_agent().context_binding != self.prompt_execution_context()
+        if self
+            .session_agent()
+            .context_preview
+            .as_ref()
+            .is_some_and(|preview| preview.binding != self.prompt_execution_context())
         {
             self.record_prompt_submission_error(
                 i18n::string("agent.flow.target_changed"),
@@ -517,12 +581,12 @@ impl AgentController {
             .then(|| Arc::new(terminal_context) as Arc<dyn TerminalContextSource>);
         let context = if self.session_agent().omit_terminal {
             None
-        } else if let Some(preview) = self.session_agent().context_preview.clone() {
-            Some(preview)
+        } else if let Some(preview) = self.session_agent().context_preview.as_ref() {
+            preview.text.clone()
         } else {
             terminal_snapshot
                 .zip(self.prompt_execution_context())
-                .map(|(snapshot, bound)| self.context_text(snapshot, &bound, cx))
+                .and_then(|(snapshot, bound)| self.terminal_preview(snapshot, &bound, cx).text)
         };
         let prepared = match self.prepare_turn(&provider_id, &target_names, terminal_source) {
             Ok(prepared) => prepared,
@@ -552,10 +616,6 @@ impl AgentController {
             let state = &mut self.runtime.get_mut().foreground;
             state.panel_view = ChatPanelView::Conversation;
             state.active_at_targets = target_names.clone();
-            state.context_preview = None;
-            state.context_binding = None;
-            state.include_latest = false;
-            state.include_output = false;
             state.manual = None;
             std::mem::take(&mut state.pending_attachments)
         };
@@ -594,6 +654,9 @@ impl AgentController {
             self.draft_timer = None;
             self.save_text_field(session_id.clone(), "draft", Vec::new(), cx);
             let state = &mut self.runtime.get_mut().foreground;
+            state.context_preview = None;
+            state.include_latest = false;
+            state.include_output = None;
             state.engine_busy = true;
             state.last_error = None;
         }

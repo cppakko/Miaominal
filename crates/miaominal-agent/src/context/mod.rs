@@ -144,7 +144,7 @@ pub fn estimate_item_tokens(item: &Item) -> usize {
             text,
             attachments,
             context,
-            ..
+            targets,
         } => {
             let images = attachments.iter().filter(|a| a.is_image()).count();
             let files: usize = attachments
@@ -153,6 +153,7 @@ pub fn estimate_item_tokens(item: &Item) -> usize {
                 .map(|f| estimate_tokens(&f.text))
                 .sum();
             estimate_tokens(text)
+                + estimate_tokens(&crate::transcript::target_references(targets))
                 + context.as_deref().map(estimate_tokens).unwrap_or(0)
                 + files
                 + images * 1000

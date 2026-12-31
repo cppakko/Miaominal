@@ -27,6 +27,15 @@ const SESSION_AGENT_TEXT_DRAG_THRESHOLD: f32 = 3.0;
 #[derive(Clone, Copy)]
 struct SessionAgentPanelResizeMarker;
 
+pub(super) fn branch_suffix(muted: u32) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .text_color(rgb(muted))
+        .text_size(miaominal_settings::scaled_font_size(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(i18n::string("agent.flow.branch_suffix"))
+}
+
 impl Render for SessionAgentPanelResizeMarker {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().w(px(1.0)).h(px(1.0))
@@ -115,7 +124,14 @@ impl AgentController {
 
         if is_escape {
             cx.stop_propagation();
-            if self.session_filter_open() {
+            if self.model_picker {
+                self.model_picker = false;
+                window.focus(&self.prompt_input().focus_handle(cx), cx);
+                cx.notify();
+            } else if self.session_agent().context_preview.is_some() {
+                self.preview_context(TerminalAction::TogglePanel, cx);
+                window.focus(&self.prompt_input().focus_handle(cx), cx);
+            } else if self.session_filter_open() {
                 self.close_session_filter(cx);
             } else if self.conversation_search_open() {
                 self.close_conversation_search(cx);
@@ -267,6 +283,12 @@ impl AgentController {
         let editing = is_conversation && self.editing_title();
         let title_input = self.title_input();
         let title_input_for_edit = title_input.clone();
+        let is_branch = is_conversation
+            && self
+                .session_agent()
+                .session_id
+                .as_ref()
+                .is_some_and(|id| self.branches.contains(id));
         let display_text = if is_conversation {
             self.session_agent()
                 .title
@@ -341,29 +363,39 @@ impl AgentController {
                         let edit_title_input = title_input_for_edit.clone();
                         let text = display_text.clone();
                         this.child(
-                            div()
-                                .id("session-agent-title")
-                                .overflow_x_hidden()
-                                .text_ellipsis()
-                                .when(is_conversation, move |this| {
-                                    this.cursor_text().on_click(move |_click, window, cx| {
-                                        click_entity.update(cx, |this, cx| {
-                                            let current_title = this
-                                                .session_agent()
-                                                .title
-                                                .clone()
-                                                .unwrap_or_default();
-                                            set_input_value(
-                                                &edit_title_input,
-                                                current_title,
-                                                window,
-                                                cx,
-                                            );
-                                            this.set_editing_title(true, cx);
-                                        });
-                                    })
-                                })
-                                .child(text.clone()),
+                            h_flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id("session-agent-title")
+                                        .min_w_0()
+                                        .overflow_x_hidden()
+                                        .text_ellipsis()
+                                        .when(is_conversation, move |this| {
+                                            this.cursor_text().on_click(
+                                                move |_click, window, cx| {
+                                                    click_entity.update(cx, |this, cx| {
+                                                        let current_title = this
+                                                            .session_agent()
+                                                            .title
+                                                            .clone()
+                                                            .unwrap_or_default();
+                                                        set_input_value(
+                                                            &edit_title_input,
+                                                            current_title,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        this.set_editing_title(true, cx);
+                                                    });
+                                                },
+                                            )
+                                        })
+                                        .child(text),
+                                )
+                                .when(is_branch, |row| row.child(branch_suffix(text_muted))),
                         )
                     }),
             )
@@ -722,6 +754,7 @@ impl AgentController {
                     .child(self.render_session_agent_composer(
                         entity,
                         settings,
+                        window,
                         cx,
                     )),
             )
@@ -737,9 +770,10 @@ impl AgentController {
         &self,
         entity: Entity<Self>,
         settings: AgentPreferencesPort,
+        window: &mut Window,
         cx: &App,
     ) -> gpui_kit::AnyElement {
-        session_agent_composer::render_session_agent_composer(self, entity, settings, cx)
+        session_agent_composer::render_session_agent_composer(self, entity, settings, window, cx)
     }
 
     fn render_session_agent_history_panel(

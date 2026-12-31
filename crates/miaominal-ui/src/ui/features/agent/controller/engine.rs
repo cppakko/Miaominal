@@ -325,8 +325,12 @@ impl SessionAgentState {
         let mut changes = Vec::new();
         match item.kind {
             ItemKind::UserMessage {
-                text, attachments, ..
+                text,
+                attachments,
+                targets,
+                ..
             } => {
+                trace.references = targets.into();
                 let message = if attachments.is_empty() {
                     SessionAgentMessage::user(text)
                 } else {
@@ -985,6 +989,27 @@ mod tests {
         let tool = state.messages[0].tool_call.clone().unwrap();
         assert_eq!(tool.status, SessionAgentToolStatus::Rejected);
         assert!(state.pending_approval("c1").is_none());
+    }
+
+    #[test]
+    fn user_references_survive_live_and_history_projection_without_rewriting_the_prompt() {
+        let mut item = committed(ItemKind::UserMessage {
+            text: "?".into(),
+            attachments: vec![],
+            targets: vec!["prod-gateway-01".into(), "Cloud API".into()],
+            context: None,
+        });
+        item.meta = Some(miaominal_agent::transcript::TurnMetadata {
+            targets: vec!["other-active-tab".into()],
+            ..Default::default()
+        });
+        for live in [true, false] {
+            let mut state = SessionAgentState::default();
+            state.apply_committed_item(item.clone(), live);
+            let entry = &state.messages[0];
+            assert_eq!(entry.content, "?");
+            assert_eq!(&*entry.trace.references, &["prod-gateway-01", "Cloud API"]);
+        }
     }
 
     #[test]

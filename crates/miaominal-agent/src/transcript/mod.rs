@@ -9,6 +9,7 @@ mod project;
 
 pub use codec::{item_to_record, items_from_legacy_records, items_from_records};
 pub use legacy::{LegacyMessage, LegacyRole, items_from_legacy};
+pub(crate) use project::target_references;
 pub use project::{ProjectionBudget, project, repair_dangling_tool_calls};
 
 use crate::model::{ReasoningReplay, TokenUsage};

@@ -13,7 +13,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
     controller: &AgentController,
     agent: Entity<AgentController>,
     settings: AgentPreferencesPort,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut App,
     search_visibility: Option<f32>,
 ) -> gpui_kit::AnyElement {
@@ -93,6 +93,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
             )
         })
         .collect::<Vec<_>>();
+    let branches = controller.branches.clone();
     let badges = all_sessions
         .iter()
         .map(|s| controller.session_badge(&s.id))
@@ -215,14 +216,16 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                             let rename_session_id = session.id.clone();
                                             let is_current = current_sid.as_deref()
                                                 == Some(session.id.as_str());
-                                            let title = if session.title.trim().is_empty() {
+                                            let forked = branches.contains(&session.id);
+                                            let raw_title=AgentController::branch_title(&session.title,forked);
+                                            let title = if raw_title.trim().is_empty() {
                                                 if is_current {
                                                     i18n::string("workspace.panel.agent.history.current_chat")
                                                 } else {
                                                     i18n::string("workspace.panel.agent.history.untitled_chat")
                                                 }
                                             } else {
-                                                session.title.clone()
+                                                raw_title.to_owned()
                                             };
                                             let delete_title = title.clone();
                                             let rename_title = title.clone();
@@ -277,8 +280,9 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                                         .min_w_0()
                                                         .gap_1()
                                                         .child(
-                                                            div()
-                                                                .w_full()
+                                                            h_flex().w_full().gap_1().items_center()
+                                                                .child(div()
+                                                                .min_w_0()
                                                                 .overflow_hidden()
                                                                 .text_ellipsis()
                                                                 .text_size(
@@ -291,7 +295,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
                                                                 } else {
                                                                     roles.on_surface
                                                                 }))
-                                                                .child(title.clone()),
+                                                                .child(title.clone()))
+                                                                .when(forked, |row| row.child(super::session_agent_panel::branch_suffix(text_muted))),
                                                         )
                                                         .child(
                                                             div()
@@ -393,6 +398,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_history_panel(
             controller,
             agent,
             settings,
+            window,
             cx,
         ))
         .with_animation(

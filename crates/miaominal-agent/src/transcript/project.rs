@@ -97,7 +97,7 @@ pub fn project(
                 text,
                 attachments,
                 context,
-                ..
+                targets,
             } => {
                 flush(&mut pending_assistant, &mut messages);
                 let keep_images = budget
@@ -107,6 +107,7 @@ pub fn project(
                     text,
                     attachments,
                     context.as_deref(),
+                    targets,
                     capabilities.vision && keep_images,
                     keep_images,
                 )));
@@ -220,10 +221,25 @@ fn assistant_parts<'a>(
     &mut pending.as_mut().expect("pending assistant was just set").1
 }
 
+/// Render only explicit mentions. The execution scope can contain other
+/// available hosts and must never be mistaken for a user's selection.
+pub(crate) fn target_references(targets: &[String]) -> String {
+    if targets.is_empty() {
+        return String::new();
+    }
+    let names: Vec<_> = targets
+        .iter()
+        .map(|name| format!("@{}", crate::toolkit::shape::redact_external(name)))
+        .collect();
+    // Quoting keeps spaces, double quotes and newlines inside their labels.
+    format!("Referenced targets: {}\n\n", serde_json::json!(names))
+}
+
 fn user_parts(
     text: &str,
     attachments: &[ChatAttachment],
     context: Option<&str>,
+    targets: &[String],
     include_images: bool,
     images_retained: bool,
 ) -> Vec<UserPart> {
@@ -232,6 +248,7 @@ fn user_parts(
         body.push_str(context.trim_end());
         body.push_str("\n\n");
     }
+    body.push_str(&target_references(targets));
     body.push_str(text);
     let mut image_count = 0usize;
     for attachment in attachments {
@@ -366,6 +383,27 @@ mod tests {
                 duration_ms: None,
             },
         )
+    }
+
+    #[test]
+    fn mentions_survive_projection_and_only_describe_their_own_message() {
+        let mut first = user("t1", "?");
+        let plain_tokens = crate::context::estimate_item_tokens(&first);
+        let ItemKind::UserMessage { targets, .. } = &mut first.kind else {
+            unreachable!()
+        };
+        *targets = vec!["prod-gateway-01".into(), "Cloud API".into()];
+        assert!(crate::context::estimate_item_tokens(&first) > plain_tokens);
+        let items = [first, user("t2", "next")];
+        let messages = project(&items, &caps(ReasoningReplay::Never), Default::default());
+        let [WireMessage::User(first), WireMessage::User(next)] = messages.as_slice() else {
+            panic!("expected two user messages");
+        };
+        assert!(
+            matches!(first.as_slice(), [UserPart::Text(s)] if s == "Referenced targets: [\"@prod-gateway-01\",\"@Cloud API\"]\n\n?")
+        );
+        assert!(matches!(next.as_slice(), [UserPart::Text(s)] if s == "next"));
+        assert!(matches!(&items[0].kind, ItemKind::UserMessage { text, .. } if text == "?"));
     }
 
     #[test]

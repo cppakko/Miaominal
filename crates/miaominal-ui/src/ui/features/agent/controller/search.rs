@@ -6,6 +6,7 @@ use crate::ui::features::agent::conversation_view::SessionAgentConversationView;
 use crate::ui::i18n;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{Context, Entity, Window, px};
+use std::sync::Arc;
 use std::time::Duration;
 
 const CONVERSATION_SEARCH_STREAM_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -179,7 +180,7 @@ impl AgentController {
                     SessionAgentMessageRole::User | SessionAgentMessageRole::Assistant
                 )
             })
-            .map(|(i, m)| (i, m.content.clone()))
+            .map(|(i, m)| (i, m.content.clone(), m.trace.references.clone()))
             .collect::<Vec<_>>();
         let search = query.clone();
         let job = cx
@@ -502,16 +503,12 @@ fn refresh_conversation_search_message_state(
             )
         })
         .map(|message| {
-            split_message_into_blocks(&message.content)
-                .into_iter()
-                .enumerate()
-                .filter_map(|(block_index, block)| {
-                    block
-                        .to_lowercase()
-                        .contains(&query)
-                        .then_some((message_index, block_index))
-                })
-                .collect::<Vec<_>>()
+            matching_blocks(
+                message_index,
+                &message.content,
+                &message.trace.references,
+                &query,
+            )
         })
         .unwrap_or_default();
     let insert_at = state
@@ -557,17 +554,46 @@ fn refresh_conversation_search_message_state(
     })
 }
 
-fn search_blocks(messages: Vec<(usize, String)>, query: &str) -> Vec<(usize, usize)> {
+// The chips precede Markdown in the same order as their rendered blocks.
+// They are plain labels and must never be parsed as part of the prompt.
+fn matching_blocks(
+    index: usize,
+    text: &str,
+    references: &[String],
+    query: &str,
+) -> Vec<(usize, usize)> {
+    references
+        .iter()
+        .map(|name| format!("@{name}"))
+        .chain(split_message_into_blocks(text))
+        .enumerate()
+        .filter_map(|(block, value)| {
+            value
+                .to_lowercase()
+                .contains(query)
+                .then_some((index, block))
+        })
+        .collect()
+}
+
+fn search_blocks(
+    messages: Vec<(usize, String, Arc<[String]>)>,
+    query: &str,
+) -> Vec<(usize, usize)> {
     let query = query.to_lowercase();
     let mut found = Vec::new();
-    for (i, text) in messages {
-        for (j, block) in split_message_into_blocks(&text).iter().enumerate() {
-            if block.to_lowercase().contains(&query) {
-                found.push((i, j));
-            }
-        }
+    for (i, text, references) in messages {
+        found.extend(matching_blocks(i, &text, &references, &query));
     }
     found
+}
+
+#[test]
+fn references_and_markdown_have_separate_search_positions() {
+    let refs = ["Cloud API".to_owned(), "prod-gateway-01".to_owned()];
+    let messages = vec![(7, "?".to_owned(), Arc::from(refs.clone()))];
+    assert_eq!(search_blocks(messages, "@PROD"), vec![(7, 1)]);
+    assert_eq!(matching_blocks(7, "one\n\ntwo", &refs, "two"), vec![(7, 3)]);
 }
 
 #[test]
@@ -580,6 +606,7 @@ fn search_long_markdown_history() {
                     "{}\n\n```bash\nneedle-{i}\n```",
                     "server output ".repeat(512)
                 ),
+                Arc::default(),
             )
         })
         .collect();

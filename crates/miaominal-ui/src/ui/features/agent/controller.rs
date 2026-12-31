@@ -47,8 +47,9 @@ use runtime::AgentRuntimeStore;
 pub(in crate::ui) use runtime::{
     AgentExecMode, ChatPanelView, SessionAgentExecutionContext, SessionAgentMessage,
     SessionAgentMessageMotion, SessionAgentMessageRole, SessionAgentState, SessionAgentThinking,
-    SessionAgentToolCall, SessionAgentToolStatus, Trace, filter_at_mention_candidates,
-    split_message_into_blocks, step_at_mention_index, trailing_at_mention_query,
+    SessionAgentToolCall, SessionAgentToolStatus, TerminalAction, TerminalPreview, Trace,
+    filter_at_mention_candidates, split_message_into_blocks, step_at_mention_index,
+    trailing_at_mention_query,
 };
 pub(in crate::ui) use session_ports::insertable_command;
 
@@ -181,6 +182,7 @@ pub(in crate::ui) struct AgentController {
     pub(super) model_search: Entity<InputState>,
     pub(super) recent_models: Vec<miaominal_settings::ModelSelection>,
     pub(super) pins: std::collections::HashSet<String>,
+    pub(super) branches: std::collections::HashSet<String>,
     #[cfg(debug_assertions)]
     pub(in crate::ui) preview: bool,
     task_runtime: TokioHandle,
@@ -412,6 +414,7 @@ impl AgentController {
             model_search,
             recent_models: runtime.foreground.selection.clone().into_iter().collect(),
             pins: Default::default(),
+            branches: Default::default(),
             #[cfg(debug_assertions)]
             preview: false,
             task_runtime: args.task_runtime,

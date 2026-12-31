@@ -190,6 +190,16 @@ base_url = "https://api.example.com/v1"
 models = [{id = "gpt-5.4"}, {id = "claude-sonnet-4-6"}]
 "#);
     }
+    if scenario == "agent-provider" {
+        // Same display name and model ID. Only the provider changes.
+        settings.push_str(r#"
+[[ai_providers]]
+id = "second"
+name = "Team Relay"
+base_url = "https://team.example.com/v1"
+models = [{id = "gpt-5.4"}]
+"#);
+    }
     std::fs::write(data.join("settings.toml"), settings).unwrap();
     let names = [
         "生产环境 · Web",
@@ -582,6 +592,7 @@ models = [{id = "gpt-5.4"}, {id = "claude-sonnet-4-6"}]
                                 "forwarding" | "vault-unlock" => window.click("sidebar-forwarding", cx),
                                 "keychain" | "deploy-drawer" => window.click("sidebar-keychain", cx),
                                 "snippets" => window.click("sidebar-snippets", cx),
+                                "agent-provider" => window.click("agent-model-toggle", cx),
                                 "provider-dock" | "provider-save" => window.click("sidebar-settings", cx),
                                 "known-hosts" => window.click("sidebar-known-hosts", cx),
                                 "list" => window.click("hosts-view-mode-list", cx),
@@ -621,6 +632,9 @@ models = [{id = "gpt-5.4"}, {id = "claude-sonnet-4-6"}]
                 for _ in 0..20 {
                     cx.background_executor().timer(Duration::from_millis(35)).await;
                     handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                }
+                if scenario == "agent-provider" {
+                    verify_agent_provider_change(handle, cx, &output).await;
                 }
                 if matches!(scenario.as_str(), "provider-dock" | "provider-save") {
                     verify_provider_dock(handle, cx).await;
@@ -1555,6 +1569,89 @@ async fn verify_drawer_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit
         assert!(window.try_find("host-editor-save").is_none());
     }).unwrap();
     println!("PASS: cancelling navigation retains a modified drawer, discarding opens the destination");
+}
+
+/// Exercise the real selection handler and both ends of the label transition.
+/// Leave the picker open so the capture shows the new provider in Recents.
+async fn verify_agent_provider_change(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+    output: &std::path::Path,
+) {
+    let capture = std::env::var_os("MIAOMINAL_PREVIEW_MOTION").is_some();
+    let mut frames = Vec::new();
+    // Capture actual native frames. Defer encoding until the animation
+    // finishes so the encoder doesn't consume the transition time.
+    let mut record = |window: &gpui_kit::Window, delay| {
+        if capture {
+            frames.push(image::Frame::from_parts(
+                window.render_to_image().unwrap(),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(delay, 1),
+            ));
+        }
+    };
+    let label_offset = |window: &gpui_kit::Window| {
+        window.find("agent-model-label").bounds().top()
+            - window.find("agent-model-toggle").bounds().top()
+    };
+    let (resting, reduced) = handle
+        .update(cx, |_, window, cx| {
+            let before = label_offset(window);
+            assert!(window.find("model-2-0").visible());
+            record(window, 1000);
+            window.click("model-2-0", cx);
+            (before, cx.reduce_motion())
+        })
+        .unwrap();
+    let start = handle
+        .update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            record(window, 60);
+            label_offset(window)
+        })
+        .unwrap();
+    if !reduced {
+        assert!(
+            start > resting,
+            "provider switch skipped the label transition"
+        );
+    }
+    for reopen in [false, true] {
+        for _ in 0..if capture { 16 } else { 8 } {
+            cx.background_executor()
+                .timer(Duration::from_millis(if capture { 14 } else { 35 }))
+                .await;
+            handle
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    record(window, 60);
+                })
+                .unwrap();
+        }
+        handle
+            .update(cx, |_, window, cx| {
+                if reopen {
+                    assert!(window.find("model-0-0").visible());
+                    record(window, 1200);
+                } else {
+                    assert_eq!(label_offset(window), resting);
+                    assert!(window.try_find("model-2-0").is_none());
+                    record(window, 500);
+                    window.click("agent-model-toggle", cx);
+                }
+            })
+            .unwrap();
+    }
+    if capture {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        let file = std::fs::File::create(output.with_extension("gif")).unwrap();
+        let mut encoder = GifEncoder::new_with_speed(std::io::BufWriter::new(file), 10);
+        encoder.set_repeat(Repeat::Infinite).unwrap();
+        encoder.encode_frames(frames).unwrap();
+    }
+    println!("PASS: switched providers with the same model and reopened the picker");
 }
 
 async fn verify_provider_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {

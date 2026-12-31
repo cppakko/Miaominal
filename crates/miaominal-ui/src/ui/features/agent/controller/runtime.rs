@@ -122,6 +122,8 @@ pub(in crate::ui) struct Trace {
     pub started: Option<Instant>,
     pub display: Option<Arc<miaominal_agent::transcript::ToolDisplay>>,
     pub restore_path: Option<String>,
+    /// Explicit user references, separate from the engine's resolved execution scope.
+    pub references: Arc<[String]>,
     pub committed: bool,
     pub notice: bool,
 }
@@ -271,18 +273,36 @@ pub(in crate::ui) struct SessionAgentExecutionContext {
     pub(in crate::ui) terminal_tab_id: Option<TabId>,
 }
 
+/// The text and its label are captured together. A tab switch must never
+/// put a new host's name over the previous tab's terminal content.
+#[derive(Default)]
+pub(in crate::ui) struct TerminalPreview {
+    pub binding: Option<SessionAgentExecutionContext>,
+    pub target: Option<String>,
+    pub text: Option<String>,
+    pub summary: String,
+    pub include_output: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum TerminalAction {
+    TogglePanel,
+    ToggleContent,
+    ToggleCommand,
+    ToggleOutput,
+    ToggleChannel,
+}
+
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
     pub manual: Option<super::actions::ManualReview>,
     pub results: HashMap<String, Vec<Arc<String>>>,
-    pub context_preview: Option<String>,
-    pub context_binding: Option<SessionAgentExecutionContext>,
+    pub context_preview: Option<TerminalPreview>,
     pub omit_terminal: bool,
-    pub include_output: bool,
+    pub include_output: Option<bool>,
     pub include_latest: bool,
     pub summary: Option<String>,
     pub show_summary: bool,
-    pub version: Option<String>,
     pub queued: usize,
     pub recovered: Vec<String>,
     pub jobs: miaominal_agent::toolkit::JobRegistry,
