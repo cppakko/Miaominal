@@ -44,6 +44,9 @@ impl AnthropicClient {
 }
 
 impl ModelClient for AnthropicClient {
+    fn resolved(&self) -> Option<&crate::catalog::resolver::ResolvedModel> {
+        self.profile.resolved.as_ref()
+    }
     fn capabilities(&self) -> ModelCapabilities {
         super::model_capabilities(&self.profile)
     }
@@ -96,6 +99,11 @@ pub(crate) fn build_request_body(
         max_tokens = budget + THINKING_OUTPUT_HEADROOM;
     }
 
+    if profile.max_tokens.is_none()
+        && let Some(cap) = profile.resolved.as_ref().and_then(|r| r.max_output_tokens)
+    {
+        max_tokens = max_tokens.min(cap);
+    }
     let mut body = Map::new();
     body.insert("model".into(), json!(profile.model));
     body.insert("max_tokens".into(), json!(max_tokens));

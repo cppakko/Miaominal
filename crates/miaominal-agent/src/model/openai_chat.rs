@@ -57,6 +57,9 @@ impl OpenAiChatClient {
 }
 
 impl ModelClient for OpenAiChatClient {
+    fn resolved(&self) -> Option<&crate::catalog::resolver::ResolvedModel> {
+        self.profile.resolved.as_ref()
+    }
     fn capabilities(&self) -> ModelCapabilities {
         super::model_capabilities(&self.profile)
     }
@@ -141,7 +144,7 @@ pub(crate) fn build_request_body(
         body.insert("temperature".into(), json!(temperature));
     }
     if let Some(max_tokens) = profile.max_tokens {
-        let key = if profile.kind == AiProviderKind::OpenAi {
+        let key = if profile.kind == AiProviderKind::OpenAi || profile.model.starts_with("gpt-5") {
             "max_completion_tokens"
         } else {
             "max_tokens"

@@ -366,10 +366,27 @@ impl Worker {
 
     fn build_request(&self) -> ModelRequest {
         let capabilities = self.model.capabilities();
+        let mut system = self.system_prompt();
+        if let Some(prompt) = self
+            .model
+            .resolved()
+            .and_then(|r| r.system_prompt.as_deref())
+        {
+            system.push_str("\n\n");
+            system.push_str(prompt);
+        }
         ModelRequest {
-            system: self.system_prompt(),
+            system,
             messages: project(&self.items, &capabilities, self.budget),
-            tools: self.tools.specs(&self.tool_options()),
+            tools: if self
+                .model
+                .resolved()
+                .is_some_and(|r| r.tool_call == Some(false))
+            {
+                Vec::new()
+            } else {
+                self.tools.specs(&self.tool_options())
+            },
         }
     }
 
@@ -507,7 +524,12 @@ impl Worker {
                 Ok(calls) => calls,
                 Err(reason) => return reason,
             };
-            if calls.is_empty() {
+            if calls.is_empty()
+                || self
+                    .model
+                    .resolved()
+                    .is_some_and(|r| r.tool_call == Some(false))
+            {
                 return TurnEndReason::Completed;
             }
             if let Err(reason) = self.run_tools(turn_id, calls, cancel).await {
@@ -524,9 +546,9 @@ impl Worker {
 
     /// Run the context budget policy (design §7.4) before a request.
     async fn ensure_budget(&mut self, turn_id: &str, cancel: &AgentToolCancellation) {
-        let capabilities = self.model.capabilities();
-        let window = super::context_window(&capabilities) as f64;
-        let limit = (window * self.config.limits.context_budget_ratio) as usize;
+        let limit = self
+            .model
+            .input_budget(self.config.limits.context_budget_ratio);
         let user_turns = self
             .items
             .iter()

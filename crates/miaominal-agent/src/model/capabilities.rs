@@ -53,17 +53,24 @@ pub fn model_capabilities(profile: &ModelProfile) -> ModelCapabilities {
         profile.kind,
         AiProviderKind::Anthropic | AiProviderKind::DeepSeek
     ) || profile.protocol == WireProtocol::Anthropic
+        || profile.resolved.as_ref().is_some_and(|r| r.interleaved)
     {
         ReasoningReplay::CurrentTurn
     } else {
         ReasoningReplay::Never
     };
     ModelCapabilities {
-        vision: supports_vision(profile.kind, &model),
+        vision: profile
+            .resolved
+            .as_ref()
+            .map_or_else(|| supports_vision(profile.kind, &model), |r| r.vision),
         parallel_tool_calls: true,
         reasoning_replay,
         context_window: profile
-            .context_window
+            .resolved
+            .as_ref()
+            .map(|r| r.context_window)
+            .or(profile.context_window)
             .filter(|window| *window > 0)
             .unwrap_or_else(|| default_context_window(&model)),
     }

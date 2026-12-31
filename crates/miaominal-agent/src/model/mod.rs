@@ -16,9 +16,11 @@ mod sse;
 pub use capabilities::{ProviderPreset, model_capabilities, provider_preset, supports_vision};
 pub use reasoning::{AgentReasoningSupport, agent_reasoning_support};
 
+use crate::catalog::resolver::{ResolvedModel, resolve_model};
 use crate::error::AgentResult;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use miaominal_settings::ReasoningLevel;
 use miaominal_settings::{AiProviderKind, AiReasoningEffort};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +31,8 @@ pub use miaominal_settings::AiProtocol as WireProtocol;
 /// Fully resolved model configuration used for one session.
 #[derive(Clone)]
 pub struct ModelProfile {
+    pub resolved: Option<ResolvedModel>,
+    pub effort: Option<ReasoningLevel>,
     pub provider_id: String,
     pub provider_name: String,
     pub kind: AiProviderKind,
@@ -169,6 +173,22 @@ pub type ModelEventStream = BoxStream<'static, AgentResult<ModelEvent>>;
 
 pub trait ModelClient: Send + Sync {
     fn capabilities(&self) -> ModelCapabilities;
+    fn resolved(&self) -> Option<&ResolvedModel> {
+        None
+    }
+    fn input_budget(&self, ratio: f64) -> usize {
+        let window = self.capabilities().context_window;
+        let nominal = (window as f64 * ratio) as u64;
+        self.resolved().map_or(nominal, |r| {
+            let reserve = r
+                .max_output_tokens
+                .unwrap_or(0)
+                .min(window.saturating_sub(1));
+            nominal
+                .min(r.max_input_tokens.unwrap_or(window))
+                .min(window - reserve)
+        }) as usize
+    }
 
     /// Start one streaming completion. Errors before the first byte (HTTP
     /// status, connection) are returned from the future; errors mid-stream are
@@ -210,17 +230,30 @@ impl ModelProfile {
         } else {
             config.base_url.trim().trim_end_matches('/').to_string()
         };
-        if base_url.is_empty() {
+        if !valid_provider_base_url(&base_url) {
             return Err(crate::error::AgentError::UnsupportedProvider(format!(
                 "服务商 {} 没有填写 Base URL。",
                 config.name
             )));
         }
+        let model = config
+            .configured_models()
+            .into_iter()
+            .find(|m| m.id == config.model)
+            .ok_or_else(|| crate::AgentError::UnsupportedProvider("请选择有效模型".into()))?;
+        let resolved = resolve_model(config, &model);
+        let effort = config.reasoning_effort.api_value().and_then(|value| {
+            ReasoningLevel::LEVELS
+                .into_iter()
+                .find(|l| l.value() == value && resolved.reasoning.accepts(*l))
+        });
         Ok(Self {
+            resolved: Some(resolved),
+            effort,
             provider_id: config.id.clone(),
             provider_name: config.name.clone(),
             kind: config.kind,
-            protocol: preset.protocol,
+            protocol: config.protocol,
             model: config.model.trim().to_string(),
             base_url,
             api_key,

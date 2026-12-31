@@ -984,6 +984,7 @@ impl AgentController {
             ModelProfile::from_provider(&provider, String::new()).map_err(|e| e.to_string())?;
         Ok(Arc::new(StoredModel {
             capabilities: miaominal_agent::model::model_capabilities(&profile),
+            profile,
             provider,
             secrets: self.secrets(),
         }))
@@ -1283,11 +1284,15 @@ impl AgentController {
 // Resolve credentials on the engine runtime. A retained turn must not retain
 // an unlocked client after the associated vault session has been revoked.
 struct StoredModel {
+    profile: ModelProfile,
     capabilities: miaominal_agent::model::ModelCapabilities,
     provider: AiProviderConfig,
     secrets: miaominal_secrets::SecretStore,
 }
 impl ModelClient for StoredModel {
+    fn resolved(&self) -> Option<&miaominal_agent::catalog::resolver::ResolvedModel> {
+        self.profile.resolved.as_ref()
+    }
     fn capabilities(&self) -> miaominal_agent::model::ModelCapabilities {
         self.capabilities
     }
@@ -1299,12 +1304,14 @@ impl ModelClient for StoredModel {
         miaominal_agent::AgentResult<miaominal_agent::model::ModelEventStream>,
     > {
         let provider = self.provider.clone();
+        let mut profile = self.profile.clone();
         let secrets = self.secrets.clone();
         Box::pin(async move {
             let client = tokio::task::spawn_blocking(move || {
                 let key = resolve_provider_api_key(&provider, &secrets)
                     .map_err(|e| miaominal_agent::AgentError::UnsupportedProvider(e.to_string()))?;
-                client_for(ModelProfile::from_provider(&provider, key)?)
+                profile.api_key = key;
+                client_for(profile)
             })
             .await
             .map_err(|_| miaominal_agent::AgentError::Cancelled)??;
