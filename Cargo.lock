@@ -6458,6 +6458,7 @@ dependencies = [
  "miaominal-ssh",
  "miaominal-storage",
  "rand 0.10.1",
+ "regex",
  "reqwest 0.13.4",
  "russh",
  "schemars",

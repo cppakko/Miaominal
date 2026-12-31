@@ -297,7 +297,7 @@ step in_progress while working.",
                         "type": "object",
                         "properties": {
                             "step": {"type": "string"},
-                            "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+                            "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "blocked", "skipped"]}
                         },
                         "required": ["step", "status"],
                         "additionalProperties": false

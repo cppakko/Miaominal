@@ -260,3 +260,28 @@ mod tests {
         assert_eq!(number_lines("a\nb\n", 9), "   9│a\n  10│b\n");
     }
 }
+
+/// Apply the same masking to terminal data, displayed output and model input.
+/// Match complete lines/blocks before truncation so a split value cannot escape.
+pub fn redact_external(text: &str) -> String {
+    use std::sync::LazyLock;
+    static KEY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
+        )
+        .unwrap()
+    });
+    static CREDENTIAL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?im)(?:\b(?:[a-z0-9_]*(?:password|passwd|api[_-]?key|secret|access_token|auth_token|refresh_token|authorization|cookie|token))["']?\s*[:=]\s*|(?:bearer|basic)\s+)[^\r\n]+|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|://[^/\s:@]+:[^/\s@]+@"#).unwrap()
+    });
+    CREDENTIAL
+        .replace_all(&KEY.replace_all(text, "[redacted]"), "[redacted]")
+        .into_owned()
+}
+#[test]
+fn masks_external_credentials_before_rendering() {
+    let s = redact_external(
+        "token=veryprivate\n-----BEGIN RSA PRIVATE KEY-----\nprivate\n-----END RSA PRIVATE KEY-----\npublic\nAuthorization: Bearer private",
+    );
+    assert!(s.contains("public") && !s.contains("private"));
+}

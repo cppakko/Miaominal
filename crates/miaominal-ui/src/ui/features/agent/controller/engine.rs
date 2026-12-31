@@ -145,6 +145,56 @@ fn result_note(status: &ToolResultStatus, model_text: &str, display: &ToolDispla
             text.trim_end().to_string()
         }
         ToolDisplay::Diff { diff, .. } => diff.clone(),
+        ToolDisplay::Plan { items } => items
+            .iter()
+            .map(|item| {
+                use miaominal_agent::transcript::PlanStatus::*;
+                let label = i18n::string(match item.status {
+                    Pending => "agent.flow.pending",
+                    InProgress => "agent.flow.running",
+                    Completed => "agent.flow.done",
+                    Blocked => "agent.flow.blocked",
+                    Skipped => "agent.flow.skipped",
+                });
+                format!("{label}  {}", item.step)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ToolDisplay::File {
+            path,
+            content,
+            start_line,
+            truncated,
+        } => {
+            let mut lines = vec![path.clone()];
+            lines.extend(
+                content
+                    .lines()
+                    .enumerate()
+                    .map(|(i, line)| format!("{}  {line}", i + start_line.max(&1))),
+            );
+            if *truncated {
+                lines.push(i18n::string("agent.flow.truncated"));
+            }
+            lines.join("\n")
+        }
+        ToolDisplay::Entries {
+            title,
+            entries,
+            truncated,
+        } => format!(
+            "{} · {}\n{}{}",
+            title,
+            entries.len(),
+            entries.join("\n"),
+            if *truncated {
+                format!("\n{}", i18n::string("agent.flow.truncated"))
+            } else {
+                String::new()
+            }
+        ),
+        ToolDisplay::Text { title, body } => format!("{title}\n{body}"),
+        ToolDisplay::Answer { question, answer } => format!("{question}\n{answer}"),
         _ => model_text.to_string(),
     }
 }
@@ -451,6 +501,8 @@ impl SessionAgentState {
                         .target = target;
                     if let Some(tool) = row.tool_call.as_mut() {
                         tool.status = SessionAgentToolStatus::InProgress;
+                        tool.expanded = true;
+                        tool.confirmation_note = None;
                     }
                     changes.push(MessageChange::Updated(i));
                 }
@@ -470,6 +522,7 @@ impl SessionAgentState {
                         .duration_ms = duration_ms;
                     if let Some(tool) = row.tool_call.as_mut() {
                         tool.status = tool_status(&status);
+                        tool.expanded = tool.status == SessionAgentToolStatus::Failed;
                     }
                     changes.push(MessageChange::Updated(i));
                 }

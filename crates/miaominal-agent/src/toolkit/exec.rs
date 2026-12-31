@@ -223,6 +223,31 @@ fn patch_paths(patch: &str) -> Vec<String> {
 }
 
 impl ToolRuntime for ChannelToolRuntime {
+    fn scope(&self) -> Vec<String> {
+        let mut keys = self
+            .target_infos()
+            .into_iter()
+            .filter_map(|t| {
+                let channel = self
+                    .inner
+                    .channel_for((!t.is_default).then_some(t.name.as_str()))
+                    .ok()?;
+                Some(format!(
+                    "{:?}",
+                    (
+                        t.name,
+                        t.is_default,
+                        channel.profile_id(),
+                        t.host,
+                        t.user,
+                        t.pty
+                    )
+                ))
+            })
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys
+    }
     fn specs(&self, options: &ToolSetOptions) -> Vec<ToolSpec> {
         let mut options = options.clone();
         if self
@@ -263,7 +288,7 @@ impl ToolRuntime for ChannelToolRuntime {
         &self,
         call: ToolInvocation,
         cancel: AgentToolCancellation,
-        _progress: ProgressSender,
+        progress: ProgressSender,
     ) -> BoxFuture<'static, ToolOutcome> {
         let inner = self.inner.clone();
         Box::pin(async move {
@@ -271,9 +296,21 @@ impl ToolRuntime for ChannelToolRuntime {
                 return terminal_read(&inner, &call.arguments);
             }
             let worker_cancel = cancel.clone();
+            let id = call.call_id.clone();
+            let _ = progress.send(super::ToolProgress {
+                call_id: id.clone(),
+                text: format!("{} …\n", call.name),
+            });
             let result = run_cancellable_tool_worker(
                 worker_cancel,
-                move || async move { execute_on_channel(&inner, call).await },
+                move || async move {
+                    crate::channel::OUTPUT_STREAM
+                        .scope(
+                            std::cell::RefCell::new(crate::channel::LiveOutput::new(id, progress)),
+                            execute_on_channel(&inner, call),
+                        )
+                        .await
+                },
                 None,
             )
             .await;
@@ -890,6 +927,7 @@ async fn edit_or_write(
         .enforce_path(AgentPathAccess::Edit, &path, true)?;
     let (parent, name) = split_parent(&path);
     let existing = read_whole_file(channel, &path).await?;
+    let original = existing.clone();
 
     let (patch, model_text) = if call.name == "edit_file" {
         let Some(old) = existing else {
@@ -946,6 +984,11 @@ async fn edit_or_write(
         }
     };
 
+    if read_whole_file(channel, &path).await? != original {
+        return Ok(ToolOutcome::failed(
+            "File changed while preparing this edit. Read it again before retrying.",
+        ));
+    }
     call_channel(
         channel,
         "apply_patch",

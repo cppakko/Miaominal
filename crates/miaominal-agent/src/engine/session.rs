@@ -329,7 +329,26 @@ impl Worker {
         self.commit(vec![item]);
     }
 
+    // Permission changes take effect even while the model or another
+    // tool is running. Target, transport and model stay fixed for a turn.
+    fn refresh_permissions(&mut self) {
+        let approval = self
+            .control
+            .patch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+            .and_then(|p| p.approval.take());
+        if let Some(approval) = approval
+            && approval != self.config.approval
+        {
+            self.grants = SessionGrants::default();
+            self.config.approval = approval;
+        }
+    }
+
     fn apply_pending_patch(&mut self) {
+        self.refresh_permissions();
         let patch = self
             .control
             .patch
@@ -343,6 +362,9 @@ impl Worker {
             self.model = model;
         }
         if let Some(tools) = patch.tools {
+            if self.tools.scope() != tools.scope() {
+                self.grants = SessionGrants::default();
+            }
             self.tools = tools;
         }
         if let Some(approval) = patch.approval {
@@ -513,8 +535,9 @@ without attempting or simulating tool calls.</tools>",
     async fn turn_loop(&mut self, turn_id: &str, cancel: &AgentToolCancellation) -> TurnEndReason {
         let max_steps = self.config.limits.max_steps.max(1);
         for step in 0..max_steps {
-            self.apply_pending_patch();
+            self.refresh_permissions();
             if step == 0 {
+                self.apply_pending_patch();
                 // Facts about the targets go into the static system block,
                 // so the model knows the shell syntax from the first step.
                 let tools = self.tools.clone();
@@ -1034,7 +1057,12 @@ without attempting or simulating tool calls.</tools>",
         items
     }
 
-    async fn wait_reply(&mut self, call_id: &str, cancel: &AgentToolCancellation) -> Option<Reply> {
+    async fn wait_reply(
+        &mut self,
+        call_id: &str,
+        cancel: &AgentToolCancellation,
+        request: AgentEvent,
+    ) -> Option<Reply> {
         let (sender, receiver) = oneshot::channel();
         self.control
             .pending
@@ -1042,6 +1070,7 @@ without attempting or simulating tool calls.</tools>",
             .unwrap_or_else(|p| p.into_inner())
             .insert(call_id.to_string(), sender);
         self.status(SessionStatus::WaitingForUser);
+        self.emit(request);
         let reply = tokio::select! {
             reply = receiver => reply.ok(),
             _ = cancel.cancelled() => None,
@@ -1084,6 +1113,7 @@ without attempting or simulating tool calls.</tools>",
         }
 
         let mut executions = HashMap::new();
+        let mut permitted = HashMap::new();
         let mut plans: Vec<(ToolCallRef, Plan)> = Vec::new();
         let mut abort_invalid = false;
         let mut any_valid = false;
@@ -1149,83 +1179,93 @@ without attempting or simulating tool calls.</tools>",
                 name: call.name.clone(),
                 arguments,
             };
-            let assessment = match self.tools.assess(&invocation).await {
-                Ok(assessment) => assessment,
-                Err(error) => {
-                    plans.push((call, Plan::Done(ToolOutcome::failed(error))));
-                    continue;
+            let mut edited_risk = None;
+            let plan = loop {
+                self.refresh_permissions();
+                if cancel.is_cancelled_runtime() {
+                    break Plan::Done(ToolOutcome::cancelled());
                 }
-            };
-            executions.insert(
-                call.call_id.clone(),
-                ToolExecution {
-                    target: assessment.target.clone(),
-                    mutation: assessment.risk > AgentRiskLevel::L0ReadOnly,
-                    ..Default::default()
-                },
-            );
-            let mut verdict = self
-                .config
-                .approval
-                .verdict(assessment.risk, &assessment.reason);
-            if matches!(verdict, Verdict::Ask { .. })
-                && assessment.risk < AgentRiskLevel::L4Forbidden
-                && self
-                    .grants
-                    .is_granted(&assessment.target, assessment.grant_prefix.as_deref())
-            {
-                verdict = Verdict::Allow;
-            }
-            match verdict {
-                Verdict::Allow => plans.push((call, Plan::Run(invocation, assessment.class))),
-                Verdict::Deny { reason } => {
-                    plans.push((call, Plan::Done(denied(false, Some(reason)))));
+                if let Err(error) = validate_arguments(spec, &invocation.arguments) {
+                    break Plan::Done(ToolOutcome::failed(error.to_string()));
                 }
-                Verdict::Ask { reason } => {
-                    self.emit(AgentEvent::ApprovalRequested(ApprovalRequest {
+                let a = match self.tools.assess(&invocation).await {
+                    Ok(a) => a,
+                    Err(error) => break Plan::Done(ToolOutcome::failed(error)),
+                };
+                self.refresh_permissions();
+                let risk = a.risk;
+                let scope = format!("{:?}/{}/{:?}", self.tools.scope(), a.target, risk);
+                executions.insert(
+                    call.call_id.clone(),
+                    ToolExecution {
+                        target: a.target.clone(),
+                        mutation: risk > AgentRiskLevel::L0ReadOnly,
+                        edited: edited_risk.map(|_| invocation.arguments.to_string()),
+                        ..Default::default()
+                    },
+                );
+                let verdict = self.config.approval.verdict(risk, &a.reason);
+                if let Verdict::Deny { reason } = verdict {
+                    break Plan::Done(denied(false, Some(reason)));
+                }
+                let grant = a
+                    .grant_prefix
+                    .as_deref()
+                    .filter(|_| risk < AgentRiskLevel::L3Dangerous);
+                let ask = match edited_risk {
+                    Some(old) => risk > old,
+                    None => {
+                        matches!(verdict, Verdict::Ask { .. })
+                            && !self.grants.is_granted(&scope, grant)
+                    }
+                };
+                if ask {
+                    let request = AgentEvent::ApprovalRequested(ApprovalRequest {
                         call_id: call.call_id.clone(),
                         tool: call.name.clone(),
-                        target: assessment.target.clone(),
-                        risk: assessment.risk,
-                        reason,
-                        summary: assessment.summary.clone(),
-                        editable: assessment.editable.clone(),
-                        grant_prefix: assessment.grant_prefix.clone(),
-                    }));
-                    let reply = self.wait_reply(&call.call_id, cancel).await;
-                    let plan = match reply {
-                        Some(Reply::Decision(ApprovalDecision::Approve)) => {
-                            Plan::Run(invocation, assessment.class)
-                        }
+                        target: a.target.clone(),
+                        risk,
+                        reason: a.reason,
+                        summary: a.summary,
+                        editable: a.editable.clone(),
+                        grant_prefix: grant.map(str::to_owned),
+                    });
+                    let reply = self.wait_reply(&call.call_id, cancel, request).await;
+                    self.refresh_permissions();
+                    match reply {
+                        Some(Reply::Decision(ApprovalDecision::Approve)) => {}
                         Some(Reply::Decision(ApprovalDecision::ApproveAndGrant)) => {
-                            if let Some(prefix) = &assessment.grant_prefix {
-                                self.grants.grant(&assessment.target, prefix);
+                            if let Some(prefix) = grant
+                                && self.config.approval.mode != ApprovalMode::ReadOnly
+                            {
+                                self.grants.grant(&scope, prefix);
                             }
-                            Plan::Run(invocation, assessment.class)
                         }
-                        Some(Reply::Decision(ApprovalDecision::ApproveEdited { edited })) => {
+                        Some(Reply::Decision(ApprovalDecision::ApproveEdited { edited }))
+                            if a.editable.is_some() =>
+                        {
                             invocation.arguments = self.tools.apply_edit(&invocation, &edited);
-                            match self.tools.assess(&invocation).await {
-                                Ok(edited_assessment)
-                                    if edited_assessment.risk < AgentRiskLevel::L4Forbidden =>
-                                {
-                                    Plan::Run(invocation, edited_assessment.class)
-                                }
-                                Ok(edited_assessment) => Plan::Done(denied(
-                                    false,
-                                    Some(format!("forbidden: {}", edited_assessment.reason)),
-                                )),
-                                Err(error) => Plan::Done(ToolOutcome::failed(error)),
-                            }
+                            edited_risk = Some(risk);
+                            continue;
                         }
                         Some(Reply::Decision(ApprovalDecision::Deny { reason })) => {
-                            Plan::Done(denied(true, reason))
+                            break Plan::Done(denied(true, reason));
                         }
-                        Some(Reply::Answer(_)) | None => Plan::Done(ToolOutcome::cancelled()),
-                    };
-                    plans.push((call, plan));
+                        _ => break Plan::Done(ToolOutcome::cancelled()),
+                    }
                 }
-            }
+                permitted.insert(call.call_id.clone(), (risk, self.config.approval));
+                let class = if risk == AgentRiskLevel::L0ReadOnly
+                    && invocation.name == "shell"
+                    && !self.config.targets.iter().any(|t| t.pty)
+                {
+                    ToolClass::ReadOnly
+                } else {
+                    a.class
+                };
+                break Plan::Run(invocation, class);
+            };
+            plans.push((call, plan));
         }
         if any_valid && !abort_invalid {
             self.invalid_streak = None;
@@ -1307,7 +1347,20 @@ without attempting or simulating tool calls.</tools>",
                 continue;
             }
 
-            let plan = plans[index].1.take();
+            self.refresh_permissions();
+            let mut plan = plans[index].1.take();
+            if let Some((risk, approved)) = permitted.get(&plans[index].0.call_id) {
+                let current = self.config.approval;
+                match current.verdict(*risk, "permissions changed before execution") {
+                    Verdict::Deny { reason } => {
+                        plan = Some(Plan::Done(denied(false, Some(reason))))
+                    }
+                    Verdict::Ask { reason } if *approved != current => {
+                        plan = Some(Plan::Done(denied(false, Some(reason))))
+                    }
+                    _ => {}
+                }
+            }
             let call = ToolCallRef {
                 call_id: plans[index].0.call_id.clone(),
                 name: plans[index].0.name.clone(),
@@ -1395,6 +1448,8 @@ without attempting or simulating tool calls.</tools>",
                                 let status = match item.get("status")?.as_str()? {
                                     "in_progress" => PlanStatus::InProgress,
                                     "completed" => PlanStatus::Completed,
+                                    "blocked" => PlanStatus::Blocked,
+                                    "skipped" => PlanStatus::Skipped,
                                     _ => PlanStatus::Pending,
                                 };
                                 Some(PlanItem { step, status })
@@ -1420,12 +1475,12 @@ without attempting or simulating tool calls.</tools>",
                             .collect()
                     })
                     .unwrap_or_default();
-                self.emit(AgentEvent::QuestionAsked {
+                let request = AgentEvent::QuestionAsked {
                     call_id: call.call_id.clone(),
                     question: question.clone(),
                     options,
-                });
-                match self.wait_reply(&call.call_id, cancel).await {
+                };
+                match self.wait_reply(&call.call_id, cancel, request).await {
                     Some(Reply::Answer(answer)) => ToolOutcome::ok(
                         format!("User answered: {answer}"),
                         ToolDisplay::Answer { question, answer },
@@ -1475,6 +1530,7 @@ fn denied(by_user: bool, reason: Option<String>) -> ToolOutcome {
 }
 
 fn result_item(turn_id: &str, call: &ToolCallRef, outcome: ToolOutcome) -> Item {
+    let outcome = outcome.masked();
     Item::new(
         turn_id,
         ItemKind::ToolResult {

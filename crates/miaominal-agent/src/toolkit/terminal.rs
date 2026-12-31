@@ -54,7 +54,7 @@ pub fn render_context(snapshot: &TerminalSnapshot, include_tail: bool) -> String
         block.push_str("\n</terminal_tail>\n");
     }
     block.push_str("</context>");
-    block
+    super::shape::redact_external(&block)
 }
 
 /// Whether a question refers to what is on the screen ("这个报错", "why").

@@ -273,5 +273,7 @@ pub struct PlanItem {
 pub enum PlanStatus {
     Pending,
     InProgress,
+    Blocked,
+    Skipped,
     Completed,
 }

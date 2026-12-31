@@ -23,6 +23,65 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify, mpsc};
 
+tokio::task_local! {
+    pub(crate) static OUTPUT_STREAM:std::cell::RefCell<LiveOutput>;
+}
+pub(crate) struct LiveOutput {
+    id: String,
+    tx: crate::toolkit::ProgressSender,
+    last: std::time::Instant,
+    sent: usize,
+    blocked: bool,
+}
+impl LiveOutput {
+    pub(crate) fn new(id: String, tx: crate::toolkit::ProgressSender) -> Self {
+        Self {
+            id,
+            tx,
+            last: std::time::Instant::now(),
+            sent: 0,
+            blocked: false,
+        }
+    }
+    fn push(&mut self, all: &str, sentinel: &str) {
+        // At most one bounded UI delta per 50 ms. Wait for line boundaries
+        // and never send an echoed wrapper, sentinel, or partial secret.
+        if self.blocked || self.last.elapsed() < Duration::from_millis(50) {
+            return;
+        }
+        let Some(end) = all.rfind('\n').map(|i| i + 1) else {
+            return;
+        };
+        if end <= self.sent {
+            return;
+        }
+        let Some(lines) = all.get(self.sent..end) else {
+            self.blocked = true;
+            return;
+        };
+        self.sent = end;
+        self.last = std::time::Instant::now();
+        if lines.contains("PRIVATE KEY") {
+            self.blocked = true;
+            return;
+        }
+        let clean = crate::toolkit::clean_output(lines);
+        let clean = crate::toolkit::shape::redact_external(&clean);
+        let text = clean
+            .lines()
+            .filter(|s| !s.contains(sentinel))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !text.is_empty() {
+            let start = text.ceil_char_boundary(text.len().saturating_sub(8192));
+            let _ = self.tx.send(crate::toolkit::ToolProgress {
+                call_id: self.id.clone(),
+                text: format!("{}\n", &text[start..]),
+            });
+        }
+    }
+}
+
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
 pub const TERMINAL_OUTPUT_TAP_CAPACITY: usize = 8;
 pub const TERMINAL_INTERRUPT_SETTLE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -1555,6 +1614,8 @@ impl AgentExecChannel {
                         return Err(AgentError::Backend(anyhow!(message)));
                     };
                     collected.push_str(&String::from_utf8_lossy(&chunk));
+                    let _ = OUTPUT_STREAM
+                        .try_with(|live| live.borrow_mut().push(&collected, &sentinel_owned));
                     // The sentinel string appears twice:
                     //   (a) Literal in echoed wrapper → followed by '%' (not a digit)
                     //   (b) Real output                     → followed by '0'..'9'
@@ -1568,6 +1629,7 @@ impl AgentExecChannel {
                     if collected.len() > DEFAULT_MAX_OUTPUT_BYTES * 4 {
                         let drain_to = collected
                             .ceil_char_boundary(collected.len() - DEFAULT_MAX_OUTPUT_BYTES * 2);
+                        let _ = OUTPUT_STREAM.try_with(|live| live.borrow_mut().blocked = true);
                         collected.drain(..drain_to);
                     }
                 }

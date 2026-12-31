@@ -634,3 +634,38 @@ fn input_budget_does_not_collapse_when_output_equals_context_window() {
     Arc::get_mut(&mut equal_window).unwrap().resolved = Some(r);
     assert_eq!(equal_window.input_budget(0.7), (128_000.0 * 0.7) as usize);
 }
+
+#[tokio::test]
+async fn approval_cannot_override_new_read_only_policy() {
+    let mut h = start(
+        vec![
+            Ok(call(
+                "c1",
+                "shell",
+                json!({"command":"systemctl restart nginx"}),
+            )),
+            Ok(text("stopped")),
+        ],
+        ApprovalMode::Standard,
+        FakeTools::default(),
+    );
+    h.handle.send(submit("restart"));
+    h.until_approval().await;
+    h.handle.send(AgentCommand::UpdateConfig(AgentConfigPatch {
+        approval: Some(ApprovalSettings {
+            mode: ApprovalMode::ReadOnly,
+            auto_approve_dangerous: false,
+        }),
+        ..Default::default()
+    }));
+    h.handle.send(AgentCommand::Decide {
+        call_id: "c1".into(),
+        decision: ApprovalDecision::Approve,
+    });
+    let (items, _) = h.finish().await;
+    assert!(h.tools.executed.lock().unwrap().is_empty());
+    assert!(matches!(
+        results(&items)[0].0,
+        ToolResultStatus::Denied { .. }
+    ));
+}

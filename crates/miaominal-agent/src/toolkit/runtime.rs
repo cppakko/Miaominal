@@ -51,6 +51,34 @@ pub struct ToolOutcome {
 }
 
 impl ToolOutcome {
+    pub fn masked(mut self) -> Self {
+        let mask = |s: &mut String| *s = super::shape::redact_external(s);
+        mask(&mut self.model_text);
+        match &mut self.display {
+            ToolDisplay::Shell {
+                stdout,
+                stderr,
+                command,
+                ..
+            } => {
+                mask(stdout);
+                mask(stderr);
+                mask(command);
+            }
+            ToolDisplay::File { content, .. } => mask(content),
+            ToolDisplay::Diff { diff, .. } => mask(diff),
+            ToolDisplay::Text { title, body } => {
+                mask(title);
+                mask(body);
+            }
+            ToolDisplay::Entries { entries, .. } => entries.iter_mut().for_each(mask),
+            ToolDisplay::Answer { answer, .. } => mask(answer),
+            ToolDisplay::Plan { items } => items.iter_mut().for_each(|i| mask(&mut i.step)),
+            _ => {}
+        }
+        self
+    }
+
     pub fn ok(model_text: impl Into<String>, display: ToolDisplay) -> Self {
         Self {
             status: ToolResultStatus::Ok,
@@ -86,6 +114,11 @@ pub struct ToolProgress {
 pub type ProgressSender = mpsc::UnboundedSender<ToolProgress>;
 
 pub trait ToolRuntime: Send + Sync {
+    /// Stable identities (including transport) covered by a session grant.
+    fn scope(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Tool specs offered to the model for the given options.
     fn specs(&self, options: &super::ToolSetOptions) -> Vec<ToolSpec>;
 

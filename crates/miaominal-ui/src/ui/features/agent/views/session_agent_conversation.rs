@@ -520,6 +520,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                     gpui_kit::component::text::TextViewStyle::default().code_block(
                         gpui_kit::StyleRefinement::default()
                             .border_0()
+                            .pt(px(38.))
                             .rounded(px(12.))
                             .bg(rgb(roles.surface_container_lowest)),
                     ),
