@@ -741,6 +741,7 @@ impl SettingsController {
             !kind.requires_api_key() && api_key.is_empty() && existing_has_api_key;
         let mut provider = existing.unwrap_or_else(|| AiProviderConfig::new(kind));
         provider.kind = kind;
+        provider.protocol = kind.protocol();
         provider.name = name;
         provider.models = models;
         provider.base_url = base_url;

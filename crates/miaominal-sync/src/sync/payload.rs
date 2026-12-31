@@ -1468,6 +1468,7 @@ mod tests {
             id: "provider-1".into(),
             name: "OpenAI".into(),
             kind: miaominal_settings::AiProviderKind::OpenAi,
+            protocol: miaominal_settings::AiProviderKind::OpenAi.protocol(),
             model: "gpt-4o".into(),
             models: Vec::new(),
             base_url: String::new(),

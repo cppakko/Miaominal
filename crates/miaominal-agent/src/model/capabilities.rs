@@ -173,6 +173,7 @@ mod tests {
                     id: "b".into(),
                     max_tokens: Some(256),
                     context_window: Some(8192),
+                    ..Default::default()
                 },
             ];
             assert!(config.select_model("b"));

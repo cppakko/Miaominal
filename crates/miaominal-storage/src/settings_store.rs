@@ -358,6 +358,15 @@ fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, 
     let mut raw: toml::Value = toml::from_str(&content)
         .with_context(|| format!("failed to parse {}", settings_file.display()))?;
     let table = raw.as_table();
+    let legacy_ai = raw.get("selected_ai_provider_id").is_some()
+        || raw
+            .get("ai_providers")
+            .and_then(|v| v.as_array())
+            .is_some_and(|providers| {
+                providers
+                    .iter()
+                    .any(|p| p.get("protocol").is_none() || p.get("model").is_some())
+            });
     let has_onboarding_field =
         table.is_some_and(|table| table.contains_key("completed_onboarding_version"));
     let has_legacy_font = table
@@ -389,6 +398,12 @@ fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, 
     let mut settings: AppSettings = raw
         .try_into()
         .with_context(|| format!("failed to parse {}", settings_file.display()))?;
+    if legacy_ai {
+        let backup = settings_file.with_extension("toml.pre-providers.bak");
+        if !backup.try_exists()? {
+            paths::atomic_write_user_only(&backup, content.as_bytes())?;
+        }
+    }
     let migrated_terminal_font_family = !has_terminal_font_family;
     if migrated_terminal_font_family && has_legacy_font {
         settings.terminal_font_family = settings.font_family.clone();
@@ -405,7 +420,7 @@ fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, 
         has_onboarding_field,
         migrated_font_sizes,
         migrated_terminal_font_family,
-        migrated_open_ssh_integration,
+        migrated_open_ssh_integration || legacy_ai,
     ))
 }
 
@@ -806,4 +821,23 @@ mod tests {
             miaominal_core::ssh_bridge_security::BridgeSecurityPolicy::default()
         );
     }
+}
+
+#[test]
+fn backs_up_provider_settings_before_migration() {
+    let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&path).unwrap();
+    let file = path.join("settings.toml");
+    let legacy = "[[ai_providers]]\nid='a'\nname='A'\nkind='custom'\nmodel='local'\n";
+    fs::write(&file, legacy).unwrap();
+    for _ in 0..2 {
+        let store = SettingsStore::read_path(file.clone()).unwrap();
+        assert_eq!(store.settings.ai_providers[0].models[0].id, "local");
+    }
+    assert_eq!(
+        fs::read_to_string(file.with_extension("toml.pre-providers.bak")).unwrap(),
+        legacy
+    );
+    assert!(fs::read_to_string(file).unwrap().contains("protocol"));
+    fs::remove_dir_all(path).unwrap();
 }

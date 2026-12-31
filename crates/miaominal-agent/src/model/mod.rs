@@ -23,15 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Wire protocol spoken by a provider endpoint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WireProtocol {
-    /// `POST {base_url}/chat/completions` with SSE streaming.
-    OpenAiChat,
-    /// `POST {base_url}/v1/messages` with SSE streaming.
-    Anthropic,
-}
+pub use miaominal_settings::AiProtocol as WireProtocol;
 
 /// Fully resolved model configuration used for one session.
 #[derive(Clone, Debug)]

@@ -116,56 +116,190 @@ pub const AI_PROVIDER_TEMPERATURE_MIN: f64 = 0.0;
 pub const AI_PROVIDER_TEMPERATURE_MAX: f64 = 2.0;
 pub const AI_PROVIDER_POSITIVE_INTEGER_MIN: u64 = 1;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AiProtocol {
+    #[default]
+    #[serde(rename = "openai_chat", alias = "open_ai_chat")]
+    OpenAiChat,
+    #[serde(rename = "anthropic")]
+    Anthropic,
+}
+
+impl AiProviderKind {
+    pub fn protocol(self) -> AiProtocol {
+        match self {
+            Self::Anthropic | Self::CustomAnthropic => AiProtocol::Anthropic,
+            _ => AiProtocol::OpenAiChat,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningLevel {
+    Low,
+    Medium,
+    High,
+    XHigh,
+    Max,
+    #[serde(rename = "none")]
+    Off,
+}
+
+impl ReasoningLevel {
+    pub const LEVELS: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::XHigh, Self::Max];
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
+            Self::Off => "none",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSelection {
+    pub provider_id: String,
+    pub model_id: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<ReasoningLevel>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiModelConfig {
     pub id: String,
-    #[serde(default)]
+    pub display_name: Option<String>,
     pub max_tokens: Option<u64>,
-    #[serde(default)]
     pub context_window: Option<u64>,
+    pub vision: Option<bool>,
+    pub reasoning_levels: Option<Vec<ReasoningLevel>>,
+    pub system_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "ProviderRecord", into = "ProviderRecord")]
 pub struct AiProviderConfig {
     pub id: String,
     pub name: String,
-    pub kind: AiProviderKind,
-    #[serde(default)]
-    pub model: String,
-    /// Configured models. The scalar model and limits mirror the last chat
-    /// selection so single-model clients can still read these settings.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protocol: AiProtocol,
     pub models: Vec<AiModelConfig>,
-    #[serde(default)]
     pub base_url: String,
-    #[serde(default)]
     pub api_key_env: String,
-    #[serde(default)]
     pub has_api_key: bool,
-    #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Optional context window size for the model (e.g. 200000 for 200K).
-    /// When set, the chat UI shows estimated context usage as a percentage.
-    #[serde(default)]
+    // Legacy vendor behavior and transient request projection. Selection and
+    // limits are never serialized at provider scope.
+    pub kind: AiProviderKind,
+    pub model: String,
     pub context_window: Option<u64>,
-
-    /// Temperature (0.0–2.0). When None, the provider default is used.
-    #[serde(default)]
     pub temperature: Option<f64>,
-
-    /// Maximum output tokens. When None, the provider default is used.
-    #[serde(default)]
     pub max_tokens: Option<u64>,
-
-    /// Reasoning effort for this provider. Default omits provider-specific controls.
-    #[serde(default)]
     pub reasoning_effort: AiReasoningEffort,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProviderRecord {
+    id: String,
+    name: String,
+    protocol: Option<AiProtocol>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<AiProviderKind>,
+    #[serde(default)]
+    models: Vec<AiModelConfig>,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    api_key_env: String,
+    #[serde(default)]
+    has_api_key: bool,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    temperature: Option<f64>,
+    #[serde(default, skip_serializing)]
+    model: String,
+    #[serde(default, skip_serializing)]
+    context_window: Option<u64>,
+    #[serde(default, skip_serializing)]
+    max_tokens: Option<u64>,
+    #[serde(default, skip_serializing)]
+    reasoning_effort: AiReasoningEffort,
+}
+
+impl From<ProviderRecord> for AiProviderConfig {
+    fn from(r: ProviderRecord) -> Self {
+        let protocol = r
+            .protocol
+            .or_else(|| r.kind.map(AiProviderKind::protocol))
+            .unwrap_or_default();
+        let kind = r
+            .kind
+            .filter(|k| k.protocol() == protocol)
+            .unwrap_or(match protocol {
+                AiProtocol::Anthropic => AiProviderKind::CustomAnthropic,
+                AiProtocol::OpenAiChat => AiProviderKind::Custom,
+            });
+        let mut p = Self {
+            id: r.id,
+            name: r.name,
+            protocol,
+            kind,
+            models: r.models,
+            base_url: r.base_url,
+            api_key_env: r.api_key_env,
+            has_api_key: r.has_api_key,
+            enabled: r.enabled,
+            temperature: r.temperature,
+            model: r.model,
+            context_window: r.context_window,
+            max_tokens: r.max_tokens,
+            reasoning_effort: r.reasoning_effort,
+        };
+        if !p.model.trim().is_empty() {
+            let id = p.model.trim().to_owned();
+            if !p.models.iter().any(|m| m.id.trim() == id) {
+                p.models.push(AiModelConfig {
+                    id: id.clone(),
+                    ..Default::default()
+                });
+            }
+            if let Some(m) = p.models.iter_mut().find(|m| m.id.trim() == id) {
+                m.max_tokens = m.max_tokens.or(p.max_tokens);
+                m.context_window = m.context_window.or(p.context_window);
+            }
+        }
+        p.sanitize();
+        p
+    }
+}
+impl From<AiProviderConfig> for ProviderRecord {
+    fn from(p: AiProviderConfig) -> Self {
+        Self {
+            models: p.configured_models(),
+            id: p.id,
+            name: p.name,
+            protocol: Some(p.protocol),
+            kind: p.kind.requires_api_key().then_some(p.kind),
+            base_url: p.base_url,
+            api_key_env: p.api_key_env,
+            has_api_key: p.has_api_key,
+            enabled: p.enabled,
+            temperature: p.temperature,
+            model: String::new(),
+            context_window: None,
+            max_tokens: None,
+            reasoning_effort: Default::default(),
+        }
+    }
 }
 
 impl PartialEq for AiProviderConfig {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
             && self.name == other.name
+            && self.protocol == other.protocol
             && self.kind == other.kind
             && self.model == other.model
             && self.models == other.models
@@ -197,6 +331,7 @@ impl AiProviderConfig {
                 id: self.model.clone(),
                 max_tokens: self.max_tokens,
                 context_window: self.context_window,
+                ..Default::default()
             }]
         } else {
             self.models.clone()
@@ -223,6 +358,7 @@ impl AiProviderConfig {
             id: uuid::Uuid::new_v4().to_string(),
             name: ai_provider_kind_label(kind).to_string(),
             kind,
+            protocol: kind.protocol(),
             model: kind.default_model().to_string(),
             models: Vec::new(),
             base_url: String::new(),
@@ -991,6 +1127,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub ai_providers: Vec<AiProviderConfig>,
     #[serde(default)]
+    pub last_model_selection: Option<ModelSelection>,
+    #[serde(default, skip_serializing)]
     pub selected_ai_provider_id: Option<String>,
     #[serde(default)]
     pub agent_mode: AiAgentMode,
@@ -1197,6 +1335,7 @@ impl Default for AppSettings {
             local_vault_auto_lock_duration: default_local_vault_auto_lock_duration(),
             ai_providers: Vec::new(),
             selected_ai_provider_id: None,
+            last_model_selection: None,
             agent_mode: AiAgentMode::default(),
             agent_auto_approve_dangerous: false,
             web_search: WebSearchConfig::default(),
@@ -1238,6 +1377,22 @@ impl AppSettings {
         sanitize_sftp_browser_hidden_columns(&mut self.local_sftp_hidden_columns);
         sanitize_sftp_browser_hidden_columns(&mut self.remote_sftp_hidden_columns);
         sanitize_ai_providers(&mut self.ai_providers);
+        if self.last_model_selection.is_none()
+            && let Some(id) = &self.selected_ai_provider_id
+            && let Some(p) = self
+                .ai_providers
+                .iter()
+                .find(|p| p.id == *id && !p.model.is_empty())
+        {
+            self.last_model_selection = Some(ModelSelection {
+                provider_id: id.clone(),
+                model_id: p.model.clone(),
+                reasoning_effort: p
+                    .reasoning_effort
+                    .api_value()
+                    .and_then(|v| ReasoningLevel::LEVELS.into_iter().find(|l| l.value() == v)),
+            });
+        }
         self.web_search.sanitize();
         self.ssh_bridge.sanitize();
         self.ssh_keepalive_interval_secs = self
@@ -1425,6 +1580,7 @@ mod tests {
                 id: "provider-1".into(),
                 name: "OpenAI prod".into(),
                 kind: AiProviderKind::OpenAi,
+                protocol: AiProviderKind::OpenAi.protocol(),
                 model: "gpt-4o".into(),
                 models: Vec::new(),
                 base_url: String::new(),
@@ -1498,17 +1654,40 @@ model = "gpt-4o"
     }
 
     #[test]
-    fn ai_provider_reasoning_effort_round_trips() {
-        for effort in AiReasoningEffort::all() {
-            let mut provider = AiProviderConfig::new(AiProviderKind::OpenAi);
-            provider.reasoning_effort = *effort;
-
-            let serialized = toml::to_string(&provider).expect("provider should serialize");
-            let restored: AiProviderConfig =
-                toml::from_str(&serialized).expect("provider should deserialize");
-
-            assert_eq!(restored.reasoning_effort, *effort);
-        }
+    fn provider_overrides_are_distinct_from_automatic_and_selection_is_local() {
+        let mut s: AppSettings = toml::from_str(
+            r#"
+selected_ai_provider_id="id"
+[[ai_providers]]
+id="id"
+name="custom"
+kind="custom_anthropic"
+model="A"
+max_tokens=400
+reasoning_effort="high"
+[[ai_providers.models]]
+id="A"
+vision=false
+reasoning_levels=[]
+"#,
+        )
+        .unwrap();
+        s.sanitize();
+        let saved = toml::to_string(&s).unwrap();
+        let synced = toml::to_string(&s.synced_settings()).unwrap();
+        assert!(!synced.contains("reasoning_effort"));
+        assert!(!synced.contains("last_model_selection"));
+        assert!(saved.contains("protocol = \"anthropic\""));
+        let mut restored: AppSettings = toml::from_str(&saved).unwrap();
+        restored.sanitize();
+        assert_eq!(
+            restored.last_model_selection.unwrap().reasoning_effort,
+            Some(ReasoningLevel::High)
+        );
+        let m = &restored.ai_providers[0].models[0];
+        assert_eq!(m.vision, Some(false));
+        assert_eq!(m.reasoning_levels, Some(vec![]));
+        assert_eq!(m.max_tokens, Some(400));
     }
 
     #[test]
@@ -1538,6 +1717,7 @@ model = "gpt-4o"
                 id: String::new(),
                 name: String::new(),
                 kind: AiProviderKind::Anthropic,
+                protocol: AiProviderKind::Anthropic.protocol(),
                 model: String::new(),
                 models: Vec::new(),
                 base_url: " https://api.example.com/ ".into(),
@@ -1575,6 +1755,7 @@ model = "gpt-4o"
                 id: id.into(),
                 max_tokens: None,
                 context_window: Some(8192),
+                ..Default::default()
             });
         }
         p.sanitize();
@@ -1584,7 +1765,8 @@ model = "gpt-4o"
         assert_eq!(p.max_tokens, None);
         assert_eq!(p.context_window, Some(8192));
         let mut restored: AiProviderConfig = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
-        assert_eq!(p, restored);
+        assert_eq!(p.models, restored.models);
+        assert_eq!(restored.model, "a");
         restored.models.pop();
         restored.sanitize();
         assert_eq!(restored.model, "a");
@@ -1598,6 +1780,7 @@ model = "gpt-4o"
             id: "provider-1".into(),
             name: "OpenAI".into(),
             kind: AiProviderKind::OpenAi,
+            protocol: AiProviderKind::OpenAi.protocol(),
             model: "gpt-4o".into(),
             models: Vec::new(),
             base_url: String::new(),
