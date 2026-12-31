@@ -190,7 +190,10 @@ pub(crate) async fn send_checked(
     if status.is_success() {
         return Ok(response);
     }
-    let body = response.text().await.unwrap_or_default();
+    let mut body = response.text().await.unwrap_or_default();
+    if !key.trim().is_empty() {
+        body = body.replace(key.trim(), "[redacted]");
+    }
     Err(redact(
         AgentError::Model(error_from_status(status.as_u16(), &body)),
         key,

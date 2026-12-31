@@ -475,23 +475,6 @@ impl SettingsController {
         self.spawn_ai_provider_save_operation(draft, cx);
     }
 
-    pub(super) fn ai_draft_kind(&self) -> AiProviderKind {
-        let protocol = self.forms.ai_protocol;
-        self.settings()
-            .ai_providers
-            .iter()
-            .find(|p| Some(&p.id) == self.editing_ai_provider_id.as_ref())
-            .map(|p| p.kind)
-            .filter(|kind| {
-                let preset = provider_preset(*kind);
-                preset.supported && preset.protocol == protocol
-            })
-            .unwrap_or(match protocol {
-                WireProtocol::OpenAiChat => AiProviderKind::Custom,
-                WireProtocol::Anthropic => AiProviderKind::CustomAnthropic,
-            })
-    }
-
     fn ai_provider_save_draft(&self, cx: &App) -> Result<AiProviderSaveDraft, ValidationFailure> {
         let existing = self.editing_ai_provider_id.as_ref().and_then(|id| {
             self.settings_store
@@ -529,7 +512,7 @@ impl SettingsController {
                 "settings.ai_providers.validation.api_key_required",
             )));
         }
-        let kind = self.ai_draft_kind();
+        let kind = self.draft_connection(cx).kind;
         let mut models = self.draft_models(cx)?;
         append_model_ids(
             &mut models,
@@ -542,8 +525,28 @@ impl SettingsController {
             .value()
             .trim()
             .to_owned();
+        let name = if name.is_empty() {
+            base_url
+                .split_once("://")
+                .and_then(|(_, tail)| tail.split('/').next())
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            name
+        };
+        let keep_key = existing.as_ref().is_some_and(|p| p.has_api_key)
+            && self.ai_provider_key_loaded
+            && self
+                .ai_editor
+                .as_ref()
+                .is_some_and(|e| e.key.as_str() == api_key);
         let draft =
             Self::validate_ai_provider_save_draft(existing, kind, name, models, base_url, api_key)?;
+        let draft = if keep_key {
+            draft.keep_api_key()
+        } else {
+            draft
+        };
         let draft = if let Some(editor) = &self.ai_editor {
             draft.with_provider_id(&editor.id)
         } else {
@@ -553,14 +556,13 @@ impl SettingsController {
     }
 
     pub(super) fn draft_connection(&self, cx: &App) -> AiProviderConfig {
-        let kind = self.ai_draft_kind();
         let mut p = self
             .settings()
             .ai_providers
             .iter()
             .find(|p| Some(&p.id) == self.editing_ai_provider_id.as_ref())
             .cloned()
-            .unwrap_or_else(|| AiProviderConfig::new(kind));
+            .unwrap_or_else(|| AiProviderConfig::custom(self.forms.ai_protocol));
         if let Some(editor) = &self.ai_editor {
             p.id = editor.id.clone();
         }
@@ -572,8 +574,7 @@ impl SettingsController {
             .trim()
             .trim_end_matches('/')
             .to_owned();
-        p.kind = kind;
-        p.protocol = self.forms.ai_protocol;
+        p.set_protocol(self.forms.ai_protocol);
         p
     }
 
@@ -932,9 +933,8 @@ impl SettingsController {
             .is_some_and(|provider| provider.has_api_key);
         let clears_existing_api_key =
             !kind.requires_api_key() && api_key.is_empty() && existing_has_api_key;
-        let mut provider = existing.unwrap_or_else(|| AiProviderConfig::new(kind));
-        provider.kind = kind;
-        provider.protocol = kind.protocol();
+        let mut provider = existing.unwrap_or_else(|| AiProviderConfig::custom(kind.protocol()));
+        provider.set_protocol(kind.protocol());
         provider.name = name;
         provider.models = models;
         provider.base_url = base_url;
@@ -1061,6 +1061,9 @@ impl SettingsController {
                     };
                     // These preferences are changed outside the editor, possibly in another window.
                     provider.enabled = current.enabled;
+                    if api_key.is_empty() && !clears_existing_api_key {
+                        provider.has_api_key = current.has_api_key;
+                    }
                 }
                 let changed = miaominal_services::provider_service::save_provider(
                     &mut settings_store,

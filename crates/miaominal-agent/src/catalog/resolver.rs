@@ -223,7 +223,16 @@ pub fn resolve_model(p: &Provider, m: &Model) -> ResolvedModel {
 }
 fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) -> ResolvedModel {
     use Source::*;
-    let matched = ModelMatcher(c).find(p, &m.id);
+    let matcher = ModelMatcher(c);
+    let mut matched = matcher.find(p, &m.id);
+    if let Some(canonical) = discovered.and_then(|m| m.canonical.as_deref())
+        && c.canonical.contains_key(canonical)
+    {
+        let lab = matcher.exact(None, canonical);
+        matched.original = lab.original;
+        matched.api = lab.api;
+        matched.suggestions.clear();
+    }
     let mut sources = HashMap::new();
     let user = Metadata {
         name: m.display_name.clone(),
@@ -233,10 +242,14 @@ fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) 
         ..Default::default()
     };
     let lower = m.id.to_ascii_lowercase();
-    let legacy = Metadata {
-        context: Some(model::default_context_window(&lower)).filter(|n| *n != 128000),
-        vision: model::supports_vision(p.kind, &lower).then_some(true),
-        ..Default::default()
+    let legacy = if matched.suggestions.is_empty() {
+        Metadata {
+            context: Some(model::default_context_window(&lower)).filter(|n| *n != 128000),
+            vision: model::supports_vision(p.kind, &lower).then_some(true),
+            ..Default::default()
+        }
+    } else {
+        Metadata::default()
     };
     let layers = [
         (User, Some(&user)),
@@ -283,6 +296,7 @@ fn resolve(c: &Catalog, p: &Provider, m: &Model, discovered: Option<&Metadata>) 
         break;
     }
     if source == Fallback
+        && matched.suggestions.is_empty()
         && model::agent_reasoning_support(p.kind, &m.id) == AgentReasoningSupport::Supported
     {
         source = Builtin;
@@ -364,6 +378,31 @@ mod tests {
         assert!(r.vision);
         assert_eq!(r.max_output_tokens, Some(128000));
         assert_eq!(r.max_input_tokens, Some(922000));
+    }
+    #[test]
+    fn explicit_canonical_and_ambiguous_channel_preserve_raw_id() {
+        let mut c = Catalog::default();
+        parse(
+            br#"{"lab/a":{"id":"lab/a","limit":{"context":99000},"family":"alpha"}}"#,
+            1,
+            &mut c,
+        )
+        .unwrap();
+        let p = Provider::custom(AiProtocol::OpenAiChat);
+        let m = Model {
+            id: "mirror/a".into(),
+            ..Default::default()
+        };
+        let unresolved = resolve(&c, &p, &m, None);
+        assert_eq!(unresolved.suggestions, vec!["lab/a"]);
+        assert_eq!(unresolved.context_window, 128000);
+        let info = Metadata {
+            canonical: Some("lab/a".into()),
+            ..Default::default()
+        };
+        let r = resolve(&c, &p, &m, Some(&info));
+        assert_eq!(r.context_window, 99000);
+        assert_eq!(r.id, "mirror/a");
     }
     #[test]
     fn ambiguous_and_unknown() {

@@ -1610,6 +1610,26 @@ async fn cross_end_roundtrip_preserves_proxies_keys_ai_and_unshown_fields() {
     assert_eq!(settings.terminal_font_size, 18.5);
     assert_eq!(settings.ai_providers.len(), 1);
     assert_eq!(settings.ai_providers[0].name, "P6 AI Provider");
+    let p = &settings.ai_providers[0];
+    assert_eq!(p.protocol, miaominal_settings::AiProtocol::OpenAiChat);
+    assert_eq!(p.models.len(), 2);
+    let model = &p.models[1];
+    assert_eq!(model.id, "relay/As6.3");
+    assert_eq!(model.display_name.as_deref(), Some("Alias"));
+    assert_eq!(model.context_window, Some(922000));
+    assert_eq!(model.max_tokens, Some(32000));
+    assert_eq!(model.vision, Some(false));
+    assert_eq!(model.system_prompt.as_deref(), Some("Keep this prompt"));
+    assert_eq!(
+        model.reasoning_levels.as_deref(),
+        Some(
+            [
+                miaominal_settings::ReasoningLevel::XHigh,
+                miaominal_settings::ReasoningLevel::Max
+            ]
+            .as_slice()
+        )
+    );
     assert!(settings.web_search.enabled);
     backend.shutdown();
 }
@@ -1664,7 +1684,24 @@ impl DesktopFixture {
                 kind: miaominal_settings::AiProviderKind::OpenAi,
                 protocol: miaominal_settings::AiProviderKind::OpenAi.protocol(),
                 model: "gpt-test".to_string(),
-                models: Vec::new(),
+                models: vec![
+                    miaominal_settings::AiModelConfig {
+                        id: "gpt-test".into(),
+                        ..Default::default()
+                    },
+                    miaominal_settings::AiModelConfig {
+                        id: "relay/As6.3".into(),
+                        display_name: Some("Alias".into()),
+                        context_window: Some(922000),
+                        max_tokens: Some(32000),
+                        vision: Some(false),
+                        reasoning_levels: Some(vec![
+                            miaominal_settings::ReasoningLevel::XHigh,
+                            miaominal_settings::ReasoningLevel::Max,
+                        ]),
+                        system_prompt: Some("Keep this prompt".into()),
+                    },
+                ],
                 base_url: String::new(),
                 api_key_env: String::new(),
                 has_api_key: false,

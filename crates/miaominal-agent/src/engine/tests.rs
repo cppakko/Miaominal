@@ -24,6 +24,7 @@ use crate::transcript::{ItemKind, ToolDisplay, ToolResultStatus};
 type Script = Result<Vec<ModelEvent>, ModelError>;
 
 struct ScriptedModel {
+    resolved: Option<crate::catalog::resolver::ResolvedModel>,
     scripts: Mutex<VecDeque<Script>>,
     requests: Mutex<Vec<ModelRequest>>,
 }
@@ -31,6 +32,7 @@ struct ScriptedModel {
 impl ScriptedModel {
     fn new(scripts: Vec<Script>) -> Arc<Self> {
         Arc::new(Self {
+            resolved: None,
             scripts: Mutex::new(scripts.into()),
             requests: Mutex::new(Vec::new()),
         })
@@ -38,6 +40,9 @@ impl ScriptedModel {
 }
 
 impl ModelClient for ScriptedModel {
+    fn resolved(&self) -> Option<&crate::catalog::resolver::ResolvedModel> {
+        self.resolved.as_ref()
+    }
     fn capabilities(&self) -> ModelCapabilities {
         ModelCapabilities {
             vision: false,
@@ -569,4 +574,36 @@ async fn steer_is_injected_before_next_request() {
         })
         .collect();
     assert_eq!(users, vec!["go".to_string(), "also check disk".to_string()]);
+}
+
+#[tokio::test]
+async fn model_overrides_apply_to_turns_but_not_to_titles() {
+    let mut h = start(vec![], ApprovalMode::Standard, FakeTools::default());
+    let mut model = ScriptedModel::new(vec![Ok(text("answer")), Ok(text("title"))]);
+    let p = miaominal_settings::AiProviderConfig::new(miaominal_settings::AiProviderKind::Custom);
+    let config = miaominal_settings::AiModelConfig {
+        id: "text-only".into(),
+        system_prompt: Some("model-only-instruction".into()),
+        max_tokens: Some(64000),
+        ..Default::default()
+    };
+    let mut resolved = crate::catalog::resolver::resolve_model(&p, &config);
+    resolved.tool_call = Some(false);
+    resolved.max_input_tokens = Some(60000);
+    Arc::get_mut(&mut model).unwrap().resolved = Some(resolved);
+    assert_eq!(model.input_budget(0.7), 60000);
+    h.handle.send(AgentCommand::UpdateConfig(AgentConfigPatch {
+        model: Some(model.clone()),
+        ..Default::default()
+    }));
+    h.handle.send(submit("hi"));
+    assert_eq!(h.finish().await.1, TurnEndReason::Completed);
+    super::generate_title(model.as_ref(), "hello")
+        .await
+        .unwrap();
+    let requests = model.requests.lock().unwrap();
+    assert!(requests[0].system.ends_with("model-only-instruction"));
+    assert!(requests[0].system.len() > 100);
+    assert!(requests[0].tools.is_empty());
+    assert!(!requests[1].system.contains("model-only-instruction"));
 }

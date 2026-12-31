@@ -125,6 +125,15 @@ pub enum AiProtocol {
     Anthropic,
 }
 
+impl AiProtocol {
+    fn compatibility_kind(self) -> AiProviderKind {
+        match self {
+            Self::Anthropic => AiProviderKind::CustomAnthropic,
+            Self::OpenAiChat => AiProviderKind::Custom,
+        }
+    }
+}
+
 impl AiProviderKind {
     pub fn protocol(self) -> AiProtocol {
         match self {
@@ -237,10 +246,7 @@ impl From<ProviderRecord> for AiProviderConfig {
         let kind = r
             .kind
             .filter(|k| k.protocol() == protocol)
-            .unwrap_or(match protocol {
-                AiProtocol::Anthropic => AiProviderKind::CustomAnthropic,
-                AiProtocol::OpenAiChat => AiProviderKind::Custom,
-            });
+            .unwrap_or_else(|| protocol.compatibility_kind());
         let mut p = Self {
             id: r.id,
             name: r.name,
@@ -317,6 +323,19 @@ impl PartialEq for AiProviderConfig {
 impl Eq for AiProviderConfig {}
 
 impl AiProviderConfig {
+    pub fn custom(protocol: AiProtocol) -> Self {
+        Self::new(protocol.compatibility_kind())
+    }
+
+    /// Vendor behavior survives only for existing entries with the original protocol.
+    pub fn set_protocol(&mut self, protocol: AiProtocol) {
+        if self.kind.protocol() != protocol
+            || matches!(self.kind, AiProviderKind::ChatGpt | AiProviderKind::Copilot)
+        {
+            self.kind = protocol.compatibility_kind();
+        }
+        self.protocol = protocol;
+    }
     pub fn model_ids(&self) -> impl Iterator<Item = &str> {
         self.models.iter().map(|model| model.id.as_str()).chain(
             (self.models.is_empty() && !self.model.trim().is_empty())
@@ -387,6 +406,12 @@ impl AiProviderConfig {
         let mut seen = std::collections::HashSet::new();
         self.models.retain_mut(|model| {
             model.id = model.id.trim().to_string();
+            if let Some(levels) = &mut model.reasoning_levels {
+                *levels = ReasoningLevel::LEVELS
+                    .into_iter()
+                    .filter(|l| levels.contains(l))
+                    .collect();
+            }
             model.max_tokens = model.max_tokens.filter(|n| *n > 0);
             model.context_window = model.context_window.filter(|n| *n > 0);
             !model.id.is_empty() && seen.insert(model.id.clone())
@@ -1393,6 +1418,7 @@ impl AppSettings {
                     .and_then(|v| ReasoningLevel::LEVELS.into_iter().find(|l| l.value() == v)),
             });
         }
+        self.selected_ai_provider_id = None;
         self.web_search.sanitize();
         self.ssh_bridge.sanitize();
         self.ssh_keepalive_interval_secs = self

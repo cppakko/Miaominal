@@ -137,7 +137,8 @@ impl SyncConfig {
 pub const LEGACY_SYNC_PAYLOAD_VERSION: u32 = 1;
 pub const PROXYLESS_SYNC_PAYLOAD_VERSION: u32 = 2;
 pub const PREVIOUS_SYNC_PAYLOAD_VERSION: u32 = 3;
-pub const SYNC_PAYLOAD_VERSION: u32 = 4;
+pub const SINGLE_MODEL_SYNC_PAYLOAD_VERSION: u32 = 4;
+pub const SYNC_PAYLOAD_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncKdf {

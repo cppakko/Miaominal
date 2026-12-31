@@ -43,22 +43,10 @@ impl SettingsStore {
         let settings_file_exists = settings_file.exists();
         let existing_app_data = has_existing_app_data(&settings_file)?;
 
-        let (
-            mut settings,
-            has_onboarding_field,
-            migrated_font_sizes,
-            migrated_terminal_font_family,
-            migrated_open_ssh_integration,
-        ) = if settings_file_exists {
+        let (mut settings, has_onboarding_field, needs_migration) = if settings_file_exists {
             read_settings_file(&settings_file)?
         } else {
-            (
-                AppSettings::default_for_system(),
-                false,
-                false,
-                false,
-                false,
-            )
+            (AppSettings::default_for_system(), false, false)
         };
 
         let migrated_legacy_onboarding = if settings_file_exists {
@@ -88,10 +76,7 @@ impl SettingsStore {
             if let Err(error) = repair_result {
                 log::warn!("failed to persist repaired SSH Bridge policy: {error:?}");
             }
-        } else if (migrated_legacy_onboarding
-            || migrated_font_sizes
-            || migrated_terminal_font_family
-            || migrated_open_ssh_integration)
+        } else if (migrated_legacy_onboarding || needs_migration)
             && let Err(error) = store.persist()
         {
             log::warn!("failed to persist settings migration: {error:?}");
@@ -341,18 +326,12 @@ fn settings_lock_path(settings_file: &Path) -> PathBuf {
     path.into()
 }
 
-fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, bool, bool)> {
+fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool)> {
     let content = fs::read_to_string(settings_file)
         .with_context(|| format!("failed to read {}", settings_file.display()))?;
 
     if content.trim().is_empty() {
-        return Ok((
-            AppSettings::default_for_system(),
-            false,
-            false,
-            false,
-            false,
-        ));
+        return Ok((AppSettings::default_for_system(), false, false));
     }
 
     let mut raw: toml::Value = toml::from_str(&content)
@@ -418,9 +397,10 @@ fn read_settings_file(settings_file: &Path) -> Result<(AppSettings, bool, bool, 
     Ok((
         settings,
         has_onboarding_field,
-        migrated_font_sizes,
-        migrated_terminal_font_family,
-        migrated_open_ssh_integration || legacy_ai,
+        migrated_font_sizes
+            || migrated_terminal_font_family
+            || migrated_open_ssh_integration
+            || legacy_ai,
     ))
 }
 
@@ -603,6 +583,42 @@ mod tests {
             store.settings().terminal_font_family,
             defaults.terminal_font_family
         );
+    }
+
+    #[test]
+    fn model_selection_alone_is_a_durable_local_change() {
+        let files = TestSettingsPath::new();
+        let mut store = SettingsStore::read_path(files.settings_file.clone()).unwrap();
+        let selection = miaominal_settings::ModelSelection {
+            provider_id: "a".into(),
+            model_id: "B".into(),
+            reasoning_effort: Some(miaominal_settings::ReasoningLevel::Max),
+        };
+        assert!(
+            store
+                .update_unpublished(|s| s.last_model_selection = Some(selection.clone()))
+                .unwrap()
+        );
+        let reopened = SettingsStore::read_path(files.settings_file.clone()).unwrap();
+        assert_eq!(
+            reopened.settings.last_model_selection.as_ref(),
+            Some(&selection)
+        );
+        assert!(
+            !toml::to_string(&reopened.settings.synced_settings())
+                .unwrap()
+                .contains("last_model_selection")
+        );
+    }
+
+    #[test]
+    fn invalid_provider_migration_keeps_original_bytes() {
+        let files = TestSettingsPath::new();
+        files.create_dir();
+        let source = "[[ai_providers]]\nid='a'\nname='custom'\nprotocol='unknown'\nmodel='old'\n";
+        fs::write(&files.settings_file, source).unwrap();
+        assert!(SettingsStore::read_path(files.settings_file.clone()).is_err());
+        assert_eq!(fs::read_to_string(&files.settings_file).unwrap(), source);
     }
 
     #[test]

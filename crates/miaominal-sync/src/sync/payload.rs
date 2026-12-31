@@ -2,7 +2,8 @@ use super::encryption::{decrypt_with_aad, derive_key_with_params, encrypt_with_a
 use crate::{
     AiProviderSecret, KeySecret, LEGACY_SYNC_PAYLOAD_VERSION, PREVIOUS_SYNC_PAYLOAD_VERSION,
     PROXYLESS_SYNC_PAYLOAD_VERSION, PlaintextSecrets, ProfileSecret, ProxySecret,
-    SYNC_PAYLOAD_VERSION, SyncKdf, SyncPayload, SyncPlaintextPayload, WebSearchSecret,
+    SINGLE_MODEL_SYNC_PAYLOAD_VERSION, SYNC_PAYLOAD_VERSION, SyncKdf, SyncPayload,
+    SyncPlaintextPayload, WebSearchSecret,
 };
 use anyhow::{Context, Result, anyhow};
 use base64::Engine as _;
@@ -588,6 +589,7 @@ fn secret_kind_label(kind: SecretKind) -> &'static str {
 
 fn decrypt_payload(payload: &SyncPayload, passphrase: &str) -> Result<SyncPlaintextPayload> {
     if payload.version != SYNC_PAYLOAD_VERSION
+        && payload.version != SINGLE_MODEL_SYNC_PAYLOAD_VERSION
         && payload.version != PREVIOUS_SYNC_PAYLOAD_VERSION
         && payload.version != PROXYLESS_SYNC_PAYLOAD_VERSION
         && payload.version != LEGACY_SYNC_PAYLOAD_VERSION
@@ -611,8 +613,10 @@ fn deserialize_plaintext_payload(
     plaintext_json: &[u8],
 ) -> Result<SyncPlaintextPayload> {
     match version {
-        SYNC_PAYLOAD_VERSION => serde_json::from_slice(plaintext_json)
-            .context("failed to deserialize decrypted sync payload"),
+        SYNC_PAYLOAD_VERSION | SINGLE_MODEL_SYNC_PAYLOAD_VERSION => {
+            serde_json::from_slice(plaintext_json)
+                .context("failed to deserialize decrypted sync payload")
+        }
         PREVIOUS_SYNC_PAYLOAD_VERSION => serde_json::from_slice(plaintext_json)
             .context("failed to deserialize v3 decrypted sync payload"),
         PROXYLESS_SYNC_PAYLOAD_VERSION => {
@@ -1211,7 +1215,44 @@ mod tests {
     }
 
     #[test]
-    fn v4_payload_round_trips_proxy_metadata_and_password() {
+    fn v4_provider_migrates_to_v5_without_local_preferences() {
+        let mut legacy = serde_json::to_value(sample_proxy_plaintext()).unwrap();
+        legacy["settings"]["ai_providers"] = serde_json::json!([{
+            "id":"p","name":"Relay","base_url":"http://localhost:8181","kind":"custom_anthropic",
+            "model":"Raw/Case","max_tokens":256,"context_window":8192,"reasoning_effort":"high"
+        }]);
+        let v4 = encrypted_payload_with_version("test", SINGLE_MODEL_SYNC_PAYLOAD_VERSION, &legacy);
+        let mut data = decrypt_payload(&v4, "test").unwrap();
+        let p = &mut data.settings.ai_providers[0];
+        assert_eq!(p.protocol, miaominal_settings::AiProtocol::Anthropic);
+        assert_eq!(p.models[0].id, "Raw/Case");
+        assert_eq!(p.models[0].max_tokens, Some(256));
+        p.models[0].vision = Some(false);
+        p.models[0].reasoning_levels = Some(vec![]);
+        let encoded = serde_json::to_value(&data).unwrap();
+        let provider = &encoded["settings"]["ai_providers"][0];
+        for key in [
+            "kind",
+            "reasoning_effort",
+            "model",
+            "max_tokens",
+            "context_window",
+        ] {
+            assert!(provider.get(key).is_none());
+        }
+        assert!(encoded["settings"].get("last_model_selection").is_none());
+        let v5 = encrypted_payload("test", &data);
+        assert_eq!(v5.version, 5);
+        let decoded = decrypt_payload(&v5, "test").unwrap();
+        assert_eq!(
+            decoded.settings.ai_providers[0].models,
+            data.settings.ai_providers[0].models
+        );
+        assert_eq!(decoded.proxies.len(), 1);
+    }
+
+    #[test]
+    fn v5_payload_round_trips_proxy_metadata_and_password() {
         let plaintext = sample_proxy_plaintext();
         let decrypted = decrypt_payload(
             &encrypted_payload("correct horse", &plaintext),
@@ -1650,7 +1691,7 @@ mod tests {
             version,
             device_id: "device-1".into(),
             synced_at: 42,
-            payload_id: if version == SYNC_PAYLOAD_VERSION {
+            payload_id: if version >= SINGLE_MODEL_SYNC_PAYLOAD_VERSION {
                 "payload-1".into()
             } else {
                 String::new()

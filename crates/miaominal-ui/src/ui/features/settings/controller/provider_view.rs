@@ -12,7 +12,7 @@ use crate::ui::components::{
 use crate::ui::components::{HintedTextarea, register_textarea_hint};
 use gpui_kit::{Div, ElementId, base::motion::transition, component::Disableable, radians};
 use i18n::string as tr;
-use miaominal_agent::model::{WireProtocol, provider_preset};
+use miaominal_agent::model::WireProtocol;
 use miaominal_services::provider_service::{TestStatus, resolve_model};
 use miaominal_settings::{AiModelConfig, ReasoningLevel};
 
@@ -320,10 +320,7 @@ impl SettingsController {
                 let description = i18n::string_args(
                     "settings.ai_providers.saved.summary",
                     &[
-                        (
-                            "protocol",
-                            &protocol_label(provider_preset(p.kind).protocol),
-                        ),
+                        ("protocol", &protocol_label(p.protocol)),
                         ("count", &p.model_ids().count().to_string()),
                     ],
                 );

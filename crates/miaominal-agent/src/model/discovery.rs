@@ -64,6 +64,14 @@ fn parse(v: &Value) -> Result<Vec<(String, Metadata)>> {
         })
         .collect())
 }
+fn redact_echo(value: &mut Value, key: &str) {
+    match value {
+        Value::String(s) if s == key || (key.len() >= 8 && s.contains(key)) => *value = Value::Null,
+        Value::Array(items) => items.iter_mut().for_each(|v| redact_echo(v, key)),
+        Value::Object(items) => items.values_mut().for_each(|v| redact_echo(v, key)),
+        _ => {}
+    }
+}
 async fn page(
     base: &str,
     protocol: WireProtocol,
@@ -100,10 +108,12 @@ async fn page(
         );
         data.extend_from_slice(&part);
     }
-    Ok((
-        status.as_u16(),
-        serde_json::from_slice(&data).unwrap_or(Value::Null),
-    ))
+    // Do not import credentials echoed by a broken gateway into a model ID or cache.
+    let mut value = serde_json::from_slice(&data).unwrap_or(Value::Null);
+    if !key.trim().is_empty() {
+        redact_echo(&mut value, key.trim());
+    }
+    Ok((status.as_u16(), value))
 }
 
 pub async fn detect_protocol(p: &Provider, key: &str) -> Result<Detection> {
@@ -187,17 +197,30 @@ pub enum TestStatus {
 pub async fn test_model(p: &Provider, key: &str, id: &str) -> Result<u128> {
     let mut selected = p.clone();
     ensure!(selected.select_model(id), "Model missing");
-    selected.max_tokens = Some(8);
+    selected.max_tokens = Some(selected.max_tokens.unwrap_or(8).min(8));
     selected.reasoning_effort = Default::default();
     let client = client_for(ModelProfile::from_provider(&selected, key.to_owned())?)?;
     let start = Instant::now();
-    tokio::time::timeout(Duration::from_secs(15),async{
- let mut stream=client.stream(ModelRequest{system:String::new(),messages:vec![WireMessage::User(vec![UserPart::Text("ping".into())])],tools:vec![]}).await?;
- while let Some(event)=stream.next().await {
- if matches!(event?,ModelEvent::TextDelta(ref s)|ModelEvent::ReasoningDelta(ref s) if !s.is_empty()){return Ok(start.elapsed().as_millis())}
- }
- bail!("No model content in response")
- }).await.map_err(|_|anyhow::anyhow!("Timed out after 15s"))?
+    let first_response = async {
+        let request = ModelRequest {
+            system: String::new(),
+            messages: vec![WireMessage::User(vec![UserPart::Text("ping".into())])],
+            tools: Vec::new(),
+        };
+        let mut stream = client.stream(request).await?;
+        while let Some(event) = stream.next().await {
+            match event? {
+                ModelEvent::TextDelta(s) | ModelEvent::ReasoningDelta(s) if !s.is_empty() => {
+                    return Ok(start.elapsed().as_millis());
+                }
+                _ => {}
+            }
+        }
+        bail!("No model content in response")
+    };
+    tokio::time::timeout(Duration::from_secs(15), first_response)
+        .await
+        .map_err(|_| anyhow::anyhow!("Timed out after 15s"))?
 }
 pub async fn test_all_models(
     p: &Provider,
@@ -232,8 +255,25 @@ mod tests {
             for reply in replies {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut data = vec![0; 16384];
-                let n = socket.read(&mut data).await.unwrap();
-                requests.push(String::from_utf8_lossy(&data[..n]).into_owned());
+                let mut n = 0;
+                loop {
+                    let read = socket.read(&mut data[n..]).await.unwrap();
+                    assert_ne!(read, 0);
+                    n += read;
+                    let request = String::from_utf8_lossy(&data[..n]);
+                    if let Some((headers, body)) = request.split_once("\r\n\r\n") {
+                        let len = headers
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                            .map(|(_, v)| v.trim().parse::<usize>().unwrap())
+                            .unwrap_or(0);
+                        if body.len() >= len {
+                            requests.push(request.into_owned());
+                            break;
+                        }
+                    }
+                }
                 socket
                     .write_all(
                         format!(
@@ -281,6 +321,97 @@ mod tests {
         let (p, task) = mock(vec![r#"["a"]"#, r#"{"data":["a"]}"#]).await;
         assert_eq!(detect_protocol(&p, "").await.unwrap(), Detection::Unknown);
         assert!(task.await.unwrap().iter().all(|s| s.starts_with("GET ")));
+    }
+    #[tokio::test]
+    async fn anthropic_detection_discovery_and_real_messages_transport() {
+        let listing = r#"{"first_id":"Case/One","data":[{"id":"Case/One","display_name":"Alias","type":"model","max_input_tokens":90000,"max_tokens":8000,"capabilities":{"image_input":{"supported":true}}}]}"#;
+        let (mut p,task)=mock(vec![listing,listing,listing,"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"pong\"}}\n\n"]).await;
+        let key = "dummy-key";
+        assert_eq!(
+            detect_protocol(&p, key).await.unwrap(),
+            Detection::Anthropic
+        );
+        p.set_protocol(WireProtocol::Anthropic);
+        let list = fetch_models(&p, key).await.unwrap();
+        crate::catalog::resolver::remember(&p, list.records);
+        p.models.push(miaominal_settings::AiModelConfig {
+            id: list.ids[0].clone(),
+            system_prompt: Some("private-instructions".into()),
+            ..Default::default()
+        });
+        let model = crate::catalog::resolver::resolve_model(&p, &p.models[0]);
+        assert!(model.vision);
+        assert_eq!(model.max_input_tokens, Some(90000));
+        assert_eq!(model.max_output_tokens, Some(8000));
+        test_model(&p, key, &model.id).await.unwrap();
+        let requests = task.await.unwrap();
+        assert!(
+            requests[..3]
+                .iter()
+                .all(|r| r.starts_with("GET /openai/v1/models "))
+        );
+        let (headers, body) = requests[3].split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("POST /openai/v1/messages "));
+        assert!(headers.to_lowercase().contains("x-api-key: dummy-key"));
+        let payload: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["model"], "Case/One");
+        assert_eq!(payload["max_tokens"], 8);
+        assert!(payload.get("system").is_none() && payload.get("tools").is_none());
+    }
+    #[tokio::test]
+    async fn strict_batch_bound_and_cancellation() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut p = Provider::new(AiProviderKind::Custom);
+        p.base_url = format!("http://{}", listener.local_addr().unwrap());
+        p.models = (0..5)
+            .map(|i| miaominal_settings::AiModelConfig {
+                id: format!("m{i}"),
+                ..Default::default()
+            })
+            .collect();
+        let task = tokio::spawn(async move {
+            let ids = p.model_ids().map(String::from).collect();
+            test_all_models(&p, "", ids, |_, _| {}).await;
+        });
+        let mut sockets = Vec::new();
+        for _ in 0..3 {
+            let (socket, _) = tokio::time::timeout(Duration::from_secs(8), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            sockets.push(socket);
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        for mut socket in sockets {
+            let mut data = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut data))
+                .await
+                .expect("client closed after cancellation");
+        }
+    }
+    #[tokio::test]
+    async fn discovery_preserves_case_drops_echoes_and_rejects_stale_pages() {
+        let (p, task) = mock(vec![r#"["A","a","fake-secret","A",{}]"#]).await;
+        assert_eq!(
+            fetch_models(&p, "fake-secret").await.unwrap().ids,
+            ["A", "a"]
+        );
+        task.await.unwrap();
+        let (p, task) = mock(vec![r#"{"data":["a"],"has_more":true}"#; 2]).await;
+        assert!(
+            fetch_models(&p, "")
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Repeated")
+        );
+        task.await.unwrap();
     }
     #[tokio::test]
     async fn test_needs_content() {

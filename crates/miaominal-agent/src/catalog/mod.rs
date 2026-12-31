@@ -203,6 +203,9 @@ pub fn snapshot() -> Arc<Catalog> {
     slot().read().unwrap().clone()
 }
 fn directory() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     let runtime = miaominal_paths::initialization_outcome().ok()?;
     Some(
         runtime
@@ -216,7 +219,8 @@ fn install(dir: &Path, i: usize, bytes: &[u8]) -> Result<()> {
     parse(bytes, i, &mut Catalog::default())?;
     let name = SOURCES[i].0;
     let file = dir.join(name);
-    if let Ok(previous) = fs::read(&file)
+    if fs::metadata(&file).is_ok_and(|m| m.len() <= MAX as u64)
+        && let Ok(previous) = fs::read(&file)
         && parse(&previous, i, &mut Catalog::default()).is_ok()
     {
         write(dir.join(format!("{name}.bak")), previous)?;
@@ -230,7 +234,11 @@ struct Schedule {
 }
 impl Schedule {
     fn record(&mut self, now: u64, ok: bool) {
-        self.failures = if ok { 0 } else { (self.failures + 1).min(10) };
+        self.failures = if ok {
+            0
+        } else {
+            self.failures.saturating_add(1).min(10)
+        };
         self.next = now + if ok { 86400 } else { 60 << (self.failures - 1) };
     }
 }

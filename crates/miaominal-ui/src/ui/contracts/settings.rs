@@ -59,6 +59,13 @@ impl AiProviderSaveDraft {
             clears_existing_api_key: false,
         }
     }
+    pub(in crate::ui) fn keep_api_key(mut self) -> Self {
+        use zeroize::Zeroize;
+        self.api_key.zeroize();
+        self.clears_existing_api_key = false;
+        self.provider.has_api_key = true;
+        self
+    }
     pub(in crate::ui) fn with_provider_id(mut self, id: &str) -> Self {
         self.provider.id = id.to_string();
         self
