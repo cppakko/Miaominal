@@ -2223,6 +2223,15 @@ impl SessionTerminalRuntime for SessionPortsAdapter {
         })
     }
 
+    fn latest_command(
+        &self,
+        tab: TabId,
+        cx: &App,
+    ) -> Option<miaominal_terminal::TerminalCommandBlockContent> {
+        let owner = self.state.borrow().owner.clone()?.upgrade()?;
+        owner.read(cx).terminal_latest_command_block(tab)
+    }
+
     fn text_snapshot(
         &self,
         tab_id: TabId,

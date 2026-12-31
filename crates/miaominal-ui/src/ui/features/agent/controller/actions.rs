@@ -10,7 +10,7 @@ use crate::ui::i18n;
 use miaominal_agent::context::TargetInfo;
 use miaominal_agent::engine::{
     AgentCommand, AgentConfigPatch, AgentDeps, AgentEvent, AgentSessionConfig, ApprovalDecision,
-    NullSink, TranscriptSink, TurnEndReason, TurnLimits, spawn_session,
+    TranscriptSink, TurnEndReason, TurnLimits, spawn_session,
 };
 use miaominal_agent::model::{ModelClient, ModelProfile, client_for};
 use miaominal_agent::policy::ApprovalSettings;
@@ -22,6 +22,12 @@ use miaominal_agent::{AgentExecChannel, TerminalExecHandle};
 use miaominal_secrets::SecretKind;
 use miaominal_settings::AiProviderConfig;
 
+struct UnavailableSink;
+impl TranscriptSink for UnavailableSink {
+    fn append(&self, _: &[miaominal_agent::transcript::Item]) -> Result<(), String> {
+        Err("Chat storage unavailable".into())
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum SessionAgentBackgroundNotificationKind {
     ToolApprovalRequired { tool_name: String },
@@ -89,14 +95,24 @@ fn last_lines(text: &str, count: usize) -> (String, bool) {
 }
 
 impl TerminalContextSource for SharedTerminalContext {
-    fn snapshot(&self, _target: Option<&str>, tail_lines: usize) -> Option<TerminalSnapshot> {
+    fn snapshot(&self, target: Option<&str>, tail_lines: usize) -> Option<TerminalSnapshot> {
         let mut snapshot = self.get()?;
+        if target.is_some_and(|t| t.trim_start_matches('@') != snapshot.target) {
+            return None;
+        }
         snapshot.tail = last_lines(&snapshot.tail, tail_lines).0;
         Some(snapshot)
     }
 
     fn read(&self, request: TerminalReadRequest) -> Option<TerminalReadResult> {
         let snapshot = self.get()?;
+        if request
+            .target
+            .as_deref()
+            .is_some_and(|t| t.trim_start_matches('@') != snapshot.target)
+        {
+            return None;
+        }
         let (text, truncated) = last_lines(&snapshot.tail, request.lines.max(1));
         Some(TerminalReadResult {
             target: snapshot.target,
@@ -114,7 +130,205 @@ struct ResolvedMentions {
     pty_busy: bool,
 }
 
+#[derive(Clone)]
+pub(in crate::ui) struct ManualReview {
+    pub parent: String,
+    pub command: String,
+    pub cwd: Option<String>,
+    pub target: String,
+    pub bound: SessionAgentExecutionContext,
+    pub risk: miaominal_agent::policy::AgentRiskLevel,
+    pub reason: String,
+}
+
 impl AgentController {
+    pub(in crate::ui) fn preview_context(&mut self, action: usize, cx: &mut Context<Self>) {
+        let state = &mut self.runtime.get_mut().foreground;
+        match action {
+            0 if state.context_preview.is_some() => {
+                state.context_preview = None;
+                cx.notify();
+                return;
+            }
+            1 => state.omit_terminal = !state.omit_terminal,
+            2 => state.include_latest = !state.include_latest,
+            3 => state.include_output = !state.include_output,
+            _ => {}
+        }
+        let preview = self.capture_execution_context().and_then(|bound| {
+            self.capture_terminal_snapshot(&bound, cx)
+                .map(|s| self.context_text(s, &bound, cx))
+        });
+        self.runtime.get_mut().foreground.context_preview = preview;
+        cx.notify();
+    }
+
+    fn context_text(
+        &self,
+        mut snapshot: TerminalSnapshot,
+        bound: &SessionAgentExecutionContext,
+        cx: &App,
+    ) -> String {
+        use miaominal_agent::toolkit::shape::redact_external;
+        let state = self.session_agent();
+        if state.omit_terminal {
+            return i18n::string("agent.flow.exclude");
+        }
+        let tail = last_lines(&snapshot.tail, CONTEXT_TAIL_LINES).0;
+        snapshot.tail = tail
+            [tail.ceil_char_boundary(tail.len().saturating_sub(CONTEXT_TAIL_BYTES))..]
+            .to_owned();
+        let mut text = render_context(
+            &snapshot,
+            state.include_output || refers_to_terminal(&self.forms.prompt_input.read(cx).value()),
+        );
+        if state.include_latest
+            && let Some(tab) = bound.terminal_tab_id
+            && let Some(block) = self.session_terminal.latest_command(tab, cx)
+        {
+            let output = redact_external(&block.output);
+            text.push_str(&format!(
+                "\n<terminal_command status=\"{:?}\">\n{}\n{}\n</terminal_command>",
+                block.status,
+                redact_external(&block.command),
+                &output
+                    [output.ceil_char_boundary(output.len().saturating_sub(CONTEXT_TAIL_BYTES))..]
+            ));
+        }
+        text
+    }
+
+    pub(in crate::ui) fn set_draft(
+        &mut self,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.prompt_input();
+        crate::ui::components::forms::set_textarea_value(&input, value, window, cx);
+        window.focus(&input.focus_handle(cx), cx);
+    }
+
+    pub(in crate::ui) fn review_manual(
+        &mut self,
+        parent: String,
+        command: String,
+        cx: &mut Context<Self>,
+    ) {
+        use miaominal_agent::policy::{ShellDialect, Verdict, assess_command};
+        use miaominal_core::profile::ShellType;
+        if self.session_agent().is_busy() {
+            return;
+        }
+        let Some((bound, profile)) = self
+            .capture_execution_context()
+            .and_then(|b| self.profile_for_execution_context(&b).map(|p| (b, p)))
+        else {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "agent.flow.target_changed",
+            )));
+            return;
+        };
+        let dialect = match profile.shell_type {
+            ShellType::PowerShell => ShellDialect::PowerShell,
+            ShellType::Cmd => ShellDialect::Cmd,
+            _ => ShellDialect::Posix,
+        };
+        let a = assess_command(&command, dialect);
+        if profile.agent_suggests_only()
+            || matches!(
+                self.approval_settings().verdict(a.risk, &a.reason),
+                Verdict::Deny { .. }
+            )
+        {
+            cx.emit(AppCommand::Feedback(a.reason));
+            return;
+        }
+        let cwd = self
+            .capture_terminal_snapshot(&bound, cx)
+            .and_then(|s| s.cwd)
+            .filter(|s| !s.is_empty());
+        let target = format!(
+            "{} · {}@{}:{} · {:?}",
+            profile.name, profile.username, profile.host, profile.port, bound.exec_mode
+        );
+        self.runtime.get_mut().foreground.manual = Some(ManualReview {
+            parent,
+            command,
+            cwd,
+            target,
+            bound,
+            risk: a.risk,
+            reason: a.reason,
+        });
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn decide_manual(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let Some(review) = self.runtime.get_mut().foreground.manual.take() else {
+            return;
+        };
+        cx.notify();
+        if !allow || self.session_agent().is_busy() {
+            return;
+        }
+        let Some(sid) = self.session_agent().session_id.clone() else {
+            return;
+        };
+        let Some(provider) = self.selected_ai_provider_id() else {
+            return;
+        };
+        let fail = |cx: &mut Context<Self>| {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "agent.flow.target_changed",
+            )))
+        };
+        if self.capture_execution_context() != Some(review.bound.clone())
+            || self
+                .capture_terminal_snapshot(&review.bound, cx)
+                .is_some_and(|s| s.busy)
+        {
+            fail(cx);
+            return;
+        }
+        let scope = self
+            .session_agent()
+            .messages
+            .iter()
+            .find(|m| m.trace.id == review.parent)
+            .map(|m| m.trace.meta.scope.clone())
+            .unwrap_or_default();
+        self.runtime.get_mut().foreground.active_exec_context = Some(review.bound);
+        let prepared = match self.prepare_turn(&provider, &[], None) {
+            Ok(p) => p,
+            Err(err) => {
+                cx.emit(AppCommand::Feedback(err));
+                return;
+            }
+        };
+        if scope.is_empty() || scope != prepared.tools.scope() {
+            retire_session_agent_pty_leases(&prepared.leases);
+            fail(cx);
+            return;
+        }
+        if self.dispatch_turn(&sid, prepared, cx) {
+            let s = &mut self.runtime.get_mut().foreground;
+            s.engine_busy = s.engine.as_ref().is_some_and(|e| {
+                e.send(AgentCommand::RunManual(
+                    miaominal_agent::engine::ManualCommand {
+                        parent: review.parent,
+                        command: review.command,
+                        cwd: review.cwd,
+                        confirmed_risk: review.risk,
+                    },
+                ))
+            });
+            if !s.engine_busy {
+                retire_session_agent_pty_leases(&std::mem::take(&mut s.turn_leases));
+            }
+        }
+    }
+
     pub(in crate::ui) fn submit_session_agent_prompt(
         &mut self,
         window: &mut Window,
@@ -179,21 +393,22 @@ impl AgentController {
         }
 
         self.capture_prompt_execution_context();
-        let terminal_snapshot = self.capture_terminal_snapshot(cx);
+        let terminal_snapshot = self
+            .prompt_execution_context()
+            .as_ref()
+            .and_then(|bound| self.capture_terminal_snapshot(bound, cx));
         let terminal_context = self.session_agent().terminal_context.clone();
         terminal_context.set(terminal_snapshot.clone());
         let terminal_source: Option<Arc<dyn TerminalContextSource>> = terminal_snapshot
             .is_some()
             .then(|| Arc::new(terminal_context) as Arc<dyn TerminalContextSource>);
-        let context = terminal_snapshot.map(|mut snapshot| {
-            let (tail, _) = last_lines(&snapshot.tail, CONTEXT_TAIL_LINES);
-            let start = tail.len().saturating_sub(CONTEXT_TAIL_BYTES);
-            let start = (start..tail.len())
-                .find(|index| tail.is_char_boundary(*index))
-                .unwrap_or(tail.len());
-            snapshot.tail = tail[start..].to_string();
-            render_context(&snapshot, refers_to_terminal(&prompt))
-        });
+        let context = if self.session_agent().omit_terminal {
+            None
+        } else {
+            terminal_snapshot
+                .zip(self.prompt_execution_context())
+                .map(|(snapshot, bound)| self.context_text(snapshot, &bound, cx))
+        };
         let prepared = match self.prepare_turn(&provider_id, &target_names, terminal_source) {
             Ok(prepared) => prepared,
             Err(message) => {
@@ -222,6 +437,10 @@ impl AgentController {
             let state = &mut self.runtime.get_mut().foreground;
             state.panel_view = ChatPanelView::Conversation;
             state.active_at_targets = target_names.clone();
+            state.context_preview = None;
+            state.include_latest = false;
+            state.include_output = false;
+            state.manual = None;
             std::mem::take(&mut state.pending_attachments)
         };
         let text = if prompt.is_empty() && has_pending_attachments {
@@ -386,9 +605,9 @@ impl AgentController {
                 Some(Ok(sink)) => Arc::new(sink),
                 Some(Err(error)) => {
                     log::warn!("chat history unavailable for agent session: {error:?}");
-                    Arc::new(NullSink)
+                    Arc::new(UnavailableSink)
                 }
-                None => Arc::new(NullSink),
+                None => Arc::new(UnavailableSink),
             };
             let config = AgentSessionConfig {
                 session_id: session_id.to_string(),
@@ -472,7 +691,7 @@ impl AgentController {
         if events.iter().any(|event| {
             matches!(event, AgentEvent::ItemStarted { name: Some(name), .. } if name == "terminal_read")
         }) {
-            let snapshot = self.capture_terminal_snapshot(cx);
+            let snapshot = self.runtime.borrow().session(session_id).and_then(|s|s.active_exec_context.as_ref()).and_then(|bound|self.capture_terminal_snapshot(bound,cx));
             if let Some(state) = self.runtime.borrow().session(session_id) {
                 state.terminal_context.set(snapshot);
             }
@@ -1049,6 +1268,7 @@ impl AgentController {
         let web_search = self.settings().web_search.enabled;
         let mentions = self.resolve_session_agent_mentions(target_names);
         if mentions.pty_busy {
+            retire_session_agent_pty_leases(&mentions.leases);
             return Err(i18n::string(
                 "workspace.panel.agent.messages.pty_terminal_busy",
             ));
@@ -1115,7 +1335,8 @@ impl AgentController {
             aux_channels.remove(&marker);
         }
         let channel = channel.with_aux_channels(aux_channels);
-        let runtime = ChannelToolRuntime::new(Some(channel), default_target, terminal);
+        let runtime = ChannelToolRuntime::new(Some(channel), default_target, terminal)
+            .with_binding(format!("{context:?}"));
         let targets = runtime.target_infos();
         Ok(PreparedTurn {
             model,
@@ -1127,18 +1348,33 @@ impl AgentController {
         })
     }
 
-    fn capture_terminal_snapshot(&self, cx: &App) -> Option<TerminalSnapshot> {
-        let target = self.session_terminal.active_target()?;
+    pub(in crate::ui) fn capture_terminal_snapshot(
+        &self,
+        bound: &SessionAgentExecutionContext,
+        cx: &App,
+    ) -> Option<TerminalSnapshot> {
+        let target = self.session_terminal.target(bound.terminal_tab_id?)?;
+        if target.profile_id != bound.profile_id || !target.command_available {
+            return None;
+        }
+        let latest = self.session_terminal.latest_command(target.tab_id, cx);
+        let name = if bound.exec_mode.is_pty() {
+            target.title.clone()
+        } else {
+            self.profile_for_execution_context(bound)?.name
+        };
         let (tail, selection) =
             self.session_terminal
                 .text_snapshot(target.tab_id, TERMINAL_CACHE_LINES, cx)?;
         Some(TerminalSnapshot {
-            target: target.title.clone(),
+            target: name,
             title: target.title,
             selection,
             tail,
-            cwd: None,
-            busy: false,
+            cwd: latest.as_ref().and_then(|c| c.cwd.clone()),
+            busy: latest.is_some_and(|c| {
+                matches!(c.status, miaominal_terminal::CommandBlockStatus::Running)
+            }),
         })
     }
 
@@ -1448,6 +1684,15 @@ mod tests {
             .unwrap();
         assert_eq!(read.text, "c\nd");
         assert!(read.truncated);
+        assert!(context.snapshot(Some("other"), 3).is_none());
+        assert!(
+            context
+                .read(TerminalReadRequest {
+                    target: Some("other".into()),
+                    lines: 1
+                })
+                .is_none()
+        );
         let snapshot = context.snapshot(None, 3).unwrap();
         assert_eq!(snapshot.tail, "b\nc\nd");
         assert_eq!(snapshot.selection.as_deref(), Some("err"));

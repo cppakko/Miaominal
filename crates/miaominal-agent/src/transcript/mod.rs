@@ -72,6 +72,9 @@ pub struct TurnMetadata {
     pub completion: String,
     pub response_ms: u64,
     pub targets: Vec<String>,
+    pub scope: Vec<String>,
+    /// Manual observations are encrypted notices excluded from wire history.
+    pub manual_parent: Option<String>,
     pub tool: Option<ToolExecution>,
     pub truncated: bool,
 }

@@ -39,6 +39,7 @@ const JOB_CHUNK_BYTES: u64 = 64 * 1024;
 #[derive(Clone)]
 pub struct ChannelToolRuntime {
     inner: Arc<Inner>,
+    binding: Option<String>,
 }
 
 struct Inner {
@@ -57,6 +58,7 @@ impl ChannelToolRuntime {
         terminal: Option<Arc<dyn TerminalContextSource>>,
     ) -> Self {
         Self {
+            binding: None,
             inner: Arc::new(Inner {
                 channel,
                 default_target: default_target.into().trim_start_matches('@').to_string(),
@@ -64,6 +66,11 @@ impl ChannelToolRuntime {
                 jobs: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    pub fn with_binding(mut self, binding: String) -> Self {
+        self.binding = Some(binding);
+        self
     }
 
     /// Basic facts for `<environment>` from the configured channels.
@@ -237,6 +244,7 @@ impl ToolRuntime for ChannelToolRuntime {
                     (
                         t.name,
                         t.is_default,
+                        channel.profile_port(),
                         channel.profile_id(),
                         t.host,
                         t.user,
@@ -246,6 +254,7 @@ impl ToolRuntime for ChannelToolRuntime {
             })
             .collect::<Vec<_>>();
         keys.sort();
+        keys.extend(self.binding.iter().cloned());
         keys
     }
     fn specs(&self, options: &ToolSetOptions) -> Vec<ToolSpec> {

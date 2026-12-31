@@ -449,6 +449,32 @@ impl SessionAgentState {
                 ];
             }
             ItemKind::Notice { level, text } => {
+                if let Some(parent) = trace.meta.manual_parent.as_ref() {
+                    if let Some(i) = self.item_messages.get(parent).copied() {
+                        if let Ok(data) = serde_json::from_str::<serde_json::Value>(&text) {
+                            let record = trace.meta.tool.unwrap_or_default();
+                            let label = if data["status"]["kind"] == "ok" {
+                                i18n::string("agent.flow.manual")
+                            } else {
+                                i18n::string("agent.flow.manual_fail")
+                            };
+                            let result = format!(
+                                "{} · @{} · {}ms\n$ {}\n{}",
+                                label,
+                                record.target,
+                                record.duration_ms,
+                                data["command"].as_str().unwrap_or(""),
+                                data["result"].as_str().unwrap_or("")
+                            );
+                            self.results
+                                .entry(parent.clone())
+                                .or_default()
+                                .push(std::sync::Arc::new(result));
+                            return vec![MessageChange::Updated(i)];
+                        }
+                    }
+                    return Vec::new();
+                }
                 let message = match level {
                     NoticeLevel::Error | NoticeLevel::Warning => SessionAgentMessage::error(text),
                     NoticeLevel::Info | NoticeLevel::Legacy => {

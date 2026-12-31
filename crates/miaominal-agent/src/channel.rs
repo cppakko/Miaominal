@@ -1040,6 +1040,10 @@ impl AgentExecChannel {
         }
     }
 
+    pub fn profile_port(&self) -> u16 {
+        self.profile.port
+    }
+
     pub fn profile_id(&self) -> &str {
         &self.profile.id
     }

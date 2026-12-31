@@ -38,6 +38,7 @@ enum Reply {
 }
 
 enum Work {
+    Manual(super::ManualCommand),
     Submit {
         text: String,
         attachments: Vec<miaominal_core::chat_attachment::ChatAttachment>,
@@ -144,6 +145,9 @@ pub fn spawn_session(
                         context,
                     });
                 }
+                AgentCommand::RunManual(request) => {
+                    let _ = work_tx.send(Work::Manual(request));
+                }
                 AgentCommand::Compact => {
                     let _ = work_tx.send(Work::Compact);
                 }
@@ -205,6 +209,7 @@ pub fn spawn_session(
                 } => {
                     worker.run_turn(text, attachments, targets, context).await;
                 }
+                Work::Manual(request) => worker.run_manual(request).await,
                 Work::Compact => worker.manual_compact().await,
             }
         }
@@ -463,6 +468,93 @@ without attempting or simulating tool calls.</tools>",
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clear();
+    }
+
+    /// A manual command is never projected as a model call, including after
+    /// reopening history or compacting a conversation.
+    async fn run_manual(&mut self, request: super::ManualCommand) {
+        self.apply_pending_patch();
+        let cancel = self.begin_turn();
+        let Some(parent) = self.items.iter().find(|i| i.id == request.parent) else {
+            self.end_turn();
+            self.emit(AgentEvent::TurnFinished {
+                turn_id: new_id(),
+                reason: TurnEndReason::Failed,
+            });
+            return;
+        };
+        let turn_id = parent.turn_id.clone();
+        let parent_meta = parent.meta.clone().unwrap_or_default();
+        let permitted = matches!(parent.kind, ItemKind::AssistantText { .. })
+            && !parent_meta.truncated
+            && !parent_meta.scope.is_empty()
+            && parent_meta.scope == self.tools.scope();
+        let mut args = serde_json::json!({"command":request.command});
+        if let Some(cwd) = &request.cwd {
+            args["cwd"] = Value::String(cwd.clone());
+        }
+        let call = ToolInvocation {
+            call_id: new_id(),
+            name: "shell".into(),
+            arguments: args,
+        };
+        let start = std::time::Instant::now();
+        let mut record = ToolExecution::default();
+        let outcome = async {
+            if !permitted {
+                return ToolOutcome::failed(
+                    "Execution target changed. Select the original connection.",
+                );
+            }
+            let a = match self.tools.assess(&call).await {
+                Ok(a) => a,
+                Err(e) => return ToolOutcome::failed(e),
+            };
+            self.refresh_permissions();
+            record.target = a.target;
+            record.mutation = a.risk > AgentRiskLevel::L0ReadOnly;
+            if a.risk > request.confirmed_risk
+                || matches!(
+                    self.config.approval.verdict(a.risk, &a.reason),
+                    Verdict::Deny { .. }
+                )
+            {
+                return denied(false, Some(a.reason));
+            }
+            if cancel.is_cancelled_runtime() {
+                return ToolOutcome::cancelled();
+            }
+            self.status(SessionStatus::RunningTools);
+            let (tx, _) = mpsc::unbounded_channel();
+            self.tools.execute(call, cancel.clone(), tx).await
+        }
+        .await
+        .masked();
+        record.duration_ms = start.elapsed().as_millis() as u64;
+        let reason = if cancel.is_cancelled_runtime() {
+            TurnEndReason::Interrupted
+        } else if outcome.status.is_error() {
+            TurnEndReason::Failed
+        } else {
+            TurnEndReason::Completed
+        };
+        let summary = serde_json::json!({"command":crate::toolkit::shape::redact_external(&request.command),"cwd":request.cwd,"status":outcome.status,"result":outcome.model_text,"display":outcome.display});
+        let mut item = Item::new(
+            &turn_id,
+            ItemKind::Notice {
+                level: NoticeLevel::Info,
+                text: summary.to_string(),
+            },
+        );
+        item.meta = Some(TurnMetadata {
+            manual_parent: Some(request.parent),
+            tool: Some(record),
+            ..Default::default()
+        });
+        self.commit(vec![item]);
+        self.end_turn();
+        self.status(SessionStatus::Idle);
+        self.emit(AgentEvent::TurnFinished { turn_id, reason });
     }
 
     pub(super) async fn run_turn(
@@ -727,6 +819,7 @@ without attempting or simulating tool calls.</tools>",
         let completion_id = new_id();
         self.metadata = TurnMetadata {
             model: self.model.snapshot(),
+            scope: self.tools.scope(),
             completion: completion_id.clone(),
             targets: self.config.targets.iter().map(|t| t.name.clone()).collect(),
             ..Default::default()

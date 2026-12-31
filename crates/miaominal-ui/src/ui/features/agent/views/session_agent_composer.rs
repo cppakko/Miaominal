@@ -344,6 +344,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let exec_mode_is_pty = state.exec_mode.is_pty();
     let target_candidates = agent_controller.target_candidates();
     let image_text_fallback = has_pending_images && !vision;
+    let host = agent_controller
+        .capture_execution_context()
+        .and_then(|b| agent_controller.profile_for_execution_context(&b))
+        .map(|p| p.name);
     let model_agent = agent.clone();
     let badges = crate::ui::components::ContentMotion::badges(
         "session-agent-badges",
@@ -381,6 +385,22 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
             v_flex()
                 .w_full()
                 .gap_2()
+                .when_some(state.manual.clone(),|el,m|{
+                    let yes=agent.clone();let no=agent.clone();
+                    el.child(v_flex().gap_1().p_2().rounded(px(12.)).bg(rgb(roles.surface_container_high))
+                    .child(i18n::string("agent.flow.review"))
+                    .child(div().id("manual-review").max_h(px(165.)).overflow_y_scroll().text_size(miaominal_settings::scaled_font_size(12.)).child(format!("{} · {}\\n{:?} · {}\\n$ {}",m.target,m.cwd.unwrap_or_else(||i18n::string("agent.flow.default_dir")),m.risk,m.reason,m.command)))
+                    .child(h_flex().gap_2().child(Button::new("manual-cancel").ghost().small().label(i18n::string("agent.flow.cancel")).on_click(move|_,_,cx|no.update(cx,|c,cx|c.decide_manual(false,cx))))
+                    .child(Button::new("manual-run").ghost().small().label(i18n::string("agent.flow.run")).on_click(move|_,_,cx|yes.update(cx,|c,cx|c.decide_manual(true,cx))))))
+                })
+                .when_some(state.context_preview.clone(),|el,text|{
+                    let mut buttons=h_flex().flex_wrap().gap_1();
+                    for (i,key,active) in [(1,if state.omit_terminal{"agent.flow.include"}else{"agent.flow.exclude"},state.omit_terminal),(2,"agent.flow.recent_command",state.include_latest),(3,"agent.flow.include_output",state.include_output)]{
+                        let ctrl=agent.clone();
+                        buttons=buttons.child(div().id(("agent-context",i)).rounded(px(8.)).px_2().py_1().cursor_pointer().when(active,|d|d.bg(rgb(roles.secondary_container))).child(i18n::string(key)).on_click(move|_,_,cx|ctrl.update(cx,|c,cx|c.preview_context(i,cx))));
+                    }
+                    el.child(v_flex().rounded(px(12.)).p_2().gap_1().text_size(miaominal_settings::scaled_font_size(12.)).bg(rgb(roles.surface_container_high)).child(buttons).child(div().id("agent-context-preview").max_h(px(115.)).overflow_y_scroll().child(text)))
+                })
                 .when(agent_controller.model_picker,|el|el.child(render_model_picker(agent_controller,agent.clone(),selection.clone(),settings.clone(),&preferences,cx)))
                 .when(chat_only || !has_provider,|el|el.child(div().px_2().text_color(rgb(text_muted)).text_size(miaominal_settings::scaled_font_size(12.)).child(i18n::string(if chat_only{"agent.flow.chat_only"}else if selection.is_some(){"workspace.panel.agent.provider_missing"}else{"workspace.panel.agent.no_provider_configured"}))))
                 .when_some(at_mention_query, |this, query| {
@@ -407,6 +427,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                 .relative()
                                 .overflow_hidden()
                                 .id("session-agent-prompt-input-menu")
+                                .when_some(host,|e,name|{
+                                    let owner=agent.clone();
+                                    e.child(div().id("agent-terminal-host").max_w_full().text_ellipsis().cursor_pointer().text_size(miaominal_settings::scaled_font_size(12.)).text_color(rgb(text_muted)).child(format!(">_  {} · {}",name,i18n::string(if state.omit_terminal{"agent.flow.exclude"}else{"agent.flow.context"}))).on_click(move|_,_,cx|owner.update(cx,|c,cx|c.preview_context(0,cx))))
+                                })
                                 .child(badges)
                                 .when(image_text_fallback, |this| {
                                     this.child(

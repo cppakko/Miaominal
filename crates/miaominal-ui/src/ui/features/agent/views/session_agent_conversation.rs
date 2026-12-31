@@ -245,6 +245,34 @@ impl TurnProjection {
         )
     }
 }
+fn closed_shell_block(source: &str, code: &str) -> bool {
+    if code.trim().is_empty() || code.contains('\0') {
+        return false;
+    }
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
+        let Some(tag) = line.trim().strip_prefix("```") else {
+            continue;
+        };
+        let shell = matches!(
+            tag.trim().to_ascii_lowercase().as_str(),
+            "sh" | "shell" | "bash" | "zsh" | "fish" | "powershell" | "pwsh" | "cmd"
+        );
+        let mut body = String::new();
+        for line in lines.by_ref() {
+            if line.trim() == "```" {
+                if shell && body.trim_end() == code.trim_end() {
+                    return true;
+                }
+                break;
+            }
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    false
+}
+
 const SESSION_AGENT_MESSAGE_ENTER_OFFSET: f32 = 8.0;
 
 fn reveal_message_body(frame: DisclosureFrame, expanded: bool, body: AnyElement) -> AnyElement {
@@ -456,6 +484,13 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
             );
             let header = projection.header(&message, entity.clone(), index);
             let hidden = projection.hidden;
+            let results = agent
+                .session_agent()
+                .results
+                .get(&message.trace.id)
+                .cloned()
+                .unwrap_or_default();
+            let result_ctrl = entity.clone();
             v_flex()
                 .id(("session-agent-message-row", message_view.entity_id()))
                 .role(Role::Group)
@@ -464,6 +499,42 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 .track_focus(&row_focus_handle)
                 .when_some(header, |el, h| el.child(h))
                 .when(!hidden, |el| el.child(rendered))
+                .children(results.into_iter().enumerate().map(move |(i, data)| {
+                    let ctrl = result_ctrl.clone();
+                    let r = miaominal_settings::current_theme().material.roles;
+                    v_flex()
+                        .p_2()
+                        .gap_1()
+                        .rounded(px(12.))
+                        .bg(rgb(r.surface_container_high))
+                        .text_size(miaominal_settings::scaled_font_size(12.))
+                        .child(
+                            div()
+                                .id(("manual-result", i))
+                                .max_h(px(146.))
+                                .overflow_y_scroll()
+                                .child(data.as_ref().clone()),
+                        )
+                        .child(
+                            Button::new(("analyze", i))
+                                .ghost()
+                                .small()
+                                .label(i18n::string("agent.flow.analyze"))
+                                .on_click(move |_, window, cx| {
+                                    ctrl.update(cx, |c, cx| {
+                                        c.set_draft(
+                                            format!(
+                                                "{}\n{}",
+                                                i18n::string("agent.flow.analyze_prompt"),
+                                                data
+                                            ),
+                                            window,
+                                            cx,
+                                        )
+                                    })
+                                }),
+                        )
+                }))
                 .into_any_element()
         }),
     )
@@ -502,6 +573,12 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
     let on_surface_variant = roles.on_surface_variant;
     let selectable = session_agent_text_selectable(terminal_originated_selection_drag_active);
 
+    let can_run = message.role == SessionAgentMessageRole::Assistant
+        && message.trace.committed
+        && !message.trace.notice
+        && !message.trace.meta.truncated
+        && message.trace.meta.targets.len() == 1;
+    let parent = message.trace.id.clone();
     let text_view = if let Some(state) = markdown_state {
         TextView::new(&state)
     } else {
@@ -525,9 +602,32 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                             .bg(rgb(roles.surface_container_lowest)),
                     ),
                 )
-                .code_block_actions(move |code_block, _window, _cx| {
+                .code_block_actions(move |code_block, _window, cx| {
                     let code = code_block.code();
                     let language = code_block.lang().unwrap_or_else(|| "text".into());
+                    let runnable = can_run
+                        && matches!(
+                            language.to_ascii_lowercase().as_str(),
+                            "sh" | "shell"
+                                | "bash"
+                                | "zsh"
+                                | "fish"
+                                | "powershell"
+                                | "pwsh"
+                                | "cmd"
+                        )
+                        && {
+                            let state = entity.read(cx).session_agent();
+                            !state.is_busy()
+                                && state
+                                    .item_messages
+                                    .get(&parent)
+                                    .and_then(|i| state.messages.get(*i))
+                                    .is_some_and(|row| closed_shell_block(&row.content, &code))
+                        };
+                    let action = entity.clone();
+                    let parent = parent.clone();
+                    let command = code.to_string();
                     // One-line commands can be typed into the terminal for the
                     // user to review and run (Enter is never pressed).
                     let insert = crate::ui::features::agent::controller::insertable_command(&code)
@@ -562,6 +662,20 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                                 .child(language.to_string()),
                         )
                         .when_some(insert, |row, insert| row.child(insert))
+                        .when(runnable, |row| {
+                            row.child(
+                                Button::new("agent-code-run")
+                                    .ghost()
+                                    .small()
+                                    .compact()
+                                    .label(i18n::string("agent.flow.run"))
+                                    .on_click(move |_, _, cx| {
+                                        action.update(cx, |c, cx| {
+                                            c.review_manual(parent.clone(), command.clone(), cx)
+                                        })
+                                    }),
+                            )
+                        })
                         .child(
                             gpui_kit::component::clipboard::Clipboard::new("copy")
                                 .value(code.clone()),
@@ -1893,6 +2007,13 @@ mod tests {
             assert_eq!(TurnProjection::new(&state, i, false).first, i % 3 != 1);
         }
         assert!(!TurnProjection::new(&state, 3000, false).first);
+    }
+
+    #[test]
+    fn only_complete_shell_fences_can_be_run() {
+        assert!(closed_shell_block("```bash\npwd\n```", "pwd"));
+        assert!(!closed_shell_block("```sh\npwd", "pwd"));
+        assert!(!closed_shell_block("```txt\npwd\n```", "pwd"));
     }
 
     struct DisclosureFixture {

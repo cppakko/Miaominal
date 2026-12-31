@@ -109,6 +109,9 @@ struct FakeTools {
 }
 
 impl ToolRuntime for FakeTools {
+    fn scope(&self) -> Vec<String> {
+        vec!["fixture".into()]
+    }
     fn specs(&self, options: &ToolSetOptions) -> Vec<ToolSpec> {
         tool_specs(options)
     }
@@ -668,4 +671,35 @@ async fn approval_cannot_override_new_read_only_policy() {
         results(&items)[0].0,
         ToolResultStatus::Denied { .. }
     ));
+}
+
+#[tokio::test]
+async fn manual_result_is_not_a_model_call_or_model_context() {
+    use crate::transcript::{ProjectionBudget, project};
+    let mut h = start(
+        vec![Ok(text("Try pwd"))],
+        ApprovalMode::Standard,
+        FakeTools::default(),
+    );
+    h.handle.send(submit("check"));
+    let (items, _) = h.finish().await;
+    h.handle.send(AgentCommand::RunManual(ManualCommand {
+        parent: items[1].id.clone(),
+        command: "pwd".into(),
+        cwd: None,
+        confirmed_risk: crate::policy::AgentRiskLevel::L0ReadOnly,
+    }));
+    let (results, reason) = h.finish().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(results.len(), 1);
+    assert!(matches!(results[0].kind, ItemKind::Notice { .. }));
+    assert!(
+        project(
+            &results,
+            &h.model.capabilities(),
+            ProjectionBudget::default()
+        )
+        .is_empty()
+    );
+    assert_eq!(*h.tools.executed.lock().unwrap(), vec!["pwd".to_string()]);
 }

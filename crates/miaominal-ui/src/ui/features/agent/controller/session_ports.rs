@@ -89,13 +89,18 @@ impl AgentController {
         &self,
         context: &SessionAgentExecutionContext,
     ) -> Option<SessionProfile> {
-        context
-            .terminal_tab_id
-            .and_then(|tab_id| {
+        match context.terminal_tab_id {
+            Some(tab) => {
+                let t = self.session_terminal.target(tab)?;
+                if t.profile_id != context.profile_id || !t.command_available {
+                    return None;
+                }
                 self.session_query
-                    .resolved_profile_for_session(tab_id, &self.catalog_query)
-            })
-            .or_else(|| self.catalog_query.profile(&context.profile_id))
+                    .resolved_profile_for_session(tab, &self.catalog_query)
+                    .filter(|p| p.id == context.profile_id)
+            }
+            None => self.catalog_query.profile(&context.profile_id),
+        }
     }
 
     pub(in crate::ui) fn terminal_target_marker_for_execution_context(

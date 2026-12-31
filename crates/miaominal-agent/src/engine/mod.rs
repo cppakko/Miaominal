@@ -93,7 +93,15 @@ pub struct AgentConfigPatch {
     pub terminal_available: Option<bool>,
 }
 
+pub struct ManualCommand {
+    pub parent: String,
+    pub command: String,
+    pub cwd: Option<String>,
+    pub confirmed_risk: crate::policy::AgentRiskLevel,
+}
+
 pub enum AgentCommand {
+    RunManual(ManualCommand),
     Submit {
         text: String,
         attachments: Vec<ChatAttachment>,

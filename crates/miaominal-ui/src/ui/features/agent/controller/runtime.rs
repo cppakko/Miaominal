@@ -272,6 +272,12 @@ pub(in crate::ui) struct SessionAgentExecutionContext {
 
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
+    pub manual: Option<super::actions::ManualReview>,
+    pub results: HashMap<String, Vec<Arc<String>>>,
+    pub context_preview: Option<String>,
+    pub omit_terminal: bool,
+    pub include_output: bool,
+    pub include_latest: bool,
     pub draft: String,
     pub unread: bool,
     pub current_trace: Trace,
