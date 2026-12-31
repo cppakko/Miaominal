@@ -39,7 +39,18 @@ impl AgentController {
             return;
         }
         let mut push = |kind| {
-            state.apply_committed_item(Item::new("turn", kind), false);
+            let mut item = Item::new("turn", kind);
+            item.meta = Some(TurnMetadata {
+                model: Some(ModelSnapshot {
+                    requested: "gpt-5.4".into(),
+                    display_name: "GPT-5.4".into(),
+                    provider: "OpenAI".into(),
+                    ..Default::default()
+                }),
+                targets: vec!["Cloud API".into()],
+                ..Default::default()
+            });
+            state.apply_committed_item(item, false);
         };
         push(ItemKind::UserMessage {
             text: "部署后一直报 502，帮我看看原因。".into(),

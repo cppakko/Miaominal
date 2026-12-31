@@ -211,6 +211,7 @@ impl SessionAgentMessageView {
     /// while conversation search is active.
     pub(in crate::ui) fn render_snapshot(&self, include_content: bool) -> SessionAgentMessage {
         SessionAgentMessage {
+            trace: self.message.trace.clone(),
             role: self.message.role,
             content: if include_content {
                 self.message.content.clone()

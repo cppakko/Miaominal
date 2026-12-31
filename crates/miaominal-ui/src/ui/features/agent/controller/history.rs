@@ -368,6 +368,11 @@ impl AgentController {
             state.session_id = None;
             state.selection = miaominal_settings::current_settings().last_model_selection;
             state.messages.clear();
+            state.current_trace = Trace::default();
+            state.folds.clear();
+            state.details.clear();
+            state.usage.clear();
+            state.unsaved = 0;
             state.conversation_view = None;
             state.conversation_view_observation = None;
             state.conversation_viewport = None;

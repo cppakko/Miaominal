@@ -3000,3 +3000,13 @@ conflict = "This host changed elsewhere. Reopen it to review the latest values."
 projection = "Could not update the managed OpenSSH configuration."
 key_cleanup = "Key removed. Some host references could not be updated. Review the affected hosts."
 credential_pending = "Wait for the saved credential to load or enter a replacement."
+
+[agent.flow]
+timeout = "Timed out"
+cancelled = "Cancelled"
+steps = "{count} actions"
+unsaved = "Unsaved history · retry pending"
+model = "Model"
+tokens = "In {input} · Out {output} · Cached {cached}"
+unverified = "Unverified"
+more = "Show all"

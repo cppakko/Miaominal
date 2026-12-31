@@ -47,5 +47,5 @@ use controller::*;
 pub(in crate::ui) use controller::{AgentController, AgentControllerArgs, PromptHistoryDirection};
 mod conversation_view;
 mod views;
-const AGENT_PANEL_DEFAULT_WIDTH: f32 = 356.0;
+const AGENT_PANEL_DEFAULT_WIDTH: f32 = 400.0;
 pub(in crate::ui) use views::session_agent_panel::clamp_session_agent_panel_width;

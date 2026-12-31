@@ -522,6 +522,7 @@ impl AgentController {
         let next_entity = entity.clone();
         let prev_entity = entity.clone();
 
+        let unsaved = self.session_agent().unsaved;
         div()
             .id("session-agent-panel-content")
             .size_full()
@@ -539,6 +540,7 @@ impl AgentController {
                             .pl(gpui_kit::rems(SESSION_AGENT_CONTENT_INSET_REMS))
                             .pt_2()
                             .gap_3()
+                            .when(unsaved>0,|el|el.child(div().text_color(rgb(miaominal_settings::current_theme().material.roles.error)).child(i18n::string("agent.flow.unsaved"))))
                             // Search overlay bar
                             .when_some(search_visibility, {
                                 let search_input = search_input_entity.clone();

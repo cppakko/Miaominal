@@ -3001,3 +3001,13 @@ conflict = "该主机已在其他地方修改，请重新打开并检查最新�
 projection = "未能更新托管的 OpenSSH 配置。"
 key_cleanup = "密钥已删除，部分主机引用未能更新，请检查相关主机。"
 credential_pending = "请等待已保存的凭据载入，或输入新凭据。"
+
+[agent.flow]
+timeout = "已超时"
+cancelled = "已取消"
+steps = "{count} 项操作"
+unsaved = "会话尚未保存，将按顺序重试"
+model = "模型"
+tokens = "输入 {input} · 输出 {output} · 缓存 {cached}"
+unverified = "尚未验证"
+more = "展开全部"

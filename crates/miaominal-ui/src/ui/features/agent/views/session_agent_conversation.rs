@@ -12,6 +12,239 @@ use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::{AnimationExt as _, Role};
 
+#[derive(Default)]
+struct TurnProjection {
+    first: bool,
+    hidden: bool,
+    count: usize,
+    ms: u64,
+    fold: Option<bool>,
+    details: Option<String>,
+    unverified: bool,
+}
+impl TurnProjection {
+    fn new(state: &SessionAgentState, i: usize, search: bool) -> Self {
+        let mut p = Self::default();
+        let Some(m) = state.messages.get(i) else {
+            return p;
+        };
+        if m.role == SessionAgentMessageRole::User || m.trace.notice || m.trace.turn.is_empty() {
+            return p;
+        }
+        let model = m.trace.meta.model.as_ref();
+        let same = |row: &SessionAgentMessage| {
+            row.trace.turn == m.trace.turn
+                && !row.trace.notice
+                && row.role != SessionAgentMessageRole::User
+                && row.trace.meta.model.as_ref() == model
+        };
+        let begin = state.messages[..i]
+            .iter()
+            .rev()
+            .take_while(|r| same(r))
+            .count();
+        p.first = begin == 0;
+        let key = &m.trace.turn;
+        p.fold = state.folds.get(key).copied();
+        let rows = &state.messages[i - begin..];
+        let mut position = 0;
+        let mut latest_plan = None;
+        let mut seen = std::collections::HashSet::new();
+        let mut tokens = [0u64; 3];
+        let mut elapsed = 0;
+        let mut plan = false;
+        for (j, row) in rows.iter().take_while(|r| same(r)).enumerate() {
+            let t = &row.trace;
+            if seen.insert(&t.meta.completion) {
+                elapsed += t.meta.response_ms;
+                if let Some(usage) = state.usage.get(&t.meta.completion) {
+                    tokens[0] += usage.input_tokens;
+                    tokens[1] += usage.output_tokens;
+                    tokens[2] += usage.cached_input_tokens;
+                }
+            }
+            if let Some(tool) = &row.tool_call {
+                if tool.name == "update_plan" && tool.status == SessionAgentToolStatus::Completed {
+                    if latest_plan.is_some() {
+                        p.count -= 1;
+                    }
+                    latest_plan = Some(j);
+                    if j == begin {
+                        plan = true;
+                    }
+                }
+                p.count += 1;
+                if j == begin {
+                    position = p.count
+                }
+                if let Some(exec) = &t.meta.tool {
+                    p.ms += exec.duration_ms;
+                    p.unverified |=
+                        exec.mutation && tool.status == SessionAgentToolStatus::Completed;
+                } else if let Some(miaominal_agent::transcript::ToolDisplay::Shell {
+                    duration_ms,
+                    ..
+                }) = t.display.as_deref()
+                {
+                    p.ms += duration_ms;
+                }
+            }
+        }
+        if !search
+            && let Some(tool) = &m.tool_call
+            && tool.status == SessionAgentToolStatus::Completed
+        {
+            p.hidden = if plan {
+                latest_plan != Some(begin)
+            } else {
+                p.fold.map_or(
+                    p.count > 4 && position > 1 && position + 2 < p.count,
+                    |open| !open,
+                )
+            };
+        }
+        if p.first && state.details.contains(key) {
+            let detail = model
+                .map(|s| {
+                    format!(
+                        "{} · {}{}\n{}",
+                        s.provider,
+                        s.requested,
+                        s.effort
+                            .as_ref()
+                            .map(|e| format!(" · {e}"))
+                            .unwrap_or_default(),
+                        s.response.as_deref().unwrap_or("")
+                    )
+                })
+                .unwrap_or_default();
+            p.details = Some(format!(
+                "{}  ·  {}\n{}  ·  {}",
+                i18n::string("agent.flow.model"),
+                detail.trim(),
+                i18n::string_args(
+                    "agent.flow.tokens",
+                    &[
+                        ("input", &tokens[0].to_string()),
+                        ("output", &tokens[1].to_string()),
+                        ("cached", &tokens[2].to_string())
+                    ]
+                ),
+                format_duration_ms(elapsed as u128)
+            ));
+        }
+        p
+    }
+    fn header(
+        &self,
+        m: &SessionAgentMessage,
+        agent: Entity<AgentController>,
+        index: usize,
+    ) -> Option<AnyElement> {
+        if !self.first {
+            return None;
+        }
+        let r = miaominal_settings::current_theme().material.roles;
+        let name = m
+            .trace
+            .meta
+            .model
+            .as_ref()
+            .map(|s| s.label())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| i18n::string("workspace.panel.agent.assistant"));
+        let time = format_local_timestamp(Some(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(m.trace.at.max(0) as u64),
+        ));
+        let key = m.trace.turn.clone();
+        let key2 = key.clone();
+        let ctrl = agent.clone();
+        let open = self.fold.unwrap_or(self.count <= 4);
+        let mut stats =
+            i18n::string_args("agent.flow.steps", &[("count", &self.count.to_string())]);
+        if self.fold.is_none() && self.count > 4 {
+            stats.push_str(&format!(" · {}", i18n::string("agent.flow.more")))
+        } else if self.ms > 0 {
+            stats.push_str(&format!(" · {}", format_duration_ms(self.ms as u128)))
+        }
+        Some(
+            v_flex()
+                .w_full()
+                .px_1()
+                .pt_2()
+                .pb_1()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .text_color(rgb(r.on_surface_variant))
+                        .text_size(miaominal_settings::scaled_font_size(11.))
+                        .child(
+                            div()
+                                .id(("agent-model", index))
+                                .min_w_0()
+                                .text_ellipsis()
+                                .text_size(miaominal_settings::scaled_font_size(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(r.on_surface))
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    ctrl.update(cx, |c, cx| {
+                                        c.toggle_trace(key.clone(), true, false, cx)
+                                    })
+                                })
+                                .child(name),
+                        )
+                        .child(time.get(11..16).unwrap_or("").to_string())
+                        .child(div().flex_1())
+                        .when(self.count > 0, |el| {
+                            el.child(
+                                h_flex()
+                                    .id(("agent-fold", index))
+                                    .gap_1()
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        agent.update(cx, |c, cx| {
+                                            c.toggle_trace(key2.clone(), false, !open, cx)
+                                        })
+                                    })
+                                    .child(stats)
+                                    .child(
+                                        Icon::from(if open {
+                                            AppIcon::ChevronDown
+                                        } else {
+                                            AppIcon::Next
+                                        })
+                                        .size(px(13.)),
+                                    ),
+                            )
+                        }),
+                )
+                .when_some(self.details.clone(), |el, details| {
+                    el.child(
+                        div()
+                            .bg(rgb(r.surface_container_high))
+                            .p_2()
+                            .rounded(px(12.))
+                            .text_size(miaominal_settings::scaled_font_size(12.))
+                            .child(details),
+                    )
+                })
+                .when(self.unverified, |el| {
+                    el.child(
+                        div()
+                            .text_color(rgb(r.tertiary))
+                            .text_size(miaominal_settings::scaled_font_size(12.))
+                            .child(i18n::string("agent.flow.unverified")),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+}
 const SESSION_AGENT_MESSAGE_ENTER_OFFSET: f32 = 8.0;
 
 fn reveal_message_body(frame: DisclosureFrame, expanded: bool, body: AnyElement) -> AnyElement {
@@ -174,6 +407,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                     message.motion.enter_key = view.active_enter_motion_key();
                     (message, view.estimated_tokens(), view.elapsed_thinking_ms())
                 });
+            let projection = TurnProjection::new(&agent.session_agent(), index, search_active);
             let rendered = render_session_agent_message(
                 agent,
                 message_column_width,
@@ -191,13 +425,16 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 &search_match_set,
                 current_match_block,
             );
-            div()
+            let header = projection.header(&message, entity.clone(), index);
+            let hidden = projection.hidden;
+            v_flex()
                 .id(("session-agent-message-row", message_view.entity_id()))
                 .role(Role::Group)
                 .w_full()
-                .pb_2()
+                .when(!hidden, |el| el.pb_1())
                 .track_focus(&row_focus_handle)
-                .child(rendered)
+                .when_some(header, |el, h| el.child(h))
+                .when(!hidden, |el| el.child(rendered))
                 .into_any_element()
         }),
     )
@@ -250,6 +487,14 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
         .overflow_x_hidden()
         .child(
             text_view
+                .style(
+                    gpui_kit::component::text::TextViewStyle::default().code_block(
+                        gpui_kit::StyleRefinement::default()
+                            .border_0()
+                            .rounded(px(12.))
+                            .bg(rgb(roles.surface_container_lowest)),
+                    ),
+                )
                 .code_block_actions(move |code_block, _window, _cx| {
                     let code = code_block.code();
                     let language = code_block.lang().unwrap_or_else(|| "text".into());
@@ -312,6 +557,7 @@ fn render_session_agent_markdown_block(
         terminal_originated_selection_drag_active,
         id,
         &SessionAgentMessage {
+            trace: message.trace.clone(),
             role: message.role,
             content: block,
             tool_call: None,
@@ -361,11 +607,11 @@ fn render_session_agent_search_block(
         .min_w_0()
         .flex_shrink_0()
         .when(is_match, |this| {
-            this.border_l_2()
-                .border_color(rgb(if is_current {
-                    roles.primary
-                } else {
+            this.rounded(px(6.))
+                .bg(rgb(if is_current {
                     roles.primary_container
+                } else {
+                    roles.surface_container_high
                 }))
                 .pl_1()
         })
@@ -618,13 +864,34 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
             .when(is_user, |this| this.justify_end())
             .child(
                 v_flex()
-                    .w_full()
-                    .max_w(px(
-                        message_column_width.min(SESSION_AGENT_USER_BUBBLE_MAX_WIDTH)
+                    .mt_2()
+                    .mb_2()
+                    .w(px(
+                        if is_user && message.attachments.is_empty() && !search_active {
+                            let units = message_view
+                                .read(cx)
+                                .content()
+                                .lines()
+                                .map(|line| {
+                                    line.chars()
+                                        .map(|ch| if ch.is_ascii() { 0.63 } else { 1.0 })
+                                        .sum::<f32>()
+                                })
+                                .fold(0f32, f32::max);
+                            (units * f32::from(miaominal_settings::FontSize::Input.scaled()) + 38.)
+                                .clamp(
+                                    58.,
+                                    (message_column_width * 0.94)
+                                        .min(SESSION_AGENT_USER_BUBBLE_MAX_WIDTH),
+                                )
+                        } else {
+                            message_column_width.min(SESSION_AGENT_USER_BUBBLE_MAX_WIDTH)
+                        },
                     ))
                     .min_w(px(0.0))
                     .gap_1()
-                    .rounded(px(8.0))
+                    .rounded(px(16.0))
+                    .rounded_br(px(4.))
                     .bg(rgb(bg))
                     .px_3()
                     .py_2()
@@ -854,38 +1121,145 @@ fn render_session_agent_tool_status_indicator(
     .into_any_element()
 }
 
-fn render_session_agent_tool_header_leading(
+fn tool_heading(
+    message: &SessionAgentMessage,
+    tool: &SessionAgentToolCall,
     expanded: bool,
-    tool_id: &str,
-    status: SessionAgentToolStatus,
-    status_color: u32,
-    text_muted: u32,
-) -> gpui_kit::AnyElement {
+    muted: u32,
+    color: u32,
+    colors: ToolTerminalColors,
+    window: &mut Window,
+) -> AnyElement {
+    use miaominal_agent::transcript::ToolDisplay;
+    let exec = message.trace.meta.tool.as_ref();
+    let display = message.trace.display.as_deref();
+    let (target, duration) = match display {
+        Some(ToolDisplay::Shell {
+            target,
+            duration_ms,
+            ..
+        }) => (target.as_deref(), *duration_ms),
+        _ => (
+            exec.map(|e| e.target.as_str()),
+            exec.map_or(0, |e| e.duration_ms),
+        ),
+    };
+    let args = serde_json::from_str::<serde_json::Value>(&tool.arguments).ok();
+    let target = target
+        .filter(|v| !v.is_empty())
+        .or_else(|| args.as_ref()?.get("target")?.as_str())
+        .unwrap_or_default();
+    let time = if let Some(t) = message.trace.started {
+        window.request_animation_frame();
+        format_duration_ms(t.elapsed().as_millis())
+    } else if duration > 0 {
+        format_duration_ms(duration as u128)
+    } else {
+        String::new()
+    };
+    let mut title = session_agent_tool_title(&tool.name);
+    if let Some(ToolDisplay::Plan { items }) = display {
+        title = format!(
+            "{} · {}/{}",
+            title,
+            items
+                .iter()
+                .filter(|p| p.status == miaominal_agent::transcript::PlanStatus::Completed)
+                .count(),
+            items.len()
+        );
+    }
+    if tool.status != SessionAgentToolStatus::Completed {
+        title = format!("{title} · {}", pending_result_text(tool));
+    }
+    let icon = match tool.status {
+        SessionAgentToolStatus::Completed => div()
+            .size(px(18.))
+            .rounded_full()
+            .flex()
+            .justify_center()
+            .items_center()
+            .bg(rgb(miaominal_settings::current_theme()
+                .material
+                .roles
+                .secondary_container))
+            .child(
+                Icon::from(AppIcon::Check).size(px(13.)).text_color(rgb(
+                    miaominal_settings::current_theme()
+                        .material
+                        .roles
+                        .on_secondary_container,
+                )),
+            )
+            .into_any_element(),
+        SessionAgentToolStatus::Failed
+        | SessionAgentToolStatus::Rejected
+        | SessionAgentToolStatus::TimedOut
+        | SessionAgentToolStatus::Cancelled => Icon::from(AppIcon::Close)
+            .size(px(16.))
+            .text_color(rgb(color))
+            .into_any_element(),
+        _ => render_session_agent_tool_status_indicator(&tool.id, tool.status, color),
+    };
     h_flex()
-        .w(px(30.0))
-        .flex_shrink_0()
+        .flex_1()
+        .min_w_0()
+        .gap_2()
         .items_center()
-        .gap(px(5.0))
-        .child(render_session_agent_tool_status_indicator(
-            tool_id,
-            status,
-            status_color,
-        ))
+        .child(div().w(px(18.)).flex().justify_center().child(icon))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_ellipsis()
+                                .text_size(miaominal_settings::scaled_font_size(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                        .when(!target.is_empty(), |e| {
+                            e.child(
+                                div()
+                                    .max_w(px(94.))
+                                    .text_ellipsis()
+                                    .text_size(miaominal_settings::scaled_font_size(11.))
+                                    .text_color(rgb(muted))
+                                    .child(format!("@{target}")),
+                            )
+                        }),
+                )
+                .when_some(
+                    (!expanded).then(|| tool_call_summary_line(tool)).flatten(),
+                    |e, summary| {
+                        e.child(
+                            div()
+                                .w_full()
+                                .overflow_hidden()
+                                .h(miaominal_settings::scaled_line_height(17.))
+                                .child(render_tool_summary_line(summary, colors)),
+                        )
+                    },
+                ),
+        )
         .child(
             div()
-                .size(px(14.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgb(text_muted))
-                .child(
-                    Icon::from(if expanded {
-                        AppIcon::ChevronDown
-                    } else {
-                        AppIcon::Next
-                    })
-                    .size(px(14.0)),
-                ),
+                .text_size(miaominal_settings::scaled_font_size(11.))
+                .text_color(rgb(muted))
+                .child(time),
+        )
+        .child(
+            Icon::from(if expanded {
+                AppIcon::ChevronDown
+            } else {
+                AppIcon::Next
+            })
+            .size(px(13.))
+            .text_color(rgb(muted)),
         )
         .into_any_element()
 }
@@ -1293,7 +1667,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
     let frame = message_view.update(cx, |view, cx| {
         view.disclosure_frame(expanded, window, cx.reduce_motion())
     });
-    let summary_visibility = 1.0 - frame.visibility;
     let is_run_shell = tool_call.name == "run_shell";
     let is_ask_user = tool_call.name == "ask_user";
     let tool_id = tool_call.id.clone();
@@ -1319,8 +1692,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
         SessionAgentToolStatus::Pending | SessionAgentToolStatus::InProgress => roles.primary,
         SessionAgentToolStatus::WaitingForConfirmation => roles.tertiary,
         SessionAgentToolStatus::Completed => roles.secondary,
-        SessionAgentToolStatus::Failed => roles.error,
-        SessionAgentToolStatus::Rejected => text_muted,
+        SessionAgentToolStatus::Failed | SessionAgentToolStatus::TimedOut => roles.error,
+        SessionAgentToolStatus::Rejected | SessionAgentToolStatus::Cancelled => text_muted,
     };
 
     render_session_agent_message_with_enter_motion(
@@ -1331,17 +1704,16 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
             .min_w_0()
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded_lg()
-            .bg(rgb(roles.surface_container_high))
+            .rounded(px(12.))
+            .when(expanded, |el| el.bg(rgb(roles.surface_container_high)))
             .child(
                 h_flex()
                     .id(tool_call_header_id)
                     .w_full()
                     .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_2()
-                    .pb(gpui_kit::rems(0.5 * summary_visibility))
+                    .gap_1()
+                    .px_1()
+                    .py_1()
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
@@ -1355,66 +1727,41 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                             }
                         });
                     })
-                    .child(render_session_agent_tool_header_leading(
+                    .child(tool_heading(
+                        message,
+                        tool_call,
                         expanded,
-                        &tool_call.id,
-                        tool_call.status,
-                        status_color,
                         text_muted,
+                        status_color,
+                        tool_colors,
+                        window,
                     ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(miaominal_settings::FontSize::Input.scaled())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(roles.on_surface))
-                                    .child(session_agent_tool_title(&tool_call.name)),
-                            )
-                            .when_some(
-                                (summary_visibility > 0.0)
-                                    .then(|| tool_call_summary_line(tool_call))
-                                    .flatten(),
-                                |this, summary| {
-                                    this.child(
-                                        div()
-                                            .w_full()
-                                            .overflow_hidden()
-                                            .h(miaominal_settings::scaled_line_height(18.0)
-                                                * summary_visibility)
-                                            .opacity(summary_visibility)
-                                            .child(render_tool_summary_line(summary, tool_colors)),
-                                    )
-                                },
-                            ),
-                    )
-                    .child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .child(icon_button_with_tooltip(
-                                AppIcon::Copy,
-                                i18n::string("workspace.panel.agent.tooltips.copy_tool_call"),
-                                24.0,
-                                6.0,
-                                Some(roles.surface_container_highest),
-                                Some(roles.on_surface),
-                                None,
-                                move |_window, cx| {
-                                    let text = copy_all_text.clone();
-                                    copy_all_entity.update(cx, |controller, cx| {
-                                        controller.copy_text(
-                                            i18n::string("workspace.panel.agent.labels.tool_call"),
-                                            text,
-                                            cx,
-                                        );
-                                    });
-                                },
-                            )),
-                    ),
+                    .when(expanded, |el| {
+                        el.child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(icon_button_with_tooltip(
+                                    AppIcon::Copy,
+                                    i18n::string("workspace.panel.agent.tooltips.copy_tool_call"),
+                                    24.,
+                                    6.,
+                                    None,
+                                    Some(text_muted),
+                                    None,
+                                    move |_, cx| {
+                                        copy_all_entity.update(cx, |controller, cx| {
+                                            controller.copy_text(
+                                                i18n::string(
+                                                    "workspace.panel.agent.labels.tool_call",
+                                                ),
+                                                copy_all_text.clone(),
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                )),
+                        )
+                    }),
             )
             .when(expanded || frame.visibility > 0.0, |this| {
                 let body = if is_run_shell {
@@ -1496,6 +1843,27 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Role, TestAppContext, TestSupportExt as _};
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn projection_keeps_history_models_and_active_rows_distinct() {
+        use miaominal_agent::transcript::*;
+        let mut state = SessionAgentState::default();
+        for n in 0..1000 {
+            for id in ["a", "a", "b"] {
+                let mut row = SessionAgentMessage::assistant_raw("body");
+                row.trace.turn = n.to_string();
+                row.trace.meta.model = Some(ModelSnapshot {
+                    requested: id.into(),
+                    ..Default::default()
+                });
+                state.messages.push(row);
+            }
+        }
+        for i in 0..state.messages.len() {
+            assert_eq!(TurnProjection::new(&state, i, false).first, i % 3 != 1);
+        }
+        assert!(!TurnProjection::new(&state, 3000, false).first);
+    }
 
     struct DisclosureFixture {
         progress: f32,

@@ -97,10 +97,10 @@ pub(in crate::ui) fn display_tool_arguments(name: &str, arguments: &str) -> Stri
 fn tool_status(status: &ToolResultStatus) -> SessionAgentToolStatus {
     match status {
         ToolResultStatus::Ok => SessionAgentToolStatus::Completed,
-        ToolResultStatus::Failed | ToolResultStatus::TimedOut => SessionAgentToolStatus::Failed,
-        ToolResultStatus::Denied { .. } | ToolResultStatus::Cancelled => {
-            SessionAgentToolStatus::Rejected
-        }
+        ToolResultStatus::Failed => SessionAgentToolStatus::Failed,
+        ToolResultStatus::TimedOut => SessionAgentToolStatus::TimedOut,
+        ToolResultStatus::Cancelled => SessionAgentToolStatus::Cancelled,
+        ToolResultStatus::Denied { .. } => SessionAgentToolStatus::Rejected,
     }
 }
 
@@ -250,6 +250,18 @@ impl SessionAgentState {
         item: Item,
         live: bool,
     ) -> Vec<MessageChange> {
+        let mut trace = super::Trace {
+            id: item.id.clone(),
+            turn: item.turn_id.clone(),
+            at: item.created_at,
+            meta: item.meta.unwrap_or_default(),
+            committed: true,
+            notice: matches!(
+                &item.kind,
+                ItemKind::Notice { .. } | ItemKind::Summary { .. }
+            ),
+            ..Default::default()
+        };
         let existing = self.item_messages.get(&item.id).copied();
         let mut changes = Vec::new();
         match item.kind {
@@ -364,9 +376,27 @@ impl SessionAgentState {
                     tool.status = tool_status(&status);
                     tool.requires_confirmation = false;
                     let note = result_note(&status, &model_text, &display);
+                    if let Some(edited) = trace.meta.tool.as_ref().and_then(|t| t.edited.as_ref()) {
+                        tool.arguments = edited.clone();
+                    }
                     tool.confirmation_note = (!note.trim().is_empty()).then_some(note);
                 }
-                changes.push(MessageChange::Updated(index));
+                let row = &mut self.messages[index];
+                row.trace.started = None;
+                if let ToolDisplay::Plan { .. } = &display {
+                    row.tool_call.as_mut().unwrap().expanded = false;
+                }
+                if let Some(execution) = trace.meta.tool.take() {
+                    row.trace.meta.tool = Some(execution);
+                }
+                row.trace.display = Some(std::sync::Arc::new(display));
+                return vec![
+                    if matches!(changes.first(), Some(MessageChange::Pushed(_))) {
+                        MessageChange::Pushed(index)
+                    } else {
+                        MessageChange::Updated(index)
+                    },
+                ];
             }
             ItemKind::Notice { level, text } => {
                 let message = match level {
@@ -379,9 +409,16 @@ impl SessionAgentState {
                 changes.push(MessageChange::Pushed(index));
             }
             ItemKind::Usage { usage, .. } => {
+                if !trace.meta.completion.is_empty() {
+                    self.usage
+                        .insert(trace.meta.completion.clone(), usage.clone());
+                }
                 self.last_usage = Some(usage);
             }
             ItemKind::Summary { .. } => {}
+        }
+        if let Some(index) = self.item_messages.get(&item.id).copied() {
+            self.messages[index].trace = trace;
         }
         changes
     }
@@ -394,10 +431,49 @@ impl SessionAgentState {
         let mut changes = Vec::new();
         let mut signals = Vec::new();
         match event {
-            AgentEvent::ToolFinished { .. }
-            | AgentEvent::CompletionStarted { .. }
-            | AgentEvent::ToolStarted { .. }
-            | AgentEvent::Persistence { .. } => {}
+            AgentEvent::CompletionStarted { turn_id, meta } => {
+                self.current_trace = super::Trace {
+                    turn: turn_id,
+                    at: miaominal_agent::transcript::now_unix(),
+                    meta,
+                    ..Default::default()
+                };
+            }
+            AgentEvent::Persistence { pending } => self.unsaved = pending,
+            AgentEvent::ToolStarted { call_id, target } => {
+                if let Some(i) = self.call_message_index(&call_id) {
+                    let row = &mut self.messages[i];
+                    row.trace.started = Some(std::time::Instant::now());
+                    row.trace
+                        .meta
+                        .tool
+                        .get_or_insert_with(Default::default)
+                        .target = target;
+                    if let Some(tool) = row.tool_call.as_mut() {
+                        tool.status = SessionAgentToolStatus::InProgress;
+                    }
+                    changes.push(MessageChange::Updated(i));
+                }
+            }
+            AgentEvent::ToolFinished {
+                call_id,
+                status,
+                duration_ms,
+            } => {
+                if let Some(i) = self.call_message_index(&call_id) {
+                    let row = &mut self.messages[i];
+                    row.trace.started = None;
+                    row.trace
+                        .meta
+                        .tool
+                        .get_or_insert_with(Default::default)
+                        .duration_ms = duration_ms;
+                    if let Some(tool) = row.tool_call.as_mut() {
+                        tool.status = tool_status(&status);
+                    }
+                    changes.push(MessageChange::Updated(i));
+                }
+            }
             AgentEvent::ItemStarted {
                 item_id,
                 hint,
@@ -429,6 +505,8 @@ impl SessionAgentState {
                     changes.push(MessageChange::Updated(index));
                 }
                 let index = self.push_engine_message(Some(&item_id), message, true);
+                self.messages[index].trace = self.current_trace.clone();
+                self.messages[index].trace.id = item_id;
                 changes.push(MessageChange::Pushed(index));
             }
             AgentEvent::TextDelta { item_id, delta }
@@ -499,7 +577,19 @@ impl SessionAgentState {
                     changes.push(MessageChange::Updated(index));
                 }
             }
-            AgentEvent::ToolProgress { .. } => {}
+            AgentEvent::ToolProgress { call_id, text } => {
+                if let Some(i) = self.call_message_index(&call_id)
+                    && let Some(t) = self.messages[i].tool_call.as_mut()
+                    && t.status == SessionAgentToolStatus::InProgress
+                {
+                    let buf = t.confirmation_note.get_or_insert_with(String::new);
+                    buf.push_str(&text);
+                    if buf.len() > 16384 {
+                        buf.drain(..buf.ceil_char_boundary(buf.len() - 16384));
+                    }
+                    changes.push(MessageChange::Updated(i));
+                }
+            }
             AgentEvent::Usage {
                 context_used,
                 context_window,
@@ -529,17 +619,6 @@ impl SessionAgentState {
                 if busy != self.engine_busy {
                     self.engine_busy = busy;
                     changes.push(MessageChange::Generating);
-                }
-                if status == SessionStatus::RunningTools {
-                    for index in 0..self.messages.len() {
-                        if let Some(tool) = self.messages[index].tool_call.as_mut()
-                            && tool.status == SessionAgentToolStatus::Pending
-                            && self.call_messages.values().any(|value| *value == index)
-                        {
-                            tool.status = SessionAgentToolStatus::InProgress;
-                            changes.push(MessageChange::Updated(index));
-                        }
-                    }
                 }
             }
             AgentEvent::Info { text, .. } => signals.push(EngineSignal::Feedback(text)),

@@ -85,6 +85,8 @@ pub(in crate::ui) enum SessionAgentToolStatus {
     Completed,
     Failed,
     Rejected,
+    Cancelled,
+    TimedOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,8 +113,20 @@ pub(in crate::ui) struct SessionAgentMessageMotion {
     pub(in crate::ui) enter_key: Option<u64>,
 }
 
+#[derive(Clone, Default)]
+pub(in crate::ui) struct Trace {
+    pub id: String,
+    pub turn: String,
+    pub at: i64,
+    pub meta: miaominal_agent::transcript::TurnMetadata,
+    pub started: Option<Instant>,
+    pub display: Option<Arc<miaominal_agent::transcript::ToolDisplay>>,
+    pub committed: bool,
+    pub notice: bool,
+}
 #[derive(Clone)]
 pub(in crate::ui) struct SessionAgentMessage {
+    pub trace: Trace,
     pub(in crate::ui) role: SessionAgentMessageRole,
     pub(in crate::ui) content: String,
     pub(in crate::ui) tool_call: Option<SessionAgentToolCall>,
@@ -131,6 +145,7 @@ pub(in crate::ui) enum ChatPanelView {
 impl SessionAgentMessage {
     pub(in crate::ui) fn user(content: impl Into<String>) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::User,
             content: content.into(),
             tool_call: None,
@@ -145,6 +160,7 @@ impl SessionAgentMessage {
         attachments: Vec<miaominal_core::chat_attachment::ChatAttachment>,
     ) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::User,
             content: content.into(),
             tool_call: None,
@@ -156,6 +172,7 @@ impl SessionAgentMessage {
 
     pub(in crate::ui) fn assistant_raw(content: impl Into<String>) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::Assistant,
             content: content.into(),
             tool_call: None,
@@ -167,6 +184,7 @@ impl SessionAgentMessage {
 
     pub(in crate::ui) fn thinking_raw(content: impl Into<String>) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::Thinking,
             content: content.into(),
             tool_call: None,
@@ -185,6 +203,7 @@ impl SessionAgentMessage {
     /// message — the renderer hides the live timer for these.
     pub(in crate::ui) fn thinking_from_history(content: impl Into<String>) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::Thinking,
             content: content.into(),
             tool_call: None,
@@ -201,6 +220,7 @@ impl SessionAgentMessage {
     #[allow(dead_code)]
     pub(in crate::ui) fn tool_call(tool_call: SessionAgentToolCall) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::ToolCall,
             content: tool_call.summary.clone(),
             tool_call: Some(tool_call),
@@ -212,6 +232,7 @@ impl SessionAgentMessage {
 
     pub(in crate::ui) fn error(content: impl Into<String>) -> Self {
         Self {
+            trace: Default::default(),
             role: SessionAgentMessageRole::Error,
             content: content.into(),
             tool_call: None,
@@ -251,6 +272,11 @@ pub(in crate::ui) struct SessionAgentExecutionContext {
 
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
+    pub current_trace: Trace,
+    pub folds: HashMap<String, bool>,
+    pub details: std::collections::HashSet<String>,
+    pub usage: HashMap<String, TokenUsage>,
+    pub unsaved: usize,
     pub(in crate::ui) selection: Option<miaominal_settings::ModelSelection>,
     pub(in crate::ui) session_id: Option<String>,
     pub(in crate::ui) messages: Vec<SessionAgentMessage>,

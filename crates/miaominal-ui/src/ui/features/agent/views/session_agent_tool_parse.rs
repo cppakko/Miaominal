@@ -134,6 +134,8 @@ pub(in crate::ui::features::agent) fn tool_has_result_status(
         tool_call.status,
         SessionAgentToolStatus::Completed
             | SessionAgentToolStatus::Failed
+            | SessionAgentToolStatus::TimedOut
+            | SessionAgentToolStatus::Cancelled
             | SessionAgentToolStatus::Rejected
     )
 }
@@ -161,6 +163,8 @@ pub(in crate::ui::features::agent) fn pending_result_text(
         SessionAgentToolStatus::Failed => {
             i18n::string("workspace.panel.agent.tool_status.tool_failed")
         }
+        SessionAgentToolStatus::TimedOut => i18n::string("agent.flow.timeout"),
+        SessionAgentToolStatus::Cancelled => i18n::string("agent.flow.cancelled"),
         SessionAgentToolStatus::Rejected => {
             i18n::string("workspace.panel.agent.tool_status.tool_rejected")
         }

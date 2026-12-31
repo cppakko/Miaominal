@@ -47,7 +47,7 @@ use runtime::AgentRuntimeStore;
 pub(in crate::ui) use runtime::{
     AgentExecMode, ChatPanelView, SessionAgentExecutionContext, SessionAgentMessage,
     SessionAgentMessageMotion, SessionAgentMessageRole, SessionAgentState, SessionAgentThinking,
-    SessionAgentToolCall, SessionAgentToolStatus, filter_at_mention_candidates,
+    SessionAgentToolCall, SessionAgentToolStatus, Trace, filter_at_mention_candidates,
     split_message_into_blocks, step_at_mention_index, trailing_at_mention_query,
 };
 pub(in crate::ui) use session_ports::insertable_command;
@@ -899,6 +899,26 @@ impl AgentController {
         cx.notify();
     }
 
+    pub(super) fn toggle_trace(
+        &mut self,
+        key: String,
+        details: bool,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &mut self.runtime.get_mut().foreground;
+        if details {
+            if !state.details.remove(&key) {
+                state.details.insert(key);
+            }
+        } else {
+            state.folds.insert(key, expanded);
+        }
+        if let Some(view) = &state.conversation_view {
+            view.read(cx).remeasure_all();
+        }
+        cx.notify();
+    }
     pub(in crate::ui) fn toggle_thinking_expanded(
         &mut self,
         index: usize,
