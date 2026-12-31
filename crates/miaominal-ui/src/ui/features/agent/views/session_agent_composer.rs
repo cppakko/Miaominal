@@ -12,7 +12,7 @@ use miaominal_agent::policy::ApprovalMode;
 use miaominal_settings::{ModelSelection, ReasoningLevel};
 use std::time::Duration;
 
-const SESSION_AGENT_SEND_PULSE_DURATION: Duration = Duration::from_millis(1100);
+const SESSION_AGENT_STOP_PULSE_DURATION: Duration = Duration::from_millis(1100);
 
 pub(in crate::ui::features::agent) fn format_context_usage_tooltip(
     context_usage: Option<(u64, u64)>,
@@ -490,7 +490,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let paste_controller = agent.clone();
     let badge_controller = agent.clone();
     let mention_controller = agent.clone();
-    let send_controller = agent.clone();
+    let stop_controller = agent.clone();
     let waiting = state.is_busy();
     let has_attachments = !state.pending_attachments.is_empty();
     let has_pending_images = state
@@ -828,15 +828,14 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                             )
                                         }),
                                 )
-                                .child(
-                                    h_flex()
+                                .when(waiting, |row| {
+                                    let stop = i18n::string("workspace.panel.agent.tooltips.stop_response");
+                                    let button = div()
+                                        .id("session-agent-stop-action")
+                                        .test_support()
                                         .flex_shrink_0()
-                                        .items_center()
-                                        .gap_1()
                                         .child(
-                                            div().id("session-agent-send-action").flex_shrink_0()
-                                        .child(
-                                            Button::new("session-agent-send-button")
+                                            Button::new("session-agent-stop-button")
                                                 .text()
                                                 .small()
                                                 .tab_stop(false)
@@ -844,74 +843,28 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 .h_6()
                                                 .p_0()
                                                 .rounded_full()
-                                                .tooltip(if !has_provider && !waiting {
-                                                i18n::string(
-                                                    "workspace.panel.agent.no_provider_configured",
-                                                )
-                                            } else {
-                                                i18n::string(if waiting {
-                                                "workspace.panel.agent.tooltips.stop_response"
-                                            } else {
-                                                "workspace.panel.agent.tooltips.send_message"
-                                                })
-                                            })
-                                                .accessibility_label(i18n::string(if waiting {
-                                                    "workspace.panel.agent.tooltips.stop_response"
-                                                } else {
-                                                    "workspace.panel.agent.tooltips.send_message"
-                                                }))
-                                                .bg(rgb(if waiting {
-                                                roles.error_container
-                                            } else if !has_provider {
-                                                roles.surface_container_highest
-                                            } else {
-                                                roles.primary
-                                            }))
-                                                .text_color(rgb(if waiting {
-                                                roles.on_error_container
-                                            } else if !has_provider {
-                                                text_muted
-                                            } else {
-                                                roles.on_primary
-                                            }))
-                                                .child(Icon::new(if waiting {
-                                                    AppIcon::Pause
-                                                } else {
-                                                    AppIcon::ChevronUp
-                                                }).small())
-                                                .on_click(move |_, window, cx| {
-                                                let controller = send_controller.clone();
-                                                controller.update(cx, |controller, cx| {
-                                                    if controller.session_agent().is_busy() {
+                                                .tooltip(stop.clone())
+                                                .accessibility_label(stop)
+                                                .bg(rgb(roles.error_container))
+                                                .text_color(rgb(roles.on_error_container))
+                                                .child(Icon::new(AppIcon::Pause).small())
+                                                .on_click(move |_, _, cx| {
+                                                    stop_controller.update(cx, |controller, cx| {
                                                         controller.stop_session_agent_stream(cx);
-                                                    } else {
-                                                        controller
-                                                            .submit_session_agent_prompt(window, cx);
-                                                    }
-                                                });
-                                            }),
-                                        )
-                                        .with_animation(
-                                            SharedString::from(format!(
-                                                "session-agent-send-state-{waiting}"
-                                            )),
-                                            if waiting {
-                                                Animation::new(SESSION_AGENT_SEND_PULSE_DURATION)
-                                                    .repeat()
-                                                    .with_easing(gpui_kit::bounce(gpui_kit::ease_in_out))
-                                            } else {
-                                                short_feedback_animation()
-                                            },
-                                            move |element, delta| {
-                                                if waiting {
-                                                    element.opacity(0.72 + delta * 0.28)
-                                                } else {
-                                                    element.opacity(0.64 + delta * 0.36)
-                                                }
-                                            },
-                                        ),
-                                        ),
-                                ),
+                                                    });
+                                                }),
+                                        );
+                                    if cx.reduce_motion() {
+                                        return row.child(button);
+                                    }
+                                    row.child(button.with_animation(
+                                        "session-agent-stop-pulse",
+                                        Animation::new(SESSION_AGENT_STOP_PULSE_DURATION)
+                                            .repeat()
+                                            .with_easing(gpui_kit::bounce(gpui_kit::ease_in_out)),
+                                        |element, delta| element.opacity(0.72 + delta * 0.28),
+                                    ))
+                                }),
                         ),
                 ),
         )

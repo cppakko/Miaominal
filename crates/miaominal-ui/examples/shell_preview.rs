@@ -573,6 +573,10 @@ models = [{id = "gpt-5.4"}]
                             );
                             assert!((f32::from(viewport.width) - width).abs() <= 1.0);
                             assert!((f32::from(viewport.height) - height).abs() <= 1.0);
+                            if scenario.starts_with("agent-") {
+                                let stop = window.try_find("session-agent-stop-action");
+                                assert_eq!(stop.is_some_and(|button| button.visible()), scenario == "agent-approval");
+                            }
                             match scenario.strip_prefix("reference-").unwrap_or(&scenario) {
                                 "search" => {
                                     window.click("search-input-region", cx);
