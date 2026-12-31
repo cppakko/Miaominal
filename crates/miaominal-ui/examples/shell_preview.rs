@@ -181,7 +181,7 @@ fn main() {
     if reference_font.is_some() {
         settings.push_str("font_family = \"Roboto Flex\"\nfont_fallbacks = [\"Microsoft YaHei UI\", \"Microsoft YaHei\"]\n");
     }
-    if matches!(scenario.as_str(), "provider-dock" | "provider-save") {
+    if scenario.starts_with("agent-") || matches!(scenario.as_str(), "provider-dock" | "provider-save") {
         settings.push_str(r#"
 [[ai_providers]]
 id = "fixture"
@@ -511,6 +511,8 @@ models = [{id = "gpt-5.4"}, {id = "claude-sonnet-4-6"}]
                 );
             }
             miaominal_ui::initialize_application_state(runtime_handle.clone(), cx);
+            #[cfg(debug_assertions)]
+            let fixture_scenario = scenario.clone();
             let opening = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -527,7 +529,14 @@ models = [{id = "gpt-5.4"}, {id = "claude-sonnet-4-6"}]
                 },
                 cx,
                 move |window, cx| {
-                    cx.new(|cx| miaominal_ui::AppView::new(runtime_handle.clone(), window, cx))
+                    cx.new(|cx| {
+                        let app = miaominal_ui::AppView::new(runtime_handle.clone(), window, cx);
+                        #[cfg(debug_assertions)]
+                        if fixture_scenario.starts_with("agent-") {
+                            app.preview_agent(&fixture_scenario, width, cx);
+                        }
+                        app
+                    })
                 },
             );
             cx.spawn(async move |cx| {

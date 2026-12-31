@@ -170,8 +170,25 @@ const EDITOR_FRAME_LIMIT: Duration = Duration::from_millis(24);
 const NAVIGATION_HIDDEN_OFFSET: f32 = 8.0;
 const NAVIGATION_INTERACTION_THRESHOLD: f32 = 0.05;
 
+#[cfg(debug_assertions)]
+impl AppView {
+    #[doc(hidden)]
+    pub fn preview_agent(&self, scene: &str, width: f32, cx: &mut App) {
+        self.controllers
+            .agent
+            .update(cx, |agent, cx| agent.load_fixture(scene, width, cx));
+    }
+}
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(debug_assertions)]
+        if self.controllers.agent.read(cx).preview {
+            let agent = self.controllers.agent.clone();
+            let prefs = SettingsController::agent_preferences_port(&self.controllers.settings);
+            return agent.update(cx, |controller, cx| {
+                controller.render_session_agent_sidebar(agent.clone(), prefs, false, window, cx)
+            });
+        }
         let window_title = self.window_title(cx);
         if window.window_title() != window_title {
             window.set_window_title(&window_title);

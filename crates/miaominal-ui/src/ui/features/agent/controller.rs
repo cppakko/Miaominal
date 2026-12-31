@@ -32,6 +32,8 @@ use tokio::runtime::Handle as TokioHandle;
 mod actions;
 mod attachments;
 mod engine;
+#[cfg(debug_assertions)]
+mod fixture;
 mod history;
 mod prompt;
 mod runtime;
@@ -172,6 +174,8 @@ fn agent_mode_preference(mode: ApprovalMode) -> miaominal_settings::AiAgentMode 
 }
 
 pub(in crate::ui) struct AgentController {
+    #[cfg(debug_assertions)]
+    pub(in crate::ui) preview: bool,
     task_runtime: TokioHandle,
     agent_service: AgentService,
     secrets: SecretStore,
@@ -395,6 +399,8 @@ impl AgentController {
             ),
         ];
         let mut controller = Self {
+            #[cfg(debug_assertions)]
+            preview: false,
             task_runtime: args.task_runtime,
             agent_service: args.agent_service,
             secrets: args.secrets,
