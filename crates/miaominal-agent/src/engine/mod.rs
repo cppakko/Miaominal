@@ -94,6 +94,7 @@ pub struct AgentConfigPatch {
 }
 
 pub struct ManualCommand {
+    pub restore: bool,
     pub parent: String,
     pub command: String,
     pub cwd: Option<String>,
@@ -108,6 +109,7 @@ pub enum AgentCommand {
         model: Arc<dyn ModelClient>,
     },
     ClearQueue,
+    RetrySave,
     Submit {
         text: String,
         attachments: Vec<ChatAttachment>,
@@ -192,6 +194,8 @@ pub enum SessionStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
     QueueChanged {
+        /// Never replay this snapshot automatically. It is draft recovery data.
+        pending: Vec<String>,
         waiting: usize,
         recovered: Vec<String>,
     },

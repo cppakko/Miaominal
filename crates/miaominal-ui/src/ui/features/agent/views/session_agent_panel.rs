@@ -291,11 +291,11 @@ impl AgentController {
                         Some(icon_bg),
                         Some(text_muted),
                         None,
-                        move |_window, cx| {
+                        move |window, cx| {
                             let entity = back_entity.clone();
                             entity.update(cx, |this, cx| {
                                 this.finish_text_drag(cx);
-                                this.show_chat_history(cx);
+                                this.show_chat_history(window, cx);
                             });
                         },
                     ),
@@ -523,6 +523,7 @@ impl AgentController {
         let prev_entity = entity.clone();
 
         let unsaved = self.session_agent().unsaved;
+        let retry = entity.clone();
         div()
             .id("session-agent-panel-content")
             .size_full()
@@ -540,7 +541,7 @@ impl AgentController {
                             .pl(gpui_kit::rems(SESSION_AGENT_CONTENT_INSET_REMS))
                             .pt_2()
                             .gap_3()
-                            .when(unsaved>0,|el|el.child(div().text_color(rgb(miaominal_settings::current_theme().material.roles.error)).child(i18n::string("agent.flow.unsaved"))))
+                            .when(unsaved>0,|el|el.child(h_flex().gap_1().text_color(rgb(miaominal_settings::current_theme().material.roles.error)).child(i18n::string("agent.flow.unsaved")).child(Button::new("retry-save").ghost().small().label(i18n::string("agent.flow.retry_save")).on_click(move|_,_,cx|retry.read(cx).retry_save()))))
                             // Search overlay bar
                             .when_some(search_visibility, {
                                 let search_input = search_input_entity.clone();

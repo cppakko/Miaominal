@@ -175,6 +175,8 @@ fn agent_mode_preference(mode: ApprovalMode) -> miaominal_settings::AiAgentMode 
 
 pub(in crate::ui) struct AgentController {
     history_load: u64,
+    draft_timer: Option<gpui_kit::Task<()>>,
+    metadata_write: Option<gpui_kit::Task<()>>,
     pub(super) model_picker: bool,
     pub(super) model_search: Entity<InputState>,
     pub(super) recent_models: Vec<miaominal_settings::ModelSelection>,
@@ -338,6 +340,7 @@ impl AgentController {
                     if matches!(event, InputEvent::Change) {
                         let value = input.read(cx).value().to_string();
                         controller.prompt_input_changed(&value);
+                        controller.schedule_draft_save(cx);
                         cx.notify();
                     }
                 },
@@ -403,6 +406,8 @@ impl AgentController {
         ];
         let mut controller = Self {
             history_load: 0,
+            draft_timer: None,
+            metadata_write: None,
             model_picker: false,
             model_search,
             recent_models: runtime.foreground.selection.clone().into_iter().collect(),

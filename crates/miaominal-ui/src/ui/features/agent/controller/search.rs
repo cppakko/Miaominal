@@ -160,28 +160,54 @@ impl AgentController {
             return;
         }
 
-        let query_lower = query.to_lowercase();
-        let mut match_indices = Vec::new();
-        {
-            let state = &self.runtime.get_mut().foreground;
-            for (message_index, message) in state.messages.iter().enumerate() {
-                if !matches!(
-                    message.role,
+        // Only clone searchable text, never attachments, tool buffers or
+        // Markdown views. Superseded results cannot overwrite another session.
+        let state = &mut self.runtime.get_mut().foreground;
+        invalidate_search_refresh(state);
+        let generation = state.search_refresh_generation;
+        let session = state.session_id.clone();
+        state.search_query = Some(query.clone());
+        state.search_match_indices.clear();
+        state.search_current_match = None;
+        let messages = state
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                matches!(
+                    m.role,
                     SessionAgentMessageRole::User | SessionAgentMessageRole::Assistant
-                ) {
-                    continue;
-                }
-                for (block_index, block) in split_message_into_blocks(&message.content)
-                    .iter()
-                    .enumerate()
+                )
+            })
+            .map(|(i, m)| (i, m.content.clone()))
+            .collect::<Vec<_>>();
+        let search = query.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { search_blocks(messages, &search) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |c, cx| {
+                let current = c.session_agent();
+                if current.session_id != session
+                    || current.search_refresh_generation != generation
+                    || current.search_query.as_ref() != Some(&query)
                 {
-                    if block.to_lowercase().contains(&query_lower) {
-                        match_indices.push((message_index, block_index));
-                    }
+                    return;
                 }
-            }
-        }
+                drop(current);
+                c.finish_search(query, result, cx);
+            });
+        })
+        .detach();
+    }
 
+    fn finish_search(
+        &mut self,
+        query: String,
+        match_indices: Vec<(usize, usize)>,
+        cx: &mut Context<Self>,
+    ) {
         let count = match_indices.len();
         let conversation = {
             let state = &mut self.runtime.get_mut().foreground;
@@ -529,6 +555,35 @@ fn refresh_conversation_search_message_state(
         current_match,
         first_phase_scroll,
     })
+}
+
+fn search_blocks(messages: Vec<(usize, String)>, query: &str) -> Vec<(usize, usize)> {
+    let query = query.to_lowercase();
+    let mut found = Vec::new();
+    for (i, text) in messages {
+        for (j, block) in split_message_into_blocks(&text).iter().enumerate() {
+            if block.to_lowercase().contains(&query) {
+                found.push((i, j));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn search_long_markdown_history() {
+    let items = (0..1000)
+        .map(|i| {
+            (
+                i,
+                format!(
+                    "{}\n\n```bash\nneedle-{i}\n```",
+                    "server output ".repeat(512)
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(search_blocks(items, "NEEDLE-").len(), 1000);
 }
 
 fn invalidate_search_refresh(state: &mut SessionAgentState) {

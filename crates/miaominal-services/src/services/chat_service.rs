@@ -57,11 +57,20 @@ impl ChatService {
     /// Open a second connection to the same database (for use from the
     /// agent session task, which needs `Send + Sync` access).
     pub fn reopen(&self) -> Result<Self> {
-        Ok(Self {
-            store: ChatStore::open(&self.path)?,
-            key: self.key,
-            path: self.path.clone(),
-        })
+        self.background_connection()()
+    }
+
+    /// Clone only the connection parameters on the foreground thread.
+    pub fn background_connection(&self) -> impl FnOnce() -> Result<Self> + Send + 'static {
+        let path = self.path.clone();
+        let key = self.key;
+        move || {
+            Ok(Self {
+                store: ChatStore::open(&path)?,
+                key,
+                path,
+            })
+        }
     }
 
     /// Load a conversation as transcript items. Pre-v2 sessions are
@@ -188,14 +197,9 @@ impl ChatService {
         id: &str,
         selection: &miaominal_settings::ModelSelection,
     ) -> Result<()> {
-        let mut config = self
-            .load_session_config(id)?
-            .map(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s))
-            .transpose()?
-            .unwrap_or_default();
-        config.insert("model_selection".into(), serde_json::to_value(selection)?);
-        self.save_session_config(id, &serde_json::to_string(&config)?)
+        self.set_session_field(id, "model_selection", serde_json::to_value(selection)?)
     }
+
     pub fn load_model_selection(
         &self,
         id: &str,
@@ -279,14 +283,15 @@ impl ChatService {
 
     /// Merge desktop-only metadata into the encrypted session configuration.
     pub fn set_session_field(&self, id: &str, key: &str, value: serde_json::Value) -> Result<()> {
-        let mut config: serde_json::Map<String, serde_json::Value> = self
-            .load_session_config(id)?
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
-        config.insert(key.into(), value);
-        self.save_session_config(id, &serde_json::to_string(&config)?)
+        self.store.update_session_config(id, &self.key, |current| {
+            let mut config: serde_json::Map<String, serde_json::Value> = current
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
+                .unwrap_or_default();
+            config.insert(key.into(), value);
+            Ok(serde_json::to_string(&config)?)
+        })
     }
 
     pub fn save_session_config(&self, session_id: &str, config: &str) -> Result<()> {
@@ -386,6 +391,105 @@ mod tests {
         let second = load_or_create_key(&credentials, &database).unwrap();
 
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn concurrent_encrypted_recovery_fields_do_not_overwrite_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let service = ChatService {
+            store: ChatStore::open(&path).unwrap(),
+            key: [9; 32],
+            path,
+        };
+        service.create_session_v2("s", 1).unwrap();
+        let open = service.background_connection();
+        let saving = std::thread::spawn(move || {
+            let db = open().unwrap();
+            for i in 0..8 {
+                db.set_session_field(
+                    "s",
+                    "pending_text",
+                    serde_json::json!([format!("next-{i}")]),
+                )
+                .unwrap();
+            }
+        });
+        for i in 0..8 {
+            service
+                .set_session_field("s", "draft", format!("draft-{i}").into())
+                .unwrap();
+        }
+        saving.join().unwrap();
+        let mut db = service.reopen().unwrap();
+        let fields: serde_json::Value =
+            serde_json::from_str(&db.load_session_config("s").unwrap().unwrap()).unwrap();
+        assert_eq!(fields["draft"], "draft-7");
+        assert_eq!(fields["pending_text"][0], "next-7");
+        db.key = [0; 32];
+        assert!(db.set_session_field("s", "draft", "bad".into()).is_err());
+        assert!(
+            service
+                .load_session_config("s")
+                .unwrap()
+                .unwrap()
+                .contains("draft-7")
+        );
+    }
+
+    #[test]
+    fn historical_model_and_managed_backup_survive_reopening() {
+        use miaominal_agent::transcript::*;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let service = ChatService {
+            store: ChatStore::open(&path).unwrap(),
+            key: [4; 32],
+            path,
+        };
+        let rows = ["a", "b"].map(|id| {
+            let mut row = Item::new(
+                id,
+                ItemKind::AssistantText {
+                    text: "msg".into(),
+                    completion_id: id.into(),
+                },
+            );
+            row.meta = Some(TurnMetadata {
+                model: Some(ModelSnapshot {
+                    requested: id.into(),
+                    response: Some(format!("actual-{id}")),
+                    ..Default::default()
+                }),
+                tool: Some(ToolExecution {
+                    backup: Some(FileBackup {
+                        path: "config".into(),
+                        original: "old".into(),
+                        after_hash: "hash".into(),
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            row
+        });
+        service.append_transcript("s", &rows).unwrap();
+        service
+            .set_session_field("s", "pinned", true.into())
+            .unwrap();
+        let loaded = service.reopen().unwrap().load_transcript("s").unwrap();
+        assert_eq!(loaded, rows);
+        assert_eq!(
+            loaded[0]
+                .meta
+                .as_ref()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .label(),
+            "actual-a"
+        );
     }
 
     #[test]

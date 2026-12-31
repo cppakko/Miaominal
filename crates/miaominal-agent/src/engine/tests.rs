@@ -178,6 +178,15 @@ struct Harness {
 }
 
 fn start(scripts: Vec<Script>, mode: ApprovalMode, tools: FakeTools) -> Harness {
+    start_with_sink(scripts, mode, tools, Arc::new(NullSink))
+}
+
+fn start_with_sink(
+    scripts: Vec<Script>,
+    mode: ApprovalMode,
+    tools: FakeTools,
+    store: Arc<dyn TranscriptSink>,
+) -> Harness {
     let model = ScriptedModel::new(scripts);
     let tools = Arc::new(tools);
     let limits = TurnLimits {
@@ -204,7 +213,7 @@ fn start(scripts: Vec<Script>, mode: ApprovalMode, tools: FakeTools) -> Harness 
         AgentDeps {
             model: model.clone(),
             tools: tools.clone(),
-            store: Arc::new(NullSink),
+            store,
         },
     );
     Harness {
@@ -580,9 +589,53 @@ async fn steer_is_injected_before_next_request() {
 }
 
 #[tokio::test]
+async fn incomplete_model_response_discards_even_well_formed_tool_calls() {
+    for finish in [
+        Some(FinishReason::Length),
+        Some(FinishReason::Other("blocked".into())),
+        None,
+    ] {
+        let mut events = call("c", "shell", json!({"command":"pwd"}));
+        events.pop();
+        events.insert(0, ModelEvent::TextDelta("partial".into()));
+        events.extend(finish.map(ModelEvent::Finish));
+        let mut h = start(
+            vec![Ok(events)],
+            ApprovalMode::Standard,
+            FakeTools::default(),
+        );
+        h.handle.send(submit("go"));
+        let mut discarded = false;
+        loop {
+            match h.next().await {
+                AgentEvent::ItemDiscarded { .. } => discarded = true,
+                AgentEvent::TurnFinished { .. } => break,
+                _ => {}
+            }
+        }
+        assert!(discarded);
+        assert!(h.tools.executed.lock().unwrap().is_empty());
+        assert!(
+            !h.seen
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::ToolCall { .. }))
+        );
+        assert!(
+            h.seen
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::AssistantText { .. })
+                    && i.meta.as_ref().unwrap().truncated)
+        );
+    }
+}
+
+#[tokio::test]
 async fn model_overrides_apply_to_turns_but_not_to_titles() {
     let mut h = start(vec![], ApprovalMode::Standard, FakeTools::default());
-    let mut model = ScriptedModel::new(vec![Ok(text("answer")), Ok(text("title"))]);
+    let mut model = ScriptedModel::new(vec![
+        Ok(call("c", "shell", json!({"command":"pwd"}))),
+        Ok(text("title")),
+    ]);
     let p = miaominal_settings::AiProviderConfig::new(miaominal_settings::AiProviderKind::Custom);
     let config = miaominal_settings::AiModelConfig {
         id: "text-only".into(),
@@ -600,7 +653,14 @@ async fn model_overrides_apply_to_turns_but_not_to_titles() {
         ..Default::default()
     }));
     h.handle.send(submit("hi"));
-    assert_eq!(h.finish().await.1, TurnEndReason::Completed);
+    let (items, reason) = h.finish().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item.kind, ItemKind::ToolCall { .. }))
+    );
+    assert!(h.tools.executed.lock().unwrap().is_empty());
     super::generate_title(model.as_ref(), "hello")
         .await
         .unwrap();
@@ -684,6 +744,7 @@ async fn manual_result_is_not_a_model_call_or_model_context() {
     h.handle.send(submit("check"));
     let (items, _) = h.finish().await;
     h.handle.send(AgentCommand::RunManual(ManualCommand {
+        restore: false,
         parent: items[1].id.clone(),
         command: "pwd".into(),
         cwd: None,
@@ -721,6 +782,12 @@ async fn interrupted_turn_never_replays_queued_work() {
         text: "next".into(),
         model: h.model.clone(),
     });
+    loop {
+        if let AgentEvent::QueueChanged { pending, .. } = h.next().await {
+            assert_eq!(pending, ["next"]);
+            break;
+        }
+    }
     h.handle.send(AgentCommand::Interrupt);
     loop {
         match h.next().await {
@@ -735,4 +802,78 @@ async fn interrupted_turn_never_replays_queued_work() {
     let (_, reason) = h.finish().await;
     assert_eq!(reason, TurnEndReason::Interrupted);
     assert!(h.tools.executed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn edited_command_with_higher_risk_requires_fresh_approval() {
+    let mut h = start(
+        vec![
+            Ok(call("c", "shell", json!({"command":"touch notes.txt"}))),
+            Ok(text("stopped")),
+        ],
+        ApprovalMode::Cautious,
+        FakeTools::default(),
+    );
+    h.handle.send(submit("test"));
+    let original = h.until_approval().await;
+    h.handle.send(AgentCommand::Decide {
+        call_id: "c".into(),
+        decision: ApprovalDecision::ApproveEdited {
+            edited: "systemctl restart nginx".into(),
+        },
+    });
+    let edited = h.until_approval().await;
+    assert!(edited.risk > original.risk);
+    assert!(h.tools.executed.lock().unwrap().is_empty());
+    h.handle.send(AgentCommand::Decide {
+        call_id: "c".into(),
+        decision: ApprovalDecision::Deny { reason: None },
+    });
+    h.finish().await;
+    assert!(h.tools.executed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unsaved_results_are_retried_in_order_without_replaying_commands() {
+    #[derive(Default)]
+    struct Sink {
+        online: std::sync::atomic::AtomicBool,
+        saved: Mutex<Vec<String>>,
+    }
+    impl TranscriptSink for Sink {
+        fn append(&self, items: &[Item]) -> Result<(), String> {
+            if !self.online.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("offline".into());
+            }
+            self.saved
+                .lock()
+                .unwrap()
+                .extend(items.iter().map(|i| i.id.clone()));
+            Ok(())
+        }
+    }
+    let sink = Arc::new(Sink::default());
+    let mut h = start_with_sink(
+        vec![
+            Ok(call("c", "shell", json!({"command":"pwd"}))),
+            Ok(text("ok")),
+        ],
+        ApprovalMode::Standard,
+        FakeTools::default(),
+        sink.clone(),
+    );
+    h.handle.send(submit("test"));
+    let (items, _) = h.finish().await;
+    sink.online.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.handle.send(AgentCommand::RetrySave);
+    loop {
+        if matches!(h.next().await, AgentEvent::Persistence { pending: 0 }) {
+            break;
+        }
+    }
+    assert_eq!(
+        *sink.saved.lock().unwrap(),
+        items.into_iter().map(|i| i.id).collect::<Vec<_>>()
+    );
+    assert_eq!(h.tools.executed.lock().unwrap().len(), 1);
 }

@@ -61,6 +61,9 @@ pub(in crate::ui) fn display_tool_name(name: &str) -> String {
     match name {
         "shell" => "run_shell",
         "read_file" => "read",
+        "job_start" => "start_job",
+        "job_stop" => "stop_job",
+        "job_poll" => "poll_job",
         "list_dir" => "list",
         "host_info" => "workspace_info",
         other => other,
@@ -174,7 +177,7 @@ fn result_note(status: &ToolResultStatus, model_text: &str, display: &ToolDispla
                 content
                     .lines()
                     .enumerate()
-                    .map(|(i, line)| format!("{}  {line}", i + start_line.max(&1))),
+                    .map(|(i, line)| format!("{}  {line}", i.saturating_add((*start_line).max(1)))),
             );
             if *truncated {
                 lines.push(i18n::string("agent.flow.truncated"));
@@ -429,7 +432,23 @@ impl SessionAgentState {
                     .get_mut(index)
                     .and_then(|message| message.tool_call.as_mut())
                 {
-                    tool.status = tool_status(&status);
+                    // Old transcripts could mark a nonzero shell exit as successful.
+                    tool.status = match (&status, &display) {
+                        (
+                            ToolResultStatus::Ok,
+                            ToolDisplay::Shell {
+                                timed_out: true, ..
+                            },
+                        ) => SessionAgentToolStatus::TimedOut,
+                        (
+                            ToolResultStatus::Ok,
+                            ToolDisplay::Shell {
+                                exit_code: Some(code),
+                                ..
+                            },
+                        ) if *code != 0 => SessionAgentToolStatus::Failed,
+                        _ => tool_status(&status),
+                    };
                     tool.requires_confirmation = false;
                     let note = result_note(&status, &model_text, &display);
                     if let Some(edited) = trace.meta.tool.as_ref().and_then(|t| t.edited.as_ref()) {
@@ -442,7 +461,8 @@ impl SessionAgentState {
                 if let ToolDisplay::Plan { .. } = &display {
                     row.tool_call.as_mut().unwrap().expanded = false;
                 }
-                if let Some(execution) = trace.meta.tool.take() {
+                if let Some(mut execution) = trace.meta.tool.take() {
+                    row.trace.restore_path = execution.backup.take().map(|b| b.path);
                     row.trace.meta.tool = Some(execution);
                 }
                 row.trace.display = Some(std::sync::Arc::new(display));
@@ -490,7 +510,13 @@ impl SessionAgentState {
                 let index = self.push_engine_message(Some(&item.id), message, live);
                 changes.push(MessageChange::Pushed(index));
             }
-            ItemKind::Usage { usage, .. } => {
+            ItemKind::Usage {
+                usage,
+                context_used,
+            } => {
+                if let Some(model) = trace.meta.model.as_ref().filter(|m| m.context_window > 0) {
+                    self.context_usage = Some((context_used, model.context_window));
+                }
                 if !trace.meta.completion.is_empty() {
                     self.usage
                         .insert(trace.meta.completion.clone(), usage.clone());
@@ -514,6 +540,26 @@ impl SessionAgentState {
         let mut signals = Vec::new();
         match event {
             AgentEvent::CompletionStarted { turn_id, meta } => {
+                // Some providers resolve a model alias after streaming has begun.
+                // Never relabel an earlier completion in the same turn.
+                if !meta.completion.is_empty()
+                    && self.current_trace.meta.completion == meta.completion
+                {
+                    for (i, row) in
+                        self.messages
+                            .iter_mut()
+                            .enumerate()
+                            .rev()
+                            .take_while(|(_, row)| {
+                                !row.trace.committed
+                                    && row.trace.turn == turn_id
+                                    && row.trace.meta.completion == meta.completion
+                            })
+                    {
+                        row.trace.meta.model = meta.model.clone();
+                        changes.push(MessageChange::Updated(i));
+                    }
+                }
                 self.current_trace = super::Trace {
                     turn: turn_id,
                     at: miaominal_agent::transcript::now_unix(),
@@ -521,7 +567,9 @@ impl SessionAgentState {
                     ..Default::default()
                 };
             }
-            AgentEvent::QueueChanged { waiting, recovered } => {
+            AgentEvent::QueueChanged {
+                waiting, recovered, ..
+            } => {
                 self.queued = waiting;
                 self.recovered.extend(recovered);
                 changes.push(MessageChange::Generating);
@@ -722,7 +770,7 @@ impl SessionAgentState {
     }
 
     /// The user decided on an approval card: hide the buttons and show the
-    /// call as running (approved) or rejected until the result arrives.
+    /// call as pending until the engine reports its actual start.
     pub(in crate::ui) fn mark_decision_sent(
         &mut self,
         call_id: &str,
@@ -734,7 +782,7 @@ impl SessionAgentState {
         tool.requires_confirmation = false;
         tool.confirmation_note = None;
         tool.status = if approved {
-            SessionAgentToolStatus::InProgress
+            SessionAgentToolStatus::Pending
         } else {
             SessionAgentToolStatus::Rejected
         };
@@ -763,6 +811,88 @@ mod tests {
 
     fn committed(kind: ItemKind) -> Item {
         Item::new("t", kind)
+    }
+
+    #[test]
+    fn concurrent_progress_is_bounded_by_call_and_does_not_revive_completed_rows() {
+        let mut state = SessionAgentState::default();
+        for id in ["a", "b"] {
+            state.apply_committed_item(
+                committed(ItemKind::ToolCall {
+                    call_id: id.into(),
+                    name: "shell".into(),
+                    arguments: "{}".into(),
+                    completion_id: "x".into(),
+                }),
+                false,
+            );
+            state.apply_engine_event(AgentEvent::ToolStarted {
+                call_id: id.into(),
+                target: id.into(),
+            });
+        }
+        for _ in 0..2048 {
+            state.apply_engine_event(AgentEvent::ToolProgress {
+                call_id: "a".into(),
+                text: "多字节日志\n".repeat(12),
+            });
+        }
+        state.apply_engine_event(AgentEvent::ToolFinished {
+            call_id: "a".into(),
+            status: ToolResultStatus::Failed,
+            duration_ms: 45,
+        });
+        state.apply_engine_event(AgentEvent::ToolProgress {
+            call_id: "a".into(),
+            text: "late".into(),
+        });
+        let a = state.messages[0].tool_call.as_ref().unwrap();
+        let b = state.messages[1].tool_call.as_ref().unwrap();
+        assert_eq!(a.status, SessionAgentToolStatus::Failed);
+        assert_eq!(b.status, SessionAgentToolStatus::InProgress);
+        assert!(b.confirmation_note.is_none());
+        let log = a.confirmation_note.as_deref().unwrap();
+        assert!(log.len() <= 16384 && !log.contains("late"));
+    }
+
+    #[test]
+    fn streamed_alias_and_restored_budget_follow_the_completion() {
+        use miaominal_agent::transcript::{ModelSnapshot, TurnMetadata};
+        let mut state = SessionAgentState::default();
+        let mut meta = TurnMetadata {
+            completion: "c1".into(),
+            model: Some(ModelSnapshot {
+                requested: "alias".into(),
+                context_window: 42000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state.apply_engine_event(AgentEvent::CompletionStarted {
+            turn_id: "t".into(),
+            meta: meta.clone(),
+        });
+        state.apply_engine_event(AgentEvent::ItemStarted {
+            item_id: "id".into(),
+            hint: ItemHint::AssistantText,
+            name: None,
+        });
+        meta.model.as_mut().unwrap().response = Some("actual".into());
+        state.apply_engine_event(AgentEvent::CompletionStarted {
+            turn_id: "t".into(),
+            meta: meta.clone(),
+        });
+        assert_eq!(
+            state.messages[0].trace.meta.model.as_ref().unwrap().label(),
+            "actual"
+        );
+        let mut item = committed(ItemKind::Usage {
+            usage: Default::default(),
+            context_used: 1234,
+        });
+        item.meta = Some(meta);
+        state.apply_committed_item(item, false);
+        assert_eq!(state.context_usage, Some((1234, 42000)));
     }
 
     #[test]
@@ -825,10 +955,18 @@ mod tests {
         assert!(state.has_tool_call_waiting_for_confirmation());
         assert!(state.pending_approval("c1").is_some());
 
-        // Approving hides the buttons immediately and shows the call running.
+        // Approval can precede another call waiting on a second decision.
         assert_eq!(state.mark_decision_sent("c1", true), Some(0));
         let tool = state.messages[0].tool_call.clone().unwrap();
-        assert_eq!(tool.status, SessionAgentToolStatus::InProgress);
+        assert_eq!(tool.status, SessionAgentToolStatus::Pending);
+        state.apply_engine_event(AgentEvent::ToolStarted {
+            call_id: "c1".into(),
+            target: "web".into(),
+        });
+        assert_eq!(
+            state.messages[0].tool_call.as_ref().unwrap().status,
+            SessionAgentToolStatus::InProgress
+        );
         assert!(!tool.requires_confirmation);
         assert!(!state.has_tool_call_waiting_for_confirmation());
         assert!(state.pending_approval("c1").is_none());
@@ -847,6 +985,35 @@ mod tests {
         let tool = state.messages[0].tool_call.clone().unwrap();
         assert_eq!(tool.status, SessionAgentToolStatus::Rejected);
         assert!(state.pending_approval("c1").is_none());
+    }
+
+    #[test]
+    fn historical_nonzero_exit_is_not_a_success() {
+        let mut state = SessionAgentState::default();
+        state.apply_committed_item(
+            committed(ItemKind::ToolResult {
+                call_id: "legacy".into(),
+                name: "shell".into(),
+                status: ToolResultStatus::Ok,
+                model_text: "exit_code: 2".into(),
+                display: ToolDisplay::Shell {
+                    target: None,
+                    command: "test".into(),
+                    exit_code: Some(2),
+                    stdout: String::new(),
+                    stderr: "bad".into(),
+                    timed_out: false,
+                    truncated: false,
+                    duration_ms: 50,
+                },
+                elided: false,
+            }),
+            false,
+        );
+        assert_eq!(
+            state.messages[0].tool_call.as_ref().unwrap().status,
+            SessionAgentToolStatus::Failed
+        );
     }
 
     #[test]

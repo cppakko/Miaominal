@@ -164,6 +164,14 @@ pub(in crate::ui::features::agent) fn pending_result_text(
             i18n::string("workspace.panel.agent.tool_status.tool_failed")
         }
         SessionAgentToolStatus::TimedOut => i18n::string("agent.flow.timeout"),
+        SessionAgentToolStatus::Cancelled
+            if tool_call
+                .confirmation_note
+                .as_ref()
+                .is_some_and(|s| s == &i18n::string("agent.flow.unknown")) =>
+        {
+            i18n::string("agent.flow.check_status")
+        }
         SessionAgentToolStatus::Cancelled => i18n::string("agent.flow.cancelled"),
         SessionAgentToolStatus::Rejected => {
             i18n::string("workspace.panel.agent.tool_status.tool_rejected")
@@ -272,6 +280,9 @@ pub(in crate::ui::features::agent) fn parse_ask_user_prompt(
 pub(in crate::ui::features::agent) fn tool_display_result(
     tool_call: &crate::ui::features::agent::SessionAgentToolCall,
 ) -> Option<String> {
+    if tool_call.status == SessionAgentToolStatus::InProgress {
+        return tool_call.confirmation_note.clone();
+    }
     if !tool_has_result_status(tool_call) {
         return None;
     }

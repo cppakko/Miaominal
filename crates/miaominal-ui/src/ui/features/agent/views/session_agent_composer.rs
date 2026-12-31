@@ -348,6 +348,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
         .capture_execution_context()
         .and_then(|b| agent_controller.profile_for_execution_context(&b))
         .map(|p| p.name);
+    #[cfg(debug_assertions)]
+    let host = host.or_else(|| agent_controller.preview.then(|| "Cloud API".to_string()));
     let model_agent = agent.clone();
     let badges = crate::ui::components::ContentMotion::badges(
         "session-agent-badges",
@@ -508,7 +510,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                             Box::new(gpui_kit::component::input::Paste),
                                             cx.read_from_clipboard().is_none(),
                                         )
-                                        .item(PopupMenuItem::separator())
                                         .menu_with_disabled(
                                             i18n::string("workspace.menu.select_all"),
                                             Box::new(gpui_kit::component::input::SelectAll),
@@ -598,7 +599,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                     .ghost()
                                                     .small()
                                                     .compact()
-                                                    .child(gpui_kit::component::progress::ProgressCircle::new("agent-context-circle").with_size(px(15.)).value(context_usage.map_or(0.,|(u,w)|100.*u as f32 / w as f32)).accessibility_label(label))
+                                                    .child(gpui_kit::component::progress::ProgressCircle::new("agent-context-circle").with_size(px(15.)).color(rgb(roles.primary)).value(context_usage.map_or(0.,|(u,w)|100.*u as f32 / w as f32)).accessibility_label(label))
                                                     .tooltip(tooltip_text.clone())
                                                     .flex_shrink_0()
                                                     .rounded(px(14.0))

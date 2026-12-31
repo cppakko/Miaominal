@@ -215,3 +215,13 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn large_diff_retains_both_ends_and_final_newline() {
+    let original = (0..20000)
+        .map(|i| format!("value_{i}\n"))
+        .collect::<String>();
+    let updated = original.replace("value_", "new_");
+    let diff = unified_diff("config", &original, &updated, 3);
+    assert!(diff.contains("-value_0\n") && diff.contains("+new_19999\n"));
+}

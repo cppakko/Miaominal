@@ -618,17 +618,25 @@ impl SessionAgentMessageView {
     }
 
     fn refresh_thinking_ticker(&mut self, cx: &mut Context<Self>) {
-        self.thinking_ticker = None;
-        if !self.is_active_thinking() {
+        let tool = self.message.trace.started.is_some();
+        if !tool && !self.is_active_thinking() {
+            self.thinking_ticker = None;
             return;
         }
-
+        if self.thinking_ticker.is_some() {
+            return;
+        }
+        let interval = if tool {
+            Duration::from_millis(200)
+        } else {
+            THINKING_TICK_INTERVAL
+        };
         self.thinking_ticker = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(THINKING_TICK_INTERVAL).await;
+                cx.background_executor().timer(interval).await;
                 let keep_ticking = this
                     .update(cx, |this, cx| {
-                        if this.is_active_thinking() {
+                        if this.is_active_thinking() || this.message.trace.started.is_some() {
                             // This invalidates only the message entity. It intentionally does not
                             // emit LayoutChanged, since the elapsed label has stable row height.
                             cx.emit(SessionAgentMessageViewEvent::Refresh);

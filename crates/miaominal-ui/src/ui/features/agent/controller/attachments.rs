@@ -105,8 +105,16 @@ impl AgentController {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let outcome = self.ingest_attachment_paths(paths, cx);
-        self.apply_attachment_ingest_outcome(outcome, cx);
+        self.ingest_background(
+            move || {
+                paths
+                    .iter()
+                    .take(MAX_ATTACHMENTS_PER_MESSAGE + 1)
+                    .map(|path| build_attachment_from_path(path))
+                    .collect()
+            },
+            cx,
+        );
     }
 
     pub(in crate::ui) fn ingest_clipboard_image_and_report(
@@ -115,8 +123,17 @@ impl AgentController {
         bytes: Vec<u8>,
         cx: &mut Context<Self>,
     ) {
-        let outcome = self.ingest_clipboard_image(format, bytes, cx);
-        self.apply_attachment_ingest_outcome(outcome, cx);
+        let extension = gpui_image_format_to_extension(format);
+        self.ingest_background(
+            move || {
+                vec![build_image_attachment(
+                    &format!("pasted.{extension}"),
+                    extension,
+                    &bytes,
+                )]
+            },
+            cx,
+        );
     }
 
     pub(in crate::ui) fn remove_pending_attachment_and_report(
@@ -159,70 +176,53 @@ impl AgentController {
         }
     }
 
-    fn ingest_attachment_paths(
+    fn ingest_background(
         &mut self,
-        paths: Vec<PathBuf>,
+        work: impl FnOnce() -> Vec<IngestResult> + Send + 'static,
         cx: &mut Context<Self>,
-    ) -> AttachmentIngestOutcome {
-        if self.runtime.get_mut().foreground.is_busy() {
-            return AttachmentIngestOutcome::default();
+    ) {
+        if self.session_agent().is_busy() {
+            return;
         }
-
-        let mut attachments = Vec::new();
-        let mut first_error = None;
-        for path in &paths {
-            match build_attachment_from_path(path) {
-                Ok(attachment) => attachments.push(attachment),
-                Err(error) if first_error.is_none() => first_error = Some(error),
-                Err(_) => {}
-            }
-        }
-
-        let error_notification = first_error.as_ref().map(attachment_error_status_message);
-        if attachments.is_empty() {
-            return AttachmentIngestOutcome {
-                status: error_notification.clone(),
-                error_notification,
-            };
-        }
-
-        let status = self.add_pending_attachments(attachments);
-        cx.notify();
-        AttachmentIngestOutcome {
-            status,
-            error_notification,
-        }
-    }
-
-    fn ingest_clipboard_image(
-        &mut self,
-        format: gpui_kit::ImageFormat,
-        bytes: Vec<u8>,
-        cx: &mut Context<Self>,
-    ) -> AttachmentIngestOutcome {
-        if self.runtime.get_mut().foreground.is_busy() {
-            return AttachmentIngestOutcome::default();
-        }
-
-        let extension = gpui_image_format_to_extension(format);
-        let filename = format!("pasted.{extension}");
-        match build_image_attachment(&filename, extension, &bytes) {
-            Ok(attachment) => {
-                let status = self.add_pending_attachments(vec![attachment]);
-                cx.notify();
-                AttachmentIngestOutcome {
-                    status,
-                    error_notification: None,
+        let generation = self.history_load;
+        let marker = self.session_agent().turn_marker();
+        let owner = self.session_agent().session_id.clone();
+        let task = cx.background_executor().spawn(async move { work() });
+        cx.spawn(async move |this, cx| {
+            let results = task.await;
+            let _ = this.update(cx, |controller, cx| {
+                let state = controller.session_agent();
+                if controller.history_load != generation
+                    || state.is_busy()
+                    || marker != state.turn_marker()
+                    || (owner.is_some() && owner != state.session_id)
+                {
+                    return;
                 }
-            }
-            Err(error) => {
-                let message = attachment_error_status_message(&error);
-                AttachmentIngestOutcome {
-                    status: Some(message.clone()),
-                    error_notification: Some(message),
+                drop(state);
+                let mut attachments = Vec::new();
+                let mut first_error = None;
+                for result in results {
+                    match result {
+                        Ok(attachment) => attachments.push(attachment),
+                        Err(err) if first_error.is_none() => first_error = Some(err),
+                        Err(_) => {}
+                    }
                 }
-            }
-        }
+                let error_notification = first_error.as_ref().map(attachment_error_status_message);
+                let status = controller
+                    .add_pending_attachments(attachments)
+                    .or_else(|| error_notification.clone());
+                controller.apply_attachment_ingest_outcome(
+                    AttachmentIngestOutcome {
+                        status,
+                        error_notification,
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
     }
 
     fn remove_pending_attachment(
@@ -383,6 +383,7 @@ fn build_text_attachment(filename: &str, extension: &str, bytes: &[u8]) -> Inges
     let text = String::from_utf8(bytes.to_vec()).map_err(|_| {
         AttachmentError::new(filename.to_string(), AttachmentErrorKind::InvalidText)
     })?;
+    let text = miaominal_agent::toolkit::shape::redact_external(&text);
     let language = miaominal_core::chat_attachment::extension_to_language(extension);
     let mime_type = miaominal_core::chat_attachment::extension_to_mime(extension);
     let size_bytes = text.len() as u64;
@@ -507,6 +508,14 @@ fn attachment_picker_target_matches(
 #[cfg(test)]
 mod picker_lifecycle_tests {
     use super::attachment_picker_target_matches;
+
+    #[test]
+    fn text_attachment_is_masked_before_it_reaches_the_composer() {
+        let item = super::build_text_attachment("example.env", "env", b"PORT=80\nAPI_KEY=private")
+            .unwrap();
+        let text = &item.as_text_file().unwrap().text;
+        assert!(text.contains("PORT=80") && !text.contains("private"));
+    }
 
     #[test]
     fn picker_completion_rejects_replaced_conversations_and_new_turns() {

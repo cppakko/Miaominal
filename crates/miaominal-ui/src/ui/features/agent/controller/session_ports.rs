@@ -4,7 +4,34 @@ use super::{
 };
 use miaominal_core::proxy::ProxyProfile;
 
+impl SessionAgentExecutionContext {
+    /// Stable identity for a reply, independent of the active tab at render time.
+    pub(super) fn binding_key(&self, profile: &SessionProfile) -> String {
+        serde_json::json!([
+            "terminal",
+            self.profile_id,
+            profile.host,
+            profile.port,
+            profile.username,
+            self.terminal_tab_id.map(TabId::raw),
+            self.exec_mode.is_pty()
+        ])
+        .to_string()
+    }
+}
+
 impl AgentController {
+    pub(in crate::ui) fn matches_reply_target(
+        &self,
+        scope: &[String],
+        bound: &SessionAgentExecutionContext,
+    ) -> bool {
+        self.profile_for_execution_context(bound)
+            .is_some_and(|profile| {
+                bound.profile_id == profile.id && scope.last() == Some(&bound.binding_key(&profile))
+            })
+    }
+
     pub(in crate::ui) fn session_profiles(&self) -> Vec<SessionProfile> {
         self.catalog_query.profiles()
     }
@@ -19,13 +46,39 @@ impl AgentController {
 
     /// Types a suggested one-line command into the active terminal without
     /// pressing Enter, so the user reviews and runs it themselves.
-    pub(in crate::ui) fn insert_command_into_terminal(&self, code: &str, cx: &mut App) -> bool {
+    pub(in crate::ui) fn insert_command_into_terminal(
+        &self,
+        code: &str,
+        bound: Option<SessionAgentExecutionContext>,
+        scope: &[String],
+        cx: &mut App,
+    ) -> bool {
+        if self.capture_execution_context() != bound
+            || !bound
+                .as_ref()
+                .is_some_and(|b| self.matches_reply_target(scope, b))
+        {
+            return false;
+        }
         let Some(command) = insertable_command(code) else {
             return false;
         };
         let Some(target) = self.session_terminal.active_target() else {
             return false;
         };
+        if !target.command_available
+            || !bound.as_ref().is_some_and(|b| {
+                b.terminal_tab_id == Some(target.tab_id) && b.profile_id == target.profile_id
+            })
+            || self
+                .session_terminal
+                .latest_command(target.tab_id, cx)
+                .is_some_and(|b| {
+                    matches!(b.status, miaominal_terminal::CommandBlockStatus::Running)
+                })
+        {
+            return false;
+        }
         self.session_terminal.paste_text(target.tab_id, command, cx)
     }
 
@@ -156,7 +209,8 @@ impl AgentController {
 /// do not support bracketed paste).
 pub(in crate::ui) fn insertable_command(code: &str) -> Option<String> {
     let command = code.trim_matches(['\r', '\n']).trim_end();
-    (!command.trim().is_empty() && !command.contains(['\r', '\n'])).then(|| command.to_string())
+    (!command.trim().is_empty() && !command.chars().any(char::is_control))
+        .then(|| command.to_string())
 }
 
 /// `user@host` for SSH; Telnet logins are optional, so its summary is used.
@@ -231,6 +285,32 @@ mod tests {
         profile.host = "example.test".to_string();
         profile.username = "user".to_string();
         profile
+    }
+
+    #[test]
+    fn reply_binding_rejects_different_hosts_users_tabs_and_channels() {
+        let context = SessionAgentExecutionContext {
+            profile_id: "p".into(),
+            terminal_tab_id: Some(TabId::new(5)),
+            exec_mode: AgentExecMode::Pty,
+        };
+        let profile = ssh_profile("p", "web");
+        let saved = context.binding_key(&profile);
+        let mut changed = profile.clone();
+        changed.host = "backup.test".into();
+        assert_ne!(saved, context.binding_key(&changed));
+        let mut changed = profile.clone();
+        changed.username = "other".into();
+        assert_ne!(saved, context.binding_key(&changed));
+        let mut changed = profile.clone();
+        changed.port = 3001;
+        assert_ne!(saved, context.binding_key(&changed));
+        let mut other = context.clone();
+        other.terminal_tab_id = Some(TabId::new(6));
+        assert_ne!(saved, other.binding_key(&profile));
+        let mut other = context.clone();
+        other.exec_mode = AgentExecMode::ExecChannel;
+        assert_ne!(saved, other.binding_key(&profile));
     }
 
     fn local_profile(id: &str) -> SessionProfile {

@@ -68,7 +68,17 @@ pub struct AgentJobState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct FileBackup {
+    pub path: String,
+    pub original: String,
+    pub after_hash: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolExecution {
+    pub backup: Option<FileBackup>,
+    pub verified_file: bool,
     pub job: Option<AgentJobState>,
     pub target: String,
     pub duration_ms: u64,

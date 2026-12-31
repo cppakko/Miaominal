@@ -132,6 +132,7 @@ struct ResolvedMentions {
 
 #[derive(Clone)]
 pub(in crate::ui) struct ManualReview {
+    pub restore: bool,
     pub parent: String,
     pub command: String,
     pub cwd: Option<String>,
@@ -147,6 +148,7 @@ impl AgentController {
         match action {
             0 if state.context_preview.is_some() => {
                 state.context_preview = None;
+                state.context_binding = None;
                 cx.notify();
                 return;
             }
@@ -159,7 +161,10 @@ impl AgentController {
             self.capture_terminal_snapshot(&bound, cx)
                 .map(|s| self.context_text(s, &bound, cx))
         });
-        self.runtime.get_mut().foreground.context_preview = preview;
+        let binding = self.capture_execution_context();
+        let s = &mut self.runtime.get_mut().foreground;
+        s.context_binding = binding;
+        s.context_preview = preview;
         cx.notify();
     }
 
@@ -174,7 +179,8 @@ impl AgentController {
         if state.omit_terminal {
             return i18n::string("agent.flow.exclude");
         }
-        let tail = last_lines(&snapshot.tail, CONTEXT_TAIL_LINES).0;
+        let masked = redact_external(&snapshot.tail);
+        let tail = last_lines(&masked, CONTEXT_TAIL_LINES).0;
         snapshot.tail = tail
             [tail.ceil_char_boundary(tail.len().saturating_sub(CONTEXT_TAIL_BYTES))..]
             .to_owned();
@@ -209,10 +215,17 @@ impl AgentController {
         window.focus(&input.focus_handle(cx), cx);
     }
 
+    pub(in crate::ui) fn retry_save(&self) {
+        if let Some(e) = self.session_agent().engine.as_ref() {
+            e.send(AgentCommand::RetrySave);
+        }
+    }
+
     pub(in crate::ui) fn review_manual(
         &mut self,
         parent: String,
         command: String,
+        restore: bool,
         cx: &mut Context<Self>,
     ) {
         use miaominal_agent::policy::{ShellDialect, Verdict, assess_command};
@@ -229,12 +242,27 @@ impl AgentController {
             )));
             return;
         };
+        if !self
+            .session_agent()
+            .messages
+            .iter()
+            .any(|m| m.trace.id == parent && self.matches_reply_target(&m.trace.meta.scope, &bound))
+        {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "agent.flow.target_changed",
+            )));
+            return;
+        }
         let dialect = match profile.shell_type {
             ShellType::PowerShell => ShellDialect::PowerShell,
             ShellType::Cmd => ShellDialect::Cmd,
             _ => ShellDialect::Posix,
         };
-        let a = assess_command(&command, dialect);
+        let mut a = assess_command(&command, dialect);
+        if restore {
+            a.risk = miaominal_agent::policy::AgentRiskLevel::L2ServiceImpacting;
+            a.reason = i18n::string("agent.flow.restore_reason");
+        }
         if profile.agent_suggests_only()
             || matches!(
                 self.approval_settings().verdict(a.risk, &a.reason),
@@ -253,6 +281,7 @@ impl AgentController {
             profile.name, profile.username, profile.host, profile.port, bound.exec_mode
         );
         self.runtime.get_mut().foreground.manual = Some(ManualReview {
+            restore,
             parent,
             command,
             cwd,
@@ -316,6 +345,7 @@ impl AgentController {
             s.engine_busy = s.engine.as_ref().is_some_and(|e| {
                 e.send(AgentCommand::RunManual(
                     miaominal_agent::engine::ManualCommand {
+                        restore: review.restore,
                         parent: review.parent,
                         command: review.command,
                         cwd: review.cwd,
@@ -341,7 +371,13 @@ impl AgentController {
             if !input.is_empty() {
                 texts.push(input);
             }
-            self.set_draft(texts.join("\n\n"), window, cx);
+            let draft = texts.join("\n\n");
+            let session_id = self.session_agent().session_id.clone();
+            if let Some(id) = session_id {
+                self.save_text_field(id.clone(), "draft", vec![draft.clone()], cx);
+                self.save_text_field(id, "pending_text", Vec::new(), cx);
+            }
+            self.set_draft(draft, window, cx);
             cx.notify();
             return;
         }
@@ -386,6 +422,11 @@ impl AgentController {
     ) {
         // While a turn runs, new input steers it instead of starting another.
         if self.session_agent().is_busy() {
+            if !self.session_agent().pending_attachments.is_empty()
+                || !self.session_agent().selected_at_targets.is_empty()
+            {
+                return;
+            }
             let prompt = self.forms.prompt_input.read(cx).value().trim().to_string();
             if prompt.is_empty() {
                 return;
@@ -443,17 +484,41 @@ impl AgentController {
         }
 
         self.capture_prompt_execution_context();
+        if self.session_agent().context_preview.is_some()
+            && self.session_agent().context_binding != self.prompt_execution_context()
+        {
+            self.record_prompt_submission_error(
+                i18n::string("agent.flow.target_changed"),
+                true,
+                cx,
+            );
+            return;
+        }
         let terminal_snapshot = self
             .prompt_execution_context()
             .as_ref()
             .and_then(|bound| self.capture_terminal_snapshot(bound, cx));
+        if terminal_snapshot.as_ref().is_some_and(|s| s.busy)
+            && self
+                .prompt_execution_context()
+                .is_some_and(|b| b.exec_mode.is_pty())
+        {
+            self.record_prompt_submission_error(
+                i18n::string("workspace.panel.agent.messages.pty_terminal_busy"),
+                true,
+                cx,
+            );
+            return;
+        }
         let terminal_context = self.session_agent().terminal_context.clone();
         terminal_context.set(terminal_snapshot.clone());
-        let terminal_source: Option<Arc<dyn TerminalContextSource>> = terminal_snapshot
-            .is_some()
+        let terminal_source: Option<Arc<dyn TerminalContextSource>> = (terminal_snapshot.is_some()
+            && !self.session_agent().omit_terminal)
             .then(|| Arc::new(terminal_context) as Arc<dyn TerminalContextSource>);
         let context = if self.session_agent().omit_terminal {
             None
+        } else if let Some(preview) = self.session_agent().context_preview.clone() {
+            Some(preview)
         } else {
             terminal_snapshot
                 .zip(self.prompt_execution_context())
@@ -488,6 +553,7 @@ impl AgentController {
             state.panel_view = ChatPanelView::Conversation;
             state.active_at_targets = target_names.clone();
             state.context_preview = None;
+            state.context_binding = None;
             state.include_latest = false;
             state.include_output = false;
             state.manual = None;
@@ -499,6 +565,7 @@ impl AgentController {
             prompt.clone()
         };
         if !self.dispatch_turn(&session_id, prepared, cx) {
+            self.runtime.get_mut().foreground.pending_attachments = attachments;
             self.record_prompt_submission_error(
                 i18n::string("workspace.panel.agent.messages.engine_unavailable"),
                 true,
@@ -509,15 +576,23 @@ impl AgentController {
         let sent = self.session_agent().engine.as_ref().is_some_and(|engine| {
             engine.send(AgentCommand::Submit {
                 text,
-                attachments,
+                attachments: attachments.clone(),
                 targets: target_names,
                 context,
             })
         });
-        if sent {
-            if let Some(s) = &self.chat_service {
-                let _ = s.set_session_field(&session_id, "draft", "".into());
-            }
+        if !sent {
+            self.runtime.get_mut().foreground.pending_attachments = attachments;
+            self.record_prompt_submission_error(
+                i18n::string("workspace.panel.agent.messages.engine_unavailable"),
+                true,
+                cx,
+            );
+            return;
+        }
+        {
+            self.draft_timer = None;
+            self.save_text_field(session_id.clone(), "draft", Vec::new(), cx);
             let state = &mut self.runtime.get_mut().foreground;
             state.engine_busy = true;
             state.last_error = None;
@@ -716,7 +791,21 @@ impl AgentController {
     ) -> gpui_kit::Task<()> {
         cx.spawn(async move |this, cx| {
             while let Some(first) = events.recv().await {
+                // Coalesce only stream deltas. Decisions, questions, errors and
+                // completions are flushed immediately after the pending chunk.
+                let streaming = matches!(
+                    &first,
+                    AgentEvent::TextDelta { .. }
+                        | AgentEvent::ReasoningDelta { .. }
+                        | AgentEvent::ToolArgumentsDelta { .. }
+                        | AgentEvent::ToolProgress { .. }
+                );
                 let mut batch = vec![first];
+                if streaming {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(50))
+                        .await;
+                }
                 while batch.len() < 512 {
                     match events.try_recv() {
                         Ok(event) => batch.push(event),
@@ -751,16 +840,26 @@ impl AgentController {
         }
         let mut changes = Vec::new();
         let mut signals = Vec::new();
+        let mut queued = None;
         {
             let Some(state) = self.runtime.get_mut().session_mut(session_id) else {
                 return;
             };
             state.unread |= !is_foreground;
             for event in events {
+                if let AgentEvent::QueueChanged { pending, .. } = &event {
+                    queued = Some(pending.clone());
+                }
                 let (event_changes, event_signals) = state.apply_engine_event(event);
                 changes.extend(event_changes);
                 signals.extend(event_signals);
             }
+        }
+        if let Some(mut pending) = queued {
+            if let Some(s) = self.runtime.get_mut().session_mut(session_id) {
+                pending.extend(s.recovered.iter().cloned());
+            }
+            self.save_text_field(session_id.into(), "pending_text", pending, cx);
         }
         if is_foreground {
             self.apply_message_changes(changes, cx);
@@ -1374,6 +1473,7 @@ impl AgentController {
             .clone()
             .map(|marker| marker.trim_start_matches('@').to_string())
             .unwrap_or_else(|| profile.name.clone());
+        let binding = context.binding_key(&profile);
         let mut channel = self.agent_exec_channel_for_profile(profile);
         if let Some(TerminalLeaseGrant {
             commands,
@@ -1390,7 +1490,7 @@ impl AgentController {
         let channel = channel.with_aux_channels(aux_channels);
         let runtime = ChannelToolRuntime::new(Some(channel), default_target, terminal)
             .with_jobs(self.session_agent().jobs.clone())
-            .with_binding(format!("{context:?}"));
+            .with_binding(binding);
         let targets = runtime.target_infos();
         Ok(PreparedTurn {
             model,

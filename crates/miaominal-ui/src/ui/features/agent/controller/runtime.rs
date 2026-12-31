@@ -121,6 +121,7 @@ pub(in crate::ui) struct Trace {
     pub meta: miaominal_agent::transcript::TurnMetadata,
     pub started: Option<Instant>,
     pub display: Option<Arc<miaominal_agent::transcript::ToolDisplay>>,
+    pub restore_path: Option<String>,
     pub committed: bool,
     pub notice: bool,
 }
@@ -275,6 +276,7 @@ pub(in crate::ui) struct SessionAgentState {
     pub manual: Option<super::actions::ManualReview>,
     pub results: HashMap<String, Vec<Arc<String>>>,
     pub context_preview: Option<String>,
+    pub context_binding: Option<SessionAgentExecutionContext>,
     pub omit_terminal: bool,
     pub include_output: bool,
     pub include_latest: bool,

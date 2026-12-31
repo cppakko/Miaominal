@@ -8,6 +8,65 @@ use gpui_kit::{Context, Window};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 impl AgentController {
+    /// Preserve write order even when a user sends, switches conversations
+    /// and then returns before the background DB connection has opened.
+    pub(super) fn save_text_field(
+        &mut self,
+        id: String,
+        field: &'static str,
+        values: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(service) = &self.chat_service else {
+            return;
+        };
+        let connect = service.background_connection();
+        let previous = self.metadata_write.take();
+        self.metadata_write = Some(cx.spawn(async move |this, cx| {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut masked = values
+                        .iter()
+                        .map(|v| miaominal_agent::toolkit::shape::redact_external(v));
+                    let value = if field == "draft" {
+                        masked.next().unwrap_or_default().into()
+                    } else {
+                        serde_json::to_value(masked.collect::<Vec<_>>())?
+                    };
+                    connect()?.set_session_field(&id, field, value)
+                })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |_, cx| cx.emit(AppCommand::Feedback(error.to_string())));
+            }
+        }));
+    }
+
+    pub(super) fn schedule_draft_save(&mut self, cx: &mut Context<Self>) {
+        let generation = self.history_load;
+        let owner = self.session_agent().session_id.clone();
+        self.draft_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |c, cx| {
+                if generation != c.history_load || c.session_agent().session_id != owner {
+                    return;
+                }
+                let value = c.forms.prompt_input.read(cx).value().to_string();
+                if owner.is_none() && value.is_empty() {
+                    return;
+                }
+                let id = c.ensure_foreground_session(cx);
+                c.save_text_field(id, "draft", vec![value], cx);
+            });
+        }));
+    }
+
     pub(in crate::ui::features::agent) fn choose_model(
         &mut self,
         mut selection: miaominal_settings::ModelSelection,
@@ -74,7 +133,7 @@ impl AgentController {
         }
     }
 
-    pub(in crate::ui) fn show_chat_history(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn show_chat_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_conversation_view(cx);
         self.clear_conversation_search_state(cx);
         self.stash_foreground_session(cx);
@@ -120,6 +179,7 @@ impl AgentController {
             agent_mode: self.preferred_agent_mode,
             ..Default::default()
         };
+        self.clear_prompt_input(window, cx);
         self.reset_session_filter(cx);
         self.forms.editing_title = false;
         cx.notify();
@@ -186,7 +246,11 @@ impl AgentController {
                 mutates,
             )
         };
-        let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) else {
+        let Some(connect) = self
+            .chat_service
+            .as_ref()
+            .map(|s| s.background_connection())
+        else {
             cx.emit(AppCommand::Feedback(i18n::string("agent.flow.unsaved")));
             return;
         };
@@ -195,7 +259,7 @@ impl AgentController {
         let source = parent.clone();
         let target = child.clone();
         let job = cx.background_executor().spawn(async move {
-            service.fork_session(&source, &target, &id, keep, unix_timestamp())
+            connect()?.fork_session(&source, &target, &id, keep, unix_timestamp())
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
@@ -295,12 +359,17 @@ impl AgentController {
             return;
         }
 
-        let Some(service) = self.chat_service.as_ref().and_then(|s| s.reopen().ok()) else {
+        let Some(connect) = self
+            .chat_service
+            .as_ref()
+            .map(|s| s.background_connection())
+        else {
             cx.emit(AppCommand::Feedback(i18n::string("agent.flow.unsaved")));
             return;
         };
         let id = session_id.clone();
         let job = cx.background_executor().spawn(async move {
+            let service = connect()?;
             let items = service.load_transcript(&id)?;
             let title = service.session_title(&id)?.filter(|t| !t.trim().is_empty());
             let selection = service.load_model_selection(&id)?;
@@ -313,15 +382,21 @@ impl AgentController {
                 .or_else(|| config["latest_branch"].as_str())
                 .map(str::to_owned);
             let draft = config["draft"].as_str().unwrap_or_default().to_string();
-            Ok::<_, anyhow::Error>((items, title, selection, version, draft))
+            let recovered: Vec<String> =
+                serde_json::from_value(config["pending_text"].clone()).unwrap_or_default();
+            Ok::<_, anyhow::Error>((items, title, selection, version, draft, recovered))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             let _ = this.update_in(cx, |c, window, cx| {
-                if c.history_load != generation {
+                if c.history_load != generation
+                    || c.session_agent().session_id.is_some()
+                    || !c.forms.prompt_input.read(cx).value().is_empty()
+                    || !c.session_agent().pending_attachments.is_empty()
+                {
                     return;
                 }
-                let (items, title, selection, version, draft) = match result {
+                let (items, title, selection, version, draft, recovered) = match result {
                     Ok(value) => value,
                     Err(error) => {
                         cx.emit(AppCommand::Feedback(i18n::string_args(
@@ -339,6 +414,7 @@ impl AgentController {
                     version,
                     title,
                     draft: draft.clone(),
+                    recovered,
                     pending_attachments,
                     panel_view: ChatPanelView::Conversation,
                     agent_mode: c.preferred_agent_mode,
@@ -527,16 +603,6 @@ impl AgentController {
         }
     }
 
-    pub(in crate::ui) fn chat_session_title(
-        &self,
-        session_id: &str,
-    ) -> anyhow::Result<Option<String>> {
-        self.chat_service
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("chat history unavailable"))?
-            .session_title(session_id)
-    }
-
     pub(in crate::ui) fn create_chat_session(
         &self,
         session_id: &str,
@@ -668,20 +734,12 @@ impl AgentController {
         self.model_picker = false;
         let draft = self.forms.prompt_input.read(cx).value().to_string();
         let has_draft = !draft.is_empty() || !self.session_agent().pending_attachments.is_empty();
-        if has_draft
-            && self.session_agent().panel_view == ChatPanelView::Conversation
-            && self.session_agent().session_id.is_none()
-        {
+        if has_draft && self.session_agent().session_id.is_none() {
             self.ensure_foreground_session(cx);
         }
-        if let (Some(id), Some(service)) = (
-            &self.runtime.get_mut().foreground.session_id,
-            &self.chat_service,
-        ) {
-            let masked = miaominal_agent::toolkit::shape::redact_external(&draft);
-            if let Err(err) = service.set_session_field(id, "draft", masked.into()) {
-                cx.emit(AppCommand::Feedback(err.to_string()));
-            }
+        self.draft_timer = None;
+        if let Some(id) = self.runtime.get_mut().foreground.session_id.clone() {
+            self.save_text_field(id, "draft", vec![draft.clone()], cx);
         }
         self.runtime.get_mut().foreground.draft = draft;
         let should_stash = {
@@ -691,6 +749,7 @@ impl AgentController {
                 && (has_draft || !state.messages.is_empty() || state.is_busy())
         };
         if !should_stash {
+            self.runtime.get_mut().foreground.session_id = None;
             return;
         }
         self.release_conversation_view(cx);

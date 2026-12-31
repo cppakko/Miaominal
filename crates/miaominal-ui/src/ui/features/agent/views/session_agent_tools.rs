@@ -12,6 +12,234 @@ use gpui_kit::component::{
 #[path = "session_agent_patch_tests.rs"]
 mod patch_tests;
 
+/// Render the same persisted display payload on live completion and history
+/// reload. Argument-only and legacy rows keep their existing parsers.
+pub(super) fn render_execution_result(
+    tool: &SessionAgentToolCall,
+    display: Option<&miaominal_agent::transcript::ToolDisplay>,
+    colors: ToolTerminalColors,
+) -> Option<AnyElement> {
+    use miaominal_agent::transcript::{PlanStatus, ToolDisplay};
+    let block = |label: String, text: String, error| {
+        render_tool_terminal_block(&tool.id, label, None, text, colors, error)
+    };
+    let mut body = v_flex().w_full().min_w_0().gap_2().p_2();
+    let truncated = match display? {
+        ToolDisplay::Shell {
+            command,
+            exit_code,
+            stdout,
+            stderr,
+            timed_out,
+            truncated,
+            ..
+        } => {
+            body = body.child(render_bash_highlighted_command_block(
+                &tool.id,
+                tool_field_label("command"),
+                command,
+                colors,
+            ));
+            let status = if *timed_out {
+                i18n::string("agent.flow.timeout")
+            } else if let Some(code) = exit_code {
+                format!("{} {code}", tool_field_label("exit"))
+            } else {
+                i18n::string("agent.flow.check_status")
+            };
+            body = body.child(
+                div()
+                    .text_size(miaominal_settings::scaled_font_size(12.))
+                    .text_color(rgb(if *timed_out || *exit_code != Some(0) {
+                        colors.error
+                    } else {
+                        colors.text_muted
+                    }))
+                    .child(status),
+            );
+            if !stdout.is_empty() || stderr.is_empty() {
+                body = body.child(block(tool_field_label("stdout"), stdout.clone(), false));
+            }
+            if !stderr.is_empty() {
+                body = body.child(block(tool_field_label("stderr"), stderr.clone(), true));
+            }
+            *truncated
+        }
+        ToolDisplay::File {
+            path,
+            start_line,
+            content,
+            truncated,
+        } => {
+            let start = (*start_line).max(1);
+            let numbered = content
+                .lines()
+                .enumerate()
+                .map(|(i, line)| format!("{}  {line}", start.saturating_add(i)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            body = body.child(block(path.clone(), numbered, false));
+            *truncated
+        }
+        ToolDisplay::Entries {
+            title,
+            entries,
+            truncated,
+        } => {
+            let text = if tool.name == "grep" {
+                group_matches(&entries.join("\n"))
+            } else {
+                entries.join("\n")
+            };
+            body = body.child(block(format!("{title} · {}", entries.len()), text, false));
+            *truncated
+        }
+        ToolDisplay::Plan { items } => {
+            for item in items {
+                let key = match item.status {
+                    PlanStatus::Pending => "agent.flow.pending",
+                    PlanStatus::InProgress => "agent.flow.running",
+                    PlanStatus::Completed => "agent.flow.done",
+                    PlanStatus::Blocked => "agent.flow.blocked",
+                    PlanStatus::Skipped => "agent.flow.skipped",
+                };
+                body = body.child(
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(if item.status == PlanStatus::Blocked {
+                                    colors.error
+                                } else {
+                                    colors.text_muted
+                                }))
+                                .child(i18n::string(key)),
+                        )
+                        .child(div().min_w_0().flex_1().child(item.step.clone())),
+                );
+            }
+            false
+        }
+        ToolDisplay::Text { title, body: text } => {
+            if tool.name == "web_search"
+                && let Ok(results) = serde_json::from_str::<Vec<serde_json::Value>>(text)
+                && !results.is_empty()
+            {
+                let primary = miaominal_settings::current_theme().material.roles.primary;
+                for (ix, result) in results.iter().enumerate().take(32) {
+                    let url = result["url"].as_str().unwrap_or_default().to_owned();
+                    let title = result["title"].as_str().unwrap_or_default().to_owned();
+                    let snippet = result["snippet"].as_str().unwrap_or_default().to_owned();
+                    body = body.child(
+                        v_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                            .child(
+                                div()
+                                    .id(("agent-source", ix))
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    .child(url.clone())
+                                    .when(valid_source(&url), |row| {
+                                        row.cursor_pointer().text_color(rgb(primary)).on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                let _ = open::that(&url);
+                                            },
+                                        )
+                                    }),
+                            )
+                            .child(div().text_color(rgb(colors.text_muted)).child(snippet)),
+                    );
+                }
+                results.len() > 32
+            } else {
+                let content = if tool.name == "grep" {
+                    group_matches(text)
+                } else {
+                    text.clone()
+                };
+                body = body.child(block(title.clone(), content, false));
+                false
+            }
+        }
+        ToolDisplay::None if tool_has_result_status(tool) && tool.name != "run_shell" => {
+            body = body.child(block(
+                tool_field_label("result"),
+                tool.confirmation_note.clone()?,
+                true,
+            ));
+            false
+        }
+        _ => return None,
+    };
+    if truncated {
+        body = body.child(
+            div()
+                .text_color(rgb(colors.text_muted))
+                .child(i18n::string("agent.flow.truncated")),
+        );
+    }
+    Some(body.into_any_element())
+}
+
+fn valid_source(url: &str) -> bool {
+    if url.contains(['\\', '\u{202e}']) || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .and_then(|s| s.split(['/', '?', '#']).next())
+        .is_some_and(|host| !host.is_empty() && !host.contains('@'))
+}
+
+fn group_matches(content: &str) -> String {
+    // Split on the first :line: pair, preserving drive letters and colons
+    // inside the matching text. Keep unparseable lines instead of losing them.
+    let mut files = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for line in content.lines() {
+        let split = line.match_indices(':').find_map(|(i, _)| {
+            let entry = &line[i + 1..];
+            entry.split_once(':')?.0.parse::<usize>().ok()?;
+            Some((&line[..i], entry))
+        });
+        let (path, entry) = split.unwrap_or(("", line));
+        files.entry(path).or_default().push(entry);
+    }
+    files
+        .into_iter()
+        .map(|(path, lines)| {
+            if path.is_empty() {
+                lines.join("\n")
+            } else {
+                format!("{path} · {}\n{}", lines.len(), lines.join("\n"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+#[test]
+fn search_details_keep_line_numbers_and_only_link_web_sources() {
+    assert_eq!(
+        group_matches("a:1:http://a\nb:2:x\na:4:y"),
+        "a · 2\n1:http://a\n4:y\n\nb · 1\n2:x"
+    );
+    assert!(valid_source("https://example.com/path"));
+    for invalid in [
+        "file:///tmp/test",
+        "javascript:alert(1)",
+        "https://x@y",
+        "http://x\narg",
+    ] {
+        assert!(!valid_source(invalid));
+    }
+}
+
 pub(in crate::ui::features::agent) fn render_structured_tool_body(
     tool_call: &crate::ui::features::agent::SessionAgentToolCall,
     colors: ToolTerminalColors,
@@ -118,7 +346,8 @@ pub(in crate::ui::features::agent) fn render_apply_patch_tool_body(
     let summary = output
         .as_ref()
         .and_then(|value| string_field(Some(value), "summary"))
-        .or_else(|| tool_display_result(tool_call));
+        .or_else(|| tool_display_result(tool_call))
+        .filter(|text| text.trim() != patch.trim());
 
     v_flex()
         .w_full()
@@ -126,7 +355,7 @@ pub(in crate::ui::features::agent) fn render_apply_patch_tool_body(
         .p_2()
         .child(render_tool_field_grid(
             vec![
-                ("Base".to_string(), base_dir),
+                (i18n::string("agent.flow.base_dir"), base_dir),
                 (
                     tool_field_label("files"),
                     if files.is_empty() {
@@ -143,7 +372,7 @@ pub(in crate::ui::features::agent) fn render_apply_patch_tool_body(
             colors,
         ))
         .child(if let Some((state, height)) = patch_diff {
-            render_patch_review(&tool_call.id, state, height)
+            render_patch_review(&tool_call.id, state, height, files.len() > 1)
         } else {
             render_tool_terminal_block(
                 &tool_call.id,
@@ -171,7 +400,12 @@ pub(in crate::ui::features::agent) fn render_apply_patch_tool_body(
 }
 
 /// Diff owns both scroll axes; the tool card supplies the bounded viewport.
-fn render_patch_review(tool_id: &str, state: Entity<DiffState>, height_rem: f32) -> AnyElement {
+fn render_patch_review(
+    tool_id: &str,
+    state: Entity<DiffState>,
+    height_rem: f32,
+    multiple_files: bool,
+) -> AnyElement {
     let responsive_state = state.clone();
     div()
         .id(SharedString::from(format!(
@@ -180,7 +414,11 @@ fn render_patch_review(tool_id: &str, state: Entity<DiffState>, height_rem: f32)
         .test_support()
         .w_full()
         .min_w_0()
-        .h(gpui_kit::rems(height_rem))
+        .h(gpui_kit::rems(if multiple_files {
+            height_rem
+        } else {
+            (height_rem - 1.6).max(6.)
+        }))
         .on_prepaint(move |bounds, window, cx| {
             let mode = if bounds.size.width >= window.rem_size() * 48.0 {
                 DiffMode::Split
@@ -194,7 +432,15 @@ fn render_patch_review(tool_id: &str, state: Entity<DiffState>, height_rem: f32)
                 });
             }
         })
-        .child(Diff::new(&state).soft_wrap(true).size_full())
+        .child(
+            Diff::new(&state)
+                .header_visible(multiple_files)
+                .soft_wrap(true)
+                .size_full()
+                .border_0()
+                .rounded(px(12.))
+                .overflow_hidden(),
+        )
         .into_any_element()
 }
 
@@ -232,7 +478,7 @@ fn render_file_change_tool_body(
             vec![(tool_field_label("path"), path)],
             colors,
         ))
-        .child(render_patch_review(&tool_call.id, state, height))
+        .child(render_patch_review(&tool_call.id, state, height, false))
         .when_some(non_completed_note, |this, note| {
             this.child(render_tool_terminal_block(
                 &tool_call.id,
@@ -264,7 +510,8 @@ pub(in crate::ui::features::agent) fn render_read_tool_body(
     };
     let content = output
         .as_ref()
-        .and_then(|value| string_field(Some(value), "content"));
+        .and_then(|value| string_field(Some(value), "content"))
+        .or_else(|| tool_display_result(tool_call));
 
     v_flex()
         .w_full()

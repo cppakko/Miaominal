@@ -119,6 +119,16 @@ pub trait ToolRuntime: Send + Sync {
         Vec::new()
     }
 
+    fn capture_source<'a>(
+        &'a self,
+        _: &'a ToolInvocation,
+        _: AgentToolCancellation,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn take_backup(&self, _: &str) -> Option<crate::transcript::FileBackup> {
+        None
+    }
     fn job_state(&self, _: &ToolDisplay) -> Option<crate::transcript::AgentJobState> {
         None
     }

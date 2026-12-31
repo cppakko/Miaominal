@@ -58,11 +58,16 @@ pub async fn run_shell(channel: &AgentExecChannel, args: RunShellArgs) -> AgentR
             &cwd,
         )
     };
+    let live = matches!(exec_path, ShellExecPath::Exec)
+        && st == ShellType::Posix
+        && !channel.is_terminal_only()
+        && crate::channel::OUTPUT_STREAM.try_with(|_| ()).is_ok();
     let command = match st {
         ShellType::PowerShell => {
             build_powershell_non_terminal(&args.command, &cwd, timeout_secs, max_bytes, st)
         }
         ShellType::Cmd => build_cmd_non_terminal(&args.command, &cwd, timeout_secs, max_bytes, st),
+        _ if live => build_posix_streaming(&args.command, &cwd, timeout_secs, max_bytes),
         _ => build_posix_non_terminal(&args.command, &cwd, timeout_secs, max_bytes, st),
     };
     let terminal_command = build_terminal_command(exec_path, st, &args.command, &cwd, &sentinel);
@@ -80,6 +85,18 @@ pub async fn run_shell(channel: &AgentExecChannel, args: RunShellArgs) -> AgentR
             channel
                 .exec_with_mode(BackendRoute::Pty, command, ExecMode::pty_default())
                 .await?
+        }
+        ShellExecPath::Exec if live => {
+            miaominal_ssh::observe_exec_stderr(
+                |bytes| {
+                    let _ = crate::channel::OUTPUT_STREAM.try_with(|sink| {
+                        let mut live = sink.borrow_mut();
+                        live.push(&String::from_utf8_lossy(bytes), "MIAOMINAL_STATUS=");
+                    });
+                },
+                channel.exec(command),
+            )
+            .await?
         }
         ShellExecPath::Exec => channel.exec(command).await?,
     };
@@ -168,6 +185,36 @@ fn shell_type_from_label(label: &str) -> Option<ShellType> {
         "cmd" => Some(ShellType::Cmd),
         _ => None,
     }
+}
+
+/// On raw SSH only, use the transport's stderr for a bounded live preview.
+/// The command's actual stderr and stdout remain distinct in the final frame.
+/// Write the child status separately so tee cannot mask a non-zero exit.
+fn build_posix_streaming(command: &str, cwd: &str, timeout: u64, max: usize) -> String {
+    let cwd = shell_quote(cwd, ShellType::Posix);
+    let command = shell_quote(command, ShellType::Posix);
+    format!(
+        r#"cd "$HOME" && cd {cwd} || exit 1
+export PAGER=cat SYSTEMD_PAGER= GIT_PAGER=cat LESS= LANG=C.UTF-8 NO_COLOR=1 CLICOLOR=0 TERM=xterm-256color
+d=$(mktemp -d) || exit 1
+trap 'rm -f "$d/status" "$d/out" "$d/err"; rmdir "$d"' EXIT
+if command -v tee >/dev/null 2>&1; then
+  (timeout {timeout} sh -lc {command} 2>"$d/err"; printf '%s' "$?" >"$d/status") | tee "$d/out" | {{ head -c {max}; cat >/dev/null; }} >&2
+else
+  timeout {timeout} sh -lc {command} >"$d/out" 2>"$d/err"
+  printf '%s' "$?" >"$d/status"
+fi
+test -s "$d/status" || exit 1
+printf 'MIAOMINAL_STATUS=%s\n' "$(cat "$d/status")"
+printf 'MIAOMINAL_STDOUT_BEGIN\n'; head -c {max} "$d/out"
+printf '\nMIAOMINAL_STDOUT_END\nMIAOMINAL_STDERR_BEGIN\n'; head -c {max} "$d/err"
+printf '\nMIAOMINAL_STDERR_END\n'
+if [ "$(wc -c <"$d/out")" -gt {max} ] || [ "$(wc -c <"$d/err")" -gt {max} ]; then
+  printf 'MIAOMINAL_TRUNCATED=1\n'
+else
+  printf 'MIAOMINAL_TRUNCATED=0\n'
+fi"#
+    )
 }
 
 /// Build a POSIX non-terminal wrapper with mktemp, timeout, head -c truncation.
@@ -1038,4 +1085,23 @@ mod tests {
                 .all(|character| character == '你' || character == '🚀')
         );
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn streaming_frame_keeps_status_separate_from_preview() {
+    // The test machine may not provide GNU timeout. The fixture simply
+    // executes its remaining arguments.
+    let wrapper = build_posix_streaming("echo ok; echo problem >&2; exit 17", ".", 5, 512);
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("timeout() {{ shift; \"$@\"; }}\n{wrapper}"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let parsed = parse_shell_result(&String::from_utf8_lossy(&output.stdout)).unwrap();
+    assert_eq!(parsed.exit_status, 17);
+    assert_eq!(parsed.stdout.trim(), "ok");
+    assert_eq!(parsed.stderr.trim(), "problem");
+    assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "ok");
 }

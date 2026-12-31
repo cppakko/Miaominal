@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Miaominal · Agent 原生预览</title>
+<style>
+  :root { color-scheme:light dark; font:14px/1.5 system-ui,sans-serif; background:Canvas; color:CanvasText }
+  body { margin:0; padding:24px 12px }
+  main { max-width:920px; margin:auto }
+  header, nav, label { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+  header { justify-content:space-between; gap:16px }
+  h1 { font-size:17px; margin:0; font-weight:600 }
+  button, select { font:inherit; border:0; background:ButtonFace; color:ButtonText; border-radius:12px; padding:9px 13px; cursor:pointer }
+  button:hover { background:color-mix(in srgb, CanvasText 13%, Canvas) }
+  button[aria-pressed="true"] { color:HighlightText; background:Highlight; font-weight:600 }
+  nav { margin:20px 0 16px }
+  figure { display:grid; margin:0; place-items:center; padding:20px 0; border-radius:20px;
+    background:radial-gradient(color-mix(in srgb, CanvasText 12%, Canvas) 1px,transparent 1px) 0 0/16px 16px }
+  img { width:auto; max-width:100%; height:auto; display:block; border-radius:16px }
+  figcaption { margin-top:16px; font-size:13px; font-variant-numeric:tabular-nums }
+</style>
+<main>
+  <header>
+    <h1>Miaominal · Agent 原生预览</h1>
+    <div style="display:flex;flex-wrap:wrap;gap:16px">
+      <label>主题<select id="theme"><option value="dark">深色</option><option value="light">浅色</option></select></label>
+      <label>面板宽度<select id="width"><option>300</option><option>356</option><option selected>400</option><option>480</option><option>720</option></select></label>
+    </div>
+  </header>
+  <nav aria-label="场景">
+    <button value="chat">普通聊天</button>
+    <button value="flow" aria-pressed="true">执行时间线</button>
+    <button value="approval">操作审批</button>
+    <button value="diff">文件 Diff</button>
+    <button value="recovery">异常恢复</button>
+    <button value="history">历史会话</button>
+  </nav>
+  <figure>
+    <img src="flow-dark-400.png" alt="执行时间线">
+    <figcaption aria-live="polite"></figcaption>
+  </figure>
+</main>
+<script>
+  const theme = document.getElementById("theme");
+  const width = document.getElementById("width");
+  const buttons = document.querySelectorAll("nav button");
+  const image = document.querySelector("img");
+  let active = document.querySelector("button[aria-pressed=true]");
+  function render() {
+    for (const button of buttons) button.setAttribute("aria-pressed", String(active === button));
+    image.src = [active.value, theme.value, width.value].join("-") + ".png";
+    image.alt = active.textContent;
+    image.style.width = width.value + "px";
+    document.querySelector("figcaption").textContent =
+      [image.alt, theme.selectedOptions[0].textContent, width.value + " × 740 px"].join(" · ");
+  }
+  for (const button of buttons) button.onclick = () => { active = button; render(); };
+  theme.onchange = width.onchange = render;
+  render();
+</script>
+</html>

@@ -144,7 +144,15 @@ pub(in crate::ui::shell) fn render_workspace_surface(
     let show_side_panel = app.controllers.session.read(cx).side_panel_visibility();
     let show_agent_panel = app.controllers.agent.read(cx).panel_visibility();
     let agent_panel_width = crate::ui::features::agent::clamp_session_agent_panel_width(
-        app.controllers.agent.read(cx).panel_width(),
+        app.controllers.agent.read(cx).panel_width().min(
+            f32::from(window.viewport_size().width)
+                - 320.0
+                - if show_side_panel.is_some() {
+                    SESSION_MONITOR_PANEL_WIDTH
+                } else {
+                    0.
+                },
+        ),
     );
     app.controllers
         .agent

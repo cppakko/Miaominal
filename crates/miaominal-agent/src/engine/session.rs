@@ -38,6 +38,7 @@ enum Reply {
 }
 
 enum Work {
+    RetrySave,
     Manual(super::ManualCommand),
     Submit {
         text: String,
@@ -185,9 +186,13 @@ pub fn spawn_session(
                         recovered.push(text);
                     }
                     let _ = router_events.send(AgentEvent::QueueChanged {
+                        pending: slot.iter().flatten().map(|v| v.0.clone()).collect(),
                         waiting: slot.as_ref().map_or(0, |q| q.len()),
                         recovered,
                     });
+                }
+                AgentCommand::RetrySave => {
+                    let _ = work_tx.send(Work::RetrySave);
                 }
                 AgentCommand::ClearQueue => {
                     let mut slot = router_control
@@ -199,24 +204,30 @@ pub fn spawn_session(
                         .map(|q| q.drain(..).map(|v| v.0).collect())
                         .unwrap_or_default();
                     let _ = router_events.send(AgentEvent::QueueChanged {
+                        pending: Vec::new(),
                         waiting: 0,
                         recovered,
                     });
                 }
                 AgentCommand::Interrupt => router_control.interrupt(),
                 AgentCommand::Steer { text } => {
-                    if router_control.busy.load(Ordering::SeqCst) {
+                    // Serialize with queue finalization. A late steer must never
+                    // start an unrequested turn on a stale execution target.
+                    let slot = router_control
+                        .queue
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    if slot.is_some() && router_control.busy.load(Ordering::SeqCst) {
                         router_control
                             .steer
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .push(text);
                     } else {
-                        let _ = work_tx.send(Work::Submit {
-                            text,
-                            attachments: Vec::new(),
-                            targets: Vec::new(),
-                            context: None,
+                        let _ = router_events.send(AgentEvent::QueueChanged {
+                            pending: Vec::new(),
+                            waiting: 0,
+                            recovered: vec![text],
                         });
                     }
                 }
@@ -242,6 +253,7 @@ pub fn spawn_session(
                     worker.run_turn(text, attachments, targets, context).await;
                 }
                 Work::Manual(request) => worker.run_manual(request).await,
+                Work::RetrySave => worker.commit(vec![]),
                 Work::Compact => worker.manual_compact().await,
             }
         }
@@ -323,7 +335,7 @@ impl Worker {
     }
 
     pub(super) fn commit(&mut self, items: Vec<Item>) {
-        if items.is_empty() {
+        if items.is_empty() && self.pending_writes.is_empty() {
             return;
         }
         let recovering = !self.pending_writes.is_empty();
@@ -517,21 +529,44 @@ without attempting or simulating tool calls.</tools>",
         };
         let turn_id = parent.turn_id.clone();
         let parent_meta = parent.meta.clone().unwrap_or_default();
-        let permitted = matches!(parent.kind, ItemKind::AssistantText { .. })
-            && !parent_meta.truncated
+        let backup = if request.restore
+            && let ItemKind::ToolCall { call_id, .. } = &parent.kind
+        {
+            self.items
+                .iter()
+                .find(|i| {
+                    i.turn_id == parent.turn_id
+                        && matches!(&i.kind,ItemKind::ToolResult{call_id:id,..} if id==call_id)
+                })
+                .and_then(|i| i.meta.as_ref()?.tool.as_ref()?.backup.clone())
+        } else {
+            None
+        };
+        let permitted = (if request.restore {
+            backup.is_some()
+        } else {
+            matches!(parent.kind, ItemKind::AssistantText { .. })
+        }) && !parent_meta.truncated
             && !parent_meta.scope.is_empty()
             && parent_meta.scope == self.tools.scope();
         let mut args = serde_json::json!({"command":request.command});
         if let Some(cwd) = &request.cwd {
             args["cwd"] = Value::String(cwd.clone());
         }
+        let name = if let Some(backup) = backup {
+            args = serde_json::json!({"path":backup.path,"content":backup.original,"_restore_hash":backup.after_hash});
+            "write_file"
+        } else {
+            "shell"
+        };
         let call = ToolInvocation {
             call_id: new_id(),
-            name: "shell".into(),
+            name: name.into(),
             arguments: args,
         };
         let start = std::time::Instant::now();
         let mut record = ToolExecution::default();
+        let manual_id = call.call_id.clone();
         let outcome = async {
             if !permitted {
                 return ToolOutcome::failed(
@@ -562,6 +597,8 @@ without attempting or simulating tool calls.</tools>",
         }
         .await
         .masked();
+        // Restoring a backup is final. Do not retain an unreferenced second copy.
+        let _ = self.tools.take_backup(&manual_id);
         record.duration_ms = start.elapsed().as_millis() as u64;
         let reason = if cancel.is_cancelled_runtime() {
             TurnEndReason::Interrupted
@@ -636,11 +673,11 @@ without attempting or simulating tool calls.</tools>",
             .collect();
         self.commit(repairs);
         // Steers that arrived after the last model request become the next turn.
-        let leftover: Vec<String> =
-            std::mem::take(&mut *self.control.steer.lock().unwrap_or_else(|p| p.into_inner()));
         let mut next = None;
         {
             let mut slot = self.control.queue.lock().unwrap_or_else(|p| p.into_inner());
+            let leftover: Vec<String> =
+                std::mem::take(&mut *self.control.steer.lock().unwrap_or_else(|p| p.into_inner()));
             let mut queue = slot.take().unwrap_or_default();
             if !leftover.is_empty() {
                 queue.push_front((leftover.join("\n\n"), self.model.clone()));
@@ -654,6 +691,7 @@ without attempting or simulating tool calls.</tools>",
                     recovered = queue.into_iter().map(|v| v.0).collect();
                 }
                 self.emit(AgentEvent::QueueChanged {
+                    pending: slot.iter().flatten().map(|v| v.0.clone()).collect(),
                     waiting: slot.as_ref().map_or(0, |q| q.len()),
                     recovered,
                 });
@@ -874,6 +912,7 @@ without attempting or simulating tool calls.</tools>",
             meta: self.metadata.clone(),
         });
         let request = self.build_request();
+        let tools_enabled = !request.tools.is_empty();
         let capabilities = self.model.capabilities();
         self.status(SessionStatus::Streaming);
         let model = self.model.clone();
@@ -1053,7 +1092,9 @@ without attempting or simulating tool calls.</tools>",
         close_reasoning(&mut parts);
 
         self.metadata.response_ms = start.elapsed().as_millis() as u64;
-        self.metadata.truncated = matches!(finish, Some(FinishReason::Length)) || failure.is_some();
+        self.metadata.truncated =
+            !matches!(finish, Some(FinishReason::Stop | FinishReason::ToolCalls))
+                || failure.is_some();
         if let Some(failure) = failure {
             match failure {
                 StreamFailure::Interrupted => {
@@ -1080,8 +1121,12 @@ without attempting or simulating tool calls.</tools>",
             }
         }
 
-        let truncated = matches!(finish, Some(FinishReason::Length));
-        let mut items = self.parts_to_items(turn_id, &completion_id, parts, true, &capabilities);
+        // Complete JSON alone cannot authorize execution. On an incomplete or
+        // filtered response, preserve prose but discard all provisional calls.
+        let truncated = self.metadata.truncated;
+        let include_calls = tools_enabled && matches!(finish, Some(FinishReason::ToolCalls));
+        let mut items =
+            self.parts_to_items(turn_id, &completion_id, parts, include_calls, &capabilities);
         let calls: Vec<ToolCallRef> = items
             .iter()
             .filter_map(|item| match &item.kind {
@@ -1099,7 +1144,7 @@ without attempting or simulating tool calls.</tools>",
             })
             .collect();
         if let Some(usage) = usage {
-            let context_used = usage.input_tokens + usage.output_tokens;
+            let context_used = usage.input_tokens.saturating_add(usage.output_tokens);
             items.push(Item::new(
                 turn_id,
                 ItemKind::Usage {
@@ -1119,7 +1164,15 @@ without attempting or simulating tool calls.</tools>",
             item.meta = Some(self.metadata.clone());
         }
         self.commit(items);
-        if truncated && calls.is_empty() {
+        if truncated {
+            if !matches!(finish, Some(FinishReason::Length)) {
+                self.notice(
+                    turn_id,
+                    NoticeLevel::Warning,
+                    "模型响应未正常结束，未执行此响应中的工具。",
+                );
+                return Err(StreamFailure::Interrupted);
+            }
             self.notice(
                 turn_id,
                 NoticeLevel::Warning,
@@ -1346,6 +1399,15 @@ without attempting or simulating tool calls.</tools>",
                 if let Verdict::Deny { reason } = verdict {
                     break Plan::Done(denied(false, Some(reason)));
                 }
+                if edited_risk.is_none() && a.class == ToolClass::FileWrite {
+                    let source = tokio::select! {
+                        v = self.tools.capture_source(&invocation, cancel.clone()) => v,
+                        _ = cancel.cancelled() => break Plan::Done(ToolOutcome::cancelled()),
+                    };
+                    if let Err(e) = source {
+                        break Plan::Done(ToolOutcome::failed(e));
+                    }
+                }
                 let grant = a
                     .grant_prefix
                     .as_deref()
@@ -1544,6 +1606,10 @@ without attempting or simulating tool calls.</tools>",
                 duration_ms: execution.duration_ms,
             });
             execution.job = self.tools.job_state(&outcome.display);
+            execution.backup = self.tools.take_backup(&call.call_id);
+            execution.verified_file = matches!(call.name.as_str(), "edit_file" | "write_file")
+                && matches!(outcome.display, ToolDisplay::Diff { .. })
+                && outcome.status == ToolResultStatus::Ok;
             let mut result = result_item(turn_id, &call, outcome);
             result.meta = Some(TurnMetadata {
                 tool: Some(execution),

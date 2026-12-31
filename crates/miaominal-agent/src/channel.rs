@@ -43,7 +43,7 @@ impl LiveOutput {
             blocked: false,
         }
     }
-    fn push(&mut self, all: &str, sentinel: &str) {
+    pub(crate) fn push(&mut self, all: &str, sentinel: &str) {
         // At most one bounded UI delta per 50 ms. Wait for line boundaries
         // and never send an echoed wrapper, sentinel, or partial secret.
         if self.blocked || self.last.elapsed() < Duration::from_millis(50) {

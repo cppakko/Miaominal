@@ -79,8 +79,9 @@ impl TurnProjection {
                 }
                 if let Some(exec) = &t.meta.tool {
                     p.ms += exec.duration_ms;
-                    p.unverified |=
-                        exec.mutation && tool.status == SessionAgentToolStatus::Completed;
+                    p.unverified |= exec.mutation
+                        && !exec.verified_file
+                        && tool.status == SessionAgentToolStatus::Completed;
                 } else if let Some(miaominal_agent::transcript::ToolDisplay::Shell {
                     duration_ms,
                     ..
@@ -414,7 +415,24 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 )
             };
             let Some(message_view) = message_view else {
-                if generating && index == message_count {
+                if generating
+                    && index == message_count
+                    && !agent
+                        .session_agent()
+                        .messages
+                        .iter()
+                        .rev()
+                        .take_while(|m| m.role != SessionAgentMessageRole::User)
+                        .any(|m| {
+                            m.tool_call.as_ref().is_some_and(|t| {
+                                matches!(
+                                    t.status,
+                                    SessionAgentToolStatus::WaitingForConfirmation
+                                        | SessionAgentToolStatus::InProgress
+                                )
+                            })
+                        })
+                {
                     return div()
                         .w(px(message_column_width))
                         .max_w(px(message_column_width))
@@ -509,6 +527,42 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 .track_focus(&row_focus_handle)
                 .when_some(header, |el, h| el.child(h))
                 .when(!hidden, |el| el.child(rendered))
+                .when(message.role == SessionAgentMessageRole::Error, |el| {
+                    let ctrl = entity.clone();
+                    let choose = entity.clone();
+                    el.child(
+                        h_flex()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                Button::new(("agent-verify", index))
+                                    .ghost()
+                                    .small()
+                                    .label(i18n::string("agent.flow.verify"))
+                                    .on_click(move |_, w, cx| {
+                                        ctrl.update(cx, |c, cx| {
+                                            c.set_draft(
+                                                i18n::string("agent.flow.check_prompt"),
+                                                w,
+                                                cx,
+                                            )
+                                        })
+                                    }),
+                            )
+                            .child(
+                                Button::new(("agent-reselect", index))
+                                    .ghost()
+                                    .small()
+                                    .label(i18n::string("agent.flow.search"))
+                                    .on_click(move |_, _, cx| {
+                                        choose.update(cx, |c, cx| {
+                                            c.model_picker = true;
+                                            cx.notify();
+                                        })
+                                    }),
+                            ),
+                    )
+                })
                 .when(show_actions, |el| {
                     let r = miaominal_settings::current_theme().material.roles;
                     let mut actions = h_flex()
@@ -639,6 +693,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
         && !message.trace.meta.truncated
         && message.trace.meta.targets.len() == 1;
     let parent = message.trace.id.clone();
+    let scope = message.trace.meta.scope.clone();
     let text_view = if let Some(state) = markdown_state {
         TextView::new(&state)
     } else {
@@ -690,7 +745,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                     let command = code.to_string();
                     // One-line commands can be typed into the terminal for the
                     // user to review and run (Enter is never pressed).
+                    let bound = entity.read(cx).capture_execution_context();
+                    let scope = scope.clone();
                     let insert = crate::ui::features::agent::controller::insertable_command(&code)
+                        .filter(|_| runnable)
                         .map(|command| {
                             let entity = entity.clone();
                             crate::ui::components::icon_button_with_tooltip(
@@ -703,7 +761,16 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                                 None,
                                 move |_, cx| {
                                     entity.update(cx, |controller, cx| {
-                                        controller.insert_command_into_terminal(&command, cx);
+                                        if !controller.insert_command_into_terminal(
+                                            &command,
+                                            bound.clone(),
+                                            &scope,
+                                            cx,
+                                        ) {
+                                            cx.emit(AppCommand::Feedback(i18n::string(
+                                                "agent.flow.target_changed",
+                                            )));
+                                        }
                                     });
                                 },
                             )
@@ -731,7 +798,12 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                                     .label(i18n::string("agent.flow.run"))
                                     .on_click(move |_, _, cx| {
                                         action.update(cx, |c, cx| {
-                                            c.review_manual(parent.clone(), command.clone(), cx)
+                                            c.review_manual(
+                                                parent.clone(),
+                                                command.clone(),
+                                                false,
+                                                cx,
+                                            )
                                         })
                                     }),
                             )
@@ -1082,11 +1154,11 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
                                         .sum::<f32>()
                                 })
                                 .fold(0f32, f32::max);
-                            (units * f32::from(miaominal_settings::FontSize::Input.scaled()) + 38.)
+                            (units * f32::from(miaominal_settings::FontSize::Input.scaled()) + 56.)
                                 .clamp(
                                     58.,
                                     (message_column_width * 0.94)
-                                        .min(SESSION_AGENT_USER_BUBBLE_MAX_WIDTH),
+                                        .clamp(58., SESSION_AGENT_USER_BUBBLE_MAX_WIDTH),
                                 )
                         } else {
                             message_column_width.min(SESSION_AGENT_USER_BUBBLE_MAX_WIDTH)
@@ -1332,7 +1404,6 @@ fn tool_heading(
     muted: u32,
     color: u32,
     colors: ToolTerminalColors,
-    window: &mut Window,
 ) -> AnyElement {
     use miaominal_agent::transcript::ToolDisplay;
     let exec = message.trace.meta.tool.as_ref();
@@ -1352,9 +1423,17 @@ fn tool_heading(
     let target = target
         .filter(|v| !v.is_empty())
         .or_else(|| args.as_ref()?.get("target")?.as_str())
+        .or_else(|| {
+            message
+                .trace
+                .meta
+                .targets
+                .first()
+                .filter(|_| message.trace.meta.targets.len() == 1)
+                .map(String::as_str)
+        })
         .unwrap_or_default();
     let time = if let Some(t) = message.trace.started {
-        window.request_animation_frame();
         format_duration_ms(t.elapsed().as_millis())
     } else if duration > 0 {
         format_duration_ms(duration as u128)
@@ -1374,7 +1453,15 @@ fn tool_heading(
         );
     }
     if tool.status != SessionAgentToolStatus::Completed {
-        title = format!("{title} · {}", pending_result_text(tool));
+        title = match display {
+            Some(ToolDisplay::Shell {
+                exit_code: Some(code),
+                ..
+            }) if tool.status == SessionAgentToolStatus::Failed => {
+                format!("{} · {code}", i18n::string("agent.flow.failed"))
+            }
+            _ => format!("{title} · {}", pending_result_text(tool)),
+        };
     }
     let icon = match tool.status {
         SessionAgentToolStatus::Completed => div()
@@ -1383,17 +1470,11 @@ fn tool_heading(
             .flex()
             .justify_center()
             .items_center()
-            .bg(rgb(miaominal_settings::current_theme()
-                .material
-                .roles
-                .secondary_container))
+            .bg(color_with_alpha(color, 30))
             .child(
-                Icon::from(AppIcon::Check).size(px(13.)).text_color(rgb(
-                    miaominal_settings::current_theme()
-                        .material
-                        .roles
-                        .on_secondary_container,
-                )),
+                Icon::from(AppIcon::Check)
+                    .size(px(13.))
+                    .text_color(rgb(color)),
             )
             .into_any_element(),
         SessionAgentToolStatus::Failed
@@ -1540,6 +1621,8 @@ fn render_session_agent_text_action_button(
         )
         .small()
         .rounded_full()
+        .bg(rgb(background))
+        .text_color(rgb(foreground))
         .flex_shrink_0()
         .accessibility_label(label.clone())
         .when(full_width, |this| this.w_full())
@@ -1596,6 +1679,18 @@ fn render_session_agent_approval_actions(
         .gap_2()
         .px_3()
         .pb_3()
+        .when_some(agent.session_agent().pending_approval(tool_id), |el, a| {
+            el.child(
+                div()
+                    .text_size(miaominal_settings::scaled_font_size(12.))
+                    .text_color(rgb(miaominal_settings::current_theme()
+                        .material
+                        .extended
+                        .warning
+                        .color))
+                    .child(format!("L{} · {}", a.risk as u8, a.reason)),
+            )
+        })
         .child(
             h_flex()
                 .w_full()
@@ -1881,7 +1976,14 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
         tool_call.id.as_str()
     ));
     let toggle_controller = entity.clone();
-    let patch_diff = message_view.read(cx).patch_diff();
+    let patch_diff = message_view.read(cx).patch_diff().map(|(s, h)| {
+        let h = if message_column_width < 350. {
+            (h * 1.45).min(23.)
+        } else {
+            h
+        };
+        (s, h)
+    });
     let toggle_message_view = message_view;
     let copy_all_entity = entity.clone();
     let copy_all_text = format_tool_call_copy_text(tool_call);
@@ -1894,8 +1996,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
     };
     let status_color = match tool_call.status {
         SessionAgentToolStatus::Pending | SessionAgentToolStatus::InProgress => roles.primary,
-        SessionAgentToolStatus::WaitingForConfirmation => roles.tertiary,
-        SessionAgentToolStatus::Completed => roles.secondary,
+        SessionAgentToolStatus::WaitingForConfirmation => material.extended.warning.color,
+        SessionAgentToolStatus::Completed => material.extended.success.color,
         SessionAgentToolStatus::Failed | SessionAgentToolStatus::TimedOut => roles.error,
         SessionAgentToolStatus::Rejected | SessionAgentToolStatus::Cancelled => text_muted,
     };
@@ -1938,7 +2040,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                         text_muted,
                         status_color,
                         tool_colors,
-                        window,
                     ))
                     .when(expanded, |el| {
                         el.child(
@@ -1968,13 +2069,96 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                     }),
             )
             .when(expanded || frame.visibility > 0.0, |this| {
-                let body = if is_run_shell {
+                let body = if let Some(result) = render_execution_result(
+                    tool_call,
+                    message.trace.display.as_deref(),
+                    tool_colors,
+                ) {
+                    result
+                } else if is_run_shell {
                     render_run_shell_tool_body(tool_call, tool_colors)
                 } else {
                     render_structured_tool_body(tool_call, tool_colors, patch_diff)
                 };
 
                 this.child(reveal_message_body(frame, expanded, body))
+            })
+            .when(expanded, |this| {
+                let mut actions = h_flex().gap_1().flex_wrap().px_2();
+                if message
+                    .trace
+                    .meta
+                    .tool
+                    .as_ref()
+                    .is_some_and(|t| t.verified_file)
+                {
+                    actions = actions.child(
+                        div()
+                            .text_size(miaominal_settings::scaled_font_size(11.))
+                            .child(i18n::string("agent.flow.verified_file")),
+                    );
+                }
+                if let Some(path) = message
+                    .trace
+                    .restore_path
+                    .clone()
+                    .filter(|_| message.trace.meta.targets.len() == 1)
+                {
+                    let action = entity.clone();
+                    let id = message.trace.id.clone();
+                    actions = actions.child(
+                        Button::new("restore-file")
+                            .ghost()
+                            .small()
+                            .label(i18n::string("agent.flow.restore"))
+                            .on_click(move |_, _, cx| {
+                                action.update(cx, |c, cx| {
+                                    c.review_manual(
+                                        id.clone(),
+                                        format!(
+                                            "{} · {}",
+                                            i18n::string("agent.flow.restore"),
+                                            path
+                                        ),
+                                        true,
+                                        cx,
+                                    )
+                                })
+                            }),
+                    );
+                }
+                if let Some(miaominal_agent::transcript::ToolDisplay::File {
+                    path,
+                    start_line,
+                    content,
+                    truncated: true,
+                }) = message.trace.display.as_deref()
+                {
+                    let action = entity.clone();
+                    let prompt = format!(
+                        "{} · @{}  {}  L{}+",
+                        i18n::string("agent.flow.read_next"),
+                        message
+                            .trace
+                            .meta
+                            .tool
+                            .as_ref()
+                            .map(|t| t.target.as_str())
+                            .unwrap_or(""),
+                        path,
+                        *start_line + content.lines().count()
+                    );
+                    actions = actions.child(
+                        Button::new("file-next")
+                            .ghost()
+                            .small()
+                            .label(i18n::string("agent.flow.more_lines"))
+                            .on_click(move |_, w, cx| {
+                                action.update(cx, |c, cx| c.set_draft(prompt.clone(), w, cx))
+                            }),
+                    );
+                }
+                this.child(actions)
             })
             .when(needs_confirmation && expanded, |this| {
                 if is_ask_user {

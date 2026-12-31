@@ -12,6 +12,7 @@ mod channel_session;
 
 #[path = "ssh/monitor.rs"]
 mod monitor;
+pub use monitor::observe_exec_stderr;
 
 #[path = "ssh/transport.rs"]
 pub mod transport;

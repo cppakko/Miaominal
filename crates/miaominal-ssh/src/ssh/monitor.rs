@@ -590,6 +590,19 @@ fn powershell_encoded_command(script: &str) -> String {
     )
 }
 
+tokio::task_local! {
+    static STDERR_OBSERVER: fn(&[u8]);
+}
+
+/// Observe cumulative stderr for a single exec future. This is task-local so
+/// simultaneous channels on different hosts cannot share output.
+pub async fn observe_exec_stderr<F: std::future::Future>(
+    observer: fn(&[u8]),
+    future: F,
+) -> F::Output {
+    STDERR_OBSERVER.scope(observer, future).await
+}
+
 pub(super) async fn run_exec_command(
     session: &Arc<client::Handle<ClientHandler>>,
     command: &str,
@@ -610,7 +623,10 @@ pub(super) async fn run_exec_command(
     while let Some(message) = channel.wait().await {
         match message {
             ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-            ChannelMsg::ExtendedData { data, .. } => stderr.extend_from_slice(&data),
+            ChannelMsg::ExtendedData { data, .. } => {
+                stderr.extend_from_slice(&data);
+                let _ = STDERR_OBSERVER.try_with(|notify| notify(&stderr));
+            }
             ChannelMsg::ExitStatus {
                 exit_status: status,
             } => exit_status = Some(status),

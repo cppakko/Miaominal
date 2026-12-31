@@ -28,6 +28,7 @@ impl AgentController {
         .collect();
         let state = &mut self.runtime.get_mut().foreground;
         state.panel_view = ChatPanelView::Conversation;
+        state.context_usage = Some((21820, 128000));
         state.title = Some(self.chat_sessions[0].title.clone());
         state.selection = Some(miaominal_settings::ModelSelection {
             provider_id: "fixture".into(),
@@ -48,6 +49,7 @@ impl AgentController {
                     ..Default::default()
                 }),
                 targets: vec!["Cloud API".into()],
+                scope: vec!["fixture".into()],
                 ..Default::default()
             });
             state.apply_committed_item(item, false);
@@ -65,8 +67,11 @@ impl AgentController {
             }
             let diff = scene == "agent-diff" && id == "2";
             let approval = scene == "agent-approval" && id == "2";
+            let failed = scene == "agent-recovery" && id == "2";
             let name = if diff { "apply_patch" } else { "shell" };
-            let cmd = if approval {
+            let cmd = if failed {
+                "curl -I http://127.0.0.1:3001"
+            } else if approval {
                 "systemctl reload nginx"
             } else {
                 cmd
@@ -93,7 +98,11 @@ impl AgentController {
             push(ItemKind::ToolResult {
                 call_id: id.into(),
                 name: name.into(),
-                status: ToolResultStatus::Ok,
+                status: if failed {
+                    ToolResultStatus::Failed
+                } else {
+                    ToolResultStatus::Ok
+                },
                 model_text: output.into(),
                 display: if diff {
                     ToolDisplay::Diff {
@@ -104,9 +113,13 @@ impl AgentController {
                     ToolDisplay::Shell {
                         target: Some("Cloud API".into()),
                         command: cmd.into(),
-                        exit_code: Some(0),
-                        stdout: output.into(),
-                        stderr: String::new(),
+                        exit_code: Some(if failed { 7 } else { 0 }),
+                        stdout: if failed { String::new() } else { output.into() },
+                        stderr: if failed {
+                            "curl: (7) Connection refused".into()
+                        } else {
+                            String::new()
+                        },
                         timed_out: false,
                         truncated: false,
                         duration_ms: if id == "1" { 1200 } else { 600 },
@@ -115,12 +128,30 @@ impl AgentController {
                 elided: false,
             });
         }
-        match scene{
- "agent-approval"=>{state.apply_engine_event(AgentEvent::ApprovalRequested(ApprovalRequest{call_id:"2".into(),tool:"shell".into(),target:"Cloud API".into(),reason:"重新加载服务配置".into(),risk:AgentRiskLevel::L2ServiceImpacting,summary:"systemctl reload nginx".into(),editable:Some("systemctl reload nginx".into()),grant_prefix:None}));}
- "agent-diff"=>state.toggle_tool_call_expanded("2"),
- "agent-recovery"=>push(ItemKind::Notice{level:NoticeLevel::Error,text:"连接中断，请先检查主机状态。".into()}),
- _=>push(ItemKind::AssistantText{text:"**Nginx 还在转发到旧端口。**\n\n应用已改用 `3001`，Nginx 仍在访问 `3000`。先验证新端口能否正常响应。\n\n```bash\ncurl -I http://127.0.0.1:3001\n```".into(),completion_id:"3".into()})
- }
+        match scene {
+            "agent-chat" => push(ItemKind::AssistantText {text:"502 表示网关没有收到上游服务的有效响应。\n\n可以先核对两处配置。\n\n- 应用实际监听的端口\n- Nginx 的 `proxy_pass` 地址\n\n如果刚部署过，优先检查端口是否发生变化。".into(),completion_id:"1".into()}),
+            "agent-approval" => {
+                state.apply_engine_event(AgentEvent::ApprovalRequested(ApprovalRequest {
+                    call_id:"2".into(),
+                    tool:"shell".into(),
+                    target:"Cloud API".into(),
+                    reason:"重新加载服务配置".into(),
+                    risk:AgentRiskLevel::L2ServiceImpacting,
+                    summary:"systemctl reload nginx".into(),
+                    editable:Some("systemctl reload nginx".into()),
+                    grant_prefix:None,
+                }));
+            }
+            "agent-diff"=>state.toggle_tool_call_expanded("2"),
+            "agent-recovery"=>{
+                push(ItemKind::Notice{level:NoticeLevel::Error,text:"连接中断，请先检查主机状态。".into()});
+                state.toggle_tool_call_expanded("2");
+            },
+            _=>push(ItemKind::AssistantText{text:"**Nginx 还在转发到旧端口。**\n\n应用已改用 `3001`，Nginx 仍在访问 `3000`。先验证新端口能否正常响应。\n\n```bash\ncurl -I http://127.0.0.1:3001\n```".into(),completion_id:"3".into()})
+        }
+        if scene == "agent-approval" {
+            state.engine_busy = true;
+        }
         self.release_conversation_view(cx);
         self.ensure_conversation_view(cx);
     }

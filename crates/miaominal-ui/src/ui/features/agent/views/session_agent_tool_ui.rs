@@ -99,7 +99,7 @@ pub(in crate::ui::features::agent) fn render_tool_terminal_block_content(
         .min_w_0()
         .flex_shrink_0()
         .overflow_hidden()
-        .rounded_md()
+        .rounded(px(12.))
         .bg(rgb(block_bg))
         .child(
             div()
@@ -163,6 +163,7 @@ pub(in crate::ui::features::agent) fn render_tool_field_grid(
                         .text_size(miaominal_settings::FontSize::Body.scaled())
                         .line_height(miaominal_settings::scaled_line_height(18.0))
                         .text_color(rgb(colors.on_surface))
+                        .font_family(miaominal_settings::terminal_font_family())
                         .child(value),
                 )
                 .into_any_element()

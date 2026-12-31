@@ -561,6 +561,32 @@ impl ChatStore {
             .context("failed to read max chat item seq")
     }
 
+    /// Serialize read/modify/write across the transcript and UI connections.
+    /// A missing row or undecipherable configuration must not be overwritten.
+    pub fn update_session_config(
+        &self,
+        id: &str,
+        key: &[u8; 32],
+        update: impl FnOnce(Option<String>) -> Result<String>,
+    ) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let cipher: Option<Vec<u8>> = tx.query_row(
+            "SELECT config FROM chat_sessions WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let current = cipher
+            .map(|v| decrypt_item(key, &v).context("cannot decrypt chat configuration"))
+            .transpose()?;
+        let next = update(current)?;
+        self.save_session_config(id, &next, key)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn save_session_config(
         &self,
         session_id: &str,

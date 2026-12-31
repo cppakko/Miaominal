@@ -74,6 +74,8 @@ struct Inner {
     default_target: String,
     terminal: Option<Arc<dyn TerminalContextSource>>,
     jobs: JobRegistry,
+    baselines: Mutex<HashMap<String, Option<String>>>,
+    backups: Mutex<HashMap<String, crate::transcript::FileBackup>>,
 }
 
 impl ChannelToolRuntime {
@@ -89,6 +91,8 @@ impl ChannelToolRuntime {
                 default_target: default_target.into().trim_start_matches('@').to_string(),
                 terminal,
                 jobs: Default::default(),
+                baselines: Default::default(),
+                backups: Default::default(),
             }),
         }
     }
@@ -261,6 +265,50 @@ fn patch_paths(patch: &str) -> Vec<String> {
 }
 
 impl ToolRuntime for ChannelToolRuntime {
+    fn capture_source<'a>(
+        &'a self,
+        call: &'a ToolInvocation,
+        cancel: AgentToolCancellation,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if !matches!(call.name.as_str(), "edit_file" | "write_file") {
+                return Ok(());
+            }
+            let (route, _) = self.inner.target(&call.arguments);
+            let channel = self.inner.channel_for(route.as_deref())?.clone();
+            let path = str_arg(&call.arguments, "path").to_string();
+            channel
+                .policy()
+                .enforce_path(AgentPathAccess::Edit, &path, true)
+                .map_err(|e| e.to_string())?;
+            let content = run_cancellable_tool_worker(
+                cancel,
+                move || async move { read_whole_file(&channel, &path).await },
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            self.inner
+                .baselines
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(call.call_id.clone(), content.as_deref().map(file_hash));
+            Ok(())
+        })
+    }
+    fn take_backup(&self, id: &str) -> Option<crate::transcript::FileBackup> {
+        // Denied or cancelled operations never enter edit_or_write.
+        self.inner
+            .baselines
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(id);
+        self.inner
+            .backups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(id)
+    }
     fn job_state(&self, display: &ToolDisplay) -> Option<AgentJobState> {
         let ToolDisplay::Text { title, .. } = display else {
             return None;
@@ -741,7 +789,7 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
                 json!({
                     "path": path,
                     "start_line": offset,
-                    "end_line": offset + limit - 1,
+                    "end_line": offset.saturating_add(limit - 1),
                     "max_bytes": READ_MAX_BYTES,
                 }),
             )
@@ -767,7 +815,7 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
             } else if line_count >= limit {
                 model_text.push_str(&format!(
                     "[more lines may follow; continue with offset={}]\n",
-                    offset + line_count
+                    offset.saturating_add(line_count)
                 ));
             }
             Ok(ToolOutcome::ok(
@@ -776,7 +824,7 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
                     path,
                     content,
                     start_line: offset,
-                    truncated,
+                    truncated: truncated || line_count >= limit,
                 },
             ))
         }
@@ -899,9 +947,13 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
             }
             Ok(ToolOutcome::ok(
                 text,
-                ToolDisplay::Text {
+                ToolDisplay::Entries {
                     title: format!("grep {}", str_arg(arguments, "pattern")),
-                    body: content,
+                    entries: super::shape::redact_external(&content)
+                        .lines()
+                        .map(str::to_owned)
+                        .collect(),
+                    truncated,
                 },
             ))
         }
@@ -956,7 +1008,7 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
                 },
             ))
         }
-        "edit_file" | "write_file" => edit_or_write(channel, &call).await,
+        "edit_file" | "write_file" => edit_or_write(inner, channel, &call).await,
         "job_start" | "job_poll" | "job_stop" => job_tool(inner, channel, route, &call).await,
         other => Ok(ToolOutcome::failed(format!(
             "Tool `{other}` is not available on this target."
@@ -964,7 +1016,16 @@ async fn execute_on_channel(inner: &Inner, call: ToolInvocation) -> AgentResult<
     }
 }
 
+fn file_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 async fn edit_or_write(
+    inner: &Inner,
     channel: &AgentExecChannel,
     call: &ToolInvocation,
 ) -> AgentResult<ToolOutcome> {
@@ -976,6 +1037,25 @@ async fn edit_or_write(
     let (parent, name) = split_parent(&path);
     let existing = read_whole_file(channel, &path).await?;
     let original = existing.clone();
+    let baseline = inner
+        .baselines
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&call.call_id);
+    let expected = baseline.or_else(|| {
+        arguments
+            .get("_restore_hash")
+            .and_then(Value::as_str)
+            .map(|s| Some(s.to_owned()))
+    });
+    if let Some(expected) = expected
+        && expected != original.as_deref().map(file_hash)
+    {
+        return Ok(ToolOutcome::failed(
+            "Source changed since the operation was proposed. No changes applied.",
+        ));
+    }
+    let expected_content;
 
     let (patch, model_text) = if call.name == "edit_file" {
         let Some(old) = existing else {
@@ -997,6 +1077,7 @@ async fn edit_or_write(
             Err(message) => return Ok(ToolOutcome::failed(format!("{message} (path: {path})"))),
         };
         let diff = unified_diff(&name, &old, &new, 3);
+        expected_content = new;
         let text = format!(
             "Edited {path}: replaced {count} occurrence(s).\n{}",
             head_tail(&diff, 8 * 1024).0
@@ -1004,6 +1085,7 @@ async fn edit_or_write(
         (diff, text)
     } else {
         let content = str_arg(arguments, "content");
+        expected_content = content.to_string();
         match existing {
             Some(old) if old == content => {
                 return Ok(ToolOutcome::ok(
@@ -1043,6 +1125,27 @@ async fn edit_or_write(
         json!({"patch": patch, "base_dir": parent}),
     )
     .await?;
+    if read_whole_file(channel, &path).await?.as_deref() != Some(expected_content.as_str()) {
+        return Ok(ToolOutcome::failed(
+            "File was written but verification failed. Inspect the file before any retry.",
+        ));
+    }
+    if let Some(original) = original
+        && super::shape::redact_external(&original) == original
+    {
+        inner
+            .backups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(
+                call.call_id.clone(),
+                crate::transcript::FileBackup {
+                    path: path.clone(),
+                    original,
+                    after_hash: file_hash(&expected_content),
+                },
+            );
+    }
     Ok(ToolOutcome::ok(
         model_text.trim_end().to_string(),
         ToolDisplay::Diff { path, diff: patch },
@@ -1117,9 +1220,13 @@ fn terminal_read(inner: &Inner, arguments: &Value) -> ToolOutcome {
     };
     ToolOutcome::ok(
         shaped,
-        ToolDisplay::Text {
+        ToolDisplay::Entries {
             title: format!("terminal @{}", result.target),
-            body: text,
+            entries: super::shape::redact_external(&body)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            truncated: result.truncated,
         },
     )
 }
