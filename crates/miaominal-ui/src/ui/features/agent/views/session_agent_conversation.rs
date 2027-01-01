@@ -30,7 +30,6 @@ struct TurnProjection {
     open: bool,
     thinking_end: Option<usize>,
     details: Option<String>,
-    unverified: bool,
 }
 fn grouped_tool(tool: &SessionAgentToolCall) -> bool {
     tool.status != SessionAgentToolStatus::WaitingForConfirmation
@@ -99,7 +98,8 @@ impl TurnProjection {
                 .rev()
                 .take_while(|r| same(r))
                 .any(|r| r.tool_call.as_ref().is_some_and(grouped_tool));
-        if !p.first && !summary {
+        let show_details = p.first && state.details.contains(key);
+        if !show_details && !summary {
             return p;
         }
         let mut seen = std::collections::HashSet::new();
@@ -107,7 +107,7 @@ impl TurnProjection {
         let mut elapsed = 0;
         for row in rows() {
             let t = &row.trace;
-            if p.first && state.details.contains(key) && seen.insert(&t.meta.completion) {
+            if show_details && seen.insert(&t.meta.completion) {
                 elapsed += t.meta.response_ms;
                 if let Some(usage) = state.usage.get(&t.meta.completion) {
                     tokens[0] += usage.input_tokens;
@@ -115,26 +115,22 @@ impl TurnProjection {
                     tokens[2] += usage.cached_input_tokens;
                 }
             }
-            if let Some(tool) = &row.tool_call {
-                if summary && grouped_tool(tool) {
-                    use SessionAgentToolStatus::*;
-                    if tool.name == "run_shell" && !matches!(tool.status, Rejected | Cancelled) {
-                        p.commands += 1;
-                    } else {
-                        p.actions += 1;
-                    }
-                    p.running |=
-                        tool.name == "run_shell" && matches!(tool.status, Pending | InProgress);
-                    p.failed += usize::from(matches!(tool.status, Failed | TimedOut));
+            if summary
+                && let Some(tool) = &row.tool_call
+                && grouped_tool(tool)
+            {
+                use SessionAgentToolStatus::*;
+                if tool.name == "run_shell" && !matches!(tool.status, Rejected | Cancelled) {
+                    p.commands += 1;
+                } else {
+                    p.actions += 1;
                 }
-                if let Some(exec) = &t.meta.tool {
-                    p.unverified |= exec.mutation
-                        && !exec.verified_file
-                        && tool.status == SessionAgentToolStatus::Completed;
-                }
+                p.running |=
+                    tool.name == "run_shell" && matches!(tool.status, Pending | InProgress);
+                p.failed += usize::from(matches!(tool.status, Failed | TimedOut));
             }
         }
-        if p.first && state.details.contains(key) {
+        if show_details {
             let detail = model
                 .map(|s| {
                     format!(
@@ -293,14 +289,6 @@ impl TurnProjection {
                             .rounded(px(12.))
                             .text_size(miaominal_settings::scaled_font_size(12.))
                             .child(details),
-                    )
-                })
-                .when(self.first && self.unverified, |el| {
-                    el.child(
-                        div()
-                            .text_color(rgb(r.tertiary))
-                            .text_size(miaominal_settings::scaled_font_size(12.))
-                            .child(i18n::string("agent.flow.unverified")),
                     )
                 })
                 .into_any_element(),
