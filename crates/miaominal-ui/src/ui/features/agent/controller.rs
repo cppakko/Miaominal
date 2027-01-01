@@ -42,6 +42,7 @@ mod session_ports;
 mod workspace;
 
 pub(in crate::ui) use actions::{ApprovalInputMode, retire_session_agent_pty_leases};
+pub(super) use history::BranchAction;
 pub(in crate::ui) use prompt::PromptHistoryDirection;
 pub(in crate::ui) use prompt::{AgentPromptDraft, AgentPromptDraftOutcome};
 use runtime::AgentRuntimeStore;
@@ -337,6 +338,21 @@ impl AgentController {
         let model_search =
             new_input_state(i18n::string("agent.flow.search"), "", false, window, cx);
         let subscriptions = vec![
+            cx.subscribe_in(
+                &cx.entity(),
+                window,
+                |controller, _, event: &EditCommitted, window, cx| {
+                    if controller.session_is_foreground(&event.0) {
+                        let draft = controller.session_agent().draft.clone();
+                        crate::ui::components::forms::set_textarea_value(
+                            &controller.forms.prompt_input,
+                            draft,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ),
             cx.subscribe(&model_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(
                 &prompt_input,
@@ -1074,6 +1090,9 @@ impl AgentController {
 }
 
 impl EventEmitter<AppCommand> for AgentController {}
+
+struct EditCommitted(String);
+impl EventEmitter<EditCommitted> for AgentController {}
 
 impl Render for AgentController {
     fn render(

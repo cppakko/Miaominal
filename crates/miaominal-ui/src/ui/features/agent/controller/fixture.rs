@@ -53,7 +53,7 @@ impl AgentController {
         state.panel_view = ChatPanelView::Conversation;
         state.context_usage = Some((21820, 128000));
         state.title = Some(self.chat_sessions[0].title.clone());
-        if workspace {
+        if workspace || matches!(scene, "agent-chat" | "agent-edit") {
             state.session_id = Some("0".into());
         } else if referenced {
             state.session_id = Some("1".into());
@@ -100,6 +100,8 @@ impl AgentController {
             attachments: vec![],
             targets: if workspace {
                 vec!["prod-gateway-01".into(), "Cloud API".into()]
+            } else if scene == "agent-edit" {
+                vec!["生产环境 · Web".into()]
             } else if referenced {
                 vec!["prod-gateway-01".into()]
             } else {
@@ -127,7 +129,11 @@ impl AgentController {
         for (id, cmd) in [("1", "nginx -T"), ("2", "ss -lntp")] {
             if matches!(
                 scene,
-                "agent-chat" | "agent-references" | "agent-provider" | "agent-terminal"
+                "agent-chat"
+                    | "agent-edit"
+                    | "agent-references"
+                    | "agent-provider"
+                    | "agent-terminal"
             ) {
                 break;
             }

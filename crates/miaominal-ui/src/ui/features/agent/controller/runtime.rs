@@ -310,6 +310,8 @@ pub(in crate::ui) enum TerminalAction {
 
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
+    pub(super) editing: Option<super::prompt::QuestionEdit>,
+    pub(super) draft_generation: u64,
     pub linked_hosts: Vec<String>,
     pub review: Option<usize>,
     pub manual: Option<super::actions::ManualReview>,
@@ -507,12 +509,13 @@ impl SessionAgentState {
         self.messages.push(message);
     }
 
-    /// Changes whenever a new user turn starts (guards async UI work).
+    /// Also changes when editing the last question leaves the row count intact.
     pub(in crate::ui) fn turn_marker(&self) -> u64 {
-        self.messages
-            .iter()
-            .filter(|message| message.role == SessionAgentMessageRole::User)
-            .count() as u64
+        self.draft_generation
+    }
+
+    pub(in crate::ui) fn editing_question(&self) -> bool {
+        self.editing.is_some()
     }
 
     pub(super) fn has_pending_task(&self) -> bool {

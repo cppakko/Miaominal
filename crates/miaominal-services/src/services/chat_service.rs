@@ -19,6 +19,28 @@ pub struct ChatTranscriptSink {
 }
 
 impl TranscriptSink for ChatTranscriptSink {
+    fn replace_question(
+        &self,
+        item_id: &str,
+        expected_tail: &str,
+        replacement: &Item,
+    ) -> std::result::Result<(), String> {
+        let service = self
+            .service
+            .lock()
+            .map_err(|_| "chat store lock poisoned")?;
+        service
+            .store
+            .replace_question(
+                &self.session_id,
+                item_id,
+                expected_tail,
+                &item_to_record(replacement, 0),
+                &service.key,
+            )
+            .map_err(|error| format!("{error:#}"))
+    }
+
     fn append(&self, items: &[Item]) -> std::result::Result<(), String> {
         let service = self
             .service
@@ -489,6 +511,61 @@ mod tests {
                 .unwrap()
                 .label(),
             "actual-a"
+        );
+    }
+
+    #[test]
+    fn edit_question_is_atomic_and_keeps_the_session_and_existing_branches() {
+        use miaominal_agent::transcript::ItemKind;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let svc = ChatService {
+            store: ChatStore::open(&path).unwrap(),
+            key: [4; 32],
+            path,
+        };
+        let question = |text: &str| {
+            Item::new(
+                text,
+                ItemKind::UserMessage {
+                    text: text.into(),
+                    attachments: vec![],
+                    targets: vec!["web".into()],
+                    context: None,
+                },
+            )
+        };
+        let rows = [question("keep"), question("old"), question("later")];
+        svc.append_transcript("parent", &rows).unwrap();
+        svc.update_session_title("parent", "Diagnostics").unwrap();
+        svc.fork_session("parent", "child", &rows[2].id, true, 2)
+            .unwrap();
+        let sink = svc.transcript_sink("parent").unwrap();
+        let edited = question("replacement");
+        let tail = &rows[2].id;
+        assert!(
+            sink.replace_question(&rows[1].id, &rows[1].id, &edited)
+                .is_err()
+        );
+        assert!(sink.replace_question(&rows[1].id, tail, &rows[0]).is_err());
+        assert_eq!(svc.load_transcript("parent").unwrap(), rows);
+        sink.replace_question(&rows[1].id, tail, &edited).unwrap();
+        let db = svc.reopen().unwrap();
+        assert_eq!(
+            db.load_transcript("parent").unwrap(),
+            [rows[0].clone(), edited]
+        );
+        assert_eq!(db.max_item_seq("parent").unwrap(), 1);
+        assert_eq!(
+            db.session_title("parent").unwrap().as_deref(),
+            Some("Diagnostics")
+        );
+        assert_eq!(db.load_transcript("child").unwrap()[1].kind, rows[1].kind);
+        assert_eq!(db.list_sessions().unwrap().len(), 2);
+        assert!(
+            db.store.load_items("parent", &[0; 32]).unwrap()[1]
+                .payload
+                .is_none()
         );
     }
 

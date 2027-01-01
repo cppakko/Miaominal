@@ -271,6 +271,10 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session_agent().editing_question() {
+            cx.emit(AppCommand::Feedback(i18n::string("agent.flow.finish_edit")));
+            return;
+        }
         let input = self.prompt_input();
         crate::ui::components::forms::set_textarea_value(&input, value, window, cx);
         window.focus(&input.focus_handle(cx), cx);
@@ -291,6 +295,10 @@ impl AgentController {
     ) {
         use miaominal_agent::policy::{ShellDialect, Verdict, assess_command};
         use miaominal_core::profile::ShellType;
+        if self.session_agent().editing_question() {
+            cx.emit(AppCommand::Feedback(i18n::string("agent.flow.finish_edit")));
+            return;
+        }
         if self.session_agent().is_busy() {
             return;
         }
@@ -426,6 +434,9 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session_agent().editing_question() {
+            return;
+        }
         let input = self.prompt_input().read(cx).value().to_string();
         if action == 2 {
             let mut texts = std::mem::take(&mut self.runtime.get_mut().foreground.recovered);
@@ -481,9 +492,15 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let editing = self
+            .session_agent()
+            .editing
+            .as_ref()
+            .map(|e| e.item_id.clone());
         // While a turn runs, new input steers it instead of starting another.
         if self.session_agent().is_busy() {
-            if !self.session_agent().pending_attachments.is_empty()
+            if editing.is_some()
+                || !self.session_agent().pending_attachments.is_empty()
                 || !self.session_agent().selected_at_targets.is_empty()
             {
                 return;
@@ -525,7 +542,8 @@ impl AgentController {
             target_names,
         } = draft;
 
-        if !has_pending_attachments && prompt.eq_ignore_ascii_case("/compact") {
+        if editing.is_none() && !has_pending_attachments && prompt.eq_ignore_ascii_case("/compact")
+        {
             self.record_prompt_history(&prompt);
             self.clear_prompt_after_submission(window, cx);
             self.compact_session_agent_context(cx);
@@ -631,7 +649,7 @@ impl AgentController {
             state.panel_view = ChatPanelView::Conversation;
             state.active_at_targets = target_names.clone();
             state.manual = None;
-            std::mem::take(&mut state.pending_attachments)
+            state.pending_attachments.clone()
         };
         let text = if prompt.is_empty() && has_pending_attachments {
             i18n::string("workspace.panel.agent.attachment_only_prompt")
@@ -639,7 +657,6 @@ impl AgentController {
             prompt.clone()
         };
         if !self.dispatch_turn(&session_id, prepared, cx) {
-            self.runtime.get_mut().foreground.pending_attachments = attachments;
             self.record_prompt_submission_error(
                 i18n::string("workspace.panel.agent.messages.engine_unavailable"),
                 true,
@@ -648,15 +665,26 @@ impl AgentController {
             return;
         }
         let sent = self.session_agent().engine.as_ref().is_some_and(|engine| {
-            engine.send(AgentCommand::Submit {
-                text,
-                attachments: attachments.clone(),
-                targets: target_names,
-                context,
+            engine.send(match &editing {
+                Some(item_id) => AgentCommand::EditQuestion {
+                    item_id: item_id.clone(),
+                    text,
+                    attachments,
+                    targets: target_names,
+                    context,
+                },
+                None => AgentCommand::Submit {
+                    text,
+                    attachments,
+                    targets: target_names,
+                    context,
+                },
             })
         });
         if !sent {
-            self.runtime.get_mut().foreground.pending_attachments = attachments;
+            retire_session_agent_pty_leases(&std::mem::take(
+                &mut self.runtime.get_mut().foreground.turn_leases,
+            ));
             self.record_prompt_submission_error(
                 i18n::string("workspace.panel.agent.messages.engine_unavailable"),
                 true,
@@ -664,21 +692,24 @@ impl AgentController {
             );
             return;
         }
-        {
-            self.draft_timer = None;
-            self.save_text_field(session_id.clone(), "draft", Vec::new(), cx);
+        self.draft_timer = None;
+        // Keep the editor intact until storage confirms the replacement.
+        if editing.is_none() {
+            self.save_text_field(session_id, "draft", Vec::new(), cx);
             let state = &mut self.runtime.get_mut().foreground;
+            state.pending_attachments.clear();
             state.context_preview = None;
             state.include_latest = false;
             state.include_output = None;
-            state.engine_busy = true;
-            state.last_error = None;
+            if !prompt.is_empty() {
+                self.record_prompt_history(&prompt);
+            }
+            self.clear_prompt_after_submission(window, cx);
         }
+        let state = &mut self.runtime.get_mut().foreground;
+        state.engine_busy = true;
+        state.last_error = None;
         self.sync_conversation_generating_view(cx);
-        if !prompt.is_empty() {
-            self.record_prompt_history(&prompt);
-        }
-        self.clear_prompt_after_submission(window, cx);
         cx.emit(AppCommand::Feedback(i18n::string(
             "workspace.panel.agent.send_pending",
         )));
@@ -691,6 +722,10 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session_agent().editing_question() {
+            cx.emit(AppCommand::Feedback(i18n::string("agent.flow.finish_edit")));
+            return;
+        }
         self.set_panel_open(true);
         self.runtime.get_mut().foreground.panel_view = ChatPanelView::Conversation;
         crate::ui::components::forms::set_textarea_value(
@@ -708,6 +743,7 @@ impl AgentController {
     pub(in crate::ui) fn can_compact_session_agent_context(&self) -> bool {
         let state = self.session_agent();
         !state.is_busy()
+            && !state.editing_question()
             && state
                 .messages
                 .iter()
@@ -906,6 +942,9 @@ impl AgentController {
         cx: &mut Context<Self>,
     ) {
         let is_foreground = self.session_is_foreground(session_id);
+        let rewound = events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::QuestionReplaced { .. }));
         // Refresh the terminal cache right before the model reads it.
         if events.iter().any(|event| {
             matches!(event, AgentEvent::ItemStarted { name: Some(name), .. } if name == "terminal_read")
@@ -939,6 +978,10 @@ impl AgentController {
             self.save_text_field(session_id.into(), "pending_text", pending, cx);
         }
         if is_foreground {
+            if rewound {
+                self.reset_conversation_search(cx);
+                cx.emit(EditCommitted(session_id.to_owned()));
+            }
             self.apply_message_changes(changes, cx);
         }
         let chat_label = self
@@ -994,7 +1037,7 @@ impl AgentController {
         chat_label: &str,
         cx: &mut Context<Self>,
     ) {
-        let (leases, title_seed, error) = {
+        let (leases, title_seed, error, edit_rejected) = {
             let Some(state) = self.runtime.get_mut().session_mut(session_id) else {
                 return;
             };
@@ -1015,11 +1058,22 @@ impl AgentController {
                 .take_while(|message| message.role != SessionAgentMessageRole::User)
                 .find(|message| message.role == SessionAgentMessageRole::Error)
                 .map(|message| message.content.clone());
-            (leases, title_seed, error)
+            let edit_rejected = reason == TurnEndReason::Failed && state.editing_question();
+            (
+                leases,
+                title_seed,
+                if edit_rejected {
+                    state.last_error.clone()
+                } else {
+                    error
+                },
+                edit_rejected,
+            )
         };
         retire_session_agent_pty_leases(&leases);
         self.refresh_chat_sessions(cx);
         let feedback_key = match reason {
+            TurnEndReason::Failed if edit_rejected => "agent.flow.edit_failed",
             TurnEndReason::Completed => "workspace.panel.agent.reply_ready",
             TurnEndReason::Interrupted => "workspace.panel.agent.messages.stopped",
             TurnEndReason::LimitReached | TurnEndReason::Failed => {
@@ -1053,7 +1107,11 @@ impl AgentController {
             return;
         }
         if changes.contains(&MessageChange::Rebuild) {
-            self.reconcile_foreground_conversation_view(cx);
+            if self.session_agent().conversation_view.is_some() {
+                self.reconcile_foreground_conversation_view(cx);
+            } else {
+                self.ensure_conversation_view(cx);
+            }
             self.sync_conversation_generating_view(cx);
             return;
         }

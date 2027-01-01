@@ -15,6 +15,13 @@ struct BranchDraft {
     submit: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui::features::agent) enum BranchAction {
+    Retry,
+    Continue,
+    Fork,
+}
+
 fn is_branch(config: &serde_json::Value) -> bool {
     config["branch"]["parent"]
         .as_str()
@@ -70,6 +77,9 @@ impl AgentController {
     }
 
     pub(super) fn schedule_draft_save(&mut self, cx: &mut Context<Self>) {
+        if self.session_agent().editing_question() {
+            return;
+        }
         let generation = self.history_load;
         let owner = self.session_agent().session_id.clone();
         self.draft_timer = Some(cx.spawn(async move |this, cx| {
@@ -295,16 +305,16 @@ impl AgentController {
         cx.notify();
     }
 
-    pub(in crate::ui) fn branch_at(
+    pub(in crate::ui::features::agent) fn branch_at(
         &mut self,
         index: usize,
-        action: usize,
+        action: BranchAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (parent, id, question, attachments, references, targets, has_tools) = {
             let state = self.session_agent();
-            if state.is_busy() || state.unsaved > 0 {
+            if state.is_busy() || state.unsaved > 0 || state.editing_question() {
                 return;
             }
             let Some(parent) = state.session_id.clone() else {
@@ -344,7 +354,7 @@ impl AgentController {
             return;
         };
         let child = uuid::Uuid::new_v4().to_string();
-        let keep = action >= 2;
+        let keep = action != BranchAction::Retry;
         let source = parent.clone();
         let target = child.clone();
         let job = cx.background_executor().spawn(async move {
@@ -361,18 +371,19 @@ impl AgentController {
                 c.branches.insert(child.clone());
                 if c.session_agent().session_id.as_ref() != Some(&parent)
                     || c.session_agent().is_busy()
+                    || c.session_agent().editing_question()
                 {
                     return;
                 }
-                let safe_auto = action == 1
+                let safe_auto = action == BranchAction::Retry
                     && !has_tools
                     && targets.is_empty()
                     && references.is_empty()
                     && c.capture_execution_context().is_none();
                 let value = match action {
-                    0 | 1 => question,
-                    2 => i18n::string("agent.flow.continue_prompt"),
-                    _ => String::new(),
+                    BranchAction::Retry => question,
+                    BranchAction::Continue => i18n::string("agent.flow.continue_prompt"),
+                    BranchAction::Fork => String::new(),
                 };
                 c.open_saved_session(
                     child,
@@ -381,7 +392,11 @@ impl AgentController {
                     Some(BranchDraft {
                         text: value,
                         attachments: if keep { vec![] } else { attachments },
-                        references: if action == 3 { vec![] } else { references },
+                        references: if action == BranchAction::Fork {
+                            vec![]
+                        } else {
+                            references
+                        },
                         submit: safe_auto,
                     }),
                 );
@@ -853,7 +868,9 @@ impl AgentController {
             self.ensure_foreground_session(cx);
         }
         self.draft_timer = None;
-        if let Some(id) = self.runtime.get_mut().foreground.session_id.clone() {
+        if !self.session_agent().editing_question()
+            && let Some(id) = self.runtime.get_mut().foreground.session_id.clone()
+        {
             self.save_text_field(id, "draft", vec![draft.clone()], cx);
         }
         self.runtime.get_mut().foreground.draft = draft;

@@ -1807,6 +1807,84 @@ impl AppView {
 mod tests {
     use super::*;
 
+    // Use the test platform's clipboard and a private application directory.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn copy_and_edit_user_question(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::windowing::open_test_window;
+        use gpui_kit::test::TestWindowExt as _;
+        const CHILD: &str = "MIAOMINAL_TEST_AGENT_QUESTION";
+        if std::env::var_os(CHILD).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("shell::render::tests::copy_and_edit_user_question")
+                .arg("--nocapture")
+                .env(CHILD, "1")
+                .env("HOME", home.path())
+                .env("USERPROFILE", home.path())
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        miaominal_paths::initialize_embedded_runtime(
+            dir.path().join("data"),
+            dir.path().join("cache"),
+        )
+        .unwrap();
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+        std::fs::write(
+            miaominal_paths::config_file("settings.toml").unwrap(),
+            "completed_onboarding_version = 1\nlocal_vault_enabled = false\n",
+        )
+        .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        cx.update(gpui_kit::init);
+        let (handle, app) = open_test_window(Default::default(), cx, |window, cx| {
+            cx.set_reduce_motion(true);
+            cx.new(|cx| AppView::new(runtime.handle().clone(), window, cx))
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            app.update(cx, |app, cx| app.preview_agent("agent-chat", 400., cx));
+            window.render_frame(cx);
+            window.hover("session-agent-message-menu-0-plain", cx);
+            window.render_frame(cx);
+            window.click(("workspace.menu.copy", 0usize), cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|entry| entry.text())
+                    .as_deref(),
+                Some("部署后一直报 502，帮我看看原因。")
+            );
+            let agent = app.read(cx).controllers.agent.clone();
+            let prompt = agent.read(cx).prompt_input();
+            assert!(prompt.read(cx).value().is_empty());
+            window.click(("agent.flow.edit", 0usize), cx);
+            window.render_frame(cx);
+            assert!(agent.read(cx).session_is_foreground("0"));
+            assert_eq!(
+                prompt.read(cx).value().as_ref(),
+                "部署后一直报 502，帮我看看原因。"
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("agent-cancel-edit").is_none());
+            assert!(prompt.read(cx).value().is_empty());
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn connection_mask_matches_terminal_bounds_for_every_destination(
         cx: &mut gpui_kit::TestAppContext,

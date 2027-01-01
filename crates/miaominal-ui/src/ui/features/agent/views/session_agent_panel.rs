@@ -151,6 +151,8 @@ impl AgentController {
                 self.close_session_filter(cx);
             } else if self.conversation_search_open() {
                 self.close_conversation_search(cx);
+            } else if self.session_agent().editing_question() {
+                self.cancel_question_edit(window, cx);
             }
         }
     }

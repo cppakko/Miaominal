@@ -201,7 +201,7 @@ models = [{id = "gpt-5.4"}]
 "#);
     }
     std::fs::write(data.join("settings.toml"), settings).unwrap();
-    if matches!(scenario.as_str(), "agent-workspace" | "agent-review") {
+    if matches!(scenario.as_str(), "agent-workspace" | "agent-review" | "agent-edit") {
         // Exercise draft saves and host history lookup against real encrypted
         // rows in the isolated preview database when switching conversations.
         use miaominal_agent::transcript::{Item, ItemKind, now_unix};
@@ -698,6 +698,9 @@ models = [{id = "gpt-5.4"}]
                 }
                 if scenario == "agent-provider" {
                     verify_agent_provider_change(handle, cx, &output).await;
+                }
+                if matches!(scenario.as_str(), "agent-chat" | "agent-edit") {
+                    verify_question_actions(handle, cx, scenario == "agent-edit").await;
                 }
                 if matches!(scenario.as_str(), "provider-dock" | "provider-save") {
                     verify_provider_dock(handle, cx).await;
@@ -1615,6 +1618,60 @@ models = [{id = "gpt-5.4"}]
             })
             .detach();
         });
+}
+
+async fn verify_question_actions(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+    edit: bool,
+) {
+    use gpui_kit::component::WindowExt as _;
+    if edit {
+        handle.update(cx, |_, window, cx| {
+            window.click("session-agent-prompt-input-menu", cx);
+            window.input("draft", cx);
+        }).unwrap();
+    }
+    for attempt in 0..2 {
+        handle.update(cx, |_, window, cx| {
+            window.hover("session-agent-message-menu-0-plain", cx);
+        }).unwrap();
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, cx| {
+            let copy = window.find(("workspace.menu.copy", 0usize));
+            let pencil = window.find(("agent.flow.edit", 0usize));
+            assert!(copy.visible() && pencil.visible());
+            assert!(copy.bounds().right() <= pencil.bounds().left());
+            assert!(window.try_find(("agent.flow.branch", 0usize)).is_none());
+            if edit {
+                window.click(("agent.flow.edit", 0usize), cx);
+            }
+        }).unwrap();
+        if !edit { break; }
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, cx| {
+            assert!(window.find("session-agent-target-badge-生产环境 · Web").visible());
+            assert!(window.find("agent-cancel-edit").visible());
+            let focused = window.focused_input(cx).unwrap();
+            let input = focused.as_textarea().unwrap();
+            assert_eq!(input.read(cx).value().as_ref(), "部署后一直报 502，帮我看看原因。");
+            if attempt == 0 {
+                window.input(" changed", cx);
+                window.click("agent-cancel-edit", cx);
+            } else {
+                window.hover("session-agent-prompt-input-menu", cx);
+            }
+        }).unwrap();
+        settle_dock(handle, cx).await;
+        if attempt == 0 {
+            handle.update(cx, |_, window, cx| {
+                assert!(window.try_find("agent-cancel-edit").is_none());
+                assert!(window.try_find("session-agent-target-badge-生产环境 · Web").is_none());
+                let focused = window.focused_input(cx).unwrap();
+                assert_eq!(focused.as_textarea().unwrap().read(cx).value().as_ref(), "draft");
+            }).unwrap();
+        }
+    }
 }
 
 async fn verify_agent_folding(

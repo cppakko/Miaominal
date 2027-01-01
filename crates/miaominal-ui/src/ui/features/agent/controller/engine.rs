@@ -331,6 +331,7 @@ impl SessionAgentState {
                 targets,
                 ..
             } => {
+                self.draft_generation = self.draft_generation.wrapping_add(1);
                 trace.references = targets.into();
                 let message = if attachments.is_empty() {
                     SessionAgentMessage::user(text)
@@ -536,6 +537,36 @@ impl SessionAgentState {
         changes
     }
 
+    // Reuse the history projection for non-message items too (summaries, usage,
+    // and manual results can be committed long after their parent message).
+    // Keep the running job registry, execution binding and session identity.
+    fn rewind_history(&mut self, retained: Vec<Item>) {
+        let mut history = Self::default();
+        for item in retained {
+            history.apply_committed_item(item, false);
+        }
+        self.messages = history.messages;
+        self.item_messages = history.item_messages;
+        self.call_messages = history.call_messages;
+        self.linked_hosts = history.linked_hosts;
+        self.results = history.results;
+        self.usage = history.usage;
+        self.context_usage = history.context_usage;
+        self.last_usage = history.last_usage;
+        self.summary = history.summary;
+        self.show_summary = false;
+        self.current_trace = Default::default();
+        self.folds.clear();
+        self.details.clear();
+        self.pending_approvals.clear();
+        self.review = None;
+        self.manual = None;
+        self.conversation_view = None;
+        self.conversation_view_observation = None;
+        self.conversation_viewport = None;
+        self.restore_question_draft();
+    }
+
     /// Apply one engine event; returns view changes and controller signals.
     pub(in crate::ui) fn apply_engine_event(
         &mut self,
@@ -544,6 +575,17 @@ impl SessionAgentState {
         let mut changes = Vec::new();
         let mut signals = Vec::new();
         match event {
+            AgentEvent::QuestionReplaced { retained, question } => {
+                self.rewind_history(retained);
+                if let ItemKind::UserMessage { text, .. } = &question.kind {
+                    self.record_prompt_history(text);
+                }
+                self.apply_committed_item(question, true);
+                changes.push(MessageChange::Rebuild);
+            }
+            AgentEvent::EditRejected => {
+                self.last_error = Some(i18n::string("agent.flow.edit_failed"));
+            }
             AgentEvent::CompletionStarted { turn_id, meta } => {
                 // Some providers resolve a model alias after streaming has begun.
                 // Never relabel an earlier completion in the same turn.

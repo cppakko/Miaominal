@@ -291,6 +291,99 @@ async fn plain_answer_completes() {
 }
 
 #[tokio::test]
+async fn edit_question_replaces_the_tail_without_replaying_turns() {
+    let mut h = start(
+        vec![
+            Ok(text("keep reply")),
+            Ok(call("c1", "shell", json!({"command":"uptime"}))),
+            Ok(text("old reply")),
+            Ok(text("later reply")),
+            Ok(text("new reply")),
+            Ok(text("done")),
+        ],
+        ApprovalMode::Standard,
+        FakeTools::default(),
+    );
+    h.handle.send(submit("keep question"));
+    let (prefix, _) = h.finish().await;
+    h.handle.send(submit("old question"));
+    let (old, _) = h.finish().await;
+    h.handle.send(submit("later question"));
+    h.finish().await;
+    h.handle.send(AgentCommand::EditQuestion {
+        item_id: old[0].id.clone(),
+        text: "new question".into(),
+        targets: vec!["web".into()],
+        attachments: vec![],
+        context: None,
+    });
+    let AgentEvent::QuestionReplaced { retained, question } = h.next().await else {
+        panic!("expected saved replacement");
+    };
+    assert_eq!(retained, prefix);
+    let (_, reason) = h.finish().await;
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_ne!(old[0].turn_id, question.turn_id);
+    assert!(matches!(&question.kind, ItemKind::UserMessage {targets, ..} if targets == &["web"]));
+    h.handle.send(submit("follow up"));
+    h.finish().await;
+    let requests = h.model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 6);
+    for request in &requests[4..] {
+        let messages = format!("{:?}", request.messages);
+        for retained in ["keep question", "keep reply", "new question"] {
+            assert!(messages.contains(retained));
+        }
+        for removed in [
+            "old question",
+            "old reply",
+            "later question",
+            "later reply",
+            "uptime",
+        ] {
+            assert!(!messages.contains(removed));
+        }
+    }
+    assert_eq!(*h.tools.executed.lock().unwrap(), ["uptime"]);
+}
+
+#[tokio::test]
+async fn edit_question_failure_preserves_context_and_skips_model() {
+    struct AppendOnly;
+    impl TranscriptSink for AppendOnly {
+        fn append(&self, _: &[Item]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let mut h = start_with_sink(
+        vec![Ok(text("original reply")), Ok(text("done"))],
+        ApprovalMode::Standard,
+        FakeTools::default(),
+        Arc::new(AppendOnly),
+    );
+    h.handle.send(submit("original question"));
+    let (items, _) = h.finish().await;
+    for item_id in [&items[0].id, &items[1].id, "missing"] {
+        h.handle.send(AgentCommand::EditQuestion {
+            item_id: item_id.to_owned(),
+            text: "rejected edit".into(),
+            targets: vec![],
+            attachments: vec![],
+            context: None,
+        });
+        assert_eq!(h.next().await, AgentEvent::EditRejected);
+        assert_eq!(h.finish().await, (vec![], TurnEndReason::Failed));
+    }
+    h.handle.send(submit("follow up"));
+    h.finish().await;
+    let requests = h.model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let messages = format!("{:?}", requests[1].messages);
+    assert!(messages.contains("original question") && messages.contains("original reply"));
+    assert!(!messages.contains("rejected edit"));
+}
+
+#[tokio::test]
 async fn read_only_tool_runs_without_approval_and_loop_continues() {
     let mut h = start(
         vec![

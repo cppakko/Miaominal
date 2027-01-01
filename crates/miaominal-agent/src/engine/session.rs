@@ -41,6 +41,7 @@ enum Work {
     RetrySave,
     Manual(super::ManualCommand),
     Submit {
+        replace_from: Option<String>,
         text: String,
         attachments: Vec<miaominal_core::chat_attachment::ChatAttachment>,
         targets: Vec<String>,
@@ -142,6 +143,22 @@ pub fn spawn_session(
                     context,
                 } => {
                     let _ = work_tx.send(Work::Submit {
+                        replace_from: None,
+                        text,
+                        attachments,
+                        targets,
+                        context,
+                    });
+                }
+                AgentCommand::EditQuestion {
+                    item_id,
+                    text,
+                    attachments,
+                    targets,
+                    context,
+                } => {
+                    let _ = work_tx.send(Work::Submit {
+                        replace_from: Some(item_id),
                         text,
                         attachments,
                         targets,
@@ -245,12 +262,15 @@ pub fn spawn_session(
         while let Some(work) = work_rx.recv().await {
             match work {
                 Work::Submit {
+                    replace_from,
                     text,
                     attachments,
                     targets,
                     context,
                 } => {
-                    worker.run_turn(text, attachments, targets, context).await;
+                    worker
+                        .run_turn(text, attachments, targets, context, replace_from)
+                        .await;
                 }
                 Work::Manual(request) => worker.run_manual(request).await,
                 Work::RetrySave => worker.commit(vec![]),
@@ -626,32 +646,49 @@ without attempting or simulating tool calls.</tools>",
         self.emit(AgentEvent::TurnFinished { turn_id, reason });
     }
 
+    fn replace_question(&mut self, item_id: &str, question: Item) -> Result<(), String> {
+        if !self.pending_writes.is_empty() {
+            return Err("unsaved transcript items".into());
+        }
+        let index = self
+            .items
+            .iter()
+            .position(|item| {
+                item.id == item_id && matches!(item.kind, ItemKind::UserMessage { .. })
+            })
+            .ok_or("question no longer available")?;
+        let tail = self.items.last().ok_or("empty transcript")?;
+        self.store.replace_question(item_id, &tail.id, &question)?;
+
+        self.items.truncate(index);
+        self.budget = ProjectionBudget::default();
+        self.grants = SessionGrants::default();
+        self.open_queue();
+        self.emit(AgentEvent::QuestionReplaced {
+            retained: self.items.clone(),
+            question: question.clone(),
+        });
+        self.items.push(question);
+        Ok(())
+    }
+
     pub(super) async fn run_turn(
         &mut self,
         text: String,
         attachments: Vec<miaominal_core::chat_attachment::ChatAttachment>,
         targets: Vec<String>,
         context: Option<String>,
+        replace_from: Option<String>,
     ) {
         let turn_id = new_id();
         let cancel = self.begin_turn();
         self.invalid_streak = None;
-        self.control
-            .queue
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_or_insert_with(Default::default);
-
-        // A previous crash or interrupt may have left calls without results.
-        let repairs = repair_dangling_tool_calls(&self.items);
-        self.commit(repairs);
-
         let text = if text.trim().is_empty() && attachments.is_empty() {
             "Continue.".to_string()
         } else {
             text
         };
-        self.commit(vec![Item::new(
+        let question = Item::new(
             &turn_id,
             ItemKind::UserMessage {
                 text,
@@ -659,8 +696,25 @@ without attempting or simulating tool calls.</tools>",
                 context,
                 targets,
             },
-        )]);
-
+        );
+        if let Some(item_id) = replace_from {
+            if let Err(error) = self.replace_question(&item_id, question) {
+                log::warn!("agent question edit failed: {error}");
+                self.end_turn();
+                self.emit(AgentEvent::EditRejected);
+                self.emit(AgentEvent::TurnFinished {
+                    turn_id,
+                    reason: TurnEndReason::Failed,
+                });
+                return;
+            }
+        } else {
+            self.open_queue();
+            // A previous crash or interrupt may have left calls without results.
+            let repairs = repair_dangling_tool_calls(&self.items);
+            self.commit(repairs);
+            self.commit(vec![question]);
+        }
         let reason = self.turn_loop(&turn_id, &cancel).await;
 
         let repairs = repair_dangling_tool_calls(&self.items);
@@ -700,11 +754,19 @@ without attempting or simulating tool calls.</tools>",
         self.end_turn();
         if let Some((text, model)) = next {
             self.model = model;
-            Box::pin(self.run_turn(text, Vec::new(), Vec::new(), None)).await;
+            Box::pin(self.run_turn(text, Vec::new(), Vec::new(), None, None)).await;
             return;
         }
         self.status(SessionStatus::Idle);
         self.emit(AgentEvent::TurnFinished { turn_id, reason });
+    }
+
+    fn open_queue(&self) {
+        self.control
+            .queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(Default::default);
     }
 
     async fn turn_loop(&mut self, turn_id: &str, cancel: &AgentToolCancellation) -> TurnEndReason {

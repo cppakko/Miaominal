@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENES = ("chat", "flow", "approval", "diff", "recovery", "history", "references", "provider", "terminal")
+SCENES = ("chat", "edit", "flow", "approval", "diff", "recovery", "history", "references", "provider", "terminal")
 WIDTHS = (300, 356, 400, 480, 720)
 OUTPUT = ROOT / "target/agent-preview"
 

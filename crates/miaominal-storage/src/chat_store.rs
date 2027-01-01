@@ -479,6 +479,51 @@ impl ChatStore {
         Ok(())
     }
 
+    /// Keep the question's sequence number and the session's metadata. A
+    /// stale editor must not erase a newer turn written on another connection.
+    pub fn replace_question(
+        &self,
+        session_id: &str,
+        item_id: &str,
+        expected_tail: &str,
+        replacement: &ChatItemRecord,
+        key: &[u8; 32],
+    ) -> Result<()> {
+        anyhow::ensure!(replacement.kind == "user", "invalid question replacement");
+        let payload = encrypt_item(key, &replacement.payload)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let seq: i64 = tx
+            .query_row(
+                "UPDATE chat_items SET id = ?3, turn_id = ?4, payload = ?5, created_at = ?6
+             WHERE session_id = ?1 AND id = ?2 AND kind = 'user'
+             AND (SELECT id FROM chat_items WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1) = ?7
+             RETURNING seq",
+                params![
+                    session_id,
+                    item_id,
+                    replacement.id,
+                    replacement.turn_id,
+                    payload,
+                    replacement.created_at,
+                    expected_tail
+                ],
+                |row| row.get(0),
+            )
+            .context("question unavailable or transcript changed")?;
+        tx.execute(
+            "DELETE FROM chat_items WHERE session_id = ?1 AND seq > ?2",
+            params![session_id, seq],
+        )?;
+        tx.execute(
+            "UPDATE chat_sessions SET updated_at = MAX(updated_at, ?2) WHERE id = ?1",
+            params![session_id, replacement.created_at],
+        )?;
+        tx.commit().context("failed to commit question edit")
+    }
+
     /// Replace every item of a session. Used only by the one-time legacy
     /// migration. Leaves the legacy `chat_messages` rows in place.
     pub fn replace_items(

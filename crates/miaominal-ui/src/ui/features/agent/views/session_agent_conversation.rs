@@ -12,6 +12,13 @@ use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::{AnimationExt as _, Role, TestSupportExt as _};
 
+#[derive(Clone, Copy)]
+enum MessageAction {
+    Copy,
+    Edit,
+    Branch(BranchAction),
+}
+
 #[derive(Default)]
 struct TurnProjection {
     first: bool,
@@ -625,11 +632,13 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 &search_match_set,
                 current_match_block,
             );
-            let can_branch = !agent.session_agent().is_busy()
-                && message.trace.committed
-                && !message.trace.notice;
+            let can_change = {
+                let state = agent.session_agent();
+                !state.is_busy() && !state.editing_question() && state.unsaved == 0
+            };
             let show_actions =
-                can_branch
+                message.trace.committed
+                    && !message.trace.notice
                     && (message.role == SessionAgentMessageRole::User
                         || (message.role == SessionAgentMessageRole::Assistant
                             && !agent.session_agent().messages.get(index + 1).is_some_and(
@@ -698,38 +707,62 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                         .when(user, |el| el.justify_end())
                         .gap_1()
                         .px_1();
-                    let available: &[_] = if user {
-                        &[(0, "agent.flow.edit", AppIcon::Edit)]
+                    use MessageAction::{Branch, Copy, Edit};
+                    let available: &[_] = if !can_change {
+                        &[(Copy, "workspace.menu.copy", AppIcon::Copy)]
+                    } else if user {
+                        &[
+                            (Copy, "workspace.menu.copy", AppIcon::Copy),
+                            (Edit, "agent.flow.edit", AppIcon::Edit),
+                        ]
                     } else {
                         &[
-                            (4, "workspace.menu.copy", AppIcon::Copy),
-                            (1, "agent.flow.retry", AppIcon::Rotate),
-                            (2, "agent.flow.continue", AppIcon::Forward),
-                            (3, "agent.flow.branch", AppIcon::CornerLeftUp),
+                            (Copy, "workspace.menu.copy", AppIcon::Copy),
+                            (
+                                Branch(BranchAction::Retry),
+                                "agent.flow.retry",
+                                AppIcon::Rotate,
+                            ),
+                            (
+                                Branch(BranchAction::Continue),
+                                "agent.flow.continue",
+                                AppIcon::Forward,
+                            ),
+                            (
+                                Branch(BranchAction::Fork),
+                                "agent.flow.branch",
+                                AppIcon::CornerLeftUp,
+                            ),
                         ]
                     };
-                    for &(i, key, icon) in available {
+                    for &(action, key, icon) in available {
                         let owner = entity.clone();
                         let view = message_view.clone();
-                        actions = actions.child(icon_button_with_tooltip(
-                            icon,
-                            i18n::string(key),
-                            24.,
-                            7.,
-                            Some(r.surface_container_high),
-                            Some(r.on_surface_variant),
-                            None,
-                            move |window, cx| {
-                                if i == 4 {
-                                    let body = view.read(cx).content().to_string();
-                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        body,
-                                    ));
-                                } else {
-                                    owner.update(cx, |c, cx| c.branch_at(index, i, window, cx));
-                                }
-                            },
-                        ));
+                        let item_id = message.trace.id.clone();
+                        actions = actions.child(
+                            icon_button_with_tooltip(
+                                icon,
+                                i18n::string(key),
+                                24.,
+                                7.,
+                                Some(r.surface_container_high),
+                                Some(r.on_surface_variant),
+                                None,
+                                move |window, cx| {
+                                    owner.update(cx, |c, cx| match action {
+                                        Copy => c.copy_text(
+                                            i18n::string("workspace.panel.agent.labels.message"),
+                                            view.read(cx).content().to_string(),
+                                            cx,
+                                        ),
+                                        Edit => c.edit_question(&item_id, window, cx),
+                                        Branch(action) => c.branch_at(index, action, window, cx),
+                                    })
+                                },
+                            )
+                            .id((key, index))
+                            .test_support(),
+                        );
                     }
                     el.child(actions)
                 })
@@ -1349,6 +1382,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
             .id(SharedString::from(format!(
                 "session-agent-message-menu-{index}-plain"
             )))
+            .test_support()
             .w(px(message_column_width))
             .max_w(px(message_column_width))
             .min_w_0()

@@ -495,6 +495,12 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
         !state.pending_attachments.is_empty() || !prompt_input.read(cx).value().trim().is_empty();
     let stop_controller = agent.clone();
     let waiting = state.is_busy();
+    let editing = state.editing_question();
+    let send_label = i18n::string(if editing {
+        "agent.flow.resend"
+    } else {
+        "agent.flow.send"
+    });
     let has_attachments = !state.pending_attachments.is_empty();
     let has_pending_images = state
         .pending_attachments
@@ -604,7 +610,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
             v_flex()
                 .w_full()
                 .gap_2()
-                .when(waiting || !state.recovered.is_empty() || state.summary.is_some(),|el|{
+                .when(!editing && (waiting || !state.recovered.is_empty() || state.summary.is_some()),|el|{
                     let mut controls=h_flex().gap_2().flex_wrap().text_color(rgb(text_muted)).text_size(miaominal_settings::scaled_font_size(12.));
                     if waiting && !has_attachments && !has_targets{
                         for (i,key) in [(0,"agent.flow.queue"),(3,"agent.flow.steer")]{
@@ -623,7 +629,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                     }
                     el.child(controls)
                 })
-                .when_some(state.summary.as_ref().filter(|_|state.show_summary),|el,s|el.child(div().id("agent-summary-detail").max_h(px(142.)).overflow_y_scroll().p_2().child(s.clone())))
+                .when_some(state.summary.as_ref().filter(|_|!editing && state.show_summary),|el,s|el.child(div().id("agent-summary-detail").max_h(px(142.)).overflow_y_scroll().p_2().child(s.clone())))
                 .when_some(state.manual.clone(),|el,m|{
                     let yes=agent.clone();let no=agent.clone();
                     el.child(v_flex().gap_1().p_2().rounded(px(12.)).bg(rgb(roles.surface_container_high))
@@ -645,10 +651,21 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                 })
                 .child(
                     v_flex()
-                        .rounded(px(19.0))
-                        .border_1().border_color(rgb(roles.outline_variant).opacity(0.65))
+                        .rounded(px(16.0))
                         .bg(rgb(roles.surface_container_high))
                         .p_2()
+                        .when(editing, |composer| {
+                            let cancel = agent.clone();
+                            composer.child(h_flex().w_full().gap_1().pb_1().px_1().items_center()
+                                .text_size(miaominal_settings::scaled_font_size(12.))
+                                .text_color(rgb(roles.on_surface_variant))
+                                .child(Icon::new(AppIcon::Edit).small().text_color(rgb(roles.primary)))
+                                .child(div().flex_1().min_w_0().child(i18n::string("agent.flow.edit_hint")))
+                                .when(!waiting, |row| row.child(div().id("agent-cancel-edit").test_support().flex_shrink_0()
+                                    .child(Button::new("cancel-question-edit").ghost().small()
+                                        .label(i18n::string("agent.flow.cancel"))
+                                        .on_click(move |_, window, cx| cancel.update(cx, |c, cx| c.cancel_question_edit(window, cx)))))))
+                        })
                         .child(
                             v_flex()
                                 .flex_1()
@@ -814,8 +831,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                 .when(!waiting, |row| row.child(
                                     Button::new("agent-send").small().ghost().p_0().size(px(28.)).rounded_full()
                                         .flex_shrink_0().icon(AppIcon::Send)
-                                        .tooltip(i18n::string("agent.flow.send"))
-                                        .accessibility_label(i18n::string("agent.flow.send"))
+                                        .tooltip(send_label.clone())
+                                        .accessibility_label(send_label)
                                         .bg(rgb(if can_send {roles.primary} else {roles.surface_container_highest}))
                                         .text_color(rgb(if can_send {roles.on_primary} else {text_muted}))
                                         .when(can_send, |b| b.on_click(move|_,window,cx|send_controller.update(cx,|c,cx|c.submit_session_agent_prompt(window,cx))))

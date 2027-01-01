@@ -61,9 +61,20 @@ pub struct AgentSessionConfig {
     pub terminal_available: bool,
 }
 
-/// Persists committed items (append-only from the engine's view).
+/// Persists committed items for one conversation.
 pub trait TranscriptSink: Send + Sync {
     fn append(&self, items: &[Item]) -> Result<(), String>;
+
+    /// Atomically replace a question and everything after it. Never fall back
+    /// to appending when the sink cannot guarantee the history is current.
+    fn replace_question(
+        &self,
+        _item_id: &str,
+        _expected_tail: &str,
+        _replacement: &Item,
+    ) -> Result<(), String> {
+        Err("this transcript does not support editing".into())
+    }
 }
 
 /// A sink that drops everything (tests, ephemeral sessions).
@@ -71,6 +82,10 @@ pub struct NullSink;
 
 impl TranscriptSink for NullSink {
     fn append(&self, _items: &[Item]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn replace_question(&self, _: &str, _: &str, _: &Item) -> Result<(), String> {
         Ok(())
     }
 }
@@ -110,6 +125,13 @@ pub enum AgentCommand {
     },
     ClearQueue,
     RetrySave,
+    EditQuestion {
+        item_id: String,
+        text: String,
+        attachments: Vec<ChatAttachment>,
+        targets: Vec<String>,
+        context: Option<String>,
+    },
     Submit {
         text: String,
         attachments: Vec<ChatAttachment>,
@@ -193,6 +215,12 @@ pub enum SessionStatus {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
+    /// Apply the retained history and saved replacement as one UI update.
+    QuestionReplaced {
+        retained: Vec<Item>,
+        question: Item,
+    },
+    EditRejected,
     QueueChanged {
         /// Never replay this snapshot automatically. It is draft recovery data.
         pending: Vec<String>,
