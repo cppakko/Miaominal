@@ -68,8 +68,8 @@ pub struct Desktop {
     clipboard: clipboard::Clipboard,
     transfer: Option<clipboard::Transfer>,
     captured: bool,
-    ime_marked: String,
     last_pointer: Option<Point<Pixels>>,
+    physical_modifiers: Modifiers,
     modifiers: Modifiers,
     pressed_keys: std::collections::HashSet<u16>,
     buttons: u8,
@@ -148,8 +148,8 @@ impl Desktop {
             clipboard: Default::default(),
             transfer: None,
             captured: false,
-            ime_marked: String::new(),
             last_pointer: None,
+            physical_modifiers: Default::default(),
             modifiers: Default::default(),
             pressed_keys: Default::default(),
             buttons: 0,
@@ -219,7 +219,6 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.cancel_clipboard(cx);
-        self.ime_marked.clear();
         self.generation += 1;
         let generation = self.generation;
         self.metrics = (std::env::var_os("MIAOMINAL_RDP_METRICS").as_deref()
@@ -262,7 +261,9 @@ impl Desktop {
                                 cx.emit(DesktopEvent::Status(tr("rdp.desktop.verify_certificate")));
                             }
                             Update::Pointer(update) => {
-                                if !this.pointer.apply(update, window) {
+                                let changed = this.pointer.apply(update, window);
+                                this.pointer.sync_host_cursor(this.captured, window);
+                                if !changed {
                                     return true;
                                 }
                             }
@@ -327,9 +328,9 @@ impl Desktop {
         self.pan = ScrollHandle::new();
         self.status = status;
         self.captured = false;
-        self.ime_marked.clear();
         self.last_pointer = None;
         self.buttons = 0;
+        self.physical_modifiers = Modifiers::default();
         self.modifiers = Modifiers::default();
         self.pressed_keys.clear();
         self.viewport.set(None);

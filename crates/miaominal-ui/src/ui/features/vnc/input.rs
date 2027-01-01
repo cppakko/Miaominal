@@ -39,6 +39,15 @@ impl Desktop {
         area.on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
             this.pointer(e.position, this.buttons != 0, window, cx);
         }))
+        .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+            if !*hovered {
+                let hover_changed = this.pointer.set_hovered(false);
+                this.pointer.sync_host_cursor(false, window);
+                if hover_changed {
+                    cx.notify();
+                }
+            }
+        }))
         .on_scroll(cx.listener(Self::scroll))
         .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, window, cx| {
             this.modifiers(e.modifiers, window, cx)
@@ -89,6 +98,7 @@ impl Desktop {
     pub(in crate::ui) fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ime_marked.clear();
         self.ime_pending = None;
+        self.pointer.release();
         if !self.captured {
             return;
         }
@@ -282,10 +292,14 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if self.captured
-            && let Some((x, y)) = self.viewport.get().and_then(|v| v.remote(p, clamp))
+            && let Some(view) = self.viewport.get()
+            && let Some((x, y)) = view.remote(p, clamp)
         {
             self.last_pointer = Some(p);
-            if self.pointer.set_local_position((x, y)) {
+            let hover_changed = self.pointer.set_hovered(view.visible.contains(&p));
+            let pos_changed = self.pointer.set_local_position((x, y));
+            self.pointer.sync_host_cursor(self.captured, window);
+            if hover_changed || pos_changed {
                 cx.notify();
             }
             let next = (x, y, self.buttons);
@@ -302,6 +316,12 @@ impl Desktop {
                 window,
                 cx,
             );
+        } else {
+            let hover_changed = self.pointer.set_hovered(false);
+            self.pointer.sync_host_cursor(false, window);
+            if hover_changed {
+                cx.notify();
+            }
         }
     }
 

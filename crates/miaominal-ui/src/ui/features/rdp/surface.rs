@@ -227,9 +227,7 @@ impl Desktop {
         let owner = cx.weak_entity();
         let resize_owner = owner.clone();
         let generation = self.generation;
-        let focus = self.focus.clone();
         let captured = self.captured;
-        let last_pointer = self.last_pointer;
         let cursor_style = self.pointer.cursor_style(captured);
         let custom_pointer = captured.then(|| self.pointer.custom_overlay()).flatten();
         let metrics = self.metrics.clone();
@@ -257,20 +255,6 @@ impl Desktop {
                 let Some(view) = view else {
                     return;
                 };
-                if captured {
-                    let ime_origin = last_pointer
-                        .filter(|point| view.visible.contains(point))
-                        .unwrap_or(view.visible.origin);
-                    window.handle_input(
-                        &focus,
-                        desktop::Ime {
-                            owner: owner.clone(),
-                            generation,
-                            bounds: Bounds::new(ime_origin, size(px(1.), px(1.))),
-                        },
-                        cx,
-                    );
-                }
                 let start = Instant::now();
                 let mut failed = false;
                 for tile in tiles.iter().flatten() {
@@ -648,6 +632,92 @@ mod tests {
                 assert!(!view.is_immersive());
                 assert!(!window.is_fullscreen());
             });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn shift_folded_symbol_keeps_remote_shift_held_and_skips_host_ime(cx: &mut TestAppContext) {
+        use gpui_kit::{
+            KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, PlatformInput,
+        };
+        cx.update(gpui_kit::init);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (handle, desktop) =
+            crate::ui::windowing::open_test_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Desktop::new(runtime.handle().clone(), window, cx))
+            });
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            desktop.update(cx, |view, cx| {
+                view.status = Status::Active(Stage::Connected);
+                view.opening.started -= Duration::from_secs(3);
+                view.opening.finished = Some(view.opening.started + Duration::from_secs(1));
+                view.screen = Some(Screen {
+                    width: 1024,
+                    height: 768,
+                    tile_size: 256,
+                    cols: 4,
+                    rows: 3,
+                    tiles: vec![None; 12],
+                    first_paint: Default::default(),
+                });
+                view.capture(window, cx);
+            });
+            window.render_frame(cx);
+
+            // Simulate Shift held, then GPUI's Shift-folded `*` (`shift: false`, `key: "*"`).
+            let shift = Modifiers {
+                shift: true,
+                ..Default::default()
+            };
+            window.dispatch_event(
+                PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    modifiers: shift,
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+            assert!(desktop.read(cx).modifiers.shift);
+            let asterisk = Keystroke {
+                modifiers: Modifiers::default(),
+                key: "*".into(),
+                key_char: Some("*".into()),
+            };
+            window.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: asterisk.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            assert!(
+                desktop.read(cx).modifiers.shift,
+                "remote Shift must stay down when typing Shift+8 (`*`)"
+            );
+            assert!(desktop.read(cx).pressed_keys.contains(&9));
+            window.dispatch_event(
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: asterisk,
+                }),
+                cx,
+            );
+            assert!(!desktop.read(cx).pressed_keys.contains(&9));
+            assert!(
+                desktop.read(cx).modifiers.shift,
+                "remote Shift must stay down while Shift is still physically held"
+            );
+            window.dispatch_event(
+                PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    modifiers: Modifiers::default(),
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+            assert!(!desktop.read(cx).modifiers.shift);
         })
         .unwrap();
     }

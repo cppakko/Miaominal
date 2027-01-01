@@ -299,6 +299,7 @@ impl Desktop {
                     cursor.bgra,
                     window,
                 );
+                self.pointer.sync_host_cursor(self.captured, window);
             }
             Event::Clipboard(text) => {
                 self.remote_clipboard = Some(text);

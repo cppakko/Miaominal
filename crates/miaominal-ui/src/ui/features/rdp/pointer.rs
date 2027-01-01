@@ -19,6 +19,18 @@ impl RemotePointer {
         self.0.set_local_position(pos)
     }
 
+    pub(super) fn set_hovered(&mut self, hovered: bool) -> bool {
+        self.0.set_hovered(hovered)
+    }
+
+    pub(super) fn sync_host_cursor(&mut self, captured: bool, window: &Window) {
+        self.0.sync_host_cursor(captured, window);
+    }
+
+    pub(super) fn release(&mut self) {
+        self.0.release();
+    }
+
     pub(super) fn apply(&mut self, update: PointerUpdate, window: &mut Window) -> bool {
         match update {
             PointerUpdate::Default => self.0.set_default(window),
