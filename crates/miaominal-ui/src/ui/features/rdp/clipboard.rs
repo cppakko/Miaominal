@@ -386,6 +386,7 @@ impl Desktop {
             self.send(RemoteInput::Key(0x38, false), window, cx);
         }
         self.send(RemoteInput::Release, window, cx);
+        self.physical_modifiers = Modifiers::default();
         self.modifiers = Modifiers::default();
         self.buttons = 0;
         self.pressed_keys.clear();

@@ -369,8 +369,11 @@ pub(in crate::ui) fn classify_native_cursor(
         let palm_y = min_y + (bh * 60 / 100);
         let finger_span = mask.row_span(finger_y);
         let palm_span = mask.row_span(palm_y);
-        let tl_empty = mask.count_rect(min_x, min_x + (bw / 5), min_y, min_y + (bh / 4)) == 0;
-        let tr_empty = mask.count_rect(max_x - (bw / 5), max_x, min_y, min_y + (bh / 4)) == 0;
+        let tl_x1 = (min_x + (bw / 6)).min(hotspot_x.saturating_sub(3));
+        let tr_x0 = max_x.saturating_sub((bw / 5).max(2) - 1);
+        let tl_empty = tl_x1 >= min_x
+            && mask.count_rect(min_x, tl_x1, min_y, min_y + (bh / 4)) == 0;
+        let tr_empty = mask.count_rect(tr_x0, max_x, min_y, min_y + (bh / 4)) == 0;
         if tl_empty
             && tr_empty
             && finger_span > 0
@@ -636,6 +639,28 @@ mod tests {
                 Some(CursorStyle::PointingHand)
             );
         }
+
+        // Classic left-shifted hand where index finger outline reaches x = min_x + 3.
+        let mut classic_hand = blank(32, 32);
+        for y in 0..10 {
+            for x in 3..8 {
+                set_px(&mut classic_hand, 32, x, y, 255, 255, 255, 255);
+            }
+        }
+        for y in 9..16 {
+            for x in 0..5 {
+                set_px(&mut classic_hand, 32, x, y, 255, 255, 255, 255);
+            }
+        }
+        for y in 7..22 {
+            for x in 3..17 {
+                set_px(&mut classic_hand, 32, x, y, 255, 255, 255, 255);
+            }
+        }
+        assert_eq!(
+            classify_native_cursor(32, 32, 5, 0, &classic_hand),
+            Some(CursorStyle::PointingHand)
+        );
     }
 
     #[test]

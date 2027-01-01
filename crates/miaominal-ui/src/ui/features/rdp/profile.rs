@@ -107,6 +107,7 @@ impl Desktop {
             .as_ref()
             .map(|_| self.user.read(cx).value().trim().to_owned());
         let initial_size = self.initial_desktop_size(window);
+        let initial_scale = surface::desktop_scale_percent(window);
         let timeout = cx
             .background_executor()
             .timer(std::time::Duration::from_secs(120));
@@ -125,7 +126,8 @@ impl Desktop {
                     let request = match initial_size {
                         Some(size) => request.with_desktop_size(size),
                         None => request,
-                    };
+                    }
+                    .with_desktop_scale_factor(initial_scale);
                     service.start_desktop(request)
                 }) {
                     Ok((session, updates)) => this.attach(session, updates, window, cx),

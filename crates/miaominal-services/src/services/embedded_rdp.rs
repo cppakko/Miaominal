@@ -94,6 +94,11 @@ impl PreparedDesktop {
         self.connection = self.connection.with_desktop_size(size);
         self
     }
+
+    pub fn with_desktop_scale_factor(mut self, scale_percent: u32) -> Self {
+        self.connection = self.connection.with_desktop_scale_factor(scale_percent);
+        self
+    }
 }
 
 impl RdpService {
@@ -117,9 +122,24 @@ impl RdpService {
         password: Zeroizing<String>,
         desktop_size: Option<(u16, u16)>,
     ) -> Result<(Session, Updates), Failure> {
+        Self::connect_direct_with_display(runtime, host, port, username, password, desktop_size, None)
+    }
+
+    pub fn connect_direct_with_display(
+        runtime: &Handle,
+        host: &str,
+        port: u16,
+        username: &str,
+        password: Zeroizing<String>,
+        desktop_size: Option<(u16, u16)>,
+        scale_percent: Option<u32>,
+    ) -> Result<(Session, Updates), Failure> {
         let mut target = Connection::new(host, port, username, password)?;
         if let Some(size) = desktop_size {
             target = target.with_desktop_size(size);
+        }
+        if let Some(scale) = scale_percent {
+            target = target.with_desktop_scale_factor(scale);
         }
         Ok(Session::start(runtime, target))
     }

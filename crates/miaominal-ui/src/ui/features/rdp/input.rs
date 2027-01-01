@@ -123,7 +123,9 @@ impl Desktop {
         .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, window, cx| {
             this.physical_modifiers = e.modifiers;
             cx.notify();
-            this.sync_modifiers(e.modifiers, window, cx)
+            #[cfg(target_os = "macos")]
+            this.sync_capslock(e.capslock.on, window, cx);
+            this.sync_modifiers_from_flags(e.modifiers, window, cx)
         }))
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
             // In workspace mode, key-down events for captured desktops are routed
@@ -145,6 +147,8 @@ impl Desktop {
             self.captured = true;
             window.focus(&self.focus, cx);
             self.sync_clipboard(window, cx);
+            #[cfg(target_os = "macos")]
+            self.sync_capslock(window.capslock().on, window, cx);
             self.pointer.sync_host_cursor(true, window);
             cx.notify();
         }
@@ -193,6 +197,7 @@ impl Desktop {
         self.buttons = 0;
         self.physical_modifiers = Modifiers::default();
         self.modifiers = Modifiers::default();
+        self.capslock = None;
         self.pressed_keys.clear();
         if self.focus.is_focused(window) {
             window.blur(cx);
@@ -262,6 +267,32 @@ impl Desktop {
             self.release(window, cx);
         }
     }
+    #[cfg(target_os = "macos")]
+    fn sync_capslock(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.captured || self.capslock == Some(on) {
+            return;
+        }
+        self.capslock = Some(on);
+        self.send(
+            RemoteInput::SyncLocks {
+                caps_lock: on,
+                num_lock: true,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn sync_modifiers_from_flags(
+        &mut self,
+        next: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = flags_modifiers(next, self.modifiers, cfg!(target_os = "macos"));
+        self.sync_modifiers(next, window, cx);
+    }
+
     fn sync_modifiers(&mut self, next: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
         if !self.captured {
             return;
@@ -341,6 +372,21 @@ impl Desktop {
                 cx,
             );
         }
+    }
+}
+
+/// On macOS, defer pressing remote Left Win (`platform`) on standalone modifier
+/// transitions until an actual key or mouse event arrives with `Cmd` held.
+/// Otherwise `Cmd+Tab` / `Cmd+Space` (intercepted by macOS before reaching GPUI)
+/// would leave a bare Left Win press+release on Windows and pop open the Start Menu.
+fn flags_modifiers(next: Modifiers, current: Modifiers, defer_platform_press: bool) -> Modifiers {
+    if defer_platform_press && next.platform && !current.platform {
+        Modifiers {
+            platform: false,
+            ..next
+        }
+    } else {
+        next
     }
 }
 
@@ -476,8 +522,8 @@ fn split_wheel_units(total: i32) -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_WHEEL_CHUNKS, Modifiers, key_down_modifiers, key_up_modifiers, scancode,
-        split_wheel_units,
+        MAX_WHEEL_CHUNKS, Modifiers, flags_modifiers, key_down_modifiers, key_up_modifiers,
+        scancode, split_wheel_units,
     };
 
     #[test]
@@ -563,5 +609,21 @@ mod tests {
         assert!(key_up_modifiers(gpui_folded_asterisk, shift_held).shift);
         // Releasing `8` after Shift was released (or without physical Shift) leaves Shift up.
         assert!(!key_up_modifiers(gpui_folded_asterisk, Modifiers::default()).shift);
+    }
+
+    #[test]
+    fn macos_defers_standalone_platform_press_until_chord_arrives() {
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        // Pressing Cmd alone on macOS defers Left Win so Cmd+Tab/Space won't open Start Menu.
+        assert!(!flags_modifiers(cmd, Modifiers::default(), true).platform);
+        // Once a chord (e.g. Cmd+R) has pressed remote Left Win, releasing Cmd still releases it.
+        assert!(!flags_modifiers(Modifiers::default(), cmd, true).platform);
+        // While remote Left Win is already held, keeping Cmd held keeps it pressed.
+        assert!(flags_modifiers(cmd, cmd, true).platform);
+        // Non-macOS platforms forward standalone Super/Win transitions immediately.
+        assert!(flags_modifiers(cmd, Modifiers::default(), false).platform);
     }
 }

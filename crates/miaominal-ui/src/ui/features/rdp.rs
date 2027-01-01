@@ -71,6 +71,7 @@ pub struct Desktop {
     last_pointer: Option<Point<Pixels>>,
     physical_modifiers: Modifiers,
     modifiers: Modifiers,
+    capslock: Option<bool>,
     pressed_keys: std::collections::HashSet<u16>,
     buttons: u8,
     _subscriptions: Vec<Subscription>,
@@ -151,6 +152,7 @@ impl Desktop {
             last_pointer: None,
             physical_modifiers: Default::default(),
             modifiers: Default::default(),
+            capslock: None,
             pressed_keys: Default::default(),
             buttons: 0,
             _subscriptions: subscriptions,
@@ -189,13 +191,15 @@ impl Desktop {
             .parse()
             .unwrap_or_default();
         let initial_size = self.initial_desktop_size(window);
-        let result = RdpService::connect_direct_with_size(
+        let initial_scale = surface::desktop_scale_percent(window);
+        let result = RdpService::connect_direct_with_display(
             &self.runtime,
             &self.host.read(cx).value(),
             port,
             &self.user.read(cx).value(),
             Zeroizing::new(self.password.read(cx).text().to_string()),
             initial_size,
+            Some(initial_scale),
         );
         match result {
             Ok((session, updates)) => {
@@ -332,6 +336,7 @@ impl Desktop {
         self.buttons = 0;
         self.physical_modifiers = Modifiers::default();
         self.modifiers = Modifiers::default();
+        self.capslock = None;
         self.pressed_keys.clear();
         self.viewport.set(None);
         self.pointer.clear_window(window);

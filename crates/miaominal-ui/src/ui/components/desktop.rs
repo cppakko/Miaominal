@@ -195,6 +195,10 @@ impl Viewport {
         )
     }
 
+    pub(in crate::ui) fn scale_percent(self) -> u32 {
+        (self.dpi * 100.).round().max(100.) as u32
+    }
+
     pub(in crate::ui) fn remote(self, position: Point<Pixels>, clamp: bool) -> Option<(u16, u16)> {
         if !clamp && !self.visible.contains(&position) {
             return None;

@@ -96,7 +96,13 @@ async fn negotiate(
     let mut raw = TokioFramed::new(tcp);
     // Don't put the username into a cleartext X.224 cookie. The connector and
     // its reactivation factory never contain a copy of the user's password.
-    let mut connector = build_connector(target.desktop_size, local, target.preferences, media_tx)?;
+    let mut connector = build_connector(
+        target.desktop_size,
+        target.scale_factor,
+        local,
+        target.preferences,
+        media_tx,
+    )?;
     let upgrade = phase(
         state,
         Stage::Negotiating,
@@ -195,6 +201,7 @@ pub(super) async fn open(
 
 fn build_connector(
     size: (u16, u16),
+    scale_factor: u32,
     local: std::net::SocketAddr,
     settings: RdpPreferences,
     media_tx: &mpsc::Sender<super::media::Packet>,
@@ -205,7 +212,7 @@ fn build_connector(
         .with_max_transport_message_size(4 * 1024 * 1024)
         .with_dynamic_channel(display)
         .with_dynamic_channel(gfx);
-    let mut connector = ClientConnector::new(config(size, settings), local);
+    let mut connector = ClientConnector::new(config(size, scale_factor, settings), local);
     super::media::attach(&mut connector, &mut channels, settings, media_tx)?;
     connector.attach_static_channel(channels);
     if settings.clipboard {
@@ -215,7 +222,11 @@ fn build_connector(
 }
 
 #[expect(deprecated, reason = "IronRDP Config requires the legacy audio field")]
-fn config((width, height): (u16, u16), settings: RdpPreferences) -> connector::Config {
+fn config(
+    (width, height): (u16, u16),
+    desktop_scale_factor: u32,
+    settings: RdpPreferences,
+) -> connector::Config {
     connector::Config {
         credentials: Credentials::UsernamePassword {
             username: String::new(),
@@ -265,7 +276,7 @@ fn config((width, height): (u16, u16), settings: RdpPreferences) -> connector::C
         support_dyn_vc_gfx_protocol: true,
         rdp_version: RdpVersion::V5_PLUS,
         performance_flags: Default::default(),
-        desktop_scale_factor: 0,
+        desktop_scale_factor,
         desktop_physical_size: None,
         desktop_orientation: None,
         device_scale_factor: None,
@@ -305,7 +316,7 @@ mod tests {
                 camera: cfg!(target_os = "macos") && audio == RdpAudio::Local,
                 ..Default::default()
             };
-            let mut c = build_connector((1920, 1080), local, preferences, &tx).unwrap();
+            let mut c = build_connector((1920, 1080), 0, local, preferences, &tx).unwrap();
             assert_eq!(c.config.connection_type, ConnectionType::Autodetect);
             assert_eq!(c.config.audio_playback_mode, Some(mode));
             assert_eq!(c.config.enable_audio_capture, preferences.microphone);

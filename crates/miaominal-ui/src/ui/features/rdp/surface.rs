@@ -168,6 +168,10 @@ impl Screen {
 
 pub(super) use miaominal_core::rdp::RdpDisplayMode as DisplayMode;
 
+pub(super) fn desktop_scale_percent(window: &Window) -> u32 {
+    (window.scale_factor() * 100.).round().max(100.) as u32
+}
+
 impl From<DisplayMode> for desktop::Scale {
     fn from(mode: DisplayMode) -> Self {
         match mode {
@@ -237,14 +241,17 @@ impl Desktop {
                 let view = Viewport::new(area, width, height, mode.into(), window);
                 let previous = viewport.replace(view);
                 let target = view.and_then(|v| v.target);
-                if target != previous.and_then(|v| v.target) {
+                let scale = view.map(|v| v.scale_percent());
+                let prev_target = previous.and_then(|v| v.target);
+                let prev_scale = previous.map(|v| v.scale_percent());
+                if target != prev_target || (target.is_some() && scale != prev_scale) {
                     window.defer(cx, move |_, cx| {
                         let _ = resize_owner.update(cx, |this, _| {
                             if this.generation == generation
                                 && this.effective_display() == mode
                                 && let Some(session) = &this.session
                             {
-                                session.set_resolution(target);
+                                session.set_resolution_with_scale(target, scale);
                             }
                         });
                     });

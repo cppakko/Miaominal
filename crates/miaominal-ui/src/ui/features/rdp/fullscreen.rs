@@ -76,7 +76,10 @@ impl Desktop {
             && self.preferences().fixed_size().is_none()
             && let Some(session) = &self.session
         {
-            session.set_resolution(Some(state.original_size));
+            session.set_resolution_with_scale(
+                Some(state.original_size),
+                Some(surface::desktop_scale_percent(window)),
+            );
         }
         cx.emit(DesktopEvent::ChromeChanged);
         cx.notify();

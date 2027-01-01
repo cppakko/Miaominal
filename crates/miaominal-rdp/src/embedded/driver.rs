@@ -1,6 +1,6 @@
 use super::{
-    Button, ClipboardError, Failure, Frame, Input, PointerBitmap, PointerUpdate, Stage, TILE_SIZE,
-    TilePatch, clipboard, connect::Stream,
+    Button, ClipboardError, Failure, Frame, Input, PointerBitmap, PointerSender, PointerUpdate,
+    ResolutionRequest, Stage, TILE_SIZE, TilePatch, clipboard, connect::Stream,
 };
 use ironrdp::{
     connector::{
@@ -30,6 +30,22 @@ use tokio::{
 const MAX_EDGE: u16 = 4096;
 const MAX_AREA: u32 = 4096 * 2160;
 const MAX_POINTER_EDGE: u16 = 256;
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const FRAME_RETRY: Duration = Duration::from_millis(4);
+const SUPPORTED_SCALE_FACTORS: [u32; 12] = [
+    100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500,
+];
+
+/// Snap a host DPI percentage (e.g. 200 for macOS 2x Retina) to the closest
+/// MS-RDPBCGR / MS-RDPEDISP scale factor step (100–500).
+pub(super) fn display_scale_factor(percent: u32) -> Option<u32> {
+    if percent < 50 {
+        return None;
+    }
+    SUPPORTED_SCALE_FACTORS
+        .into_iter()
+        .min_by_key(|&step| step.abs_diff(percent))
+}
 
 // Preserve the viewport aspect ratio, including portrait monitors. MS-RDPEDISP
 // requires an even width and dimensions >= 200. Never ask for a surface that
@@ -249,6 +265,10 @@ fn events(input: Input, db: &mut Database, image: &DecodedImage) -> Vec<FastPath
             KeyReleased(code.into())
         }]),
         Input::Unicode(ch) => db.apply([UnicodeKeyPressed(ch), UnicodeKeyReleased(ch)]),
+        Input::SyncLocks {
+            caps_lock,
+            num_lock,
+        } => return vec![ironrdp::input::synchronize_event(false, num_lock, caps_lock, false)],
         Input::CtrlAltDel => {
             let mut keys = db.release_all();
             let (ctrl, alt, del) = (0x1du16.into(), 0x38u16.into(), 0xe053u16.into());
@@ -284,9 +304,9 @@ pub(super) async fn drive(
     connection: ConnectionResult,
     mut input: mpsc::Receiver<Input>,
     frames: &mpsc::Sender<Frame>,
-    pointers: &mpsc::Sender<PointerUpdate>,
+    pointers: &PointerSender,
     mut visibility: watch::Receiver<bool>,
-    mut sizes: watch::Receiver<Option<(u16, u16)>>,
+    mut sizes: watch::Receiver<ResolutionRequest>,
     mut transfers: watch::Receiver<Option<clipboard::Request>>,
     mut media: mpsc::Receiver<super::media::Packet>,
     mut monitor: super::quality::Monitor,
@@ -315,6 +335,7 @@ pub(super) async fn drive(
     let mut next = time::Instant::now();
     let mut first_frame = Some(next + Duration::from_secs(30));
     let mut resize_at = None;
+    let mut last_scale: Option<u32> = None;
     loop {
         let clipboard_at = clipboard::deadline(&mut stage);
         let resize_ready = resize_at.is_some()
@@ -347,9 +368,10 @@ pub(super) async fn drive(
             // servers no request is sent and the client keeps fitting locally.
             _ = time::sleep_until(resize_at.unwrap_or(next)), if resize_ready => {
                 resize_at = None;
-                let Some((w, h)) = *sizes.borrow() else { continue; };
-                if (w, h) == (image.width(), image.height()) { continue; }
-                let Some(Ok(bytes)) = stage.encode_resize(w.into(), h.into(), None, None) else { continue; };
+                let Some((w, h, scale)) = *sizes.borrow() else { continue; };
+                if (w, h) == (image.width(), image.height()) && scale == last_scale { continue; }
+                let Some(Ok(bytes)) = stage.encode_resize(w.into(), h.into(), scale, None) else { continue; };
+                last_scale = scale;
                 Ok(vec![ActiveStageOutput::ResponseFrame(bytes)])
             }
             _ = time::sleep_until(clipboard_at.unwrap_or(next)), if clipboard_at.is_some() => {
@@ -367,13 +389,15 @@ pub(super) async fn drive(
             }
             _ = time::sleep_until(first_frame.unwrap_or(next)), if first_frame.is_some() => return Err(Failure::Timeout(Stage::Connected)),
             _ = time::sleep_until(next), if tiles.has_dirty && visible => {
-                next = time::Instant::now() + Duration::from_millis(33);
                 if let Ok(slot) = frames.try_reserve() {
                     let frame = tiles.extract(&image);
                     slot.send(frame);
                     monitor.frames += 1;
                     // Only clear dirty tiles after handing them to the UI so no patch is ever lost.
                     tiles.clear_dirty();
+                    next = time::Instant::now() + FRAME_INTERVAL;
+                } else {
+                    next = time::Instant::now() + FRAME_RETRY;
                 }
                 continue;
             }
@@ -420,17 +444,17 @@ pub(super) async fn drive(
                     first_frame = None;
                 }
                 ActiveStageOutput::PointerDefault => {
-                    let _ = pointers.try_send(PointerUpdate::Default);
+                    pointers.send(PointerUpdate::Default);
                 }
                 ActiveStageOutput::PointerHidden => {
-                    let _ = pointers.try_send(PointerUpdate::Hidden);
+                    pointers.send(PointerUpdate::Hidden);
                 }
                 ActiveStageOutput::PointerPosition { x, y } => {
-                    let _ = pointers.try_send(PointerUpdate::Position { x, y });
+                    pointers.send(PointerUpdate::Position { x, y });
                 }
                 ActiveStageOutput::PointerBitmap(pointer) => {
                     if let Some(bitmap) = decode_pointer_bitmap(&pointer) {
-                        let _ = pointers.try_send(PointerUpdate::Bitmap(bitmap));
+                        pointers.send(PointerUpdate::Bitmap(bitmap));
                     }
                 }
                 ActiveStageOutput::Terminate(_) => {
@@ -446,7 +470,7 @@ pub(super) async fn drive(
                     .await
                     .map_err(|_| Failure::Timeout(Stage::Activating))??;
                     tiles.reset(image.width(), image.height());
-                    let _ = pointers.try_send(PointerUpdate::Default);
+                    pointers.send(PointerUpdate::Default);
                     first_frame = Some(time::Instant::now() + Duration::from_secs(30));
                 }
                 _ => {}

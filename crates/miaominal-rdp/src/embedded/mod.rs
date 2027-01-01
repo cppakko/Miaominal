@@ -29,6 +29,7 @@ pub struct Connection {
     username: String,
     password: Zeroizing<String>,
     desktop_size: (u16, u16),
+    scale_factor: u32,
     preferences: miaominal_core::rdp::RdpPreferences,
 }
 
@@ -60,6 +61,7 @@ impl Connection {
             username: username.into(),
             password,
             desktop_size: (1920, 1080),
+            scale_factor: 0,
             preferences: Default::default(),
         })
     }
@@ -68,6 +70,7 @@ impl Connection {
         self.preferences = preferences;
         if let Some(size) = preferences.fixed_size() {
             self.desktop_size = size;
+            self.scale_factor = 0;
         }
         self
     }
@@ -87,6 +90,17 @@ impl Connection {
             && let Some(normalized) = driver::display_size(size)
         {
             self.desktop_size = normalized;
+        }
+        self
+    }
+
+    /// Set the initial requested desktop scale factor percentage (100–500) for
+    /// HiDPI displays. Ignored when a fixed resolution preference is active.
+    pub fn with_desktop_scale_factor(mut self, scale_percent: u32) -> Self {
+        if self.preferences.fixed_size().is_none()
+            && let Some(scale) = driver::display_scale_factor(scale_percent)
+        {
+            self.scale_factor = scale;
         }
         self
     }
@@ -151,6 +165,10 @@ pub enum Input {
     /// IBM set 1. Extended codes start with 0xe0.
     Key(u16, bool),
     Unicode(char),
+    SyncLocks {
+        caps_lock: bool,
+        num_lock: bool,
+    },
     CtrlAltDel,
     Release,
 }
@@ -248,12 +266,100 @@ pub enum PointerUpdate {
     Bitmap(PointerBitmap),
 }
 
+/// Latest-wins pointer delivery: bursts of animated or rapidly changing remote
+/// cursors coalesce so the UI never drops the newest cursor shape or falls behind.
+struct PendingPointer {
+    appearance: Option<PointerUpdate>,
+    position: Option<(u16, u16)>,
+    closed: bool,
+}
+
+struct PointerSlot {
+    pending: std::sync::Mutex<PendingPointer>,
+    notify: tokio::sync::Notify,
+}
+
+pub(super) struct PointerSender(std::sync::Arc<PointerSlot>);
+
+impl PointerSender {
+    pub(super) fn send(&self, update: PointerUpdate) {
+        let mut guard = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match update {
+            PointerUpdate::Position { x, y } => guard.position = Some((x, y)),
+            appearance => guard.appearance = Some(appearance),
+        }
+        drop(guard);
+        self.0.notify.notify_one();
+    }
+}
+
+impl Drop for PointerSender {
+    fn drop(&mut self) {
+        let mut guard = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.closed = true;
+        drop(guard);
+        self.0.notify.notify_one();
+    }
+}
+
+struct PointerReceiver(std::sync::Arc<PointerSlot>);
+
+impl PointerReceiver {
+    fn take_pending(&self) -> Result<Option<PointerUpdate>, ()> {
+        let mut guard = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(update) = guard.appearance.take() {
+            return Ok(Some(update));
+        }
+        if let Some((x, y)) = guard.position.take() {
+            return Ok(Some(PointerUpdate::Position { x, y }));
+        }
+        if guard.closed { Err(()) } else { Ok(None) }
+    }
+
+    async fn recv(&mut self) -> Option<PointerUpdate> {
+        loop {
+            let notified = self.0.notify.notified();
+            match self.take_pending() {
+                Ok(Some(update)) => return Some(update),
+                Ok(None) => notified.await,
+                Err(()) => return None,
+            }
+        }
+    }
+}
+
+fn pointer_channel() -> (PointerSender, PointerReceiver) {
+    let slot = std::sync::Arc::new(PointerSlot {
+        pending: std::sync::Mutex::new(PendingPointer {
+            appearance: None,
+            position: None,
+            closed: false,
+        }),
+        notify: tokio::sync::Notify::new(),
+    });
+    (PointerSender(slot.clone()), PointerReceiver(slot))
+}
+
+pub(super) type ResolutionRequest = Option<(u16, u16, Option<u32>)>;
+
 pub struct Session {
     quality: watch::Receiver<ConnectionQuality>,
     input: mpsc::Sender<Input>,
     clipboard: watch::Sender<Option<clipboard::Request>>,
     grant: Option<std::sync::Arc<ClipboardAction>>,
-    resolution: watch::Sender<Option<(u16, u16)>>,
+    resolution: watch::Sender<ResolutionRequest>,
     visible: watch::Sender<bool>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -261,7 +367,7 @@ pub struct Session {
 pub struct Updates {
     state: watch::Receiver<Status>,
     frames: mpsc::Receiver<Frame>,
-    pointers: mpsc::Receiver<PointerUpdate>,
+    pointers: PointerReceiver,
     certificates: mpsc::Receiver<CertificatePrompt>,
 }
 pub enum Update {
@@ -294,14 +400,14 @@ impl Drop for Session {
 impl Session {
     pub fn start(runtime: &Handle, connection: Connection) -> (Self, Updates) {
         let (samples, quality) = watch::channel(ConnectionQuality::default());
-        let (input, inputs) = mpsc::channel(256);
+        let (input, inputs) = mpsc::channel(512);
         let (clipboard, transfers) = watch::channel(None);
         let (resolution, sizes) = watch::channel(None);
         let (visible, visibility) = watch::channel(true);
         let (state, states) = watch::channel(Status::Active(Stage::Transport));
         let (prompts, certificates) = mpsc::channel(1);
         let (frames, images) = mpsc::channel(1);
-        let (pointer_tx, pointers) = mpsc::channel(32);
+        let (pointer_tx, pointers) = pointer_channel();
         let (stop, mut cancel) = tokio::sync::oneshot::channel();
         runtime.spawn(async move {
             let run = async {
@@ -363,14 +469,24 @@ impl Session {
     /// Request a single monitor in device pixels. `None` stops following the
     /// viewport. The actual frame dimensions always come from the server.
     pub fn set_resolution(&self, size: Option<(u16, u16)>) {
-        let size = size.and_then(driver::display_size);
+        self.set_resolution_with_scale(size, None);
+    }
+
+    /// Request a single monitor in device pixels together with an optional HiDPI
+    /// scale factor percentage (100–500).
+    pub fn set_resolution_with_scale(&self, size: Option<(u16, u16)>, scale_percent: Option<u32>) {
+        let scale = scale_percent.and_then(driver::display_scale_factor);
+        let request = size
+            .and_then(driver::display_size)
+            .map(|(w, h)| (w, h, scale));
         self.resolution
-            .send_if_modified(|old| std::mem::replace(old, size) != size);
+            .send_if_modified(|old| std::mem::replace(old, request) != request);
     }
 
     pub fn send(&self, event: Input) -> Result<(), Failure> {
-        // Reserve capacity for button and key transitions during a pointer flood.
-        if matches!(event, Input::Move(..)) && self.input.capacity() <= 16 {
+        // Reserve capacity for discrete key and button transitions during a
+        // pointer or trackpad-wheel flood.
+        if matches!(event, Input::Move(..) | Input::Wheel(..)) && self.input.capacity() <= 32 {
             return Ok(());
         }
         self.input
