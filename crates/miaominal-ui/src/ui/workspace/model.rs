@@ -158,6 +158,7 @@ impl TabDescriptor {
 
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum ClosedTabBundle {
+    Agent,
     Hosts,
     #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
     Desktop(crate::ui::contracts::workspace::DesktopSource),

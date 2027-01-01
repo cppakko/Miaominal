@@ -5,7 +5,7 @@ use super::session_agent_history;
 use crate::ui::components::button::HoverSurface;
 use crate::ui::components::icon_button_with_tooltip;
 use crate::ui::i18n;
-use gpui_kit::AnimationExt as _;
+use gpui_kit::{AnimationExt as _, TestSupportExt as _};
 use std::time::Duration;
 
 /// Left inset of the conversation column; the right side has no padding so
@@ -98,6 +98,22 @@ fn render_session_agent_auto_scroll_cursor_layer() -> gpui_kit::AnyElement {
     .right_0()
     .bottom_0()
     .into_any_element()
+}
+
+/// The two containers supply only their navigation and available space.
+/// The conversation, title, search, history and composer have a single owner.
+pub(super) enum PanelLayout {
+    Sidebar {
+        width: f32,
+        terminal_drag: bool,
+    },
+    Workspace {
+        width: f32,
+        navigation: Option<AnyElement>,
+        history_visible: bool,
+        linked_hosts: Option<AnyElement>,
+        review: Option<AnyElement>,
+    },
 }
 
 impl AgentController {
@@ -214,7 +230,9 @@ impl AgentController {
     }
 
     fn tick_session_agent_auto_scroll(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
-        if !self.panel_open() || self.session_agent().panel_view != ChatPanelView::Conversation {
+        if !(self.workspace.active || self.panel_open())
+            || self.session_agent().panel_view != ChatPanelView::Conversation
+        {
             self.stop_session_agent_auto_scroll(cx);
             return false;
         }
@@ -246,11 +264,11 @@ impl AgentController {
         true
     }
 
-    fn render_session_agent_sidebar_toolbar(
+    pub(super) fn render_agent_search_button(
         &self,
+        view: ChatPanelView,
         entity: Entity<Self>,
-        _window: &mut Window,
-    ) -> gpui_kit::AnyElement {
+    ) -> AnyElement {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let text_muted = crate::ui::theme::palette_tone_rgb(
@@ -258,7 +276,7 @@ impl AgentController {
             if material.dark { 65 } else { 50 },
         );
         let icon_bg = roles.surface_container;
-        let is_conversation = self.session_agent().panel_view != ChatPanelView::SessionList;
+        let is_conversation = view == ChatPanelView::Conversation;
         let is_search_open = if is_conversation {
             self.conversation_search_open()
         } else {
@@ -275,9 +293,101 @@ impl AgentController {
         } else {
             "workspace.panel.agent.tooltips.search_history"
         });
+
+        div()
+            .id(if is_conversation {
+                "session-agent-search"
+            } else {
+                "session-agent-filter"
+            })
+            .test_support()
+            .child(icon_button_with_tooltip(
+                AppIcon::Search,
+                search_tooltip,
+                26.0,
+                8.0,
+                Some(icon_bg),
+                Some(if is_search_open {
+                    roles.primary
+                } else {
+                    text_muted
+                }),
+                None,
+                move |window, cx| {
+                    let controller = entity.clone();
+                    controller.update(cx, |controller, cx| {
+                        if view == ChatPanelView::SessionList {
+                            if controller.session_filter_open() {
+                                controller.close_session_filter(cx);
+                            } else {
+                                controller.open_session_filter(window, cx);
+                            }
+                        } else if controller.conversation_search_open() {
+                            controller.close_conversation_search(cx);
+                        } else {
+                            controller.open_conversation_search(window, cx);
+                        }
+                    });
+                },
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn new_chat_button(entity: Entity<Self>) -> AnyElement {
+        div()
+            .id("session-agent-new-chat")
+            .test_support()
+            .child(
+                Button::new("new-chat-button")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .icon(AppIcon::Plus)
+                    .tooltip(i18n::string("workspace.panel.agent.tooltips.new_chat"))
+                    .accessibility_label(i18n::string("workspace.panel.agent.tooltips.new_chat"))
+                    .on_click(move |_, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.finish_text_drag(cx);
+                            this.workspace.drawer = false;
+                            this.start_new_conversation(window, cx);
+                            window.focus(&this.prompt_input().focus_handle(cx), cx);
+                        })
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_session_agent_toolbar(
+        &self,
+        entity: Entity<Self>,
+        view: ChatPanelView,
+        layout: PanelLayout,
+    ) -> AnyElement {
+        let material = miaominal_settings::current_theme().material;
+        let roles = material.roles;
+        let text_muted = crate::ui::theme::palette_tone_rgb(
+            material.palettes.neutral_variant,
+            if material.dark { 65 } else { 50 },
+        );
+        let icon_bg = roles.surface_container;
+        let is_conversation = view == ChatPanelView::Conversation;
+        let show_new = !matches!(
+            &layout,
+            PanelLayout::Workspace {
+                history_visible: true,
+                ..
+            }
+        );
+        let (sidebar, navigation, linked_hosts, review) = match layout {
+            PanelLayout::Sidebar { .. } => (true, None, None, None),
+            PanelLayout::Workspace {
+                navigation,
+                linked_hosts,
+                review,
+                ..
+            } => (false, navigation, linked_hosts, review),
+        };
         let back_entity = entity.clone();
-        let new_chat_entity = entity.clone();
-        let search_controller = entity.clone();
         let close_entity = entity.clone();
         let edit_entity = entity.clone();
         let editing = is_conversation && self.editing_title();
@@ -303,7 +413,8 @@ impl AgentController {
             .h(px(30.0))
             .items_center()
             .gap_1()
-            .when(is_conversation, |this| {
+            .children(navigation)
+            .when(sidebar && is_conversation, |this| {
                 this.child(div().id("session-agent-back-to-history").child(
                     icon_button_with_tooltip(
                         AppIcon::CornerLeftUp,
@@ -323,26 +434,9 @@ impl AgentController {
                     ),
                 ))
             })
-            .child(
-                div()
-                    .id("session-agent-new-chat")
-                    .child(icon_button_with_tooltip(
-                        AppIcon::Plus,
-                        i18n::string("workspace.panel.agent.tooltips.new_chat"),
-                        26.0,
-                        8.0,
-                        Some(icon_bg),
-                        Some(text_muted),
-                        None,
-                        move |window, cx| {
-                            let entity = new_chat_entity.clone();
-                            entity.update(cx, |this, cx| {
-                                this.finish_text_drag(cx);
-                                this.start_new_conversation(window, cx);
-                            });
-                        },
-                    )),
-            )
+            .when(show_new, |bar| {
+                bar.child(Self::new_chat_button(entity.clone()))
+            })
             .child(
                 div()
                     .flex_1()
@@ -370,6 +464,7 @@ impl AgentController {
                                 .child(
                                     div()
                                         .id("session-agent-title")
+                                        .test_support()
                                         .min_w_0()
                                         .overflow_x_hidden()
                                         .text_ellipsis()
@@ -399,61 +494,32 @@ impl AgentController {
                         )
                     }),
             )
-            .child(
-                div()
-                    .id("session-agent-search")
-                    .child(icon_button_with_tooltip(
-                        AppIcon::Search,
-                        search_tooltip,
-                        26.0,
-                        8.0,
-                        Some(icon_bg),
-                        Some(if is_search_open {
-                            roles.primary
-                        } else {
-                            text_muted
-                        }),
-                        None,
-                        move |window, cx| {
-                            let controller = search_controller.clone();
-                            controller.update(cx, |controller, cx| {
-                                let panel_view = { controller.session_agent().panel_view };
-                                if panel_view == ChatPanelView::SessionList {
-                                    if controller.session_filter_open() {
-                                        controller.close_session_filter(cx);
-                                    } else {
-                                        controller.open_session_filter(window, cx);
-                                    }
-                                } else if controller.conversation_search_open() {
-                                    controller.close_conversation_search(cx);
-                                } else {
-                                    controller.open_conversation_search(window, cx);
-                                }
-                            });
-                        },
-                    )),
-            )
-            .child(
-                div()
-                    .id("session-agent-close")
-                    .child(icon_button_with_tooltip(
-                        AppIcon::PanelRight,
-                        i18n::string("workspace.panel.agent.tooltips.close_panel"),
-                        26.0,
-                        8.0,
-                        Some(icon_bg),
-                        Some(text_muted),
-                        None,
-                        move |_window, cx| {
-                            let entity = close_entity.clone();
-                            entity.update(cx, |this, cx| {
-                                this.finish_text_drag(cx);
-                                this.set_panel_open(false);
-                                cx.notify();
-                            });
-                        },
-                    )),
-            )
+            .children(linked_hosts)
+            .child(self.render_agent_search_button(view, entity))
+            .children(review)
+            .when(sidebar, |row| {
+                row.child(
+                    div()
+                        .id("session-agent-close")
+                        .child(icon_button_with_tooltip(
+                            AppIcon::PanelRight,
+                            i18n::string("workspace.panel.agent.tooltips.close_panel"),
+                            26.0,
+                            8.0,
+                            Some(icon_bg),
+                            Some(text_muted),
+                            None,
+                            move |_window, cx| {
+                                let entity = close_entity.clone();
+                                entity.update(cx, |this, cx| {
+                                    this.finish_text_drag(cx);
+                                    this.set_panel_open(false);
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+            })
             .into_any_element()
     }
 
@@ -482,49 +548,141 @@ impl AgentController {
                 entity.clone(),
                 is_dragging,
             ))
-            .child(
+            .child(self.render_session_agent_panel(
+                entity,
+                settings,
+                PanelLayout::Sidebar {
+                    width: panel_width,
+                    terminal_drag: terminal_originated_selection_drag_active,
+                },
+                window,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn render_session_agent_panel(
+        &mut self,
+        entity: Entity<Self>,
+        settings: AgentPreferencesPort,
+        layout: PanelLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (view, width, terminal_drag) = match &layout {
+            PanelLayout::Sidebar {
+                width,
+                terminal_drag,
+            } => (self.session_agent().panel_view, *width, *terminal_drag),
+            PanelLayout::Workspace { width, .. } => (ChatPanelView::Conversation, *width, false),
+        };
+        let drop_controller = entity.clone();
+        let roles = miaominal_settings::current_theme().material.roles;
+        let busy = self.session_agent().is_busy();
+        let toolbar = self.render_session_agent_toolbar(entity.clone(), view, layout);
+        let composer = session_agent_composer::render_session_agent_composer(
+            self,
+            entity.clone(),
+            settings,
+            window,
+            cx,
+        );
+        let content = match view {
+            ChatPanelView::SessionList => {
+                let history = self.render_session_agent_history_panel(entity.clone(), window, cx);
                 v_flex()
                     .size_full()
                     .overflow_hidden()
+                    .child(div().flex_1().min_h_0().child(history))
+                    .child(composer)
+                    .into_any_element()
+            }
+            ChatPanelView::Conversation => {
+                self.render_conversation(entity, composer, width, terminal_drag, window, cx)
+            }
+        };
+        v_flex()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .items_center()
+            .on_drop::<ExternalPaths>(move |paths, window, cx| {
+                if crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx)
+                    || paths.paths().is_empty()
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                drop_controller.update(cx, |controller, cx| {
+                    if controller.session_agent().is_busy() {
+                        cx.emit(AppCommand::Feedback(i18n::string("agent.flow.attach_busy")));
+                        return;
+                    }
+                    controller.ingest_attachment_paths_and_report(paths.paths().to_vec(), cx);
+                    window.focus(&controller.prompt_input().focus_handle(cx), cx);
+                });
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .items_center()
+                    .px_2()
+                    .child(toolbar),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w(px(width))
+                    .max_w_full()
+                    .child(content),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .invisible()
+                    .drag_over::<ExternalPaths>(|style, paths, _, cx| {
+                        if crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx) {
+                            style
+                        } else {
+                            style.visible()
+                        }
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_color(rgb(roles.primary))
+                    .bg(rgb(roles.surface_container).opacity(0.87))
                     .child(
                         h_flex()
-                            .w_full()
-                            .h(px(42.0))
-                            .flex_shrink_0()
+                            .gap_2()
                             .items_center()
-                            .px_2()
-                            .child(
-                                self.render_session_agent_sidebar_toolbar(entity.clone(), window),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .child(self.render_session_agent_panel(
-                                entity,
-                                settings,
-                                terminal_originated_selection_drag_active,
-                                window,
-                                cx,
-                            )),
+                            .text_color(rgb(roles.primary))
+                            .child(Icon::new(AppIcon::Paperclip).size(px(18.)))
+                            .child(i18n::string(if busy {
+                                "agent.flow.attach_busy"
+                            } else {
+                                "agent.flow.drop_files"
+                            })),
                     ),
             )
             .into_any_element()
     }
 
-    pub(in crate::ui::features::agent) fn render_session_agent_panel(
+    fn render_conversation(
         &mut self,
         entity: Entity<Self>,
-        settings: AgentPreferencesPort,
+        composer: AnyElement,
+        width: f32,
         terminal_originated_selection_drag_active: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        if self.session_agent().panel_view == ChatPanelView::SessionList {
-            return self.render_session_agent_history_panel(entity, settings, window, cx);
-        }
-
+    ) -> AnyElement {
         let material = miaominal_settings::current_theme().material;
         let roles = material.roles;
         let text_muted = crate::ui::theme::palette_tone_rgb(
@@ -532,7 +690,7 @@ impl AgentController {
             if material.dark { 65 } else { 50 },
         );
         let message_column_width =
-            session_agent_message_column_width(self.panel_width(), f32::from(window.rem_size()));
+            session_agent_message_column_width(width, f32::from(window.rem_size()));
         let show_scrollable_messages =
             !self.session_agent().messages.is_empty() || self.session_agent().is_busy();
         let conversation = match self.panel_conversation_view() {
@@ -751,12 +909,7 @@ impl AgentController {
                                     .into_any_element()
                             })),
                     )
-                    .child(self.render_session_agent_composer(
-                        entity,
-                        settings,
-                        window,
-                        cx,
-                    )),
+                    .child(composer),
             )
             .with_animation(
                 "session-agent-conversation-view",
@@ -766,20 +919,9 @@ impl AgentController {
             .into_any_element()
     }
 
-    fn render_session_agent_composer(
-        &self,
-        entity: Entity<Self>,
-        settings: AgentPreferencesPort,
-        window: &mut Window,
-        cx: &App,
-    ) -> gpui_kit::AnyElement {
-        session_agent_composer::render_session_agent_composer(self, entity, settings, window, cx)
-    }
-
-    fn render_session_agent_history_panel(
+    pub(super) fn render_session_agent_history_panel(
         &mut self,
         entity: Entity<Self>,
-        settings: AgentPreferencesPort,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
@@ -787,8 +929,6 @@ impl AgentController {
         session_agent_history::render_session_agent_history_panel(
             self,
             entity,
-            settings,
-            window,
             cx,
             search_visibility,
         )

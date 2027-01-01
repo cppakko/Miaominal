@@ -39,6 +39,7 @@ mod prompt;
 mod runtime;
 mod search;
 mod session_ports;
+mod workspace;
 
 pub(in crate::ui) use actions::{ApprovalInputMode, retire_session_agent_pty_leases};
 pub(in crate::ui) use prompt::PromptHistoryDirection;
@@ -175,6 +176,7 @@ fn agent_mode_preference(mode: ApprovalMode) -> miaominal_settings::AiAgentMode 
 }
 
 pub(in crate::ui) struct AgentController {
+    pub(super) workspace: workspace::AgentWorkspace,
     history_load: u64,
     draft_timer: Option<gpui_kit::Task<()>>,
     metadata_write: Option<gpui_kit::Task<()>>,
@@ -374,17 +376,11 @@ impl AgentController {
                     _ => {}
                 },
             ),
-            cx.subscribe(
-                &session_filter_input,
-                |controller, input, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let value = input.read(cx).value().to_string();
-                        controller.runtime.get_mut().foreground.search_query =
-                            if value.is_empty() { None } else { Some(value) };
-                        cx.notify();
-                    }
-                },
-            ),
+            cx.subscribe(&session_filter_input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(
                 &conversation_search_input,
                 |controller, input, event: &InputEvent, cx| match event {
@@ -407,6 +403,7 @@ impl AgentController {
             ),
         ];
         let mut controller = Self {
+            workspace: Default::default(),
             history_load: 0,
             draft_timer: None,
             metadata_write: None,
@@ -509,7 +506,7 @@ impl AgentController {
     ) -> bool {
         let motion = &mut self.panel_layout.get_mut().motion;
         motion.sample(
-            self.surface_active,
+            self.surface_active && !self.workspace.active,
             OVERLAY_ENTER_DURATION,
             now,
             reduce_motion,
@@ -669,6 +666,7 @@ impl AgentController {
         {
             self.chat_service = None;
             self.chat_sessions.clear();
+            self.workspace.clear_history_state();
         }
         cx.notify();
     }
@@ -755,6 +753,10 @@ impl AgentController {
     ) {
         self.chat_service = chat_service;
         self.chat_sessions = chat_sessions;
+        self.workspace.clear_history_state();
+        if self.workspace.active {
+            self.load_history_flags(cx);
+        }
         cx.notify();
     }
 
@@ -764,6 +766,7 @@ impl AgentController {
 
     pub(in crate::ui) fn close_chat_history(&mut self, cx: &mut Context<Self>) {
         self.chat_service.take();
+        self.workspace.clear_history_state();
         cx.notify();
     }
 
@@ -777,6 +780,10 @@ impl AgentController {
                 ChatService::open_default()?
             },
         ));
+        if self.workspace.active {
+            self.refresh_chat_sessions(cx);
+            self.load_history_flags(cx);
+        }
         cx.notify();
         Ok(())
     }

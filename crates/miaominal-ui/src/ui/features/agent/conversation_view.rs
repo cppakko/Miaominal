@@ -284,7 +284,17 @@ impl SessionAgentMessageView {
             .map(|state| (state, self.patch_height_rem))
     }
 
+    pub(super) fn ensure_review_diff(&mut self, cx: &mut Context<Self>) {
+        if self.patch_diff.is_none() {
+            self.prepare_diff(true, cx);
+        }
+    }
+
     fn prepare_patch_diff(&mut self, cx: &mut Context<Self>) {
+        self.prepare_diff(false, cx);
+    }
+
+    fn prepare_diff(&mut self, review: bool, cx: &mut Context<Self>) {
         let tool = self.message.tool_call.as_ref().filter(|tool| {
             matches!(
                 tool.name.as_str(),
@@ -293,7 +303,7 @@ impl SessionAgentMessageView {
         });
         // An unexpanded history row need not allocate a review surface. Once opened,
         // keep its state so collapsing the tool does not discard file folds/selection.
-        if tool.is_some_and(|tool| !tool.expanded) && self.patch_diff.is_none() {
+        if !review && tool.is_some_and(|tool| !tool.expanded) && self.patch_diff.is_none() {
             return;
         }
         let arguments =

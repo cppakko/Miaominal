@@ -75,7 +75,8 @@ fn build_keystroke_interceptor(owner: &Window, cx: &mut Context<AppView>) -> Sub
                     consumed = true;
                     return;
                 }
-                let dismissed_mention = this.has_active_session()
+                let dismissed_mention = (this.has_active_session()
+                    || this.active_agent_tab_id().is_some())
                     && this
                         .controllers
                         .agent
@@ -133,7 +134,7 @@ fn build_keystroke_interceptor(owner: &Window, cx: &mut Context<AppView>) -> Sub
 
         let mut handled_session_agent_prompt_shortcut = false;
         view.update(cx, |this, cx| {
-            if !this.has_active_session() {
+            if !this.has_active_session() && this.active_agent_tab_id().is_none() {
                 return;
             }
             let agent = this.controllers.agent.clone();

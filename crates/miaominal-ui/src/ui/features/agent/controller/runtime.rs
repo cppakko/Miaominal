@@ -14,6 +14,21 @@ pub(super) struct AgentRuntimeStore {
     background_sessions: HashMap<String, SessionAgentState>,
 }
 
+impl super::AgentController {
+    pub(in crate::ui) fn activity_counts(&self) -> (usize, usize) {
+        let store = self.runtime.borrow();
+        std::iter::once(&store.foreground)
+            .chain(store.background_sessions.values())
+            .fold((0, 0), |(running, pending), session| {
+                let waiting = session.pending_approvals.len();
+                (
+                    running + usize::from(waiting == 0 && session.is_busy()),
+                    pending + waiting,
+                )
+            })
+    }
+}
+
 impl AgentRuntimeStore {
     pub(super) fn session(&self, session_id: &str) -> Option<&SessionAgentState> {
         if self.foreground.session_id.as_deref() == Some(session_id) {
@@ -295,6 +310,8 @@ pub(in crate::ui) enum TerminalAction {
 
 #[derive(Default)]
 pub(in crate::ui) struct SessionAgentState {
+    pub linked_hosts: Vec<String>,
+    pub review: Option<usize>,
     pub manual: Option<super::actions::ManualReview>,
     pub results: HashMap<String, Vec<Arc<String>>>,
     pub context_preview: Option<TerminalPreview>,
@@ -657,7 +674,7 @@ pub(in crate::ui) fn trailing_at_mention_query(value: &str) -> Option<(usize, St
     let query = &value[start + 1..];
     if query
         .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
     {
         Some((start, query.to_string()))
     } else {
@@ -668,6 +685,15 @@ pub(in crate::ui) fn trailing_at_mention_query(value: &str) -> Option<(usize, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_accept_non_ascii_host_names_and_preserve_byte_offsets() {
+        let text = "核对 @数据库";
+        let (anchor, query) = trailing_at_mention_query(text).unwrap();
+        assert_eq!(&text[..anchor], "核对 ");
+        assert_eq!(query, "数据库");
+        assert_eq!(trailing_at_mention_query("核对 @数据库 后"), None);
+    }
     use gpui_kit::TestAppContext;
 
     #[test]

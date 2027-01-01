@@ -37,6 +37,7 @@ impl fmt::Display for TabId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TabKindTag {
+    Agent,
     Hosts,
     Session,
     Sftp,

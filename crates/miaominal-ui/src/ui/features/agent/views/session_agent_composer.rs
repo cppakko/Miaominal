@@ -490,6 +490,9 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let paste_controller = agent.clone();
     let badge_controller = agent.clone();
     let mention_controller = agent.clone();
+    let send_controller = agent.clone();
+    let can_send =
+        !state.pending_attachments.is_empty() || !prompt_input.read(cx).value().trim().is_empty();
     let stop_controller = agent.clone();
     let waiting = state.is_busy();
     let has_attachments = !state.pending_attachments.is_empty();
@@ -505,8 +508,9 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let exec_mode_is_pty = state.exec_mode.is_pty();
     let target_candidates = agent_controller.target_candidates();
     let image_text_fallback = has_pending_images && !vision;
-    let host = agent_controller
-        .capture_execution_context()
+    let host = (!agent_controller.workspace.active)
+        .then(|| agent_controller.capture_execution_context())
+        .flatten()
         .and_then(|b| agent_controller.profile_for_execution_context(&b))
         .map(|p| p.name);
     #[cfg(debug_assertions)]
@@ -525,7 +529,9 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
     let model_tip = selected
         .as_ref()
         .map(|(provider, model)| format!("{} · {}", provider.name, model.id));
-    let terminal_open = state.context_preview.is_some() && !agent_controller.model_picker;
+    let terminal_open = !agent_controller.workspace.active
+        && state.context_preview.is_some()
+        && !agent_controller.model_picker;
     let terminal_options = ContentMotion::fields(
         "agent-terminal-options",
         usize::from(terminal_open),
@@ -579,7 +585,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
             row.child(render_composer_badge_row(
                 badge_controller,
                 roles,
-                has_targets,
+                agent_controller.workspace.active,
                 has_attachments,
                 target_candidates.clone(),
                 selected_at_targets,
@@ -592,18 +598,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
         .flex_shrink_0()
         .p_2()
         .relative()
-        .on_drop::<ExternalPaths>({
-            let drop_controller = agent.clone();
-            move |paths: &ExternalPaths, _window, cx| {
-                if crate::ui::contracts::workspace::is_internal_tab_drag_paths(paths, cx) {
-                    return;
-                }
-                let local_paths: Vec<std::path::PathBuf> = paths.paths().to_vec();
-                drop_controller.update(cx, |controller, cx| {
-                    controller.ingest_attachment_paths_and_report(local_paths, cx);
-                });
-            }
-        })
         .child(terminal_options)
         .children(picker)
         .child(
@@ -651,7 +645,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                 })
                 .child(
                     v_flex()
-                        .rounded(px(16.0))
+                        .rounded(px(19.0))
+                        .border_1().border_color(rgb(roles.outline_variant).opacity(0.65))
                         .bg(rgb(roles.surface_container_high))
                         .p_2()
                         .child(
@@ -662,7 +657,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                 .rounded(px(6.0))
                                 .relative()
                                 .overflow_hidden()
-                                .id("session-agent-prompt-input-menu")
+                                .id("session-agent-prompt-input-menu").test_support()
                                 .child(badges)
                                 .when(image_text_fallback, |this| {
                                     this.child(
@@ -736,32 +731,20 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                         .min_w(px(0.0))
                                         .items_center()
                                         .gap_1()
-                                        .child(icon_button_with_tooltip(
-                                            AppIcon::Paperclip,
-                                            i18n::string(
-                                                "workspace.panel.agent.tooltips.attach_file",
-                                            ),
-                                            24.0,
-                                            8.0,
-                                            Some(roles.surface_container_high),
-                                            Some(text_muted),
-                                            None,
-                                            move |window, cx| {
-                                                let controller = attach_controller.clone();
-                                                controller.update(cx, |controller, cx| {
-                                                    controller.open_attachment_picker(window, cx);
-                                                });
-                                            },
-                                        ))
-                                        .child(icon_button_with_tooltip(
-                                            AppIcon::LaptopMinimal,
-                                            terminal_tooltip,
-                                            24., 8.,
-                                            Some(if terminal_open {roles.secondary_container} else {roles.surface_container_high}),
-                                            Some(if exec_mode_is_pty || terminal_open {roles.primary} else {text_muted}),
-                                            None,
-                                            move |_,cx| terminal_controller.update(cx, |controller,cx| controller.preview_context(TerminalAction::TogglePanel,cx)),
-                                        ))
+                                        .child(Button::new("agent-attach-file").small().ghost().compact()
+                                            .icon(AppIcon::Paperclip)
+                                            .text_color(rgb(text_muted))
+                                            .tooltip(i18n::string(if waiting { "agent.flow.attach_busy" } else { "workspace.panel.agent.tooltips.attach_file" }))
+                                            .accessibility_label(i18n::string("workspace.panel.agent.tooltips.attach_file"))
+                                            .when(!waiting, |button| button.on_click(move|_,window,cx|
+                                                attach_controller.update(cx,|c,cx|c.open_attachment_picker(window,cx)))))
+                                        .when(!agent_controller.workspace.active, |row| row.child(
+                                            Button::new("agent-terminal-settings").small().ghost().compact()
+                                                .child(crate::ui::assets::terminal_icon().size(px(15.)))
+                                                .text_color(rgb(if exec_mode_is_pty || terminal_open { roles.primary } else {text_muted}))
+                                                .tooltip(terminal_tooltip.clone())
+                                                .accessibility_label(terminal_tooltip)
+                                                .on_click(move |_,_,cx|terminal_controller.update(cx,|c,cx|c.preview_context(TerminalAction::TogglePanel,cx)))))
                                         .child(div().flex_1().min_w_0())
                                         .child(div().max_w(px(82.)).min_w_0().flex_shrink_0().child(render_session_agent_mode_menu(agent.clone(),selected_agent_mode)))
                                         .child(
@@ -828,6 +811,15 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                             )
                                         }),
                                 )
+                                .when(!waiting, |row| row.child(
+                                    Button::new("agent-send").small().ghost().p_0().size(px(28.)).rounded_full()
+                                        .flex_shrink_0().icon(AppIcon::Send)
+                                        .tooltip(i18n::string("agent.flow.send"))
+                                        .accessibility_label(i18n::string("agent.flow.send"))
+                                        .bg(rgb(if can_send {roles.primary} else {roles.surface_container_highest}))
+                                        .text_color(rgb(if can_send {roles.on_primary} else {text_muted}))
+                                        .when(can_send, |b| b.on_click(move|_,window,cx|send_controller.update(cx,|c,cx|c.submit_session_agent_prompt(window,cx))))
+                                ))
                                 .when(waiting, |row| {
                                     let stop = i18n::string("workspace.panel.agent.tooltips.stop_response");
                                     let button = div()
@@ -899,14 +891,12 @@ fn handle_paste_key(
     }
 }
 
-/// Renders target-chips and attachment badges in a single flex-wrap row
-/// using the same pill style (`.rounded(px(999.0))`). Attachment badges
-/// show a filename with a Close button; target chips show `@name` with
-/// a Close button.
+/// Targets and attachments wrap together. The first target in the standalone
+/// workspace determines the default execution host for the next turn.
 fn render_composer_badge_row(
     agent: Entity<AgentController>,
     roles: miaominal_settings::theme::Md3Roles,
-    has_targets: bool,
+    workspace: bool,
     has_attachments: bool,
     candidates: Vec<SessionAgentTargetCandidate>,
     selected_at_targets: Vec<String>,
@@ -916,86 +906,152 @@ fn render_composer_badge_row(
         .w_full()
         .gap_1()
         .flex_wrap()
-        .when(has_targets, |this| {
-            let names = selected_at_targets.clone();
-            this.children(names.into_iter().map(|name| {
-                let remove_name = name.clone();
-                let badge_id =
-                    SharedString::from(format!("session-agent-target-badge-{}", name.as_str()));
-                let remove_id =
-                    SharedString::from(format!("session-agent-target-remove-{}", name.as_str()));
-                let remove_controller = agent.clone();
-                let resolved = candidates.iter().any(|candidate| {
-                    candidate.name == name
-                        || candidate
-                            .name
-                            .strip_prefix(&name)
-                            .is_some_and(|suffix| suffix.starts_with(' '))
-                });
-                div()
-                    .id(badge_id)
-                    .max_w_full()
-                    .min_w_0()
-                    .flex_none()
-                    .tooltip({
-                        let name = name.clone();
-                        move |window, cx| Tooltip::new(format!("@{name}")).build(window, cx)
-                    })
-                    .px_2()
-                    .py_1()
-                    .rounded(px(999.0))
-                    .bg(rgb(if resolved {
-                        roles.secondary_container
-                    } else {
-                        roles.error_container
-                    }))
-                    .text_color(rgb(if resolved {
-                        roles.on_secondary_container
-                    } else {
-                        roles.on_error_container
-                    }))
-                    .text_size(miaominal_settings::FontSize::Body.scaled())
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
+        .when(!selected_at_targets.is_empty(), |this| {
+            this.children(
+                selected_at_targets
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        let primary = workspace && i == 0;
+                        let prefer = agent.clone();
+                        let target = name.clone();
+                        let remove_name = name.clone();
+                        let badge_id = SharedString::from(format!(
+                            "session-agent-target-badge-{}",
+                            name.as_str()
+                        ));
+                        let remove_id = SharedString::from(format!(
+                            "session-agent-target-remove-{}",
+                            name.as_str()
+                        ));
+                        let remove_controller = agent.clone();
+                        let resolved = candidates.iter().any(|candidate| {
+                            candidate.name == name
+                                || candidate
+                                    .name
+                                    .strip_prefix(&name)
+                                    .is_some_and(|suffix| suffix.starts_with(' '))
+                        });
+                        div()
+                            .id(badge_id)
+                            .test_support()
+                            .max_w_full()
                             .min_w_0()
-                            .child(div().min_w_0().text_ellipsis().child(format!("@{name}")))
+                            .flex_none()
+                            .tooltip({
+                                let name = name.clone();
+                                let tip = if workspace && !primary {
+                                    i18n::string_args("agent.workspace.prefer", &[("name", &name)])
+                                } else {
+                                    format!("@{name}")
+                                };
+                                move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                            })
+                            .px_2()
+                            .py_1()
+                            .rounded(px(8.))
+                            .bg(rgb(if !resolved {
+                                roles.error_container
+                            } else if primary {
+                                roles.primary_container
+                            } else {
+                                roles.surface_container_highest
+                            }))
+                            .text_color(rgb(if !resolved {
+                                roles.on_error_container
+                            } else if primary {
+                                roles.on_primary_container
+                            } else {
+                                roles.on_surface_variant
+                            }))
+                            .text_size(miaominal_settings::FontSize::Body.scaled())
                             .child(
-                                div()
-                                    .id(remove_id)
-                                    .flex_shrink_0()
-                                    .size(px(16.0))
-                                    .rounded(px(4.0))
-                                    .flex()
+                                h_flex()
                                     .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        gpui_kit::MouseButton::Left,
-                                        move |_, _window, cx| {
-                                            let controller = remove_controller.clone();
-                                            let name = remove_name.clone();
-                                            controller.update(cx, |controller, cx| {
-                                                controller.remove_at_target(&name, cx);
-                                            });
-                                        },
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(
+                                        h_flex()
+                                            .id(("agent-target-choice", i))
+                                            .test_support()
+                                            .min_w_0()
+                                            .gap_1()
+                                            .items_center()
+                                            .when(workspace && !primary, |row| {
+                                                row.cursor_pointer().on_click(move |_, _, cx| {
+                                                    prefer.update(cx, |c, cx| {
+                                                        c.prefer_target(&target, cx)
+                                                    })
+                                                })
+                                            })
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .text_ellipsis()
+                                                    .child(format!("@{name}")),
+                                            )
+                                            .when(primary, |row| {
+                                                row.child(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "agent-default-{name}"
+                                                        )))
+                                                        .test_support()
+                                                        .flex_shrink_0()
+                                                        .pl_1()
+                                                        .border_l_1()
+                                                        .border_color(
+                                                            rgb(roles.primary).opacity(0.35),
+                                                        )
+                                                        .text_size(
+                                                            miaominal_settings::scaled_font_size(
+                                                                10.5,
+                                                            ),
+                                                        )
+                                                        .child(i18n::string(
+                                                            "agent.workspace.default_target",
+                                                        )),
+                                                )
+                                            }),
                                     )
-                                    .child(Icon::new(AppIcon::Close).size(px(12.0)).text_color(
-                                        rgb(if resolved {
-                                            roles.on_secondary_container
-                                        } else {
-                                            roles.on_error_container
-                                        }),
-                                    )),
-                            ),
-                    )
-                    .into_any_element()
-            }))
+                                    .child(
+                                        div()
+                                            .id(remove_id)
+                                            .flex_shrink_0()
+                                            .size(px(16.0))
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui_kit::MouseButton::Left,
+                                                move |_, _window, cx| {
+                                                    let controller = remove_controller.clone();
+                                                    let name = remove_name.clone();
+                                                    controller.update(cx, |controller, cx| {
+                                                        controller.remove_at_target(&name, cx);
+                                                    });
+                                                },
+                                            )
+                                            .child(
+                                                Icon::new(AppIcon::Close)
+                                                    .size(px(12.0))
+                                                    .text_color(rgb(if resolved {
+                                                        roles.on_secondary_container
+                                                    } else {
+                                                        roles.on_error_container
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                            .into_any_element()
+                    }),
+            )
         })
         .when(has_attachments, |this| {
             let attachments = pending_attachments.clone();
-            this.children(attachments.iter().map(|attachment| {
+            this.children(attachments.iter().enumerate().map(|(index, attachment)| {
                 let attachment_id = attachment.id.clone();
                 let filename = SharedString::from(attachment.filename.clone());
                 let remove_controller = agent.clone();
@@ -1028,6 +1084,8 @@ fn render_composer_badge_row(
                             .child(Icon::new(icon).small().text_color(rgb(fg)))
                             .child(
                                 div()
+                                    .id(("agent-attachment", index))
+                                    .test_support()
                                     .min_w(px(0.0))
                                     .text_color(rgb(fg))
                                     .child(truncate_with_ellipsis(filename.as_ref(), 24)),

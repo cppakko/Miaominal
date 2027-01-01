@@ -549,6 +549,7 @@ impl AppView {
 
         match kind {
             TabKindTag::Hosts => Some(ClosedTabBundle::Hosts),
+            TabKindTag::Agent => Some(ClosedTabBundle::Agent),
             #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             TabKindTag::Desktop => Some(ClosedTabBundle::Desktop(
                 self.shell.desktops.get(&tab_id)?.source.clone(),
@@ -703,6 +704,7 @@ impl AppView {
 
         match bundle {
             ClosedTabBundle::Hosts => self.open_hosts_tab(cx),
+            ClosedTabBundle::Agent => self.open_agent_tab(window, cx),
             #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             ClosedTabBundle::Desktop(source) => {
                 self.open_desktop_source(source, None, window, cx);

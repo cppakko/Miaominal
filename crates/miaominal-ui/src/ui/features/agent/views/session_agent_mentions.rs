@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::ui::components::button::HoverSurface;
 use crate::ui::i18n;
-use gpui_kit::AnimationExt as _;
+use gpui_kit::{AnimationExt as _, TestSupportExt as _};
 
 pub(in crate::ui::features::agent) fn render_session_agent_at_mention_popup(
     controller: Entity<AgentController>,
@@ -11,6 +11,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_at_mention_popup(
 ) -> gpui_kit::AnyElement {
     div()
         .id("agent-at-mention-popup")
+        .test_support()
         .w_full()
         .min_h(px(96.0))
         .max_h(px(360.0))

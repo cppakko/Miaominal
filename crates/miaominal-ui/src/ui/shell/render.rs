@@ -228,7 +228,7 @@ impl Render for AppView {
         let has_active_session = matches!(desired_primary_view, PrimaryViewKind::Terminal(_));
         let edge_to_edge = !matches!(
             desired_primary_view,
-            PrimaryViewKind::Sidebar(_) | PrimaryViewKind::Terminal(_)
+            PrimaryViewKind::Sidebar(_) | PrimaryViewKind::Terminal(_) | PrimaryViewKind::Agent(_)
         );
         let primary_view_transition =
             self.primary_view_transition_render_state(desired_primary_view, window, cx);
@@ -253,7 +253,9 @@ impl Render for AppView {
                 .read(cx)
                 .advance_side_panel(has_terminal, now, reduce_motion);
         let agent_animating = self.controllers.agent.update(cx, |controller, cx| {
-            controller.set_surface_active(show_agent, cx);
+            let workspace = matches!(desired_primary_view, PrimaryViewKind::Agent(_));
+            controller.set_workspace_active(workspace, cx);
+            controller.set_surface_active(show_agent || workspace, cx);
             controller.advance_panel(now, reduce_motion, cx)
         });
         if side_animating || agent_animating {
@@ -321,8 +323,15 @@ impl Render for AppView {
         } else {
             0.0
         };
-        let reserved = if local_width > 0.0 {
-            (local_width + ShellMetrics::SEARCH_GAP) * (1.0 - search_visibility)
+        let reserved = if show_hosts {
+            let gap = ShellMetrics::SEARCH_GAP;
+            let local = if local_width > 0. {
+                local_width + gap
+            } else {
+                0.
+            };
+            (local + ShellMetrics::agent_shortcut_width(search_width) + gap).min(search_width)
+                * (1.0 - search_visibility)
         } else {
             0.0
         };
@@ -493,7 +502,10 @@ impl Render for AppView {
                             } else {
                                 ShellMetrics::WORKSPACE_TOP_INSET
                             }))
-                            .when(!has_active_session, |this| this.pr(space(12.0)))
+                            .when(
+                                matches!(desired_primary_view, PrimaryViewKind::Sidebar(_)),
+                                |this| this.pr(space(12.0)),
+                            )
                     })
                     .child(shell_body),
             )
@@ -579,6 +591,9 @@ impl AppView {
         if let Some(tab_id) = self.active_desktop_tab_id() {
             return PrimaryViewKind::Desktop(tab_id);
         }
+        if let Some(id) = self.active_agent_tab_id() {
+            return PrimaryViewKind::Agent(id);
+        }
         if self.has_active_session()
             && let Some(tab_id) = self.active_terminal_tab_id(cx)
         {
@@ -595,6 +610,11 @@ impl AppView {
     fn primary_view_exists(&self, view: PrimaryViewKind, cx: &App) -> bool {
         match view {
             PrimaryViewKind::Sidebar(_) => true,
+            PrimaryViewKind::Agent(id) => self
+                .workspace
+                .tabs
+                .get(id)
+                .is_some_and(|t| t.kind == TabKindTag::Agent),
             #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             PrimaryViewKind::Desktop(tab_id) => self.shell.desktops.contains_key(&tab_id),
             PrimaryViewKind::Terminal(tab_id) => self
@@ -610,9 +630,9 @@ impl AppView {
 
     fn primary_view_tab_index(&self, view: PrimaryViewKind) -> Option<usize> {
         match view {
-            PrimaryViewKind::Terminal(tab_id) | PrimaryViewKind::Sftp(tab_id) => {
-                self.workspace.tabs.index_of(tab_id)
-            }
+            PrimaryViewKind::Agent(tab_id)
+            | PrimaryViewKind::Terminal(tab_id)
+            | PrimaryViewKind::Sftp(tab_id) => self.workspace.tabs.index_of(tab_id),
             #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
             PrimaryViewKind::Desktop(tab_id) => self.workspace.tabs.index_of(tab_id),
             PrimaryViewKind::Sidebar(_) => None,
@@ -645,7 +665,9 @@ impl AppView {
     ) -> bool {
         !matches!(
             (from, to),
-            (PrimaryViewKind::Terminal(_), PrimaryViewKind::Terminal(_))
+            (PrimaryViewKind::Agent(_), _)
+                | (_, PrimaryViewKind::Agent(_))
+                | (PrimaryViewKind::Terminal(_), PrimaryViewKind::Terminal(_))
                 | (PrimaryViewKind::Sftp(_), PrimaryViewKind::Sftp(_))
         )
     }
@@ -762,7 +784,7 @@ impl AppView {
                     .desktops
                     .get(&id)
                     .is_none_or(|tab| tab.desktop.needs_attention(cx)),
-                PrimaryViewKind::Sidebar(_) => false,
+                PrimaryViewKind::Sidebar(_) | PrimaryViewKind::Agent(_) => false,
             };
         if eased >= 1.0
             || interrupt_opening
@@ -943,9 +965,7 @@ impl AppView {
                             .size_full()
                             .min_h_0()
                             .when(section != SidebarSection::Settings, |panel| {
-                                let local_row = section == SidebarSection::Hosts
-                                    && self.controllers.hosts.read(cx).has_local_terminal();
-                                panel.pt(space(if local_row {
+                                panel.pt(space(if section == SidebarSection::Hosts {
                                     0.0
                                 } else {
                                     ShellMetrics::SEARCH_HEIGHT + ShellMetrics::SEARCH_GAP
@@ -959,6 +979,29 @@ impl AppView {
                         }
                     },
                     render_state,
+                )
+            }
+            PrimaryViewKind::Agent(_) => {
+                let agent = self.controllers.agent.clone();
+                let settings =
+                    SettingsController::agent_preferences_port(&self.controllers.settings);
+                let page = agent.update(cx, |this, cx| {
+                    this.render_workspace(agent.clone(), settings, window, cx)
+                });
+                (
+                    DockedPanel::new(
+                        div()
+                            .size_full()
+                            .bg(ShellColors::current().canvas)
+                            .px(space(ShellMetrics::WORKSPACE_MARGIN))
+                            .pb(space(ShellMetrics::WORKSPACE_MARGIN))
+                            .child(page)
+                            .into_any_element(),
+                    ),
+                    PrimarySurfaceRenderState {
+                        has_active_session: false,
+                        edge_to_edge: false,
+                    },
                 )
             }
             PrimaryViewKind::Terminal(tab_id) => (

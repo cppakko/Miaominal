@@ -90,6 +90,14 @@ impl AgentController {
     }
 
     pub(in crate::ui) fn target_candidates(&self) -> Vec<SessionAgentTargetCandidate> {
+        if self.workspace.active {
+            // No terminal leases or PTY-only targets in the standalone workspace.
+            return agent_target_candidates(
+                AgentExecMode::ExecChannel,
+                &self.catalog_query.profiles(),
+                &[],
+            );
+        }
         agent_target_candidates(
             self.session_agent().exec_mode,
             &self.catalog_query.profiles(),
@@ -98,6 +106,11 @@ impl AgentController {
     }
 
     pub(in crate::ui) fn capture_execution_context(&self) -> Option<SessionAgentExecutionContext> {
+        if self.workspace.active {
+            let state = self.session_agent();
+            let name = state.selected_at_targets.first()?;
+            return workspace_target(name, &self.session_profiles());
+        }
         match self.session_agent().exec_mode {
             AgentExecMode::ExecChannel => {
                 let active_tab_id = self
@@ -222,6 +235,25 @@ fn candidate_detail(profile: &SessionProfile) -> String {
     }
 }
 
+/// Bind only a unique SSH profile, never an open terminal or its PTY.
+pub(super) fn workspace_target(
+    name: &str,
+    profiles: &[SessionProfile],
+) -> Option<SessionAgentExecutionContext> {
+    let mut matching = profiles
+        .iter()
+        .filter(|p| p.name == name && (p.is_ssh() || p.is_telnet()));
+    let profile = matching.next()?;
+    if name.trim().is_empty() || !profile.is_ssh() || matching.next().is_some() {
+        return None;
+    }
+    Some(SessionAgentExecutionContext {
+        profile_id: profile.id.clone(),
+        exec_mode: AgentExecMode::ExecChannel,
+        terminal_tab_id: None,
+    })
+}
+
 pub(in crate::ui) fn agent_target_candidates(
     exec_mode: AgentExecMode,
     profiles: &[SessionProfile],
@@ -325,6 +357,19 @@ mod tests {
             profile: None,
             command_available: true,
         }
+    }
+
+    #[test]
+    fn standalone_target_is_explicit_unique_and_never_falls_back() {
+        let profiles = vec![ssh_profile("a", "api"), ssh_profile("b", "db")];
+        let ssh = workspace_target("api", &profiles).unwrap();
+        assert_eq!(ssh.profile_id, "a");
+        assert_eq!(ssh.terminal_tab_id, None);
+        assert_eq!(ssh.exec_mode, AgentExecMode::ExecChannel);
+        assert!(workspace_target("unknown", &profiles).is_none());
+        assert!(workspace_target("switch", &[telnet_profile("t", "switch")]).is_none());
+        let duplicate = vec![ssh_profile("one", "prod"), ssh_profile("two", "prod")];
+        assert!(workspace_target("prod", &duplicate).is_none());
     }
 
     #[test]

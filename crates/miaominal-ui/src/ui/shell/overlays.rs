@@ -357,6 +357,11 @@ impl AppView {
         self.sync_desktop(window, cx);
     }
 
+    pub(super) fn active_agent_tab_id(&self) -> Option<TabId> {
+        let id = self.workspace.active_topbar_tab?;
+        (self.workspace.tabs.get(id)?.kind == TabKindTag::Agent).then_some(id)
+    }
+
     pub(super) fn workspace_panel_targets(&self, cx: &App) -> (bool, bool) {
         let terminal = self
             .active_terminal_session_index(cx)
@@ -369,8 +374,10 @@ impl AppView {
 
     pub(super) fn sync_agent_surface_lifecycle(&mut self, cx: &mut Context<Self>) {
         let (_, active) = self.workspace_panel_targets(cx);
+        let workspace = self.active_agent_tab_id().is_some();
         self.controllers.agent.update(cx, |controller, cx| {
-            controller.set_surface_active(active, cx);
+            controller.set_workspace_active(workspace, cx);
+            controller.set_surface_active(active || workspace, cx);
         });
     }
     pub(super) fn remember_overlay_trigger_focus(&mut self, window: &Window, cx: &App) {

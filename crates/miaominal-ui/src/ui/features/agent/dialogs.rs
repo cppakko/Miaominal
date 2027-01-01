@@ -38,9 +38,9 @@ impl AgentController {
                     i18n::string("dialogs.chat_delete.confirm"),
                     BasicDialogActionTone::Destructive,
                 )
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     controller_confirm.update(cx, |controller, cx| {
-                        controller.confirm_chat_session_delete(cx);
+                        controller.confirm_chat_session_delete(window, cx);
                     });
                 }),
             );

@@ -76,7 +76,6 @@ impl AgentController {
             forms.session_filter_visibility,
             0.0,
         ));
-        self.runtime.get_mut().foreground.search_query = None;
         cx.notify();
     }
 

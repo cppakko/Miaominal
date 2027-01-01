@@ -163,10 +163,12 @@ impl EmptyState {
             }
         };
         let min_height = self.min_height.unwrap_or(layout.min_height);
+        let dots = self.side_icons.is_some();
         let emblem = build_emblem(
             self.icon,
             self.side_icons,
             is_page,
+            dots,
             layout.emblem_width,
             palette,
         );
@@ -369,10 +371,22 @@ fn side_tile(
         )
 }
 
+pub(in crate::ui) fn empty_state_emblem(icon: impl Into<Icon>, width: f32) -> Div {
+    build_emblem(
+        icon.into(),
+        None,
+        true,
+        true,
+        width,
+        EmptyStateTone::Primary.palette(),
+    )
+}
+
 fn build_emblem(
     icon: Icon,
     sides: Option<[SharedString; 2]>,
     page: bool,
+    dots: bool,
     width: f32,
     palette: TonePalette,
 ) -> Div {
@@ -387,9 +401,11 @@ fn build_emblem(
         .items_center()
         .justify_center();
 
+    if dots {
+        art = art.child(dot_field(rgb(roles.outline_variant).into()));
+    }
     if page && let Some([left, right]) = sides {
         art = art
-            .child(dot_field(rgb(roles.outline_variant).into()))
             .child(side_tile(
                 left,
                 73.,

@@ -97,6 +97,7 @@ pub(in crate::ui) enum TerminalMenuCommand {
 
 #[derive(Clone, Debug)]
 pub(in crate::ui) enum TabOpenRequest {
+    Agent,
     NewProfileEditor,
     ProfileEditor {
         profile_id: String,

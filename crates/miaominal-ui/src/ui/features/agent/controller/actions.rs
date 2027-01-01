@@ -544,6 +544,20 @@ impl AgentController {
             return;
         }
 
+        if self.workspace.active && !target_names.is_empty() {
+            let profiles = self.session_profiles();
+            if let Some(name) = target_names
+                .iter()
+                .find(|name| super::session_ports::workspace_target(name, &profiles).is_none())
+            {
+                self.record_prompt_submission_error(
+                    i18n::string_args("agent.workspace.invalid_host", &[("name", name)]),
+                    true,
+                    cx,
+                );
+                return;
+            }
+        }
         self.capture_prompt_execution_context();
         if self
             .session_agent()
@@ -931,7 +945,7 @@ impl AgentController {
             .session_chat_label(session_id)
             .unwrap_or_else(|| i18n::string("workspace.panel.agent.sidebar_title"));
         let visible = is_foreground
-            && self.panel_open()
+            && (self.workspace.active || self.panel_open())
             && self.session_panel_view(session_id) == Some(ChatPanelView::Conversation);
         for signal in signals {
             match signal {
@@ -1481,7 +1495,17 @@ impl AgentController {
         let terminal_available = terminal.is_some();
         let model = self.model_client(provider_id)?;
         let web_search = self.settings().web_search.enabled;
-        let mentions = self.resolve_session_agent_mentions(target_names);
+        // The standalone page has already bound the first mention as the
+        // primary channel. Do not register it again or acquire a second lease.
+        let auxiliary = if self.workspace.active && !target_names.is_empty() {
+            if self.prompt_execution_context().is_none() {
+                return Err(i18n::string("agent.flow.target_changed"));
+            }
+            &target_names[1..]
+        } else {
+            target_names
+        };
+        let mentions = self.resolve_session_agent_mentions(auxiliary);
         if mentions.pty_busy {
             retire_session_agent_pty_leases(&mentions.leases);
             return Err(i18n::string(
@@ -1532,10 +1556,14 @@ impl AgentController {
             }
         };
         let active_marker = self.terminal_target_marker_for_execution_context(&context);
-        let default_target = active_marker
-            .clone()
-            .map(|marker| marker.trim_start_matches('@').to_string())
-            .unwrap_or_else(|| profile.name.clone());
+        let default_target = if self.workspace.active && !target_names.is_empty() {
+            target_names[0].clone()
+        } else {
+            active_marker
+                .as_deref()
+                .map(|marker| marker.trim_start_matches('@').to_string())
+                .unwrap_or_else(|| profile.name.clone())
+        };
         let binding = context.binding_key(&profile);
         let mut channel = self.agent_exec_channel_for_profile(profile);
         if let Some(TerminalLeaseGrant {
@@ -1547,7 +1575,9 @@ impl AgentController {
             channel = channel.with_terminal_exec(TerminalExecHandle::new(commands, output));
             leases.push(lease);
         }
-        if let Some(marker) = active_marker {
+        if !self.workspace.active
+            && let Some(marker) = active_marker
+        {
             aux_channels.remove(&marker);
         }
         let channel = channel.with_aux_channels(aux_channels);
@@ -1666,9 +1696,17 @@ impl AgentController {
             .prompt_execution_context()
             .filter(|context| context.exec_mode == AgentExecMode::Pty)
             .and_then(|context| context.terminal_tab_id);
-        match self.session_agent().exec_mode {
+        let mode = if self.workspace.active {
+            AgentExecMode::ExecChannel
+        } else {
+            self.session_agent().exec_mode
+        };
+        match mode {
             AgentExecMode::ExecChannel => {
                 for profile in self.session_profiles() {
+                    if self.workspace.active && !profile.is_ssh() {
+                        continue;
+                    }
                     if !targets.iter().any(|target| target == &profile.name)
                         || resolved_names.contains(&profile.name)
                     {

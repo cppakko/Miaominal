@@ -306,6 +306,7 @@ impl SessionAgentState {
         item: Item,
         live: bool,
     ) -> Vec<MessageChange> {
+        super::workspace::collect_hosts(&mut self.linked_hosts, &item);
         let mut trace = super::Trace {
             id: item.id.clone(),
             turn: item.turn_id.clone(),
@@ -373,7 +374,7 @@ impl SessionAgentState {
                 }
                 None if !text.trim().is_empty() => {
                     let mut message = SessionAgentMessage::thinking_from_history(text);
-                    if live && let Some(thinking) = message.thinking.as_mut() {
+                    if let Some(thinking) = message.thinking.as_mut() {
                         thinking.elapsed_ms = duration_ms.map(u128::from).or(Some(0));
                     }
                     let index = self.push_engine_message(Some(&item.id), message, live);
@@ -462,8 +463,8 @@ impl SessionAgentState {
                 }
                 let row = &mut self.messages[index];
                 row.trace.started = None;
-                if let ToolDisplay::Plan { .. } = &display {
-                    row.tool_call.as_mut().unwrap().expanded = false;
+                if let Some(tool) = row.tool_call.as_mut() {
+                    tool.expanded = false;
                 }
                 if let Some(mut execution) = trace.meta.tool.take() {
                     row.trace.restore_path = execution.backup.take().map(|b| b.path);
@@ -590,7 +591,8 @@ impl SessionAgentState {
                         .target = target;
                     if let Some(tool) = row.tool_call.as_mut() {
                         tool.status = SessionAgentToolStatus::InProgress;
-                        tool.expanded = true;
+                        tool.expanded = false;
+                        tool.requires_confirmation = false;
                         tool.confirmation_note = None;
                     }
                     changes.push(MessageChange::Updated(i));
@@ -611,7 +613,7 @@ impl SessionAgentState {
                         .duration_ms = duration_ms;
                     if let Some(tool) = row.tool_call.as_mut() {
                         tool.status = tool_status(&status);
-                        tool.expanded = tool.status == SessionAgentToolStatus::Failed;
+                        tool.expanded = false;
                     }
                     changes.push(MessageChange::Updated(i));
                 }
@@ -687,11 +689,16 @@ impl SessionAgentState {
             }
             AgentEvent::ApprovalRequested(request) => {
                 if let Some(index) = self.call_message_index(&request.call_id)
-                    && let Some(tool) = self
-                        .messages
-                        .get_mut(index)
-                        .and_then(|message| message.tool_call.as_mut())
+                    && let Some(row) = self.messages.get_mut(index)
+                    && let Some(tool) = row.tool_call.as_mut()
                 {
+                    // Resolved by the engine. A multi-host turn can have several
+                    // different approval targets and no single display fallback.
+                    row.trace
+                        .meta
+                        .tool
+                        .get_or_insert_with(Default::default)
+                        .target = request.target.clone();
                     tool.status = SessionAgentToolStatus::WaitingForConfirmation;
                     tool.requires_confirmation = true;
                     tool.confirmation_note = Some(approval_note(&request));
@@ -785,6 +792,7 @@ impl SessionAgentState {
         let tool = self.messages.get_mut(index)?.tool_call.as_mut()?;
         tool.requires_confirmation = false;
         tool.confirmation_note = None;
+        tool.expanded = false;
         tool.status = if approved {
             SessionAgentToolStatus::Pending
         } else {

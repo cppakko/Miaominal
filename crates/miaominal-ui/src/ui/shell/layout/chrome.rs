@@ -77,6 +77,7 @@ fn snapshot_supports_sftp(kind: TopbarTabVisualKind) -> bool {
 fn topbar_tab_icon(kind: TopbarTabVisualKind) -> Option<AppIcon> {
     match kind {
         TopbarTabVisualKind::Hosts => None,
+        TopbarTabVisualKind::Agent => Some(AppIcon::Sparkles),
         TopbarTabVisualKind::Session | TopbarTabVisualKind::Telnet => Some(AppIcon::LaptopMinimal),
         TopbarTabVisualKind::Sftp => Some(AppIcon::FolderSymlink),
         TopbarTabVisualKind::LocalTerminal => Some(AppIcon::Computer),
@@ -100,7 +101,7 @@ fn tab_is_error_status(tab: &TabDescriptor, session: Option<&SessionTabSnapshot>
         TabKindTag::LocalTerminal | TabKindTag::Telnet => {
             session.is_some_and(connection_state_is_error)
         }
-        TabKindTag::Hosts => false,
+        TabKindTag::Hosts | TabKindTag::Agent => false,
         #[cfg(any(feature = "embedded-rdp", feature = "embedded-vnc"))]
         TabKindTag::Desktop => {
             tab.status == i18n::string("session.status.error")
@@ -683,6 +684,7 @@ impl ChromeAppViewExt for AppView {
                     && current_active_tab_id != Some(tab.id);
                 let kind = match tab.kind {
                     TabKindTag::Hosts => TopbarTabVisualKind::Hosts,
+                    TabKindTag::Agent => TopbarTabVisualKind::Agent,
                     TabKindTag::Session => TopbarTabVisualKind::Session,
                     TabKindTag::Sftp => TopbarTabVisualKind::Sftp,
                     TabKindTag::LocalTerminal => TopbarTabVisualKind::LocalTerminal,
@@ -1301,6 +1303,22 @@ impl ChromeAppViewExt for AppView {
         });
         let label = if !workspace {
             i18n::string("hosts.home.ready")
+        } else if active_tab.is_some_and(|tab| matches!(tab.kind, TabKindTag::Agent)) {
+            let (running, pending) = self.controllers.agent.read(cx).activity_counts();
+            let mut activity = Vec::new();
+            if pending > 0 {
+                activity.push(i18n::string_args(
+                    "agent.workspace.pending_count",
+                    &[("count", &pending.to_string())],
+                ));
+            }
+            if running > 0 {
+                activity.push(i18n::string_args(
+                    "agent.workspace.running_count",
+                    &[("count", &running.to_string())],
+                ));
+            }
+            activity.join(" · ")
         } else if local && connected {
             profile_shell_label(
                 profile

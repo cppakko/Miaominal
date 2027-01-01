@@ -144,6 +144,38 @@ impl AgentController {
         cx.notify();
     }
 
+    pub(in crate::ui::features::agent) fn toggle_archive(
+        &mut self,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let archive = !self.workspace.archived.contains(&id);
+        if archive
+            && self.runtime.borrow().session(&id).is_some_and(|s| {
+                s.is_busy()
+                    || s.has_tool_call_waiting_for_confirmation()
+                    || s.active_ask_user_tool_call().is_some()
+            })
+        {
+            cx.emit(AppCommand::Feedback(i18n::string(
+                "agent.flow.archive_busy",
+            )));
+            return;
+        }
+        if let Some(service) = &self.chat_service
+            && let Err(err) = service.set_session_field(&id, "archived", archive.into())
+        {
+            cx.emit(AppCommand::Feedback(err.to_string()));
+            return;
+        }
+        if archive {
+            self.workspace.archived.insert(id);
+        } else {
+            self.workspace.archived.remove(&id);
+        }
+        cx.notify();
+    }
+
     pub(in crate::ui) fn session_badge(&self, id: &str) -> Option<&'static str> {
         let store = self.runtime.borrow();
         let s = store.session(id)?;
@@ -158,13 +190,7 @@ impl AgentController {
         }
     }
 
-    pub(in crate::ui) fn show_chat_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.release_conversation_view(cx);
-        self.clear_conversation_search_state(cx);
-        self.stash_foreground_session(cx);
-        self.refresh_chat_sessions(cx);
-        self.history_load += 1;
-        self.model_picker = false;
+    pub(super) fn load_history_flags(&self, cx: &mut Context<Self>) {
         if let Some(connect) = self
             .chat_service
             .as_ref()
@@ -176,12 +202,14 @@ impl AgentController {
                 .map(|s| s.id.clone())
                 .collect::<Vec<_>>();
             let original = self.pins.clone();
-            let generation = self.history_load;
+            let old_archive = self.workspace.archived.clone();
+            let generation = self.workspace.storage_generation;
             cx.spawn(async move |this, cx| {
                 let flags = cx
                     .background_executor()
                     .spawn(async move {
                         let service = connect().ok()?;
+                        let mut archived = std::collections::HashSet::new();
                         let mut pins = std::collections::HashSet::new();
                         let mut branches = std::collections::HashSet::new();
                         for id in ids {
@@ -193,6 +221,9 @@ impl AgentController {
                             else {
                                 continue;
                             };
+                            if config["archived"] == true {
+                                archived.insert(id.clone());
+                            }
                             if config["pinned"] == true {
                                 pins.insert(id.clone());
                             }
@@ -200,13 +231,16 @@ impl AgentController {
                                 branches.insert(id);
                             }
                         }
-                        Some((pins, branches))
+                        Some((pins, branches, archived))
                     })
                     .await;
-                if let Some((pins, branches)) = flags {
+                if let Some((pins, branches, archived)) = flags {
                     let _ = this.update(cx, |c, cx| {
-                        if c.history_load != generation {
+                        if c.workspace.storage_generation != generation {
                             return;
+                        }
+                        if c.workspace.archived == old_archive {
+                            c.workspace.archived = archived;
                         }
                         if c.pins == original {
                             c.pins = pins;
@@ -218,6 +252,16 @@ impl AgentController {
             })
             .detach();
         }
+    }
+
+    pub(in crate::ui) fn show_chat_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_conversation_view(cx);
+        self.clear_conversation_search_state(cx);
+        self.stash_foreground_session(cx);
+        self.refresh_chat_sessions(cx);
+        self.history_load += 1;
+        self.model_picker = false;
+        self.load_history_flags(cx);
         self.runtime.get_mut().foreground = SessionAgentState {
             panel_view: ChatPanelView::SessionList,
             agent_mode: self.preferred_agent_mode,
@@ -352,6 +396,7 @@ impl AgentController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.workspace.drawer = false;
         self.open_saved_session(id, window, cx, None)
     }
 
@@ -375,8 +420,14 @@ impl AgentController {
         }
 
         self.stash_foreground_session(cx);
+        if self.workspace.active {
+            self.runtime.get_mut().foreground.panel_view = ChatPanelView::Conversation;
+        }
         if let Some(mut state) = self.runtime.get_mut().take_background_session(&session_id) {
             state.panel_view = ChatPanelView::Conversation;
+            if self.workspace.active {
+                state.context_preview = None;
+            }
             state.unread = false;
             crate::ui::components::forms::set_textarea_value(
                 &self.forms.prompt_input,
@@ -528,7 +579,11 @@ impl AgentController {
         }
     }
 
-    pub(in crate::ui) fn confirm_chat_session_delete(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn confirm_chat_session_delete(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pending) = self.pending_chat_session_delete.take() else {
             return;
         };
@@ -537,7 +592,7 @@ impl AgentController {
             cx.entity(),
             cx,
         )));
-        self.delete_chat_session_and_runtime(&pending.session_id, cx);
+        self.delete_chat_session_and_runtime(&pending.session_id, window, cx);
     }
 
     pub(in crate::ui) fn request_chat_session_rename(
@@ -623,6 +678,9 @@ impl AgentController {
             _cx.emit(AppCommand::Feedback(error.to_string()));
         }
         self.runtime.get_mut().foreground.session_id = Some(session_id.clone());
+        if self.workspace.active && self.chat_history_available() {
+            self.refresh_chat_sessions(_cx);
+        }
         session_id
     }
 
@@ -671,7 +729,12 @@ impl AgentController {
             .create_session_v2(session_id, now)
     }
 
-    fn delete_chat_session_and_runtime(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    fn delete_chat_session_and_runtime(
+        &mut self,
+        session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.session_is_busy(session_id) {
             cx.emit(AppCommand::Feedback(i18n::string(
                 "workspace.panel.agent.messages.stop_before_delete",
@@ -693,21 +756,13 @@ impl AgentController {
         }
 
         if self.runtime.get_mut().foreground.session_id.as_deref() == Some(session_id) {
-            let state = &mut self.runtime.get_mut().foreground;
-            state.clear_conversation_view(cx);
-            state.session_id = None;
-            state.selection = miaominal_settings::current_settings().last_model_selection;
-            state.messages.clear();
-            state.current_trace = Trace::default();
-            state.folds.clear();
-            state.details.clear();
-            state.usage.clear();
-            state.unsaved = 0;
-            state.conversation_view = None;
-            state.conversation_view_observation = None;
-            state.conversation_viewport = None;
-            state.title = None;
+            self.history_load += 1;
+            self.draft_timer = None;
+            self.approval_input = None;
+            self.reset_conversation_search(cx);
+            self.reset_foreground_chat(window, cx);
         }
+        self.workspace.archived.remove(session_id);
         self.branches.remove(session_id);
         self.runtime.get_mut().remove_background_session(session_id);
         cx.emit(AppCommand::Feedback(i18n::string(

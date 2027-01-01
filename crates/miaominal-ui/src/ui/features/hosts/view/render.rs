@@ -537,13 +537,19 @@ impl HostsController {
                 .id("hosts-empty-region")
                 .test_support()
         };
-        if profiles.is_empty() {
-            return empty().into_any_element();
-        }
-
         let editing = self.editing_profile_id();
         let mut body = v_flex().size_full().min_h_0().bg(colors.canvas);
-        if let Some(&first) = page.local.first() {
+        let mut shortcuts_row = h_flex()
+            .w_full()
+            .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
+            .mx_auto()
+            .h(space(ShellMetrics::SEARCH_HEIGHT))
+            .gap(space(ShellMetrics::SEARCH_GAP))
+            .justify_end();
+        let width = ShellMetrics::local_terminal_width(layout.width);
+        if let Some(&first) = page.local.first()
+            && width > 0.
+        {
             let local = &profiles[first];
             let local_icon = if editing.as_deref() == Some(local.id.as_str()) {
                 let forms = self.host_editor_forms_state().borrow();
@@ -568,7 +574,6 @@ impl HostsController {
                     .size(space(18.))
                     .into_any_element(),
             };
-            let width = ShellMetrics::local_terminal_width(layout.width);
             let shortcuts = page
                 .local
                 .iter()
@@ -577,32 +582,47 @@ impl HostsController {
                     (p.id.clone(), p.connection_label(), p.is_favorite)
                 })
                 .collect();
-            body = body.child(
-                div()
-                    .opacity(entrance.reveal(0.38, 0.66))
-                    .w_full()
-                    .flex_shrink_0()
-                    .px(space(inset))
-                    .pb(space(ShellMetrics::SEARCH_GAP))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .max_w(space(ShellMetrics::CONTENT_MAX_WIDTH))
-                            .mx_auto()
-                            .h(space(ShellMetrics::SEARCH_HEIGHT))
-                            .justify_end()
-                            .when(width > 0.0, |row| {
-                                row.child(local_shortcut(
-                                    controller.clone(),
-                                    actions.clone(),
-                                    shortcuts,
-                                    width,
-                                    local_icon,
-                                ))
-                            }),
-                    ),
-            );
+            shortcuts_row = shortcuts_row.child(local_shortcut(
+                controller.clone(),
+                actions.clone(),
+                shortcuts,
+                width,
+                local_icon,
+            ));
         }
+        let agent_width = ShellMetrics::agent_shortcut_width(layout.width);
+        let open_agent = controller.clone();
+        let agent = Button::new("quick-agent")
+            .ghost()
+            .rounded_full()
+            .w(space(agent_width))
+            .h(space(40.))
+            .p_0()
+            .gap(space(6.))
+            .bg(colors.primary_container)
+            .text_color(colors.on_primary_container)
+            .accessibility_label("Agent")
+            .tooltip("Agent")
+            .child(Icon::new(AppIcon::Sparkles).size(space(18.)))
+            .when(agent_width > 40., |button| {
+                button.child(div().text_size(space(14.)).child("Agent"))
+            })
+            .on_click(move |_, _, cx| {
+                open_agent.update(cx, |_, cx| {
+                    cx.emit(crate::ui::contracts::AppCommand::OpenTab(
+                        crate::ui::contracts::TabOpenRequest::Agent,
+                    ));
+                });
+            });
+        body = body.child(
+            div()
+                .opacity(entrance.reveal(0.38, 0.66))
+                .w_full()
+                .flex_shrink_0()
+                .px(space(inset))
+                .pb(space(ShellMetrics::SEARCH_GAP))
+                .child(shortcuts_row.child(agent)),
+        );
         if page.remote_count == 0 {
             return body
                 .child(div().flex_1().min_h_0().child(empty()))

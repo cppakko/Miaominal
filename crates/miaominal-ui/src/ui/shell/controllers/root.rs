@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::application::application_state;
 use crate::ui::components::editor_drawer;
+use crate::ui::contracts::workspace::TabKindTag;
 use crate::ui::shell::{
     PageEditorSidebarKind, SettingsDestination, remember_page_editor_sidebar,
     remember_sidebar_section, restored_page_editor_sidebar, restored_sidebar_section,
@@ -328,6 +329,32 @@ impl AppView {
         cx.notify();
     }
 
+    pub(in crate::ui::shell) fn open_agent_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = self
+            .workspace
+            .tabs
+            .iter()
+            .position(|t| t.kind == TabKindTag::Agent);
+        let index = existing.unwrap_or_else(|| {
+            let id = self.workspace.allocate_tab_id();
+            let index = self.workspace.tabs.len();
+            self.workspace.tabs.push(TabState::new(
+                id,
+                "Agent".into(),
+                String::new(),
+                TabKindTag::Agent,
+                TabPlacement::TopLevel,
+            ));
+            index
+        });
+        self.activate_tab(index, window, cx);
+        self.sync_agent_surface_lifecycle(cx);
+    }
+
     pub(in crate::ui::shell) fn open_hosts_tab(&mut self, cx: &mut Context<Self>) {
         self.unload_active_topbar_workspace(cx);
 
@@ -578,6 +605,15 @@ impl AppView {
 
     fn handle_tab_open_request(&mut self, request: &TabOpenRequest, cx: &mut Context<Self>) {
         match request {
+            TabOpenRequest::Agent => {
+                let entity = cx.entity();
+                let handle = self.controllers.hosts.read(cx).owner_window();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        entity.update(cx, |this, cx| this.open_agent_tab(window, cx));
+                    });
+                });
+            }
             TabOpenRequest::NewProfileEditor => {
                 let entity = cx.entity();
                 let window_handle = self.controllers.hosts.read(cx).owner_window();

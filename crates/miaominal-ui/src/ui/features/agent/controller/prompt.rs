@@ -1,6 +1,6 @@
 use super::{AgentController, SessionAgentExecutionContext, trailing_at_mention_query};
 use crate::ui::components::forms::set_textarea_value;
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{App, Context, Focusable, Window};
 
 const SESSION_AGENT_PROMPT_HISTORY_LIMIT: usize = 100;
 
@@ -178,6 +178,29 @@ impl AgentController {
         true
     }
 
+    // set_value resets the selection. Keep typing after the trailing mention,
+    // including when the prompt is multiline or contains non-BMP characters.
+    fn replace_mention_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.prompt_input();
+        let row = text.bytes().filter(|b| *b == b'\n').count() as u32;
+        let column = text
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .encode_utf16()
+            .count() as u32;
+        self.update_at_mention_state_from_value(&text);
+        set_textarea_value(&input, text, window, cx);
+        input.update(cx, |input, cx| {
+            input.set_cursor_position(
+                gpui_kit::component::input::Position::new(row, column),
+                window,
+                cx,
+            );
+        });
+        window.focus(&input.focus_handle(cx), cx);
+    }
+
     pub(in crate::ui) fn insert_at_mention(
         &mut self,
         name: String,
@@ -191,19 +214,7 @@ impl AgentController {
             .foreground
             .at_mention_anchor
             .min(value.len());
-        let mut next = String::new();
-        next.push_str(&value[..anchor]);
-        let end_utf16_col = next.encode_utf16().count() as u32;
-        set_textarea_value(&self.forms.prompt_input, next, window, cx);
-        if end_utf16_col > 0 {
-            self.forms.prompt_input.update(cx, |input, cx| {
-                input.set_cursor_position(
-                    gpui_kit::component::input::Position::new(0, end_utf16_col),
-                    window,
-                    cx,
-                );
-            });
-        }
+        self.replace_mention_text(value[..anchor].to_owned(), window, cx);
 
         let state = &mut self.runtime.get_mut().foreground;
         if !state
@@ -219,8 +230,31 @@ impl AgentController {
         cx.notify();
     }
 
+    // Default routing is the first explicit reference in the standalone page.
+    // Reordering the draft must not change a running turn or an SSH binding.
+    pub(in crate::ui::features::agent) fn prefer_target(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.workspace.active || self.session_agent().is_busy() {
+            return;
+        }
+        let state = &mut self.runtime.get_mut().foreground;
+        if let Some(index) = state.selected_at_targets.iter().position(|s| s == name) {
+            state.selected_at_targets[..=index].rotate_right(1);
+        } else {
+            state.selected_at_targets.insert(0, name.to_owned());
+        }
+        state.context_preview = None;
+        cx.notify();
+    }
+
     pub(in crate::ui) fn remove_at_target(&mut self, name: &str, cx: &mut Context<Self>) {
         let state = &mut self.runtime.get_mut().foreground;
+        if self.workspace.active && state.selected_at_targets.first().is_some_and(|s| s == name) {
+            state.context_preview = None;
+        }
         state.selected_at_targets.retain(|target| target != name);
         state.active_at_targets.retain(|target| target != name);
         cx.notify();

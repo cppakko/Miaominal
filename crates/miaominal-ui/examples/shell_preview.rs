@@ -201,6 +201,28 @@ models = [{id = "gpt-5.4"}]
 "#);
     }
     std::fs::write(data.join("settings.toml"), settings).unwrap();
+    if matches!(scenario.as_str(), "agent-workspace" | "agent-review") {
+        // Exercise draft saves and host history lookup against real encrypted
+        // rows in the isolated preview database when switching conversations.
+        use miaominal_agent::transcript::{Item, ItemKind, now_unix};
+        let service = miaominal_services::ChatService::open_default().unwrap();
+        for (id, title, host) in [
+            ("0", "排查部署后的 502", "prod-gateway-01"),
+            ("1", "检查磁盘空间", "Cloud API"),
+            ("2", "查看 Nginx 配置", "prod-gateway-01"),
+            ("3", "确认系统版本", "staging"),
+        ] {
+            service.create_session_v2(id, now_unix() - id.parse::<i64>().unwrap() * 86400).unwrap();
+            service.update_session_title(id, title).unwrap();
+            let item = Item::new("preview", ItemKind::UserMessage {
+                text: title.into(),
+                attachments: vec![],
+                targets: vec![host.into()],
+                context: None,
+            });
+            service.append_transcript(id, &[item]).unwrap();
+        }
+    }
     let names = [
         "生产环境 · Web",
         "数据库主节点",
@@ -463,7 +485,7 @@ models = [{id = "gpt-5.4"}]
         local.local_shell = "pwsh.exe".into();
         profiles.push(local);
     }
-    if scenario == "empty" {
+    if matches!(scenario.as_str(), "empty" | "agent-empty") {
         profiles.clear();
     } else if scenario == "profile-motion-remote" {
         profiles.retain(|profile| !profile.is_local());
@@ -542,7 +564,7 @@ models = [{id = "gpt-5.4"}]
                     cx.new(|cx| {
                         let app = miaominal_ui::AppView::new(runtime_handle.clone(), window, cx);
                         #[cfg(debug_assertions)]
-                        if fixture_scenario.starts_with("agent-") {
+                        if fixture_scenario.starts_with("agent-") && !matches!(fixture_scenario.as_str(), "agent-empty" | "agent-mentions") {
                             app.preview_agent(&fixture_scenario, width, cx);
                         }
                         app
@@ -596,6 +618,16 @@ models = [{id = "gpt-5.4"}]
                                 "forwarding" | "vault-unlock" => window.click("sidebar-forwarding", cx),
                                 "keychain" | "deploy-drawer" => window.click("sidebar-keychain", cx),
                                 "snippets" => window.click("sidebar-snippets", cx),
+                                "agent-workspace" | "agent-review" | "agent-empty" | "agent-mentions" => {
+                                    let agent = window.find("quick-agent").bounds();
+                                    if scenario == "agent-empty" {
+                                        assert!(window.try_find("quick-host-preview-local:more").is_none());
+                                    } else {
+                                        assert!(window.find("quick-host-preview-local:more").bounds().right() <= agent.left());
+                                    }
+                                    assert!(window.try_find("dock-agent").is_none());
+                                    window.click("quick-agent", cx)
+                                },
                                 "agent-provider" => window.click("agent-model-toggle", cx),
                                 "provider-dock" | "provider-save" => window.click("sidebar-settings", cx),
                                 "known-hosts" => window.click("sidebar-known-hosts", cx),
@@ -636,6 +668,33 @@ models = [{id = "gpt-5.4"}]
                 for _ in 0..20 {
                     cx.background_executor().timer(Duration::from_millis(35)).await;
                     handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                }
+                if scenario == "agent-thought" {
+                    handle.update(cx, |_, window, cx| window.click(("session-agent-thinking-header", 1usize), cx)).unwrap();
+                    settle_dock(handle, cx).await;
+                    handle.update(cx, |_, window, _| {
+                        assert!(window.find(("thinking-content", 1usize)).bounds().size.height > px(48.));
+                        assert!(window.try_find(("session-agent-thinking-header", 2usize)).is_none());
+                    }).unwrap();
+                }
+                if matches!(scenario.as_str(), "agent-steps" | "agent-steps-open") {
+                    verify_agent_folding(handle, cx, scenario == "agent-steps-open").await;
+                }
+                if scenario == "agent-approval" {
+                    handle.update(cx, |_, window, _| {
+                        assert!(window.try_find("session-agent-tool-call-1").is_none());
+                        assert!(window.find("session-agent-tool-call-2").visible());
+                    }).unwrap();
+                }
+                if matches!(scenario.as_str(), "agent-history" | "agent-workspace") {
+                    verify_agent_history_search(handle, cx).await;
+                }
+                #[cfg(debug_assertions)]
+                if matches!(scenario.as_str(), "agent-workspace" | "agent-review" | "agent-empty" | "agent-mentions") {
+                    verify_agent_workspace(handle, cx, &scenario).await;
+                    if scenario == "agent-mentions" {
+                        verify_agent_attachment_drop(handle, cx, &fixture, &output).await;
+                    }
                 }
                 if scenario == "agent-provider" {
                     verify_agent_provider_change(handle, cx, &output).await;
@@ -1510,6 +1569,24 @@ models = [{id = "gpt-5.4"}]
                             if scenario == "local-menu" || scenario == "menu" {
                                 assert!(window.try_find("popup-menu").is_some());
                             }
+                            if matches!(scenario.as_str(), "agent-workspace" | "agent-empty" | "agent-blank" | "agent-chat" | "agent-history" | "agent-mentions") {
+                                assert!(window.find("session-agent-new-chat").visible());
+                                assert!(window.find("session-agent-title").visible());
+                                if scenario != "agent-history" {
+                                    assert!(window.find("session-agent-search").visible());
+                                }
+                                if matches!(scenario.as_str(), "agent-workspace" | "agent-history") {
+                                    assert!(window.find("session-agent-history-panel").visible());
+                                    assert!(window.find("session-agent-filter").visible());
+                                    assert!(window.find(("agent-chat", 0usize)).visible());
+                                }
+                                if matches!(scenario.as_str(), "agent-empty" | "agent-blank" | "agent-mentions") {
+                                    assert!(window.find(("agent-quick", 0usize)).visible());
+                                    let suggestions = window.within("agent-suggestions");
+                                    assert!(suggestions.find("empty-state-dots").visible());
+                                    assert!(suggestions.find("empty-state-flower").visible());
+                                }
+                            }
                             window
                                 .render_to_image()
                                 .expect("capture native GPUI frame")
@@ -1517,7 +1594,7 @@ models = [{id = "gpt-5.4"}]
                                 .expect("save preview screenshot");
                             let layout: Vec<_> = [
                                 "search-input-region", "host-group-filters", "sidebar-hosts", "sidebar-settings",
-                                "host-favorites", "host-recent", "quick-host-local:connect", "quick-host-preview-local:connect",
+                                "host-favorites", "host-recent", "quick-agent", "quick-host-local:connect", "quick-host-preview-local:connect",
                                 "library-host-dev:connect", "library-host-preview-0:connect", "hosts-collection-scroll",
                                 "bottom-navigation-dock",
                                 "hosts-view-mode", "hosts-create-fab", "window-minimize", "top-add-host", "status-footer-context", "topbar-window-drag",
@@ -1538,6 +1615,246 @@ models = [{id = "gpt-5.4"}]
             })
             .detach();
         });
+}
+
+async fn verify_agent_folding(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+    leave_open: bool,
+) {
+    for (id, open) in [
+        ("session-agent-thinking-header", true),
+        ("session-agent-thinking-header", false),
+        ("agent-fold", true),
+        ("agent-fold", false),
+    ] {
+        handle.update(cx, |_, window, cx| {
+            assert!(window.find(("session-agent-thinking-header", 1usize)).visible());
+            for i in [2usize, 3] {
+                assert!(window.try_find(("session-agent-thinking-header", i)).is_none());
+            }
+            if open {
+                assert!(window.try_find("session-agent-tool-call-1").is_none());
+                assert!(window.try_find("session-agent-tool-call-2").is_none());
+            }
+            window.click((id, if id == "agent-fold" { 4usize } else { 1usize }), cx);
+        }).unwrap();
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, _| {
+            if id == "agent-fold" {
+                for call in ["session-agent-tool-call-1", "session-agent-tool-call-2"] {
+                    assert_eq!(window.try_find(call).is_some_and(|el| el.visible()), open);
+                }
+            } else {
+                assert_eq!(window.try_find(("thinking-content", 1usize)).is_some_and(|el| el.visible()), open);
+            }
+        }).unwrap();
+        if leave_open && id == "agent-fold" { break; }
+    }
+}
+
+// The SSH panel and the standalone page use the same list and filter.
+async fn verify_agent_history_search(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+) {
+    handle
+        .update(cx, |_, window, cx| {
+            assert!(window.find(("agent-chat", 1usize)).visible());
+            window.click("session-agent-filter", cx);
+        })
+        .unwrap();
+    settle_dock(handle, cx).await;
+    handle
+        .update(cx, |_, window, cx| window.input("502", cx))
+        .unwrap();
+    settle_dock(handle, cx).await;
+    handle
+        .update(cx, |_, window, cx| {
+            assert!(window.find(("agent-chat", 0usize)).visible());
+            assert!(window.try_find(("agent-chat", 1usize)).is_none());
+            window.click("session-agent-filter", cx);
+        })
+        .unwrap();
+    settle_dock(handle, cx).await;
+    handle
+        .update(cx, |_, window, _| {
+            assert!(window.find(("agent-chat", 1usize)).visible());
+        })
+        .unwrap();
+    for expanded in [false, true] {
+        handle.update(cx, |_, window, cx| window.click(("agent-heading", 0usize), cx)).unwrap();
+        settle_dock(handle, cx).await;
+        handle.update(cx, |_, window, _| {
+            assert_eq!(window.find(("agent-heading", 0usize)).expanded(), Some(expanded));
+            assert_eq!(window.try_find(("agent-chat", 0usize)).is_some(), expanded);
+        }).unwrap();
+    }
+    handle.update(cx, |_, window, cx| window.hover(("agent-chat", 1usize), cx)).unwrap();
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, cx| window.click(("agent-options", 1usize), cx)).unwrap();
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, cx| {
+        assert!(window.find("popup-menu").visible());
+        window.press("escape", cx);
+    }).unwrap();
+    settle_dock(handle, cx).await;
+    handle.update(cx, |_, window, cx| {
+        assert!(window.try_find("popup-menu").is_none());
+        window.hover("session-agent-filter", cx);
+    }).unwrap();
+}
+
+#[cfg(debug_assertions)]
+async fn verify_agent_attachment_drop(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+    fixture: &std::path::Path,
+    output: &std::path::Path,
+) {
+    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
+    for (index, (target, name)) in [
+        ("agent-suggestions", "deploy.log"),
+        ("session-agent-prompt-input-menu", "nginx.cfg"),
+    ].into_iter().enumerate() {
+        let path = fixture.join(name);
+        std::fs::write(&path, "preview only").unwrap();
+        let position = handle.update(cx, |_, window, cx| {
+            assert!(window.find("agent-attach-file").visible());
+            for removed in ["agent-hosts", "agent-mention", "agent-add-context", "agent-terminal-settings"] {
+                assert!(window.try_find(removed).is_none());
+            }
+            let position = window.find(target).bounds().center();
+            let paths = ExternalPaths([path].into_iter().collect());
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered {position, paths}),cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Pending {position}),cx);
+            position
+        }).unwrap();
+        settle_dock(handle,cx).await;
+        handle.update(cx, |_,window,cx| {
+            if index == 0 {
+                window.render_to_image().unwrap().save(output.with_extension("drag.png")).unwrap();
+            }
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit {position}),cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Ended),cx);
+        }).unwrap();
+        settle_dock(handle,cx).await;
+        handle.update(cx, |_,window,_| {
+            assert!(window.find(("agent-attachment",index)).visible());
+            assert!(window.try_find(("agent-attachment",index+1)).is_none());
+        }).unwrap();
+    }
+}
+
+#[cfg(debug_assertions)]
+async fn verify_agent_workspace(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+    scenario: &str,
+) {
+    handle
+        .update(cx, |_, window, _| {
+            let page = window.find("agent-workspace");
+            assert!(page.visible());
+            assert!(page.bounds().left() > px(0.) && page.bounds().right() < window.viewport_size().width);
+        })
+        .unwrap();
+    match scenario {
+        "agent-mentions" => {
+            for (query, key, expected) in [
+                ("Web", "tab", "生产环境 · Web"),
+                ("数据库", "enter", "数据库主节点"),
+            ] {
+                handle
+                    .update(cx, |_, window, cx| {
+                        window.click("session-agent-prompt-input-menu", cx);
+                        window.input("@", cx);
+                    })
+                    .unwrap();
+                settle_dock(handle, cx).await;
+                handle
+                    .update(cx, |_, window, cx| {
+                        assert!(window.find("agent-at-mention-popup").visible());
+                        window.input(query, cx);
+                    })
+                    .unwrap();
+                settle_dock(handle, cx).await;
+                handle
+                    .update(cx, |_, window, cx| window.press(key, cx))
+                    .unwrap();
+                settle_dock(handle, cx).await;
+                handle
+                    .update(cx, |_, window, _| {
+                        assert!(window.try_find("agent-at-mention-popup").is_none());
+                        let badge = gpui_kit::SharedString::from(format!(
+                            "session-agent-target-badge-{expected}"
+                        ));
+                        assert!(window.find(badge).visible());
+                    })
+                    .unwrap();
+            }
+            for name in ["数据库主节点", "生产环境 · Web"] {
+                handle.update(cx, |_, window, cx| window.click(("agent-target-choice", 1usize), cx)).unwrap();
+                settle_dock(handle, cx).await;
+                handle.update(cx, |_, window, _| {
+                    let id = gpui_kit::SharedString::from(format!("agent-default-{name}"));
+                    assert!(window.find(id).visible());
+                }).unwrap();
+            }
+        }
+        "agent-review" => {
+            handle.update(cx, |_, window, cx| window.click(("agent-show-change", 6usize), cx)).unwrap();
+            settle_dock(handle, cx).await;
+            handle.update(cx, |_, window, _| assert!(window.find("agent-review").visible())).unwrap();
+            for (button, reviewing) in [
+                ("agent-review-close", false),
+                ("agent-review-open", true),
+            ] {
+                handle
+                    .update(cx, |_, window, cx| window.click(button, cx))
+                    .unwrap();
+                settle_dock(handle, cx).await;
+                handle
+                    .update(cx, |_, window, _| {
+                        assert_eq!(
+                            window
+                                .try_find("agent-review")
+                                .is_some_and(|el| el.visible()),
+                            reviewing
+                        );
+                        if reviewing {
+                            assert!(window.try_find("agent-history").is_none());
+                        }
+                    })
+                    .unwrap();
+            }
+        }
+        "agent-workspace" => {
+            let selected = handle.update(cx, |_, window, _| {
+                assert!(window.try_find("agent-hosts").is_none());
+                assert!(window.try_find(("agent-chat", 4usize)).is_none());
+                (0usize..4).find(|&row| window.find(("agent-chat",row)).selected() == Some(true)).unwrap()
+            }).unwrap();
+            for row in [(selected + 1) % 4, selected] {
+                handle.update(cx, |_, window, cx| window.click(("agent-chat", row), cx)).unwrap();
+                settle_dock(handle, cx).await;
+                handle.update(cx, |_, window, _| {
+                    assert!(window.find("agent-history").visible());
+                    assert_eq!(window.find(("agent-chat", row)).selected(), Some(true));
+                    assert_eq!(window.try_find("agent-review-open").is_some_and(|el|el.visible()),row == selected);
+                }).unwrap();
+            }
+        }
+        _ => {}
+    }
+    handle.update(cx, |_, window, cx| {
+        if window.try_find("session-agent-title").is_some() {
+            window.hover("session-agent-title", cx);
+        } else {
+            window.hover("agent-review", cx);
+        }
+    }).unwrap();
+    settle_dock(handle, cx).await;
 }
 
 async fn settle_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::AsyncApp) {

@@ -150,7 +150,12 @@ impl ShellMetrics {
         }
     }
 
+    pub fn agent_shortcut_width(width: f32) -> f32 {
+        if width >= 560. { 96. } else { 40. }
+    }
+
     pub fn local_terminal_width(width: f32) -> f32 {
+        let width = width - Self::agent_shortcut_width(width) - Self::SEARCH_GAP;
         if width < 160.0 {
             0.0
         } else if width < 380.0 {

@@ -10,25 +10,33 @@ use crate::ui::i18n;
 use gpui_kit::component::ElementExt as _;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::{AnimationExt as _, Role};
+use gpui_kit::{AnimationExt as _, Role, TestSupportExt as _};
 
 #[derive(Default)]
 struct TurnProjection {
     first: bool,
     hidden: bool,
-    count: usize,
-    ms: u64,
-    fold: Option<bool>,
+    commands: usize,
+    actions: usize,
+    running: bool,
+    failed: usize,
+    open: bool,
+    thinking_end: Option<usize>,
     details: Option<String>,
     unverified: bool,
 }
+fn grouped_tool(tool: &SessionAgentToolCall) -> bool {
+    tool.status != SessionAgentToolStatus::WaitingForConfirmation
+        && !(tool.name == "update_plan" && tool.status == SessionAgentToolStatus::Completed)
+}
+
 impl TurnProjection {
-    fn new(state: &SessionAgentState, i: usize, search: bool) -> Self {
+    fn new(state: &SessionAgentState, i: usize) -> Self {
         let mut p = Self::default();
         let Some(m) = state.messages.get(i) else {
             return p;
         };
-        if m.role == SessionAgentMessageRole::User || m.trace.notice || m.trace.turn.is_empty() {
+        if m.role == SessionAgentMessageRole::User || m.trace.notice {
             return p;
         }
         let model = m.trace.meta.model.as_ref();
@@ -38,24 +46,61 @@ impl TurnProjection {
                 && row.role != SessionAgentMessageRole::User
                 && row.trace.meta.model.as_ref() == model
         };
-        let begin = state.messages[..i]
-            .iter()
-            .rev()
-            .take_while(|r| same(r))
-            .count();
-        p.first = begin == 0;
         let key = &m.trace.turn;
-        p.fold = state.folds.get(key).copied();
-        let rows = &state.messages[i - begin..];
-        let mut position = 0;
-        let mut latest_plan = None;
+        p.first = i == 0 || !same(&state.messages[i - 1]);
+        p.open = state.folds.get(key).copied().unwrap_or(false);
+        let folded =
+            |row: &SessionAgentMessage| !p.open && row.tool_call.as_ref().is_some_and(grouped_tool);
+        let rows = || state.messages[i..].iter().take_while(|r| same(r));
+        if let Some(tool) = &m.tool_call {
+            p.hidden = folded(m)
+                || (tool.name == "update_plan"
+                    && tool.status == SessionAgentToolStatus::Completed
+                    && rows().skip(1).any(|row| {
+                        row.tool_call.as_ref().is_some_and(|next| {
+                            next.name == "update_plan"
+                                && next.status == SessionAgentToolStatus::Completed
+                        })
+                    }));
+        } else if m.thinking.is_some() {
+            // Keep the transcript and streaming item indices intact. A collapsed
+            // command between two fragments doesn't break the visible paragraph.
+            let transparent = |row: &SessionAgentMessage| {
+                folded(row)
+                    || (row.role == SessionAgentMessageRole::Assistant && row.content.is_empty())
+            };
+            p.hidden = state.messages[..i]
+                .iter()
+                .rev()
+                .take_while(|r| same(r))
+                .find(|r| !transparent(r))
+                .is_some_and(|r| r.thinking.is_some());
+            if !p.hidden {
+                p.thinking_end = rows()
+                    .enumerate()
+                    .take_while(|(_, row)| row.thinking.is_some() || transparent(row))
+                    .filter(|(_, row)| row.thinking.is_some())
+                    .map(|(offset, _)| i + offset)
+                    .last()
+                    .filter(|end| *end > i);
+            }
+        }
+        // Place the disclosure immediately before the first grouped tool.
+        let summary = m.tool_call.as_ref().is_some_and(grouped_tool)
+            && !state.messages[..i]
+                .iter()
+                .rev()
+                .take_while(|r| same(r))
+                .any(|r| r.tool_call.as_ref().is_some_and(grouped_tool));
+        if !p.first && !summary {
+            return p;
+        }
         let mut seen = std::collections::HashSet::new();
         let mut tokens = [0u64; 3];
         let mut elapsed = 0;
-        let mut plan = false;
-        for (j, row) in rows.iter().take_while(|r| same(r)).enumerate() {
+        for row in rows() {
             let t = &row.trace;
-            if seen.insert(&t.meta.completion) {
+            if p.first && state.details.contains(key) && seen.insert(&t.meta.completion) {
                 elapsed += t.meta.response_ms;
                 if let Some(usage) = state.usage.get(&t.meta.completion) {
                     tokens[0] += usage.input_tokens;
@@ -64,45 +109,23 @@ impl TurnProjection {
                 }
             }
             if let Some(tool) = &row.tool_call {
-                if tool.name == "update_plan" && tool.status == SessionAgentToolStatus::Completed {
-                    if latest_plan.is_some() {
-                        p.count -= 1;
+                if summary && grouped_tool(tool) {
+                    use SessionAgentToolStatus::*;
+                    if tool.name == "run_shell" && !matches!(tool.status, Rejected | Cancelled) {
+                        p.commands += 1;
+                    } else {
+                        p.actions += 1;
                     }
-                    latest_plan = Some(j);
-                    if j == begin {
-                        plan = true;
-                    }
-                }
-                p.count += 1;
-                if j == begin {
-                    position = p.count
+                    p.running |=
+                        tool.name == "run_shell" && matches!(tool.status, Pending | InProgress);
+                    p.failed += usize::from(matches!(tool.status, Failed | TimedOut));
                 }
                 if let Some(exec) = &t.meta.tool {
-                    p.ms += exec.duration_ms;
                     p.unverified |= exec.mutation
                         && !exec.verified_file
                         && tool.status == SessionAgentToolStatus::Completed;
-                } else if let Some(miaominal_agent::transcript::ToolDisplay::Shell {
-                    duration_ms,
-                    ..
-                }) = t.display.as_deref()
-                {
-                    p.ms += duration_ms;
                 }
             }
-        }
-        if !search
-            && let Some(tool) = &m.tool_call
-            && tool.status == SessionAgentToolStatus::Completed
-        {
-            p.hidden = if plan {
-                latest_plan != Some(begin)
-            } else {
-                p.fold.map_or(
-                    p.count > 4 && position > 1 && position + 2 < p.count,
-                    |open| !open,
-                )
-            };
         }
         if p.first && state.details.contains(key) {
             let detail = model
@@ -142,7 +165,7 @@ impl TurnProjection {
         agent: Entity<AgentController>,
         index: usize,
     ) -> Option<AnyElement> {
-        if !self.first {
+        if !self.first && self.commands + self.actions == 0 {
             return None;
         }
         let r = miaominal_settings::current_theme().material.roles;
@@ -161,69 +184,100 @@ impl TurnProjection {
         let key = m.trace.turn.clone();
         let key2 = key.clone();
         let ctrl = agent.clone();
-        let open = self.fold.unwrap_or(self.count <= 4);
-        let mut stats =
-            i18n::string_args("agent.flow.steps", &[("count", &self.count.to_string())]);
-        if self.fold.is_none() && self.count > 4 {
-            stats.push_str(&format!(" · {}", i18n::string("agent.flow.more")))
-        } else if self.ms > 0 {
-            stats.push_str(&format!(" · {}", format_duration_ms(self.ms as u128)))
+        let open = self.open;
+        let mut stats = Vec::new();
+        if self.commands > 0 {
+            let key = match (self.running, self.commands) {
+                (true, 1) => "agent.flow.running_command",
+                (true, _) => "agent.flow.running_commands",
+                (false, 1) => "agent.flow.ran_command",
+                (false, _) => "agent.flow.ran_commands",
+            };
+            stats.push(i18n::string_args(
+                key,
+                &[("count", &self.commands.to_string())],
+            ));
+        }
+        if self.actions > 0 {
+            stats.push(i18n::string_args(
+                "agent.flow.steps",
+                &[("count", &self.actions.to_string())],
+            ));
+        }
+        if self.failed > 0 {
+            stats.push(i18n::string_args(
+                "agent.flow.failed_count",
+                &[("count", &self.failed.to_string())],
+            ));
         }
         Some(
             v_flex()
                 .w_full()
                 .px_1()
-                .pt_2()
                 .pb_1()
                 .gap_1()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap_2()
-                        .text_color(rgb(r.on_surface_variant))
-                        .text_size(miaominal_settings::scaled_font_size(11.))
-                        .child(
-                            div()
-                                .id(("agent-model", index))
-                                .min_w_0()
-                                .text_ellipsis()
-                                .text_size(miaominal_settings::scaled_font_size(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(r.on_surface))
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| {
-                                    ctrl.update(cx, |c, cx| {
-                                        c.toggle_trace(key.clone(), true, false, cx)
-                                    })
-                                })
-                                .child(name),
-                        )
-                        .child(time.get(11..16).unwrap_or("").to_string())
-                        .child(div().flex_1())
-                        .when(self.count > 0, |el| {
-                            el.child(
-                                h_flex()
-                                    .id(("agent-fold", index))
-                                    .gap_1()
+                .when(self.first && !m.trace.turn.is_empty(), |el| {
+                    el.pt_2().child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_2()
+                            .text_color(rgb(r.on_surface_variant))
+                            .text_size(miaominal_settings::scaled_font_size(11.))
+                            .child(
+                                Icon::new(AppIcon::Sparkles)
+                                    .size(px(15.))
+                                    .text_color(rgb(r.primary)),
+                            )
+                            .child(
+                                div()
+                                    .id(("agent-model", index))
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    .text_size(miaominal_settings::scaled_font_size(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(r.on_surface))
                                     .cursor_pointer()
                                     .on_click(move |_, _, cx| {
-                                        agent.update(cx, |c, cx| {
-                                            c.toggle_trace(key2.clone(), false, !open, cx)
+                                        ctrl.update(cx, |c, cx| {
+                                            c.toggle_trace(key.clone(), true, false, cx)
                                         })
                                     })
-                                    .child(stats)
-                                    .child(
-                                        Icon::from(if open {
-                                            AppIcon::ChevronDown
-                                        } else {
-                                            AppIcon::Next
-                                        })
-                                        .size(px(13.)),
-                                    ),
+                                    .child(name),
                             )
-                        }),
-                )
+                            .child(time.get(11..16).unwrap_or("").to_string()),
+                    )
+                })
+                .when(!stats.is_empty(), |el| {
+                    el.child(
+                        h_flex()
+                            .id(("agent-fold", index))
+                            .aria_expanded(open)
+                            .test_support()
+                            .items_center()
+                            .gap_1()
+                            .py_1()
+                            .cursor_pointer()
+                            .text_size(miaominal_settings::scaled_font_size(12.))
+                            .text_color(rgb(r.on_surface_variant))
+                            .hover(|s| s.text_color(rgb(r.on_surface)))
+                            .on_click(move |_, _, cx| {
+                                agent.update(cx, |c, cx| {
+                                    c.toggle_trace(key2.clone(), false, !open, cx)
+                                })
+                            })
+                            .child(crate::ui::assets::terminal_icon().size(px(14.)))
+                            .child(div().min_w_0().text_ellipsis().child(stats.join(" · ")))
+                            .child(
+                                Icon::from(if open {
+                                    AppIcon::ChevronDown
+                                } else {
+                                    AppIcon::Next
+                                })
+                                .size(px(13.)),
+                            ),
+                    )
+                })
                 .when_some(self.details.clone(), |el, details| {
                     el.child(
                         div()
@@ -234,7 +288,7 @@ impl TurnProjection {
                             .child(details),
                     )
                 })
-                .when(self.unverified, |el| {
+                .when(self.first && self.unverified, |el| {
                     el.child(
                         div()
                             .text_color(rgb(r.tertiary))
@@ -343,7 +397,17 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
 ) -> gpui_kit::AnyElement {
     if agent.session_agent().messages.is_empty() && !agent.session_agent().is_busy() {
         let r = miaominal_settings::current_theme().material.roles;
-        let mut shortcuts = v_flex().size_full().justify_center().gap_2().p_3();
+        let mut shortcuts = v_flex()
+            .id("agent-suggestions")
+            .test_support()
+            .w_full()
+            .max_w(px(334.))
+            .mx_auto()
+            .gap_1()
+            .p_3()
+            .child(h_flex().w_full().justify_center().pb_2().child(
+                crate::ui::components::empty_state::empty_state_emblem(AppIcon::Sparkles, 312.),
+            ));
         for (i, key) in [
             "agent.flow.diagnose",
             "agent.flow.services",
@@ -355,15 +419,35 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
             let prompt = i18n::string(key);
             let ctrl = entity.clone();
             shortcuts = shortcuts.child(
-                div()
+                h_flex()
                     .id(("agent-quick", i))
-                    .rounded(px(12.))
-                    .bg(rgb(r.surface_container_high))
-                    .hover(|s| s.bg(rgb(r.surface_container_highest)))
+                    .test_support()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(11.))
+                    .hover(|s| s.bg(rgb(r.surface_container_high)))
                     .px_3()
                     .py_2()
                     .cursor_pointer()
-                    .child(prompt.clone())
+                    .text_color(rgb(r.on_surface_variant))
+                    .child(
+                        match i {
+                            0 => Icon::new(AppIcon::Search),
+                            1 => Icon::new(gpui_kit::assets::IconName::Activity),
+                            _ => Icon::new(AppIcon::Notebook),
+                        }
+                        .size(px(16.)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .text_color(rgb(r.on_surface))
+                            .child(prompt.clone()),
+                    )
+                    .child(Icon::new(AppIcon::CornerLeftUp).size(px(14.)))
                     .on_click(move |_, window, cx| {
                         ctrl.update(cx, |c, cx| {
                             let input = c.prompt_input();
@@ -378,7 +462,11 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                     }),
             );
         }
-        return shortcuts.into_any_element();
+        return div()
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(v_flex().min_h_full().justify_center().child(shortcuts))
+            .into_any_element();
     }
 
     let conversation = match agent.panel_conversation_view() {
@@ -469,20 +557,57 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                     SessionAgentMessageRole::Thinking => expanded,
                     _ => true,
                 };
-            let markdown_state = if needs_markdown {
+            let mut markdown_state = if needs_markdown {
                 message_view.update(cx, |view, cx| view.set_selectable(selectable, cx));
                 message_view.read(cx).markdown_state()
             } else {
                 None
             };
 
-            let (message, estimated_tokens, elapsed_thinking_ms) =
+            let (mut message, mut estimated_tokens, mut elapsed_thinking_ms) =
                 message_view.update(cx, |view, _cx| {
                     let mut message = view.render_snapshot(search_active);
                     message.motion.enter_key = view.active_enter_motion_key();
                     (message, view.estimated_tokens(), view.elapsed_thinking_ms())
                 });
-            let projection = TurnProjection::new(&agent.session_agent(), index, search_active);
+            let projection = TurnProjection::new(&agent.session_agent(), index);
+            let header = projection.header(&message, entity.clone(), index);
+            if projection.hidden {
+                return header.unwrap_or_else(|| div().into_any_element());
+            }
+            let mut content_empty = content_empty;
+            if let Some(end) = projection.thinking_end {
+                let state = agent.session_agent();
+                let rows = &state.messages[index..=end];
+                let mut elapsed = 0;
+                let mut active = false;
+                let mut parts = Vec::new();
+                estimated_tokens = 0;
+                for (offset, row) in rows.iter().enumerate() {
+                    let Some(thinking) = &row.thinking else {
+                        continue;
+                    };
+                    active |= thinking.elapsed_ms.is_none();
+                    elapsed += thinking
+                        .elapsed_ms
+                        .unwrap_or_else(|| thinking.started_at.elapsed().as_millis());
+                    if let Some(view) = conversation.read(cx).message(index + offset) {
+                        estimated_tokens += view.read(cx).estimated_tokens();
+                    }
+                    if !row.content.trim().is_empty() {
+                        content_empty = false;
+                        if expanded {
+                            parts.push(row.content.as_str());
+                        }
+                    }
+                }
+                if let Some(thinking) = &mut message.thinking {
+                    thinking.elapsed_ms = (!active).then_some(elapsed);
+                }
+                elapsed_thinking_ms = Some(elapsed);
+                markdown_state = None;
+                message.content = parts.join("\n\n");
+            }
             let rendered = render_session_agent_message(
                 agent,
                 message_column_width,
@@ -500,7 +625,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 &search_match_set,
                 current_match_block,
             );
-            let header = projection.header(&message, entity.clone(), index);
             let can_branch = !agent.session_agent().is_busy()
                 && message.trace.committed
                 && !message.trace.notice;
@@ -511,7 +635,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                             && !agent.session_agent().messages.get(index + 1).is_some_and(
                                 |next| next.trace.turn == message.trace.turn && !next.trace.notice,
                             )));
-            let hidden = projection.hidden;
             let results = agent
                 .session_agent()
                 .results
@@ -521,12 +644,13 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
             let result_ctrl = entity.clone();
             v_flex()
                 .id(("session-agent-message-row", message_view.entity_id()))
+                .group("agent-message")
                 .role(Role::Group)
                 .w_full()
-                .when(!hidden, |el| el.pb_1())
+                .pb_1()
                 .track_focus(&row_focus_handle)
                 .when_some(header, |el, h| el.child(h))
-                .when(!hidden, |el| el.child(rendered))
+                .child(rendered)
                 .when(message.role == SessionAgentMessageRole::Error, |el| {
                     let ctrl = entity.clone();
                     let choose = entity.clone();
@@ -565,51 +689,47 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                 })
                 .when(show_actions, |el| {
                     let r = miaominal_settings::current_theme().material.roles;
-                    let mut actions = h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .gap_2()
-                        .px_1()
-                        .pb_1()
-                        .text_color(rgb(r.on_surface_variant))
-                        .text_size(miaominal_settings::scaled_font_size(11.));
                     let user = message.role == SessionAgentMessageRole::User;
-                    if user {
-                        actions = actions.justify_end();
-                    }
-                    let available = if user {
-                        vec![(0, "agent.flow.edit")]
+                    let mut actions = h_flex()
+                        .id(("agent-answer-actions", index))
+                        .w_full()
+                        .invisible()
+                        .group_hover("agent-message", |s| s.visible())
+                        .when(user, |el| el.justify_end())
+                        .gap_1()
+                        .px_1();
+                    let available: &[_] = if user {
+                        &[(0, "agent.flow.edit", AppIcon::Edit)]
                     } else {
-                        vec![
-                            (4, "workspace.menu.copy"),
-                            (1, "agent.flow.retry"),
-                            (2, "agent.flow.continue"),
-                            (3, "agent.flow.branch"),
+                        &[
+                            (4, "workspace.menu.copy", AppIcon::Copy),
+                            (1, "agent.flow.retry", AppIcon::Rotate),
+                            (2, "agent.flow.continue", AppIcon::Forward),
+                            (3, "agent.flow.branch", AppIcon::CornerLeftUp),
                         ]
                     };
-                    for (i, key) in available {
+                    for &(i, key, icon) in available {
                         let owner = entity.clone();
                         let view = message_view.clone();
-                        actions = actions.child(
-                            div()
-                                .id(("agent-answer-action", i))
-                                .cursor_pointer()
-                                .px_1()
-                                .py_1()
-                                .rounded(px(6.))
-                                .hover(|s| s.bg(rgb(r.surface_container_high)))
-                                .child(i18n::string(key))
-                                .on_click(move |_, window, cx| {
-                                    if i == 4 {
-                                        let body = view.read(cx).content().to_string();
-                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                            body,
-                                        ));
-                                    } else {
-                                        owner.update(cx, |c, cx| c.branch_at(index, i, window, cx));
-                                    }
-                                }),
-                        );
+                        actions = actions.child(icon_button_with_tooltip(
+                            icon,
+                            i18n::string(key),
+                            24.,
+                            7.,
+                            Some(r.surface_container_high),
+                            Some(r.on_surface_variant),
+                            None,
+                            move |window, cx| {
+                                if i == 4 {
+                                    let body = view.read(cx).content().to_string();
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        body,
+                                    ));
+                                } else {
+                                    owner.update(cx, |c, cx| c.branch_at(index, i, window, cx));
+                                }
+                            },
+                        ));
                     }
                     el.child(actions)
                 })
@@ -857,7 +977,7 @@ fn reveal_search_match(
     block_idx: usize,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let should_scroll = agent.session_agent().search_scroll_target == Some((index, block_idx))
-        && agent.panel_open()
+        && (agent.workspace.active || agent.panel_open())
         && agent.session_agent().panel_view == ChatPanelView::Conversation
         && agent.text_drag_conversation().is_none();
 
@@ -1018,6 +1138,94 @@ pub(in crate::ui::features::agent) fn render_session_agent_message(
         return div().into_any_element();
     }
     if message.role == SessionAgentMessageRole::ToolCall {
+        if agent.workspace.active && agent.session_agent().review == Some(index) {
+            return Button::new(("agent-inline-review", index))
+                .ghost()
+                .small()
+                .icon(AppIcon::File)
+                .label(i18n::string("agent.workspace.reviewing"))
+                .on_click(move |_, _, cx| entity.update(cx, |c, cx| c.set_review(None, cx)))
+                .into_any_element();
+        }
+        if agent.workspace.active
+            && super::workspace::reviewable(message)
+            && let Some(tool) = message
+                .tool_call
+                .as_ref()
+                .filter(|tool| tool.status == SessionAgentToolStatus::WaitingForConfirmation)
+        {
+            let diff = message_view.read(cx).patch_diff();
+            let files = diff
+                .as_ref()
+                .map(|(state, _)| state.read(cx).files())
+                .unwrap_or_default();
+            let title = match files {
+                [] => tool.summary.clone(),
+                [file] => file
+                    .path()
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => i18n::string_args(
+                    "agent.workspace.file_count",
+                    &[("count", &files.len().to_string())],
+                ),
+            };
+            let wide = message_column_width >= 385.;
+            return h_flex()
+                .id(("agent-review-summary", index))
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(12.))
+                .bg(rgb(roles.surface_container_high))
+                .text_size(miaominal_settings::scaled_font_size(12.))
+                .child(
+                    Icon::new(AppIcon::File)
+                        .size(px(15.))
+                        .text_color(rgb(roles.on_surface_variant)),
+                )
+                .child(div().min_w_0().text_ellipsis().child(title))
+                .when(!files.is_empty() && message_column_width > 300., |el| {
+                    let added: usize = files.iter().map(|f| f.additions()).sum();
+                    let removed: usize = files.iter().map(|f| f.deletions()).sum();
+                    el.child(
+                        div()
+                            .text_color(rgb(material.extended.success.color))
+                            .child(format!("+{added}")),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(roles.error))
+                            .child(format!("−{removed}")),
+                    )
+                })
+                .child(div().flex_1())
+                .when(wide, |el| {
+                    el.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(material.extended.warning.color))
+                            .child(i18n::string("workspace.panel.agent.history.needs_approval")),
+                    )
+                })
+                .child(
+                    Button::new(("agent-show-change", index))
+                        .small()
+                        .ghost()
+                        .label(i18n::string("agent.workspace.review"))
+                        .icon(AppIcon::PanelRight)
+                        .on_click(move |_, _, cx| {
+                            entity.update(cx, |c, cx| c.set_review(Some(index), cx))
+                        }),
+                )
+                .into_any_element();
+        }
         return render_session_agent_tool_call(
             agent,
             message_column_width,
@@ -1377,10 +1585,11 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
             .child(
                 v_flex()
                     .gap(gpui_kit::rems(0.25 * frame.visibility))
-                    .pl_3()
+                    .pl_1()
                     .child(
                         h_flex()
                             .id(("session-agent-thinking-header", index))
+                            .test_support()
                             .gap_2()
                             .items_center()
                             .cursor_pointer()
@@ -1416,8 +1625,18 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(i18n::string("workspace.panel.agent.thinking_title")),
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(miaominal_settings::scaled_font_size(12.))
+                                    .child(if is_active_thinking {
+                                        i18n::string("workspace.panel.agent.thinking_title")
+                                    } else if elapsed_ms >= 1000 {
+                                        i18n::string_args(
+                                            "agent.workspace.thought_time",
+                                            &[("seconds", &(elapsed_ms / 1000).to_string())],
+                                        )
+                                    } else {
+                                        i18n::string("agent.flow.thought")
+                                    }),
                             )
                             .when(is_active_thinking, |this| {
                                 this.child(format_duration_ms(elapsed_ms))
@@ -1437,7 +1656,12 @@ pub(in crate::ui::features::agent) fn render_session_agent_thinking(
                             window,
                             cx,
                         );
-                        this.child(reveal_message_body(frame, expanded, body))
+                        this.child(
+                            div()
+                                .id(("thinking-content", index))
+                                .test_support()
+                                .child(reveal_message_body(frame, expanded, body)),
+                        )
                     }),
             ),
         message.motion.enter_key,
@@ -1515,6 +1739,44 @@ fn tool_heading(
     } else {
         String::new()
     };
+    if !expanded
+        && tool.name == "run_shell"
+        && let Some((command, _)) = tool_call_summary_line(tool)
+    {
+        let failed = matches!(
+            tool.status,
+            SessionAgentToolStatus::Failed | SessionAgentToolStatus::TimedOut
+        );
+        let ink = if failed { color } else { muted };
+        let label = match tool.status {
+            SessionAgentToolStatus::Completed => i18n::string("agent.flow.ran"),
+            SessionAgentToolStatus::Failed => i18n::string("agent.flow.command_failed"),
+            _ => pending_result_text(tool),
+        };
+        return h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .pl_2()
+            .items_center()
+            .text_size(miaominal_settings::scaled_font_size(12.))
+            .text_color(rgb(ink))
+            .child(crate::ui::assets::terminal_icon().size(px(14.)))
+            .child(div().min_w_0().flex_1().text_ellipsis().child(format!(
+                "{label}  {}",
+                command.strip_prefix("$ ").unwrap_or(&command)
+            )))
+            .when(!target.is_empty(), |e| {
+                e.child(
+                    div()
+                        .max_w(px(130.))
+                        .text_ellipsis()
+                        .child(format!("@{}", target.trim_start_matches('@'))),
+                )
+            })
+            .child(Icon::from(AppIcon::Next).size(px(12.)))
+            .into_any_element();
+    }
     let mut title = session_agent_tool_title(&tool.name);
     if let Some(ToolDisplay::Plan { items }) = display {
         title = format!(
@@ -1585,11 +1847,24 @@ fn tool_heading(
                         .when(!target.is_empty(), |e| {
                             e.child(
                                 div()
-                                    .max_w(px(94.))
+                                    .id(SharedString::from(format!(
+                                        "agent-tool-target-{}",
+                                        tool.id
+                                    )))
+                                    .max_w(px(220.))
+                                    .tooltip({
+                                        let label = format!("@{}", target.trim_start_matches('@'));
+                                        move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                label.clone(),
+                                            )
+                                            .build(window, cx)
+                                        }
+                                    })
                                     .text_ellipsis()
                                     .text_size(miaominal_settings::scaled_font_size(11.))
                                     .text_color(rgb(muted))
-                                    .child(format!("@{target}")),
+                                    .child(format!("@{}", target.trim_start_matches('@'))),
                             )
                         }),
                 )
@@ -1728,7 +2003,7 @@ fn render_session_agent_text_action_button(
         .into_any_element()
 }
 
-fn render_session_agent_approval_actions(
+pub(super) fn render_session_agent_approval_actions(
     agent: &AgentController,
     tool_id: &str,
     entity: Entity<AgentController>,
@@ -2037,7 +2312,8 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
         tool_call.status,
         SessionAgentToolStatus::WaitingForConfirmation
     );
-    let expanded = tool_call.expanded;
+    let reviewing = agent.workspace.active && agent.session_agent().review == Some(index);
+    let expanded = reviewing || tool_call.expanded;
     let frame = message_view.update(cx, |view, cx| {
         view.disclosure_frame(expanded, window, cx.reduce_motion())
     });
@@ -2080,16 +2356,24 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
     render_session_agent_message_with_enter_motion(
         v_flex()
             .id(tool_call_id)
+            .test_support()
             .w(px(message_column_width))
             .max_w(px(message_column_width))
             .min_w_0()
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded(px(12.))
-            .when(expanded, |el| el.bg(rgb(roles.surface_container_high)))
+            .when(!reviewing && !needs_confirmation, |el| {
+                el.border_l_1()
+                    .border_color(rgb(roles.outline_variant))
+                    .pl_2()
+            })
+            .when(expanded, |el| {
+                el.rounded(px(12.)).bg(rgb(roles.surface_container_high))
+            })
             .child(
                 h_flex()
                     .id(tool_call_header_id)
+                    .test_support()
                     .w_full()
                     .items_center()
                     .gap_1()
@@ -2099,6 +2383,10 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         toggle_controller.update(cx, |controller, cx| {
+                            if reviewing {
+                                controller.set_review(None, cx);
+                                return;
+                            }
                             let snapshot =
                                 controller.toggle_tool_call_expanded(&tool_id, index, cx);
                             if let Some(snapshot) = snapshot {
@@ -2235,7 +2523,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                 }
                 this.child(actions)
             })
-            .when(needs_confirmation && expanded, |this| {
+            .when(needs_confirmation && expanded && !reviewing, |this| {
                 if is_ask_user {
                     this.child(render_session_agent_ask_user_actions(
                         agent,
@@ -2304,7 +2592,7 @@ mod tests {
     use super::*;
     use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{Role, TestAppContext, TestSupportExt as _};
+    use gpui_kit::{Role, TestAppContext};
     use std::{cell::Cell, rc::Rc};
 
     #[test]
@@ -2323,9 +2611,74 @@ mod tests {
             }
         }
         for i in 0..state.messages.len() {
-            assert_eq!(TurnProjection::new(&state, i, false).first, i % 3 != 1);
+            assert_eq!(TurnProjection::new(&state, i).first, i % 3 != 1);
         }
-        assert!(!TurnProjection::new(&state, 3000, false).first);
+        assert!(!TurnProjection::new(&state, 3000).first);
+    }
+
+    #[test]
+    fn grouped_commands_keep_approval_and_questions_visible() {
+        use SessionAgentToolStatus::*;
+        let mut state = SessionAgentState::default();
+        for (i, status) in [
+            Completed,
+            InProgress,
+            Failed,
+            WaitingForConfirmation,
+            WaitingForConfirmation,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut row = SessionAgentMessage::tool_call(SessionAgentToolCall {
+                id: i.to_string(),
+                name: if i == 4 { "ask_user" } else { "run_shell" }.into(),
+                arguments: String::new(),
+                summary: String::new(),
+                status,
+                requires_confirmation: i == 3,
+                confirmation_note: None,
+                expanded: i >= 3,
+            });
+            row.trace.turn = "turn".into();
+            state.messages.push(row);
+        }
+        let summary = TurnProjection::new(&state, 0);
+        assert_eq!((summary.commands, summary.failed), (3, 1));
+        assert!(summary.running);
+        for i in 0..5 {
+            let row = TurnProjection::new(&state, i);
+            assert_eq!(row.hidden, i < 3);
+            assert_eq!(row.commands > 0, i == 0);
+        }
+        state.folds.insert("turn".into(), true);
+        assert!((0..5).all(|i| !TurnProjection::new(&state, i).hidden));
+    }
+
+    #[test]
+    fn reasoning_fragments_merge_until_an_answer_or_new_turn() {
+        let mut state = SessionAgentState::default();
+        for text in ["a", "b", "c"] {
+            let mut row = SessionAgentMessage::thinking_from_history(text);
+            row.trace.turn = "one".into();
+            state.messages.push(row);
+        }
+        let mut answer = SessionAgentMessage::assistant_raw("answer");
+        answer.trace.turn = "one".into();
+        state.messages.push(answer);
+        for turn in ["one", "two"] {
+            let mut row = SessionAgentMessage::thinking_raw("next");
+            row.trace.turn = turn.into();
+            state.messages.push(row);
+        }
+        assert_eq!(TurnProjection::new(&state, 0).thinking_end, Some(2));
+        for i in 1..=2 {
+            assert!(TurnProjection::new(&state, i).hidden);
+        }
+        for i in 3..=5 {
+            assert!(!TurnProjection::new(&state, i).hidden);
+        }
+        assert_eq!(TurnProjection::new(&state, 4).thinking_end, None);
     }
 
     #[test]

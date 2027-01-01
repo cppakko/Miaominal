@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimaryViewKind {
+    Agent(TabId),
     Sidebar(SidebarSection),
     Terminal(TabId),
     Sftp(TabId),
@@ -26,6 +27,7 @@ pub(crate) struct PrimaryViewTransition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TopbarTabVisualKind {
+    Agent,
     Hosts,
     Session,
     Sftp,

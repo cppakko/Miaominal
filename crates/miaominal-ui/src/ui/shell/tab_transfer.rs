@@ -1670,7 +1670,7 @@ impl WorkspaceTransferHost for AppView {
                 self.controllers.session.read(cx).retire_tab_resources(id);
             }
             TabKindTag::Sftp => self.controllers.sftp.read(cx).retire_tab_resources(id),
-            TabKindTag::Hosts => {}
+            TabKindTag::Hosts | TabKindTag::Agent => {}
         }
     }
     fn transfer_prepare_workspace_for_window(

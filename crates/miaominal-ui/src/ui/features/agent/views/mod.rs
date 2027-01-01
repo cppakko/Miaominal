@@ -8,3 +8,4 @@ pub(super) mod session_agent_tool_parse;
 pub(super) mod session_agent_tool_ui;
 pub(super) mod session_agent_tools;
 pub(super) mod session_agent_utils;
+mod workspace;

@@ -3842,9 +3842,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn host_empty_page_centers_only_icon_and_copy_without_catalog_controls(
-        cx: &mut TestAppContext,
-    ) {
+    fn host_empty_page_centers_below_shortcuts_without_catalog_controls(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let catalog = Rc::new(CatalogFixture::default());
         let (handle, view) = crate::ui::windowing::open_test_window(
@@ -3874,7 +3872,11 @@ mod tests {
                 assert!(f32::from(content.center().y - region.center().y).abs() <= 1.0);
                 assert!(content.top() >= region.top());
                 assert!(content.bottom() <= region.bottom());
-                assert_eq!(region.size, window.viewport_size());
+                // The Agent shortcut remains available even without a local profile.
+                assert!(window.find("quick-agent").visible());
+                assert!(window.find("quick-agent").bounds().bottom() <= region.top());
+                assert_eq!(region.size.width, window.viewport_size().width);
+                assert_eq!(region.bottom(), window.viewport_size().height);
                 assert!(window.try_find("host-filter:").is_none());
                 assert!(window.try_find("hosts-view-mode").is_none());
                 assert!(window.try_find("hosts-empty-create").is_none());
@@ -3897,6 +3899,10 @@ mod tests {
             assert!(region.size.height > px(0.0));
             assert!(content.top() >= region.top());
             assert!(window.find("quick-host-local:connect").visible());
+            assert!(
+                window.find("quick-host-local:more").bounds().right()
+                    <= window.find("quick-agent").bounds().left()
+            );
             assert!(window.try_find("host-filter:").is_none());
             assert!(window.try_find("hosts-view-mode").is_none());
             assert!(window.try_find("hosts-empty-create").is_none());
