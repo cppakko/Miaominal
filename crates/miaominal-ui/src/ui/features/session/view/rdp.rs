@@ -198,7 +198,11 @@ pub(in crate::ui::features::session) fn launch_overlay(
                         .child(i18n::string("rdp.reuse_password")),
                 )
                 .when(reuse_available, |checkbox| {
-                    checkbox.tooltip(i18n::string("rdp.password_hint"))
+                    checkbox.tooltip(i18n::string(if draft.embedded {
+                        "rdp.desktop.shortcut_login"
+                    } else {
+                        "rdp.password_hint"
+                    }))
                 })
                 .child(supporting_text(reuse_supporting, roles.on_surface_variant))
                 .on_click(move |reuse, _, cx| {
@@ -265,13 +269,7 @@ pub(in crate::ui::features::session) fn launch_overlay(
                         .w_full()
                         .gap_3()
                         .child(section_label(i18n::string("rdp.credentials_label"), roles))
-                        .when(draft.embedded, |section| {
-                            section.child(supporting_text(
-                                i18n::string("rdp.desktop.shortcut_login"),
-                                roles.on_surface_variant,
-                            ))
-                        })
-                        .when(!draft.embedded, |section| section.child(reuse)),
+                        .child(reuse),
                 )
                 .into_any_element();
             let actions = h_flex()

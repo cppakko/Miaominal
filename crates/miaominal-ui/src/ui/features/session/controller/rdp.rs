@@ -18,6 +18,8 @@ pub(in crate::ui::features::session) struct RdpLaunchDraft {
     pub(in crate::ui::features::session) host: String,
     /// `user@host[:port]` of the SSH connection the tunnel option goes through.
     pub(in crate::ui::features::session) ssh_target: String,
+    #[cfg(feature = "embedded-rdp")]
+    ssh_port: u16,
     pub(in crate::ui::features::session) username: String,
 }
 
@@ -50,12 +52,19 @@ fn ssh_target(profile: &SessionProfile) -> String {
 
 /// Why "reuse SSH password" cannot apply, so the option is never offered and then
 /// silently ignored by the service.
-fn reuse_unavailable_reason(profile: &SessionProfile) -> Option<&'static str> {
+fn reuse_unavailable_reason(profile: &SessionProfile, embedded: bool) -> Option<&'static str> {
     if profile.effective_auth_method() != AuthMethod::Password {
         return Some("rdp.reuse_unavailable_auth");
     }
     if profile.password.is_empty() && !profile.has_stored_password {
         return Some("rdp.reuse_unavailable_no_password");
+    }
+    if embedded {
+        return profile
+            .username
+            .trim()
+            .is_empty()
+            .then_some("errors.profile.validation.username_required");
     }
     match miaominal_services::resolve_rdp_client(&miaominal_settings::current_settings().rdp_client)
     {
@@ -105,9 +114,10 @@ mod tests {
             |_, cx| {
                 cx.new(|cx| {
                     let owner = cx.new(|_| {
-                        SessionController::new_for_test_with_profiles(vec![SessionProfile::blank(
-                            "host", 1,
-                        )])
+                        let mut profile = SessionProfile::blank("host", 1);
+                        profile.username = "demo".into();
+                        profile.has_stored_password = true;
+                        SessionController::new_for_test_with_profiles(vec![profile])
                     });
                     owner.update(cx, |owner, cx| owner.open_rdp_launch("host", cx));
                     let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
@@ -175,6 +185,9 @@ mod tests {
                 assert!(draft.embedded);
                 assert!(!draft.reuse);
                 assert_eq!(draft.mode, RdpConnectionMode::Direct);
+                window.render_frame(cx);
+                window.click("rdp-reuse-password", cx);
+                assert!(owner.read(cx).rdp_launch_draft().unwrap().reuse);
             }
             let old = fixture.read(cx).snapshot.clone();
             owner.update(cx, |owner, cx| owner.open_rdp_launch("host", cx));
@@ -459,6 +472,49 @@ mod tests {
         .unwrap();
     }
 
+    #[cfg(feature = "embedded-rdp")]
+    #[gpui_kit::test]
+    fn embedded_reuse_is_scoped_to_one_launch(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut profile = SessionProfile::blank("ssh", 1);
+        profile.host = "desktop.invalid".into();
+        profile.username = "demo".into();
+        profile.has_stored_password = true;
+        let owner = cx.update(|cx| {
+            cx.new(|_| SessionController::new_for_test_with_profiles(vec![profile.clone()]))
+        });
+        let launches = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let received = launches.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&owner, move |_, event: &AppCommand, _| {
+                if let AppCommand::OpenTab(TabOpenRequest::EmbeddedDesktop { source, reuse }) =
+                    event
+                {
+                    received.borrow_mut().push((source.clone(), reuse.clone()));
+                }
+            })
+        });
+        owner.update(cx, |owner, cx| {
+            for reuse in [true, false] {
+                owner.open_rdp_launch("ssh", cx);
+                owner.select_rdp_client(true, cx);
+                assert!(!owner.rdp_launch_draft().unwrap().reuse);
+                owner.set_rdp_launch(Some(RdpConnectionMode::Direct), reuse.then_some(true), cx);
+                owner.submit_rdp_launch(cx);
+            }
+        });
+        let launches = launches.borrow();
+        assert_eq!(launches.len(), 2);
+        for ((source, reuse), expected) in launches.iter().zip([true, false]) {
+            let target = source.resolve_for_launch(&profile, reuse.as_ref()).unwrap();
+            assert_eq!(target.has_stored_password, expected);
+            assert_eq!(
+                owner.read_with(cx, |owner, _| owner.rdp_profile_requires_unlock(&target)),
+                expected
+            );
+        }
+    }
+
     #[gpui_kit::test]
     fn reuse_is_only_offered_when_it_can_apply(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
@@ -467,6 +523,7 @@ mod tests {
         let no_password = SessionProfile::blank("empty", 2);
         let mut password = SessionProfile::blank("password", 3);
         password.auth_method = Some(AuthMethod::Password);
+        password.username = "demo".into();
         password.password = "secret".into();
         let owner = cx.update(|cx| {
             cx.new(|_| {
@@ -480,7 +537,19 @@ mod tests {
         owner.update(cx, |owner, cx| {
             owner.open_rdp_launch("password", cx);
             #[cfg(feature = "embedded-rdp")]
-            owner.select_rdp_client(false, cx);
+            {
+                owner.select_rdp_client(true, cx);
+                assert!(
+                    owner
+                        .rdp_launch_draft()
+                        .unwrap()
+                        .reuse_unavailable
+                        .is_none()
+                );
+                owner.set_rdp_launch(None, Some(true), cx);
+                assert!(owner.rdp_launch_draft().unwrap().reuse);
+                owner.select_rdp_client(false, cx);
+            }
             let draft = owner.rdp_launch_draft().unwrap();
             assert!(!draft.reuse);
             owner.set_rdp_launch(None, Some(true), cx);
@@ -497,7 +566,16 @@ mod tests {
             ] {
                 owner.open_rdp_launch(id, cx);
                 #[cfg(feature = "embedded-rdp")]
-                owner.select_rdp_client(false, cx);
+                {
+                    owner.select_rdp_client(true, cx);
+                    assert_eq!(
+                        owner.rdp_launch_draft().unwrap().reuse_unavailable,
+                        Some(reason)
+                    );
+                    owner.set_rdp_launch(None, Some(true), cx);
+                    assert!(!owner.rdp_launch_draft().unwrap().reuse);
+                    owner.select_rdp_client(false, cx);
+                }
                 assert_eq!(
                     owner.rdp_launch_draft().unwrap().reuse_unavailable,
                     Some(reason)
@@ -668,11 +746,7 @@ impl SessionController {
                 RdpOpenMode::Default,
                 miaominal_settings::current_settings().embed_rdp,
             );
-        let reuse_unavailable = if embedded {
-            None
-        } else {
-            reuse_unavailable_reason(&profile)
-        };
+        let reuse_unavailable = reuse_unavailable_reason(&profile, embedded);
         *self.rdp_launch.borrow_mut() = Some(RdpLaunchDraft {
             name: profile.connection_label(),
             embedded,
@@ -680,6 +754,8 @@ impl SessionController {
             reuse_unavailable,
             host: profile.host.clone(),
             ssh_target: ssh_target(&profile),
+            #[cfg(feature = "embedded-rdp")]
+            ssh_port: profile.port,
             username: profile.username.clone(),
             profile_id: profile.id,
             mode: RdpConnectionMode::SshTunnel,
@@ -699,7 +775,7 @@ impl SessionController {
                 draft.mode = mode;
             }
             if let Some(reuse) = reuse {
-                draft.reuse = !draft.embedded && reuse && draft.reuse_unavailable.is_none();
+                draft.reuse = reuse && draft.reuse_unavailable.is_none();
             }
         }
         cx.notify();
@@ -715,16 +791,13 @@ impl SessionController {
         {
             draft.embedded = embedded;
             draft.reuse = false;
-            draft.reuse_unavailable = if embedded {
-                None
-            } else {
-                self.profiles
-                    .borrow()
-                    .iter()
-                    .find(|p| p.is_ssh() && p.id == draft.profile_id)
-                    .map(reuse_unavailable_reason)
-                    .unwrap_or(Some("rdp.profile_unavailable"))
-            };
+            draft.reuse_unavailable = self
+                .profiles
+                .borrow()
+                .iter()
+                .find(|p| p.is_ssh() && p.id == draft.profile_id)
+                .map(|profile| reuse_unavailable_reason(profile, embedded))
+                .unwrap_or(Some("rdp.profile_unavailable"));
             cx.notify();
         }
     }
@@ -785,14 +858,21 @@ impl SessionController {
         let Some(draft) = self.rdp_launch.borrow_mut().take() else {
             return;
         };
+        let reuse = draft.reuse && draft.reuse_unavailable.is_none();
         #[cfg(feature = "embedded-rdp")]
         if draft.embedded {
-            cx.emit(AppCommand::OpenTab(TabOpenRequest::EmbeddedDesktop(
-                miaominal_services::embedded_rdp::DesktopSource {
+            use miaominal_services::embedded_rdp::{DesktopSource, SshPasswordReuse};
+            cx.emit(AppCommand::OpenTab(TabOpenRequest::EmbeddedDesktop {
+                source: DesktopSource {
                     profile_id: draft.profile_id,
                     shortcut: Some((draft.mode, port)),
                 },
-            )));
+                reuse: reuse.then_some(SshPasswordReuse {
+                    host: draft.host,
+                    port: draft.ssh_port,
+                    username: draft.username,
+                }),
+            }));
             cx.notify();
             return;
         }
@@ -802,7 +882,7 @@ impl SessionController {
         )
         .with_profile_kind(ProfileKind::Ssh)
         .with_port(port)
-        .with_reuse_ssh_password(draft.reuse && draft.reuse_unavailable.is_none());
+        .with_reuse_ssh_password(reuse);
         cx.emit(AppCommand::OpenTab(TabOpenRequest::RdpConnect {
             profile_id: draft.profile_id,
             options,
@@ -891,15 +971,18 @@ impl SessionController {
     #[cfg(feature = "embedded-rdp")]
     pub(in crate::ui) fn rdp_profile_requires_unlock(
         &self,
-        source: &miaominal_services::embedded_rdp::DesktopSource,
+        target: &miaominal_services::embedded_rdp::DesktopTarget,
     ) -> bool {
+        let source = &target.source;
         let profiles = self.profiles.borrow();
         self.services.local_vault_status == LocalVaultStatus::Locked
             && profiles
                 .iter()
                 .find(|p| p.id == source.profile_id)
                 .is_some_and(|profile| match source.shortcut {
-                    Some((RdpConnectionMode::Direct, _)) => false,
+                    Some((RdpConnectionMode::Direct, _)) => {
+                        target.has_stored_password && profile.password.is_empty()
+                    }
                     Some((RdpConnectionMode::SshTunnel, _)) => {
                         profile.is_ssh() && self.ssh_route_requires_unlock(profile, &profiles)
                     }

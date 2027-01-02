@@ -62,7 +62,12 @@ win over a separate domain. A password uses the host ID's secret store slot.
 Duplicating a host creates a new ID without credentials. Switching into or out
 of RDP allocates a fresh host ID and clears the old credential slots. This
 keeps stale SSH reconnects from reading a desktop password. References to the
-old host need to be updated. External SSH shortcuts require explicit consent to reuse a password.
+old host need to be updated.
+
+For an SSH shortcut, select **Reuse SSH password** to sign in with the SSH
+account for this launch. This works for both direct and tunnelled connections
+in a tab, and for supported external clients. Reopening a tab requires fresh
+credentials. Key passphrases are never used as Windows passwords.
 Clients that cannot accept credentials securely request them themselves.
 
 Until older writers preserve the RDP configuration, standalone RDP hosts and

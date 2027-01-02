@@ -211,8 +211,12 @@ impl LocalVaultRootExt for AppView {
             }
             DeferredAppCommand::Session(command) => match command {
                 #[cfg(feature = "embedded-rdp")]
-                SessionDeferredCommand::EmbeddedRdp { source, tab_id } => {
-                    self.open_embedded_profile(source, tab_id, window, cx);
+                SessionDeferredCommand::EmbeddedRdp {
+                    source,
+                    reuse,
+                    tab_id,
+                } => {
+                    self.open_embedded_profile(source, reuse, tab_id, window, cx);
                 }
                 #[cfg(feature = "embedded-vnc")]
                 SessionDeferredCommand::EmbeddedVnc {

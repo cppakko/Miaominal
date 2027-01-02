@@ -1,6 +1,6 @@
 //! Desktop-only, transient sessions. No external client detection, persisted credentials or logs.
 use crate::{RdpConnectionMode, RdpService};
-use miaominal_core::profile::SessionProfile;
+use miaominal_core::profile::{AuthMethod, SessionProfile};
 use miaominal_rdp::embedded::Connection;
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
@@ -18,7 +18,15 @@ pub struct DesktopSource {
     pub shortcut: Option<(RdpConnectionMode, u16)>,
 }
 
-/// Only Windows connection metadata crosses into the desktop view.
+/// One launch only. Bind consent to the SSH account shown before a vault unlock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SshPasswordReuse {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
+/// Only connection metadata crosses into the desktop view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopTarget {
     pub source: DesktopSource,
@@ -29,6 +37,7 @@ pub struct DesktopTarget {
     pub mode: RdpConnectionMode,
     pub ssh_profile_id: Option<String>,
     pub has_stored_password: bool,
+    pub(crate) reuse: Option<SshPasswordReuse>,
     pub preferences: miaominal_core::rdp::RdpPreferences,
 }
 
@@ -41,6 +50,14 @@ impl DesktopSource {
     }
 
     pub fn resolve(&self, profile: &SessionProfile) -> Option<DesktopTarget> {
+        self.resolve_for_launch(profile, None)
+    }
+
+    pub fn resolve_for_launch(
+        &self,
+        profile: &SessionProfile,
+        reuse: Option<&SshPasswordReuse>,
+    ) -> Option<DesktopTarget> {
         if self.profile_id != profile.id {
             return None;
         }
@@ -59,6 +76,16 @@ impl DesktopSource {
             }
             _ => return None,
         };
+        if let Some(account) = reuse
+            && (self.shortcut.is_none()
+                || profile.effective_auth_method() != AuthMethod::Password
+                || account.host != profile.host
+                || account.port != profile.port
+                || account.username != profile.username
+                || account.username.trim().is_empty())
+        {
+            return None;
+        }
         Some(DesktopTarget {
             source: self.clone(),
             name: profile.connection_label(),
@@ -76,7 +103,9 @@ impl DesktopSource {
             } else {
                 Default::default()
             },
-            has_stored_password: profile.is_rdp() && profile.has_stored_password,
+            has_stored_password: (profile.is_rdp() || reuse.is_some())
+                && profile.has_stored_password,
+            reuse: reuse.cloned(),
         })
     }
 }

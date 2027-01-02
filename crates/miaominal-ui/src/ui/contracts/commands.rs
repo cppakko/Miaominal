@@ -115,7 +115,10 @@ pub(in crate::ui) enum TabOpenRequest {
         profile_id: String,
     },
     #[cfg(feature = "embedded-rdp")]
-    EmbeddedDesktop(miaominal_services::embedded_rdp::DesktopSource),
+    EmbeddedDesktop {
+        source: miaominal_services::embedded_rdp::DesktopSource,
+        reuse: Option<miaominal_services::embedded_rdp::SshPasswordReuse>,
+    },
     #[cfg(feature = "embedded-vnc")]
     VncShortcut {
         profile_id: String,
@@ -156,6 +159,7 @@ pub(in crate::ui) enum SessionDeferredCommand {
     RestartRdp(String),
     #[cfg(feature = "embedded-rdp")]
     EmbeddedRdp {
+        reuse: Option<miaominal_services::embedded_rdp::SshPasswordReuse>,
         source: miaominal_services::embedded_rdp::DesktopSource,
         tab_id: Option<TabId>,
     },

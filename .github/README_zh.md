@@ -125,7 +125,7 @@ Telnet 支持直连和入口代理，但不提供 SFTP、SSH 监控、端口转�
 
 在 **设置 → 连接 → 远程桌面客户端** 中修改本机默认值，或在单个主机的 **打开方式** 中指定内嵌标签或外部客户端。已有主机选择“跟随默认”时也会使用当前默认值。连接失败后可在错误页选择“用外部客户端打开…”。支持 Windows 的 `mstsc`、macOS 的 Windows App / Microsoft Remote Desktop，以及 Linux 的 Remmina / SDL3 FreeRDP。
 
-从 SSH 主机的右键菜单选择“打开 RDP 远程桌面…”也可临时连接。内嵌标签会单独询问 Windows 用户名和密码。使用 SSH 隧道期间请保持 Miaominal 运行，可在底部“状态”中心管理连接。
+从 SSH 主机的右键菜单选择“打开 RDP 远程桌面…”也可临时连接。如果 Windows 和 SSH 使用相同的用户名和密码，可勾选“复用 SSH 密码”，仅对本次连接生效。未勾选时，在内嵌标签页中输入 Windows 用户名和密码。使用 SSH 隧道期间请保持 Miaominal 运行，可在底部“状态”中心管理连接。
 
 ### 内嵌 VNC
 

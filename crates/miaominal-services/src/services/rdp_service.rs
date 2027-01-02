@@ -1844,21 +1844,20 @@ mod tests {
         }
     }
     #[cfg(feature = "embedded-rdp")]
-    #[tokio::test]
-    async fn desktop_retry_never_uses_the_saved_password_for_a_different_identity() {
-        use crate::embedded_rdp::{DesktopSource, Failure};
+    fn saved_password_store(
+        id: &'static str,
+    ) -> (SecretStore, Arc<std::sync::atomic::AtomicUsize>) {
         use miaominal_secrets::{CredentialStore, credential_backend::CredentialBackend};
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use zeroize::Zeroizing;
 
-        struct SavedPassword(Arc<AtomicUsize>);
+        struct SavedPassword(&'static str, Arc<AtomicUsize>);
         impl CredentialBackend for SavedPassword {
             fn name(&self) -> &'static str {
                 "rdp-test"
             }
             fn get(&self, _: &str, account: &str) -> Result<Option<String>> {
-                assert_eq!(account, "desktop:password");
-                self.0.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(account, format!("{}:password", self.0));
+                self.1.fetch_add(1, Ordering::SeqCst);
                 Ok(Some(" fixture-测试! ".into()))
             }
             fn set(&self, _: &str, _: &str, _: &str) -> Result<()> {
@@ -1870,13 +1869,25 @@ mod tests {
         }
 
         let reads = Arc::new(AtomicUsize::new(0));
+        let store = SecretStore::with_credentials(CredentialStore::with_backend(
+            "rdp-test",
+            SavedPassword(id, reads.clone()),
+        ));
+        (store, reads)
+    }
+
+    #[cfg(feature = "embedded-rdp")]
+    #[tokio::test]
+    async fn desktop_retry_never_uses_the_saved_password_for_a_different_identity() {
+        use crate::embedded_rdp::{DesktopSource, Failure};
+        use std::sync::atomic::Ordering;
+        use zeroize::Zeroizing;
+
+        let (store, reads) = saved_password_store("desktop");
         let directory = tempfile::tempdir().unwrap();
         let service = RdpService::new(
             Handle::current(),
-            SecretStore::with_credentials(CredentialStore::with_backend(
-                "rdp-test",
-                SavedPassword(reads.clone()),
-            )),
+            store,
             KnownHostsStore::with_path(directory.path().join("known_hosts")),
         );
         let mut profile = SessionProfile::blank_rdp("desktop", 1);
@@ -1919,18 +1930,19 @@ mod tests {
     #[cfg(feature = "embedded-rdp")]
     #[tokio::test]
     async fn embedded_ssh_shortcut_uses_windows_credentials_and_the_selected_port() {
-        use crate::embedded_rdp::{DesktopSource, Failure};
+        use crate::embedded_rdp::{DesktopSource, Failure, SshPasswordReuse};
+        use std::sync::atomic::Ordering;
         use zeroize::Zeroizing;
+        let (store, reads) = saved_password_store("profile");
         let directory = tempfile::tempdir().unwrap();
         let service = RdpService::new(
             Handle::current(),
-            SecretStore::new_locked_vault(),
+            store,
             KnownHostsStore::with_path(directory.path().join("known_hosts")),
         );
         let mut ssh = SessionProfile::blank("profile", 1);
         ssh.host = "desktop.invalid".into();
         ssh.username = "ssh-user".into();
-        ssh.password = "ssh-only".into();
         ssh.has_stored_password = true;
         service.replace_catalogs(vec![ssh.clone()], vec![]);
         let mut source = DesktopSource {
@@ -1952,6 +1964,25 @@ mod tests {
             .unwrap();
         assert!(direct.tunnel.is_none());
         assert_eq!(direct.profile.port, 3391);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        let account = SshPasswordReuse {
+            host: ssh.host.clone(),
+            port: ssh.port,
+            username: ssh.username.clone(),
+        };
+        let reuse = source.resolve_for_launch(&ssh, Some(&account)).unwrap();
+        assert!(reuse.has_stored_password);
+        assert!(matches!(
+            service.prepare_desktop(&reuse, None, user(), None).await,
+            Err(Failure::Credentials)
+        ));
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        let saved = service
+            .prepare_desktop(&reuse, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert!(!reuse.source.resolve(&ssh).unwrap().has_stored_password);
         source.shortcut = Some((RdpConnectionMode::SshTunnel, 3391));
         let target = source.resolve(&ssh).unwrap();
         let mut entry = test_entry("desktop", "127.0.0.1", RdpRuntimeState::WaitingForClient);
@@ -1969,6 +2000,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(request.tunnel.unwrap().1.port(), 50000);
+        let reuse = source.resolve_for_launch(&ssh, Some(&account)).unwrap();
+        let request = service
+            .prepare_desktop(&reuse, None, None, Some("desktop".into()))
+            .await
+            .unwrap();
+        assert_eq!(request.tunnel.unwrap().1.port(), 50000);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
         let mut wrong_port = source.clone();
         wrong_port.shortcut = Some((RdpConnectionMode::SshTunnel, 3389));
         assert!(matches!(
@@ -1981,6 +2019,16 @@ mod tests {
                 )
                 .await,
             Err(Failure::Tunnel)
+        ));
+        ssh.port += 1;
+        assert!(source.resolve_for_launch(&ssh, Some(&account)).is_none());
+        ssh.port = account.port;
+        ssh.auth_method = Some(AuthMethod::KeyFile);
+        assert!(source.resolve_for_launch(&ssh, Some(&account)).is_none());
+        service.replace_catalogs(vec![ssh], vec![]);
+        assert!(matches!(
+            service.start_desktop(saved),
+            Err(Failure::Changed)
         ));
         let desktop = SessionProfile::blank_rdp("profile", 1);
         assert!(source.resolve(&desktop).is_none());

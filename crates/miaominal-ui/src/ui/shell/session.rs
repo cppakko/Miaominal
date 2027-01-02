@@ -373,6 +373,7 @@ impl AppView {
                 self.open_embedded_profile(
                     miaominal_services::embedded_rdp::DesktopSource::saved(profile.id),
                     None,
+                    None,
                     window,
                     cx,
                 );

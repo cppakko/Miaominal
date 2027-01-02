@@ -239,7 +239,9 @@ impl AppView {
     ) {
         match source {
             #[cfg(feature = "embedded-rdp")]
-            DesktopSource::Rdp(source) => self.open_embedded_profile(source, tab_id, window, cx),
+            DesktopSource::Rdp(source) => {
+                self.open_embedded_profile(source, None, tab_id, window, cx)
+            }
             #[cfg(feature = "embedded-vnc")]
             DesktopSource::Vnc(source) => {
                 self.open_vnc_profile(source, tab_id, VncOpen::Connect, window, cx)

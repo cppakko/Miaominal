@@ -125,7 +125,7 @@ Each RDP host has its own resolution, scaling, full screen, shortcuts, clipboard
 
 Change the device default in **Settings → Connections → Remote desktop client** or override it with **Open with** in the host editor. Existing hosts set to **Default** follow the current device setting. If a connection fails, choose **Open externally…** on the error screen. Supported clients include `mstsc` on Windows, Windows App / Microsoft Remote Desktop on macOS, and Remmina / SDL3 FreeRDP on Linux.
 
-For a temporary connection, choose **Open RDP desktop…** from an SSH host's context menu. The embedded tab asks for Windows credentials separately. Keep Miaominal running while using a tunnel. Manage connections in the footer **Status** center.
+For a temporary connection, choose **Open RDP desktop…** from an SSH host's context menu. If Windows and SSH use the same username and password, select **Reuse SSH password** for this launch. Otherwise, enter your Windows credentials in the tab. Keep Miaominal running while using a tunnel. Manage connections in the footer **Status** center.
 
 ### Embedded VNC
 

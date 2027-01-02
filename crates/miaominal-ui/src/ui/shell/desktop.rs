@@ -119,6 +119,7 @@ impl AppView {
     pub(super) fn open_embedded_profile(
         &mut self,
         source: RdpSource,
+        reuse: Option<miaominal_services::embedded_rdp::SshPasswordReuse>,
         tab_id: Option<TabId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -127,14 +128,22 @@ impl AppView {
             .read(cx)
             .catalog_query()
             .profile(&source.profile_id)
-            .and_then(|profile| source.resolve(&profile).map(|target| (profile, target)))
+            .and_then(|profile| {
+                source
+                    .resolve_for_launch(&profile, reuse.as_ref())
+                    .map(|target| (profile, target))
+            })
         else {
-            self.shell.status_message = i18n::string("trusted.messages.profile_not_found");
+            self.shell.status_message = i18n::string(if reuse.is_some() {
+                "rdp.desktop.changed"
+            } else {
+                "trusted.messages.profile_not_found"
+            });
             cx.notify();
             return;
         };
         use zeroize::{Zeroize, Zeroizing};
-        let entered = (profile.is_rdp() && !profile.password.is_empty())
+        let entered = ((profile.is_rdp() || reuse.is_some()) && !profile.password.is_empty())
             .then(|| Zeroizing::new(std::mem::take(&mut profile.password)));
         profile.password.zeroize();
         profile.passphrase.zeroize();
@@ -165,10 +174,14 @@ impl AppView {
             .controllers
             .session
             .read(cx)
-            .rdp_profile_requires_unlock(&source)
+            .rdp_profile_requires_unlock(&target)
         {
             self.prompt_local_vault_unlock_for_action(
-                DeferredAppCommand::Session(SessionDeferredCommand::EmbeddedRdp { source, tab_id }),
+                DeferredAppCommand::Session(SessionDeferredCommand::EmbeddedRdp {
+                    source,
+                    reuse,
+                    tab_id,
+                }),
                 window,
                 cx,
             );

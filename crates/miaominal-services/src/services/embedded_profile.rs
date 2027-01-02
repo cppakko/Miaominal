@@ -12,7 +12,10 @@ impl RdpService {
             .iter()
             .find(|p| p.id == expected.source.profile_id)
             .ok_or(Failure::Changed)?;
-        let mut resolved = expected.source.resolve(current).ok_or(Failure::Changed)?;
+        let mut resolved = expected
+            .source
+            .resolve_for_launch(current, expected.reuse.as_ref())
+            .ok_or(Failure::Changed)?;
         // The tab title is presentation only.
         resolved.name.clone_from(&expected.name);
         if &resolved != expected {
@@ -69,9 +72,11 @@ impl RdpService {
         self.current_desktop(expected)?;
         // An override belongs to this attempt only. Never pair an edited
         // username with a password fetched for the saved account.
-        let username = match (expected.source.shortcut, entered_user) {
-            (_, Some(user)) if entered.is_some() => user,
-            (None, None) => expected.username.clone(),
+        let username = match entered_user {
+            Some(user) if entered.is_some() => user,
+            None if expected.source.shortcut.is_none() || expected.reuse.is_some() => {
+                expected.username.clone()
+            }
             _ => return Err(Failure::Credentials),
         };
         let tunnel = match (expected.mode, tunnel) {
@@ -96,7 +101,10 @@ impl RdpService {
                     let _guard = miaominal_secrets::lock_sync_data();
                     service.current_desktop(&expected)?;
                     service
-                        .stored_password(&expected.source.profile_id, true)
+                        .stored_password(
+                            &expected.source.profile_id,
+                            expected.source.shortcut.is_none(),
+                        )
                         .ok()
                         .flatten()
                         .ok_or(Failure::Credentials)
