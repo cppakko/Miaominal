@@ -97,6 +97,7 @@ description = "在浅色和深色 Material 3 配色之间切换应用。"
 
 [settings.appearance.seed_color]
 label = "种子色"
+custom = "自定义种子色"
 description = "设置应用配色、终端背景和 ANSI 调色板。"
 
 [settings.appearance.terminal_color_scheme]

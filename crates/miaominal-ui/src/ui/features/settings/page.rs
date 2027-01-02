@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::{
     SegmentedSwitch, editor_button_with_id, font_family_picker, md3_select, md3_select_for_options,
-    md3_spinner, md3_switch,
+    md3_spinner, md3_switch, round_icon_button,
 };
 use crate::ui::i18n;
 use gpui_kit::KeyDownEvent;
@@ -1384,10 +1384,9 @@ impl Field for ProxyManagementField {
                     )
                     .into_any_element()
             })
-            .child(icon_button(
+            .child(round_icon_button(
                 AppIcon::Plus,
                 34.0,
-                12.0,
                 None,
                 None,
                 Some(roles.outline_variant),
@@ -1398,10 +1397,9 @@ impl Field for ProxyManagementField {
                 },
             ))
             .child(if selected_proxy_id.is_some() {
-                icon_button(
+                round_icon_button(
                     AppIcon::Edit,
                     34.0,
-                    12.0,
                     None,
                     None,
                     Some(roles.outline_variant),
@@ -1417,7 +1415,8 @@ impl Field for ProxyManagementField {
             } else {
                 div()
                     .size(px(34.0))
-                    .rounded(px(12.0))
+                    .flex_shrink_0()
+                    .rounded_full()
                     .bg(rgb(roles.surface_container_low))
                     .border_color(rgb(roles.outline_variant))
                     .opacity(0.45)
@@ -1429,10 +1428,9 @@ impl Field for ProxyManagementField {
                     .into_any_element()
             })
             .child(if selected_proxy_id.is_some() {
-                icon_button(
+                round_icon_button(
                     AppIcon::Trash,
                     34.0,
-                    12.0,
                     Some(roles.error_container),
                     Some(roles.on_error_container),
                     None,
@@ -1448,7 +1446,8 @@ impl Field for ProxyManagementField {
             } else {
                 div()
                     .size(px(34.0))
-                    .rounded(px(12.0))
+                    .flex_shrink_0()
+                    .rounded_full()
                     .bg(rgb(roles.surface_container_low))
                     .border_color(rgb(roles.outline_variant))
                     .opacity(0.45)
@@ -1930,7 +1929,10 @@ impl Field for SeedColorField {
         ];
 
         use crate::ui::components::{button::ButtonCustomVariant, shell_tokens::space};
+        use gpui_kit::TestSupportExt as _;
         use gpui_kit::base::motion::transition;
+        let swatch_size = space(22.);
+        let target_size = space(30.);
         let colors = h_flex()
             .gap(space(8.))
             .flex_wrap()
@@ -1947,7 +1949,7 @@ impl Field for SeedColorField {
                 );
                 let settings = entity.clone();
                 div()
-                    .size(space(30.))
+                    .size(target_size)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1958,13 +1960,15 @@ impl Field for SeedColorField {
                         Button::new(key)
                             .rounded_full()
                             .p_0()
-                            .size(space(22.))
+                            .size(swatch_size)
                             .custom(
                                 ButtonCustomVariant::new(cx)
                                     .color(rgb(color).into())
                                     .foreground(rgb(0xffffff).into())
-                                    .hover(rgb(color).opacity(0.80).into()),
+                                    .hover(rgb(color).opacity(0.80).into())
+                                    .active(rgb(color).opacity(0.65).into()),
                             )
+                            .bg(rgb(color))
                             .aria_selected(selected)
                             .tooltip(i18n::string(key))
                             .accessibility_label(i18n::string(key))
@@ -1980,32 +1984,61 @@ impl Field for SeedColorField {
                             }),
                     )
             }));
-        h_flex()
-            .gap(space(12.))
-            .items_center()
-            .flex_wrap()
-            .justify_end()
-            .child(colors)
+        let custom = div()
+            .id("settings-palette")
+            .test_support()
+            .relative()
+            .size(target_size)
+            .flex_shrink_0()
+            .cursor_pointer()
+            .when(!picker.read(cx).is_open(), |this| {
+                this.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(palette_hint.clone())
+                        .build(window, cx)
+                })
+            })
             .child(
                 div()
-                    .id("settings-palette")
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(palette_hint.clone())
-                            .build(window, cx)
-                    })
-                    .child(setting_field_with_reset_action(
-                        ColorPicker::new(&picker)
-                            .with_size(Size::Medium)
-                            .featured_colors(featured_colors),
-                        false,
-                        move |window, cx| {
-                            entity.update(cx, |owner, cx| {
-                                owner.reset_seed_color(window, cx);
-                            })
-                        },
-                    )),
+                    .absolute()
+                    .top(space(4.))
+                    .left(space(4.))
+                    .size(swatch_size)
+                    .rounded_full()
+                    .bg(desired_color),
             )
-            .into_any_element()
+            .child(
+                div()
+                    .absolute()
+                    .top(space(-2.))
+                    .right(space(-2.))
+                    .size(space(16.))
+                    .rounded_full()
+                    .bg(rgb(material.roles.surface_container_highest)),
+            )
+            .child(
+                ColorPicker::new(&picker)
+                    .accessibility_label(i18n::string("settings.appearance.seed_color.custom"))
+                    .featured_colors(featured_colors)
+                    // Keep the full swatch clickable while placing the pencil in the corner.
+                    .icon(
+                        Icon::new(AppIcon::Edit)
+                            .size(space(12.))
+                            .ml(space(18.))
+                            .mb(space(18.))
+                            .text_color(rgb(material.roles.on_surface)),
+                    ),
+            );
+        setting_field_with_reset_action(
+            colors.child(custom).justify_end(),
+            false,
+            move |window, cx| {
+                entity.update(cx, |owner, cx| {
+                    owner.reset_seed_color(window, cx);
+                })
+            },
+        )
+        .justify_end()
+        .into_any_element()
     }
 }
 
@@ -2525,17 +2558,17 @@ fn render_web_search_config_field(settings: Entity<SettingsController>, cx: &App
             div()
                 .id("web-search-config-entry-spinner")
                 .size(px(34.0))
-                .rounded(px(12.0))
+                .flex_shrink_0()
+                .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(md3_spinner(16.0))
                 .into_any_element()
         } else {
-            icon_button(
+            round_icon_button(
                 AppIcon::Edit,
                 34.0,
-                12.0,
                 None,
                 None,
                 Some(roles.outline_variant),
@@ -2697,7 +2730,8 @@ impl Field for SyncProviderField {
             .child(if selected_provider == SyncProvider::None {
                 div()
                     .size(px(34.0))
-                    .rounded(px(12.0))
+                    .flex_shrink_0()
+                    .rounded_full()
                     .bg(rgb(roles.surface_container_low))
                     .border_color(rgb(roles.outline_variant))
                     .opacity(0.45)
@@ -2708,10 +2742,9 @@ impl Field for SyncProviderField {
                     .child(Icon::new(AppIcon::Edit).small())
                     .into_any_element()
             } else {
-                icon_button(
+                round_icon_button(
                     AppIcon::Edit,
                     34.0,
-                    12.0,
                     None,
                     None,
                     Some(roles.outline_variant),
@@ -2853,10 +2886,9 @@ impl Field for KeyBindingCaptureField {
                         ),
                 )
                 .when(has_pending_binding, |this| {
-                    this.child(icon_button(
+                    this.child(round_icon_button(
                         AppIcon::Check,
                         28.0,
-                        8.0,
                         Some(roles_save.secondary_container),
                         Some(roles_save.on_secondary_container),
                         None,
@@ -2867,10 +2899,9 @@ impl Field for KeyBindingCaptureField {
                         },
                     ))
                 })
-                .child(icon_button(
+                .child(round_icon_button(
                     AppIcon::Close,
                     28.0,
-                    8.0,
                     None,
                     None,
                     None,
@@ -2895,10 +2926,9 @@ impl Field for KeyBindingCaptureField {
                 )
             })
             .when(!is_recording, |this| {
-                this.child(icon_button(
+                this.child(round_icon_button(
                     AppIcon::Edit,
                     28.0,
-                    8.0,
                     None,
                     None,
                     None,
@@ -2910,10 +2940,9 @@ impl Field for KeyBindingCaptureField {
                 ))
             })
             .when(!is_recording, |this| {
-                this.child(icon_button(
+                this.child(round_icon_button(
                     AppIcon::Rotate,
                     28.0,
-                    8.0,
                     None,
                     None,
                     None,

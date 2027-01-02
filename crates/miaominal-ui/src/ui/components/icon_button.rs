@@ -54,6 +54,26 @@ impl IconButtonIcon {
     }
 }
 
+pub(crate) fn round_icon_button(
+    icon: AppIcon,
+    size: f32,
+    background: Option<u32>,
+    foreground: Option<u32>,
+    border: Option<u32>,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    icon_button(
+        icon,
+        size,
+        size / 2.0,
+        background,
+        foreground,
+        border,
+        on_click,
+    )
+    .flex_shrink_0()
+}
+
 pub(crate) fn icon_button(
     icon: AppIcon,
     size: f32,

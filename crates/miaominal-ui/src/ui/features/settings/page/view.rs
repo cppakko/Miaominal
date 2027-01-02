@@ -1801,6 +1801,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn seed_swatches_show_their_actual_colors_and_open_the_picker(cx: &mut TestAppContext) {
+        with_settings_window(cx, |cx, handle, settings| {
+            // Let the settings rows finish fading in before checking their paint.
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            cx.background_executor
+                .advance_clock(Duration::from_millis(350));
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                let quads = window.painted_quads();
+                for (hex, color, _) in ACCENTS {
+                    assert!(
+                        quads
+                            .iter()
+                            .any(|quad| quad.background == gpui_kit::Background::from(rgb(color))),
+                        "missing opaque swatch for {hex}"
+                    );
+                }
+
+                let picker = settings.read(cx).forms().seed_color_picker;
+                window.click("settings-palette", cx);
+                assert!(picker.read(cx).is_open());
+                picker.update(cx, |state, cx| state.set_open(false, cx));
+                window.render_frame(cx);
+                window.click_at("settings-palette", gpui_kit::point(px(24.), px(6.)), cx);
+                assert!(picker.read(cx).is_open());
+            })
+            .unwrap();
+        });
+    }
+
+    #[gpui_kit::test]
     fn settings_navigation_mounts_real_fields_and_preserves_search_targets(
         cx: &mut TestAppContext,
     ) {

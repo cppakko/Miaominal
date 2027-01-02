@@ -101,6 +101,7 @@ description = "Switches the application between light and dark Material 3 palett
 
 [settings.appearance.seed_color]
 label = "Seed color"
+custom = "Custom seed color"
 description = "Sets the application colors, terminal background, and ANSI palette."
 
 [settings.appearance.terminal_color_scheme]
