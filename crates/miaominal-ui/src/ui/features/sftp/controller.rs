@@ -1174,7 +1174,8 @@ impl SftpController {
             "sftp.notifications.download_complete_message",
             &[("filename", &filename)],
         );
-        let notification = success_notification(title, body);
+        let notification =
+            success_notification(title, body).history_icon(crate::ui::assets::AppIcon::Download);
         if let Some(window_handle) = cx.active_window() {
             let _ = window_handle.update(cx, move |_, window, cx| {
                 crate::ui::components::notifications::push_app_notification(

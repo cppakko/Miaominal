@@ -721,29 +721,30 @@ impl SessionController {
                 .w_full()
                 .gap_2()
                 .text_color(rgb(roles.on_surface))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_h(px(32.0))
-                        .px_2()
-                        .justify_between()
-                        .child(crate::ui::components::notifications::section_label(
-                            i18n::string("rdp.title"),
-                            roles,
-                        ))
-                        .when(has_ended, |row| {
-                            row.child(
+                .when(has_ended, |panel| {
+                    panel.child(
+                        h_flex()
+                            .w_full()
+                            .px_2()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(roles.on_surface_variant))
+                                    .child(i18n::string("rdp.title")),
+                            )
+                            .child(
                                 Button::new("rdp-clear-ended")
                                     .label(i18n::string("rdp.clear_ended"))
                                     .ghost()
                                     .compact()
-                                    .rounded(px(20.0))
+                                    .rounded_full()
                                     .on_click(move |_, _, cx| {
                                         clear.update(cx, |owner, cx| owner.clear_ended_rdp(cx));
                                     }),
-                            )
-                        }),
-                )
+                            ),
+                    )
+                })
                 .child(
                     // The popover has no definite height, so a flex-filled list would
                     // collapse to nothing; the list sizes to its rows and scrolls past a limit.
@@ -794,14 +795,6 @@ impl SessionController {
                 summary = format!("{summary} · {release}");
             }
         }
-        let dot = if failed {
-            roles.error
-        } else if running {
-            roles.primary
-        } else {
-            roles.outline
-        };
-
         let action = |key: &'static str, label: String, enabled: bool, action: RdpAction| {
             let entity = entity.clone();
             let id = id.clone();
@@ -816,33 +809,19 @@ impl SessionController {
         };
         let mut buttons = h_flex().flex_wrap().gap_1();
         if running && tunnel {
-            buttons = buttons
-                .child(action(
-                    "reopen",
-                    i18n::string("rdp.reopen"),
-                    ready,
-                    RdpAction::Reopen,
-                ))
-                .child(action(
-                    "stop",
-                    i18n::string("rdp.disconnect"),
-                    true,
-                    RdpAction::Disconnect,
-                ));
+            buttons = buttons.child(action(
+                "stop",
+                i18n::string("rdp.disconnect"),
+                true,
+                RdpAction::Disconnect,
+            ));
         } else if !running {
-            buttons = buttons
-                .child(action(
-                    "restart",
-                    i18n::string("rdp.reconnect"),
-                    true,
-                    RdpAction::Reconnect,
-                ))
-                .child(action(
-                    "remove",
-                    i18n::string("rdp.remove"),
-                    true,
-                    RdpAction::Remove,
-                ));
+            buttons = buttons.child(action(
+                "restart",
+                i18n::string("rdp.reconnect"),
+                true,
+                RdpAction::Reconnect,
+            ));
         }
         let toggle_entity = entity.clone();
         let toggle_id = id.clone();
@@ -855,6 +834,12 @@ impl SessionController {
                 }))
                 .ghost()
                 .compact()
+                .aria_expanded(details_open)
+                .icon(if details_open {
+                    AppIcon::ChevronUp
+                } else {
+                    AppIcon::ChevronDown
+                })
                 .on_click(move |_, _, cx| {
                     toggle_entity.update(cx, |owner, cx| owner.toggle_rdp_log(&toggle_id, cx));
                 }),
@@ -890,15 +875,33 @@ impl SessionController {
                 .text_color(rgb(roles.on_surface_variant))
                 .children(lines.into_iter().map(|line| div().child(line)))
                 .when(running && tunnel, |details| {
+                    details.child(
+                        h_flex()
+                            .flex_wrap()
+                            .child(action(
+                                "reopen",
+                                i18n::string("rdp.reopen"),
+                                ready,
+                                RdpAction::Reopen,
+                            ))
+                            .child(action(
+                                "hold",
+                                i18n::string(if runtime.keep_tunnel() {
+                                    "rdp.release_hold"
+                                } else {
+                                    "rdp.hold"
+                                }),
+                                true,
+                                RdpAction::ToggleHold,
+                            )),
+                    )
+                })
+                .when(!running, |details| {
                     details.child(h_flex().child(action(
-                        "hold",
-                        i18n::string(if runtime.keep_tunnel() {
-                            "rdp.release_hold"
-                        } else {
-                            "rdp.hold"
-                        }),
+                        "remove",
+                        i18n::string("rdp.remove"),
                         true,
-                        RdpAction::ToggleHold,
+                        RdpAction::Remove,
                     )))
                 })
                 .when(!runtime.log().is_empty(), |details| {
@@ -914,50 +917,25 @@ impl SessionController {
                 })
         });
 
-        v_flex()
+        let mode = i18n::string(if tunnel { "rdp.tunnel" } else { "rdp.direct" });
+        let row = v_flex()
             .w_full()
             .px_3()
             .py_2()
             .gap_1()
-            .rounded(px(ROW_RADIUS))
+            .rounded(space(17.))
             .bg(rgb(roles.surface_container_high))
             .child(
                 h_flex()
                     .w_full()
-                    .gap_2()
-                    .child(div().flex_none().size(px(8.0)).rounded_full().bg(rgb(dot)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::NORMAL)
-                            .child(runtime.profile_name().to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(rgb(roles.on_surface_variant))
-                            .child(i18n::string(if tunnel {
-                                "rdp.tunnel"
-                            } else {
-                                "rdp.direct"
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .text_color(rgb(if failed {
-                        roles.error
-                    } else {
-                        roles.on_surface_variant
-                    }))
-                    .child(summary),
+                    .gap_1()
+                    .child(crate::ui::components::notifications::desktop_summary(
+                        runtime.profile_name().to_string(),
+                        format!("{summary} · {mode}"),
+                        failed,
+                        running,
+                    ))
+                    .child(buttons),
             )
             .when(runtime.reopen_required(), |row| {
                 row.child(
@@ -967,14 +945,16 @@ impl SessionController {
                         .child(i18n::string("rdp.port_changed")),
                 )
             })
-            .child(buttons)
-            .children(details)
-            .into_any_element()
+            .children(details);
+        ContentMotion::fields(
+            SharedString::from(format!("rdp-session-{id}")),
+            usize::from(details_open),
+            row,
+        )
+        .into_any_element()
     }
 }
 
-/// Matches the notification history entries below the section.
-const ROW_RADIUS: f32 = 18.0;
 /// Session list height before it scrolls, leaving room for notifications below.
 const LIST_MAX_HEIGHT: f32 = 240.0;
 const LOG_MAX_HEIGHT: f32 = 160.0;

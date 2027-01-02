@@ -339,13 +339,14 @@ impl ApplicationState {
     pub(crate) fn preferences_failed(&self) -> bool {
         !self.preferences.failed.0.is_empty()
     }
-    pub(crate) fn retry_preferences(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn retry_preferences(&mut self, cx: &mut Context<Self>) -> bool {
         if self.persistence.suspended() || !self.preferences_failed() {
-            return;
+            return false;
         }
         let failed = std::mem::take(&mut self.preferences.failed);
         self.preferences.pending.merge(failed);
         self.flush_preferences(cx);
+        true
     }
 }
 

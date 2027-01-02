@@ -2,12 +2,11 @@ use crate::ui::assets::AppIcon;
 use crate::ui::components::button::Button;
 use crate::ui::components::tokens::color_with_alpha;
 use crate::ui::components::{
-    BasicDialogActionTone, badge, basic_dialog_action_button, compact_badge, footer_tool_button,
+    BasicDialogActionTone, basic_dialog_action_button, compact_badge, footer_tool_button,
     icon_button,
 };
 use crate::ui::i18n;
-use crate::ui::utils::format_local_timestamp;
-use gpui_kit::component::{Icon, IconName, h_flex, scroll::ScrollableElement, v_flex};
+use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit::component::{
     Selectable, WindowExt as _,
     notification::Notification,
@@ -17,24 +16,18 @@ use gpui_kit::{
     Anchor, Animation, AnimationExt as _, Global, RenderOnce, ease_in_out, ease_out_quint,
 };
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, Entity, IntoElement, SharedString, Window, div, prelude::*, px, rgb,
 };
 use std::any::type_name;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+mod panel;
+
 const NOTIFICATION_HISTORY_LIMIT: usize = 100;
+const UNDO_DURATION: Duration = Duration::from_secs(5);
 const NOTIFICATION_PANEL_WIDTH: f32 = 408.0;
-const NOTIFICATION_PANEL_HEIGHT: f32 = 480.0;
-const NOTIFICATION_EMPTY_PANEL_HEIGHT: f32 = 204.0;
-const NOTIFICATION_PANEL_HEADER_HEIGHT: f32 = 52.0;
-/// History height when live activity sits above it, so the whole panel stays compact.
-const NOTIFICATION_LIST_HEIGHT_WITH_ACTIVITY: f32 = 260.0;
 const STATUS_DOT_SIZE: f32 = 10.0;
-const NOTIFICATION_PANEL_CONTENT_PADDING: f32 = 8.0;
-const NOTIFICATION_ENTRY_WIDTH: f32 =
-    NOTIFICATION_PANEL_WIDTH - NOTIFICATION_PANEL_CONTENT_PADDING * 2.0;
 const NOTIFICATION_CORNER_RADIUS: f32 = 20.0;
 const NOTIFICATION_ICON_SIZE: f32 = 28.0;
 const NOTIFICATION_ICON_CONTAINER_SIZE: f32 = 44.0;
@@ -102,6 +95,7 @@ pub(crate) struct AppNotificationSpec {
     pub title: String,
     pub message: String,
     pub tone: AppNotificationTone,
+    history_icon: Option<AppIcon>,
     pub priority: AppNotificationPriority,
     pub action: Option<AppNotificationAction>,
     pub action_label: Option<String>,
@@ -120,11 +114,17 @@ impl AppNotificationSpec {
             title: title.into(),
             message: message.into(),
             tone,
+            history_icon: None,
             priority,
             action: None,
             action_label: None,
             toast_action: None,
         }
+    }
+
+    pub(in crate::ui) fn history_icon(mut self, icon: AppIcon) -> Self {
+        self.history_icon = Some(icon);
+        self
     }
 
     pub(crate) fn stable_id(mut self, id: impl Into<String>) -> Self {
@@ -162,6 +162,7 @@ impl AppNotificationSpec {
             title: self.title.clone(),
             message: self.message.clone(),
             tone: self.tone,
+            history_icon: self.history_icon,
             priority: self.priority,
             created_at: SystemTime::now(),
             read: false,
@@ -252,6 +253,7 @@ pub(crate) struct AppNotificationEntry {
     pub title: String,
     pub message: String,
     pub tone: AppNotificationTone,
+    history_icon: Option<AppIcon>,
     pub priority: AppNotificationPriority,
     pub created_at: SystemTime,
     pub read: bool,
@@ -269,6 +271,8 @@ struct NotificationCenterState {
     next_sequence: u64,
     next_dismissal_token: u64,
     pending_toasts: Vec<AppNotification>,
+    removed: Vec<AppNotificationEntry>,
+    removal_batch: u64,
 }
 
 impl NotificationCenterState {
@@ -278,6 +282,8 @@ impl NotificationCenterState {
             .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.next_sequence = self.next_sequence.wrapping_add(1).max(1);
+        // A newer publication always wins over a pending undo.
+        self.removed.retain(|item| item.id != id);
         let entry = notification.history_entry(id.clone(), self.next_sequence);
         if notification.stable_id.is_some()
             && let Some(existing) = self.entries.iter_mut().find(|entry| entry.id == id)
@@ -351,13 +357,35 @@ impl NotificationCenterState {
     }
 
     fn finish_removals(&mut self, removals: &[(String, u64)]) -> bool {
-        let previous_len = self.entries.len();
-        self.entries.retain(|entry| {
-            !removals
-                .iter()
-                .any(|(id, token)| entry.id == *id && entry.dismissal_token == Some(*token))
-        });
-        self.entries.len() != previous_len
+        let removed = self
+            .entries
+            .extract_if(.., |entry| {
+                removals
+                    .iter()
+                    .any(|(id, token)| entry.id == *id && entry.dismissal_token == Some(*token))
+            })
+            .collect::<Vec<_>>();
+        if removed.is_empty() {
+            return false;
+        }
+        self.removal_batch = self.removal_batch.wrapping_add(1);
+        self.removed = removed;
+        true
+    }
+
+    fn undo_removal(&mut self) {
+        for mut entry in self.removed.drain(..) {
+            entry.dismissal_token = None;
+            entry.read = true;
+            self.entries.push(entry);
+        }
+        // Evict the oldest entries first if new notifications arrived during undo.
+        self.entries.sort_by_key(|entry| entry.sequence);
+        let overflow = self
+            .entries
+            .len()
+            .saturating_sub(NOTIFICATION_HISTORY_LIMIT);
+        self.entries.drain(..overflow);
     }
 
     fn enqueue_pending_toast(&mut self, notification: AppNotification) {
@@ -558,10 +586,7 @@ fn schedule_notification_removals(removals: Vec<(String, u64)>, cx: &mut App) {
         return;
     }
     if cx.reduce_motion() {
-        cx.global_mut::<GlobalNotificationCenter>()
-            .0
-            .finish_removals(&removals);
-        refresh_app_windows(cx);
+        finish_notification_removals(&removals, cx);
         return;
     }
     refresh_app_windows(cx);
@@ -569,13 +594,24 @@ fn schedule_notification_removals(removals: Vec<(String, u64)>, cx: &mut App) {
         cx.background_executor()
             .timer(NOTIFICATION_ITEM_EXIT_DURATION)
             .await;
+        cx.update(|cx| finish_notification_removals(&removals, cx));
+    })
+    .detach();
+}
+
+fn finish_notification_removals(removals: &[(String, u64)], cx: &mut App) {
+    let center = &mut cx.global_mut::<GlobalNotificationCenter>().0;
+    if !center.finish_removals(removals) {
+        return;
+    }
+    let batch = center.removal_batch;
+    refresh_app_windows(cx);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(UNDO_DURATION).await;
         cx.update(|cx| {
-            if cx.has_global::<GlobalNotificationCenter>()
-                && cx
-                    .global_mut::<GlobalNotificationCenter>()
-                    .0
-                    .finish_removals(&removals)
-            {
+            let center = &mut cx.global_mut::<GlobalNotificationCenter>().0;
+            if center.removal_batch == batch && !center.removed.is_empty() {
+                center.removed.clear();
                 refresh_app_windows(cx);
             }
         });
@@ -583,7 +619,8 @@ fn schedule_notification_removals(removals: Vec<(String, u64)>, cx: &mut App) {
     .detach();
 }
 
-type NotificationActionHandler = dyn Fn(AppNotificationAction, &mut Window, &mut App);
+// True means the shell accepted the request, not that a background write succeeded.
+type NotificationActionHandler = dyn Fn(AppNotificationAction, &mut Window, &mut App) -> bool;
 
 struct GlobalNotificationActionHandler(Rc<NotificationActionHandler>);
 impl Global for GlobalNotificationActionHandler {}
@@ -591,18 +628,19 @@ impl Global for GlobalNotificationActionHandler {}
 /// Shell supplies application navigation without exposing its views to components.
 pub(in crate::ui) fn set_notification_action_handler(
     cx: &mut App,
-    handler: impl Fn(AppNotificationAction, &mut Window, &mut App) + 'static,
+    handler: impl Fn(AppNotificationAction, &mut Window, &mut App) -> bool + 'static,
 ) {
     cx.set_global(GlobalNotificationActionHandler(Rc::new(handler)));
 }
 
-fn execute_notification_action(action: AppNotificationAction, window: &mut Window, cx: &mut App) {
-    if let Some(handler) = cx
-        .try_global::<GlobalNotificationActionHandler>()
+fn execute_notification_action(
+    action: AppNotificationAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    cx.try_global::<GlobalNotificationActionHandler>()
         .map(|handler| handler.0.clone())
-    {
-        handler(action, window, cx);
-    }
+        .is_some_and(|handler| handler(action, window, cx))
 }
 
 fn notification_accent(
@@ -614,40 +652,6 @@ fn notification_accent(
         AppNotificationTone::Success => material.extended.success.color,
         AppNotificationTone::Warning => material.extended.warning.color,
         AppNotificationTone::Error => material.roles.error,
-    }
-}
-
-fn notification_priority_label(priority: AppNotificationPriority) -> String {
-    let key = match priority {
-        AppNotificationPriority::Low => "notifications.center.priority.low",
-        AppNotificationPriority::Normal => "notifications.center.priority.normal",
-        AppNotificationPriority::High => "notifications.center.priority.high",
-        AppNotificationPriority::Critical => "notifications.center.priority.critical",
-    };
-    i18n::string(key)
-}
-
-fn notification_priority_colors(
-    priority: AppNotificationPriority,
-    material: &miaominal_settings::theme::MaterialTheme,
-) -> (u32, u32) {
-    match priority {
-        AppNotificationPriority::Low => (
-            material.roles.secondary_container,
-            material.roles.on_secondary_container,
-        ),
-        AppNotificationPriority::Normal => (
-            material.roles.primary_container,
-            material.roles.on_primary_container,
-        ),
-        AppNotificationPriority::High => (
-            material.extended.warning.color_container,
-            material.extended.warning.on_color_container,
-        ),
-        AppNotificationPriority::Critical => (
-            material.roles.error_container,
-            material.roles.on_error_container,
-        ),
     }
 }
 
@@ -702,6 +706,77 @@ fn style_notification(notification: Notification) -> Notification {
 pub(crate) type StatusCenterOpenChangeHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) type StatusCenterContentRenderer =
     Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Shared identity and live indicator for embedded desktops and external RDP clients.
+pub(in crate::ui) fn desktop_summary(
+    name: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    failed: bool,
+    running: bool,
+) -> gpui_kit::Div {
+    use super::shell_tokens::space;
+    let material = miaominal_settings::current_theme().material;
+    let roles = material.roles;
+    let dot = if failed {
+        roles.error
+    } else if running {
+        material.extended.success.color
+    } else {
+        roles.outline
+    };
+    h_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(space(10.))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .size(space(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(AppIcon::Computer)
+                        .size(space(22.))
+                        .text_color(rgb(roles.primary)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .right_0()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(roles.surface_container_high))
+                        .size(space(12.))
+                        .bg(rgb(dot)),
+                ),
+        )
+        .child(
+            v_flex()
+                .min_w_0()
+                .flex_1()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_size(space(14.))
+                        .child(name.into()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(space(12.))
+                        .text_color(rgb(if failed {
+                            roles.error
+                        } else {
+                            roles.on_surface_variant
+                        }))
+                        .child(detail.into()),
+                ),
+        )
+}
 
 /// Live activity a feature shows above the notification history, e.g. running remote
 /// desktops. The status center only places it; the feature owns its content and state.
@@ -773,264 +848,63 @@ pub(crate) fn render_status_center_popover(
         });
     popover.content(move |_, window, cx| {
         let live = content.as_ref().and_then(|content| content(window, cx));
-        let entries = notification_center_entries(cx);
-        let list_height = if entries.is_empty() {
-            NOTIFICATION_EMPTY_PANEL_HEIGHT - NOTIFICATION_PANEL_HEADER_HEIGHT
-        } else if live.is_some() {
-            NOTIFICATION_LIST_HEIGHT_WITH_ACTIVITY
-        } else {
-            NOTIFICATION_PANEL_HEIGHT - NOTIFICATION_PANEL_HEADER_HEIGHT
-        };
-        let list_height = gpui_kit::base::motion::transition(
-            "notification-history-height",
-            list_height,
-            super::animation::indicator_motion(cx),
-            window, cx,
-        );
-        let roles = miaominal_settings::current_theme().material.roles;
-        let popover = cx.entity().clone();
-        let clear_all = || {
-            Button::new("notification-center-clear")
-                .ghost()
-                .compact()
-                .rounded(px(20.0))
-                .label(i18n::string("notifications.center.clear_all"))
-                .on_click(|_, window, cx| {
-                    clear_all_notifications(cx);
-                    window.refresh();
-                })
-        };
-        let has_live = live.is_some();
-        v_flex()
-            .w(px(NOTIFICATION_PANEL_WIDTH))
-            .rounded(px(24.0))
-            .bg(rgb(roles.surface_container_highest))
-            .shadow_lg()
-            .overflow_hidden()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .w_full()
-                    .min_h(px(NOTIFICATION_PANEL_HEADER_HEIGHT))
-                    .px_4()
-                    .pt_1()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(roles.on_surface))
-                            .child(title.clone()),
-                    )
-                    // With live activity above, "clear all" moves to the notifications
-                    // section so it plainly applies to notifications only.
-                    .when(!has_live, |row| row.child(clear_all())),
-            )
-            .when_some(live, |panel, live| {
-                panel
-                    .child(
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .px(px(NOTIFICATION_PANEL_CONTENT_PADDING))
-                            .pb_2()
-                            .child(live),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .w_full()
-                            .min_h(px(40.0))
-                            .px_4()
-                            .justify_between()
-                            .child(section_label(
-                                i18n::string("notifications.center.title"),
-                                roles,
-                            ))
-                            .child(clear_all()),
-                    )
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .h(px(list_height))
-                    .px(px(NOTIFICATION_PANEL_CONTENT_PADDING))
-                    .pb(px(NOTIFICATION_PANEL_CONTENT_PADDING))
-                    .overflow_hidden()
-                    .child(
-                        div().size_full().rounded(px(16.0)).overflow_hidden().child(
-                            div().size_full().overflow_y_scrollbar().child(
-                                v_flex()
-                                    .w(px(NOTIFICATION_ENTRY_WIDTH))
-                                    .pb_2()
-                                    .gap_1()
-                                    .when(entries.is_empty(), |this| {
-                                        this.child(
-                                            div().h_full().child(
-                                                crate::ui::components::empty_state::EmptyState::new(
-                                                    IconName::Bell,
-                                                    i18n::string("notifications.center.empty_title"),
-                                                )
-                                                .description(i18n::string(
-                                                    "notifications.center.empty",
-                                                ))
-                                                .size(
-                                                    crate::ui::components::empty_state::EmptyStateSize::Compact,
-                                                )
-                                                .min_height(0.0)
-                                                .build(),
-                                            ),
-                                        )
-                                    })
-                                    .children(entries.into_iter().map(move |entry| {
-                                        render_notification_history_entry(entry, popover.clone())
-                                    })),
-                            ),
-                        ),
-                    ),
-            )
-            .with_animation(
-                "notification-center-panel-enter",
-                notification_panel_enter_animation(),
-                |element, delta| {
-                    element
-                        .opacity(delta)
-                        .top(px((1.0 - delta) * NOTIFICATION_PANEL_ENTER_OFFSET))
-                },
-            )
+        panel::render(live, cx.entity().clone(), window, cx)
     })
 }
 
-/// Title-small label for a section inside the status center.
-pub(crate) fn section_label(
-    label: impl Into<SharedString>,
-    roles: miaominal_settings::theme::Md3Roles,
-) -> AnyElement {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::NORMAL)
-        .text_color(rgb(roles.on_surface_variant))
-        .child(label.into())
-        .into_any_element()
-}
-
-fn render_notification_history_entry(
-    entry: AppNotificationEntry,
-    popover: Entity<PopoverState>,
-) -> AnyElement {
-    let material = miaominal_settings::current_theme().material;
-    let roles = material.roles;
-    let accent = notification_accent(entry.tone, &material);
-    let (priority_background, priority_foreground) =
-        notification_priority_colors(entry.priority, &material);
-    let action = entry.action;
-    let action_label = entry.action_label;
-    let entry_id = entry.id;
-    let is_dismissing = entry.dismissal_token.is_some();
-    let remove_entry_id = entry_id.clone();
-    let time = format_local_timestamp(Some(entry.created_at));
-    let priority = notification_priority_label(entry.priority);
-    let element = h_flex()
-        .id(SharedString::from(format!(
-            "notification-history-{}",
-            entry_id
-        )))
-        .flex_none()
-        .w(px(NOTIFICATION_ENTRY_WIDTH))
-        .items_start()
-        .gap_3()
-        .px_4()
-        .pt_3()
-        .pb_4()
-        .rounded(px(18.0))
-        .bg(rgb(roles.surface_container_high))
-        .child(notification_icon(entry.tone.icon(), accent))
-        .child(
-            v_flex()
-                .child(notification_text(
-                    entry.title.into(),
-                    entry.message.into(),
-                    roles,
-                ))
-                .flex_1()
-                .min_w(px(0.0))
-                .gap_2()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap_2()
-                        .child(badge(priority, priority_background, priority_foreground))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(roles.on_surface_variant))
-                                .child(time),
-                        ),
-                )
-                .when_some(action.zip(action_label), |this, (action, label)| {
-                    let popover = popover.clone();
-                    this.child(
-                        h_flex().justify_end().child(
-                            Button::new(SharedString::from(format!(
-                                "notification-history-action-{entry_id}"
-                            )))
-                            .ghost()
-                            .compact()
-                            .rounded(px(20.0))
-                            .label(label)
-                            .on_click(move |_, window, cx| {
-                                execute_notification_action(action, window, cx);
-                                popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            }),
-                        ),
-                    )
-                }),
-        )
-        .child(div().flex_none().child(icon_button(
-            AppIcon::Close,
-            NOTIFICATION_CLOSE_BUTTON_SIZE,
-            Some(roles.surface_container_high),
-            Some(roles.on_surface_variant),
-            None,
-            move |_, cx| remove_notification(&remove_entry_id, cx),
-        )));
-    let animated_entry = if is_dismissing {
-        element
-            .with_animation(
-                SharedString::from(format!("notification-history-exit-{entry_id}")),
-                notification_item_exit_animation(),
-                |element, delta| {
-                    element
-                        .opacity(1.0 - delta)
-                        .left(px(delta * NOTIFICATION_ITEM_EXIT_OFFSET))
-                },
+#[cfg(debug_assertions)]
+impl crate::ui::AppView {
+    /// Isolated shell_preview fixture. Populate history without firing a toast or a real retry.
+    #[doc(hidden)]
+    pub fn preview_notifications(cx: &mut App) {
+        use AppNotificationAction::*;
+        use AppNotificationPriority::*;
+        use AppNotificationTone::*;
+        initialize_notification_center(cx);
+        let center = &mut cx.global_mut::<GlobalNotificationCenter>().0;
+        center.publish(
+            &AppNotification::new(
+                Success,
+                Low,
+                i18n::string("keychain.notifications.deploy_succeeded_title"),
+                i18n::string_args(
+                    "keychain.messages.deployed",
+                    &[("summary", "deploy-ed25519"), ("profile", "web-01")],
+                ),
             )
-            .into_any_element()
-    } else {
-        element
-            .with_animation(
-                SharedString::from(format!("notification-history-enter-{entry_id}")),
-                notification_item_enter_animation(),
-                |element, delta| {
-                    element
-                        .opacity(delta)
-                        .top(px((1.0 - delta) * NOTIFICATION_ITEM_ENTER_OFFSET))
-                },
+            .history_icon(AppIcon::Key),
+        );
+        center.publish(
+            &AppNotification::new(
+                Success,
+                Low,
+                i18n::string("sftp.notifications.download_complete_title"),
+                i18n::string_args(
+                    "sftp.notifications.download_complete_message",
+                    &[("filename", "release-arm64.zip")],
+                ),
             )
-            .into_any_element()
-    };
-
-    div()
-        .flex_none()
-        .w(px(NOTIFICATION_ENTRY_WIDTH))
-        .when(is_dismissing, |row| {
-            row.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
-                .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
-        })
-        .child(animated_entry)
-        .into_any_element()
+            .history_icon(AppIcon::Download),
+        );
+        center.publish(
+            &AppNotification::new(
+                Warning,
+                High,
+                i18n::string("notifications.auto_sync_conflict.title"),
+                i18n::string("notifications.auto_sync_conflict.both_sides_changed"),
+            )
+            .stable_id("sync")
+            .structured_action(
+                OpenSyncSettings,
+                i18n::string("notifications.auto_sync_conflict.open_sync"),
+            ),
+        );
+        center.publish(
+            &AppNotification::new(Warning, High, i18n::string("persistence.failed"), "")
+                .stable_id("preferences")
+                .structured_action(RetryPreferences, i18n::string("persistence.retry")),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1097,6 +971,145 @@ mod tests {
     fn note(id: Option<&str>, priority: AppNotificationPriority) -> AppNotification {
         let note = AppNotification::new(AppNotificationTone::Info, priority, "title", "message");
         id.map_or(note.clone(), |id| note.stable_id(id))
+    }
+
+    #[test]
+    fn undo_respects_new_publications_and_the_history_limit() {
+        let mut center = NotificationCenterState::default();
+        for i in 0..NOTIFICATION_HISTORY_LIMIT {
+            center.publish(&note(Some(&i.to_string()), AppNotificationPriority::Low));
+        }
+        let batch = center.begin_clear_all();
+        assert!(center.finish_removals(&batch));
+        center.publish(&note(Some("1"), AppNotificationPriority::High));
+        center.publish(&note(Some("new"), AppNotificationPriority::Normal));
+        center.undo_removal();
+        assert_eq!(center.entries.len(), NOTIFICATION_HISTORY_LIMIT);
+        assert_eq!(center.unread_count(), 2);
+        assert_eq!(center.entries.iter().filter(|e| e.id == "1").count(), 1);
+        assert_eq!(center.sorted_entries()[0].id, "1");
+        assert!(
+            center
+                .entries
+                .iter()
+                .all(|e| e.id != "0" && e.dismissal_token.is_none())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn featured_actions_can_be_selected_removed_and_restored(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        let result = Rc::new(Cell::new(None));
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            let observed = result.clone();
+            set_notification_action_handler(cx, move |action, _, _| {
+                observed.set(Some(action));
+                true
+            });
+            for (id, action) in [
+                ("sync", AppNotificationAction::OpenSyncSettings),
+                ("prefs", AppNotificationAction::RetryPreferences),
+            ] {
+                record_notification(
+                    &note(Some(id), AppNotificationPriority::High)
+                        .structured_action(action, "Action"),
+                    cx,
+                );
+            }
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| NotificationFooter);
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("notification-center-trigger-button", cx);
+            assert_eq!(notification_center_unread(cx), 0);
+            assert!(
+                window
+                    .try_find("notification-history-action-prefs")
+                    .is_some()
+            );
+            window.click("notification-expand-sync", cx);
+            assert!(
+                window
+                    .try_find("notification-history-action-sync")
+                    .is_some()
+            );
+            window.click("notification-remove-sync", cx);
+            assert!(
+                window
+                    .try_find("notification-history-action-prefs")
+                    .is_some()
+            );
+            window.click("notification-center-undo", cx);
+            assert_eq!(notification_center_entries(cx).len(), 2);
+            window.click("notification-history-action-sync", cx);
+            assert_eq!(result.get(), Some(AppNotificationAction::OpenSyncSettings));
+            assert!(window.try_find("notification-center-clear").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn retry_only_dismisses_the_accepted_unchanged_request(cx: &mut TestAppContext) {
+        let clock = cx.background_executor.clone();
+        let retry = note(Some("prefs"), AppNotificationPriority::High)
+            .structured_action(AppNotificationAction::RetryPreferences, "Retry");
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            record_notification(&retry, cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| NotificationFooter);
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("notification-center-trigger-button", cx);
+        });
+        for (accepted, replaced) in [(false, false), (true, true), (true, false)] {
+            cx.update(|window, cx| {
+                set_notification_action_handler(cx, move |_, _, _| accepted);
+                window.click("notification-history-action-prefs", cx);
+                if replaced {
+                    record_notification(&retry, cx);
+                }
+            });
+            cx.run_until_parked();
+            clock.advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    window.try_find("notification-center-panel").is_some(),
+                    !accepted || replaced
+                );
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn undo_expires_even_if_the_first_cleared_notification_is_replaced(cx: &mut TestAppContext) {
+        let clock = cx.background_executor.clone();
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            let first = note(Some("first"), AppNotificationPriority::High);
+            record_notification(&first, cx);
+            record_notification(&note(None, AppNotificationPriority::Normal), cx);
+            clear_all_notifications(cx);
+            record_notification(&first, cx);
+            assert_eq!(cx.global::<GlobalNotificationCenter>().0.removed.len(), 1);
+        });
+        cx.run_until_parked();
+        clock.advance_clock(UNDO_DURATION);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(cx.global::<GlobalNotificationCenter>().0.removed.is_empty());
+            assert_eq!(notification_center_unread(cx), 1);
+        });
     }
 
     #[test]

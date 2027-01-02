@@ -605,6 +605,11 @@ models = [{id = "gpt-5.4"}]
                                 assert_eq!(stop.is_some_and(|button| button.visible()), scenario == "agent-approval");
                             }
                             match scenario.strip_prefix("reference-").unwrap_or(&scenario) {
+                                #[cfg(debug_assertions)]
+                                "notifications" | "notifications-sync" => {
+                                    miaominal_ui::AppView::preview_notifications(cx);
+                                    window.click("notification-center-trigger-button", cx);
+                                }
                                 "search" => {
                                     window.click("search-input-region", cx);
                                     window.input(if scenario.starts_with("reference") { "linux-runner" } else { "生产" }, cx);
@@ -673,6 +678,10 @@ models = [{id = "gpt-5.4"}]
                 for _ in 0..20 {
                     cx.background_executor().timer(Duration::from_millis(35)).await;
                     handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap();
+                }
+                if scenario == "notifications-sync" {
+                    handle.update(cx, |_, window, cx| window.click("notification-expand-sync", cx)).unwrap();
+                    settle_dock(handle, cx).await;
                 }
                 if scenario == "agent-thought" {
                     handle.update(cx, |_, window, cx| window.click(("session-agent-thinking-header", 1usize), cx)).unwrap();

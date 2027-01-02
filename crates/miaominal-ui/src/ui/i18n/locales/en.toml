@@ -1968,17 +1968,25 @@ invalid_input = "Invalid input"
 
 [notifications.center]
 title = "Notifications"
-status_title = "Status"
+status_title = "Status center"
+panel_title = "Notification center"
+preferences = "Preferences could not be saved"
+projection = "OpenSSH configuration update failed"
+sent = "Submitted"
+retrying = "Retrying…"
+retry_preferences = "Save local preferences again."
+retry_projection = "Regenerate the managed OpenSSH configuration."
+submitted = "Retry submitted"
+unavailable = "Action currently unavailable"
+undo = "Undo"
+undo_clear = "Undo clear"
+remove = "Dismiss notification"
+expand = "Expand notification"
+submitting = "Submitting retry…"
 clear_all = "Clear all"
 empty_title = "All caught up"
 empty = "Connection events, sync updates, and approval alerts will appear here."
 open = "Open"
-
-[notifications.center.priority]
-low = "Low"
-normal = "Normal"
-high = "High"
-critical = "Critical"
 
 [notifications.auto_sync_conflict]
 title = "Automatic sync paused"

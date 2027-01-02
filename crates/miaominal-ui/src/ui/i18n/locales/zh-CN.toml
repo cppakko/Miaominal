@@ -1777,17 +1777,25 @@ invalid_input = "输入无效"
 
 [notifications.center]
 title = "通知"
-status_title = "状态"
+status_title = "状态中心"
+panel_title = "通知中心"
+preferences = "偏好设置保存失败"
+projection = "OpenSSH 配置更新失败"
+sent = "已提交"
+retrying = "正在重试…"
+retry_preferences = "重新保存本机偏好设置。"
+retry_projection = "重新生成托管的 OpenSSH 配置。"
+submitted = "已提交重试请求"
+unavailable = "暂时无法执行此操作"
+undo = "撤销"
+undo_clear = "撤销清除"
+remove = "移除通知"
+expand = "展开通知"
+submitting = "正在提交重试请求…"
 clear_all = "清除全部"
 empty_title = "暂无新通知"
 empty = "连接状态、同步结果与安全审批提醒会汇总在这里。"
 open = "打开"
-
-[notifications.center.priority]
-low = "低"
-normal = "普通"
-high = "高"
-critical = "严重"
 
 [notifications.auto_sync_conflict]
 title = "自动同步已暂停"

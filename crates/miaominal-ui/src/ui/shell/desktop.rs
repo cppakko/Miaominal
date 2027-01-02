@@ -30,20 +30,24 @@ impl AppView {
             let view = &record.desktop;
             let disconnect = owner.downgrade();
             let name = tab.title.clone();
-            let detail = view
-                .failure_message(cx)
-                .unwrap_or_else(|| tab.status.clone());
+            let failure = view.failure_message(cx);
+            let failed = failure.is_some();
+            let detail = failure.unwrap_or_else(|| tab.status.clone());
+            let roles = miaominal_settings::current_theme().material.roles;
             rows = rows.child(
                 h_flex()
-                    .gap_2()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .rounded(crate::ui::components::shell_tokens::space(17.))
+                    .bg(rgb(roles.surface_container_high))
                     .w_full()
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .child(div().truncate().child(name))
-                            .child(div().text_sm().truncate().child(detail)),
-                    )
+                    .child(crate::ui::components::notifications::desktop_summary(
+                        name,
+                        detail,
+                        failed,
+                        view.is_running(cx),
+                    ))
                     .child(
                         Button::new(("rdp-show", id.raw()))
                             .ghost()

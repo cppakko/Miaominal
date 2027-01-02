@@ -269,33 +269,39 @@ impl AppView {
             |action, window, cx| match action {
                 AppNotificationAction::RetryPreferences => {
                     crate::ui::application::application_state(cx)
-                        .update(cx, |app, cx| app.retry_preferences(cx));
+                        .update(cx, |app, cx| app.retry_preferences(cx))
                 }
                 AppNotificationAction::RetryOpenSshProjection => {
                     crate::ui::application::application_state(cx)
-                        .update(cx, |app, cx| app.retry_open_ssh_projection(cx));
+                        .update(cx, |app, cx| app.retry_open_ssh_projection(cx))
                 }
                 AppNotificationAction::OpenSyncSettings => {
                     let Some(main_view) = crate::ui::system_tray::main_window_view(cx) else {
                         log::warn!(
                             "cannot open sync settings because the main AppView is unavailable"
                         );
-                        return;
+                        return false;
                     };
-                    if !crate::ui::system_tray::is_main_window(window, cx) {
-                        crate::ui::restore_main_window(cx);
-                    }
-                    let Some(main_window) = crate::ui::system_tray::main_window_handle(cx) else {
-                        return;
-                    };
-                    if let Err(error) = main_window.update(cx, |_, window, cx| {
+                    let open = |window: &mut Window, cx: &mut App| {
                         main_view.update(cx, |view, cx| {
                             view.navigate_to_settings_destination(SettingsDestination::Sync, cx);
                             view.sync_window_overlays(window, cx);
                         });
-                    }) {
-                        log::warn!("cannot open sync settings in the main window: {error:?}");
+                    };
+                    // GPUI temporarily removes the active window from its handle registry.
+                    if crate::ui::system_tray::is_main_window(window, cx) {
+                        open(window, cx);
+                        return true;
                     }
+                    crate::ui::restore_main_window(cx);
+                    let Some(main_window) = crate::ui::system_tray::main_window_handle(cx) else {
+                        return false;
+                    };
+                    if let Err(error) = main_window.update(cx, |_, window, cx| open(window, cx)) {
+                        log::warn!("cannot open sync settings in the main window: {error:?}");
+                        return false;
+                    }
+                    true
                 }
             },
         );

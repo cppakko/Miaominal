@@ -1259,7 +1259,8 @@ impl KeychainController {
                         let notification = success_notification(
                             i18n::string("keychain.notifications.deploy_succeeded_title"),
                             message.clone(),
-                        );
+                        )
+                        .history_icon(crate::ui::assets::AppIcon::Key);
                         this.status_message = message;
                         this.with_active_window(cx, move |window, cx| {
                             crate::ui::components::notifications::push_app_notification(

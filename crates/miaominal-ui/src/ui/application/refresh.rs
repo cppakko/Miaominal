@@ -64,7 +64,7 @@ impl Refresh {
 }
 
 impl ApplicationState {
-    pub(crate) fn retry_open_ssh_projection(&self, cx: &mut Context<Self>) {
+    pub(crate) fn retry_open_ssh_projection(&self, cx: &mut Context<Self>) -> bool {
         if !self.persistence.suspended() {
             self.refresh_connection_catalog_services(
                 Refresh {
@@ -72,7 +72,10 @@ impl ApplicationState {
                     ..Default::default()
                 },
                 cx,
-            )
+            );
+            true
+        } else {
+            false
         }
     }
     pub(super) fn refresh_connection_catalog_services(
