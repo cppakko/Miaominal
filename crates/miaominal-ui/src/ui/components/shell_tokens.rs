@@ -165,7 +165,6 @@ impl ShellMetrics {
         }
     }
     pub const FAB_SIZE: f32 = 56.0;
-    pub const FAB_RADIUS: f32 = 16.0;
     pub const FAB_ICON_SIZE: f32 = 24.0;
     pub const FAB_RIGHT_INSET: f32 = 32.0;
     pub const FAB_BOTTOM_INSET: f32 = 24.0;

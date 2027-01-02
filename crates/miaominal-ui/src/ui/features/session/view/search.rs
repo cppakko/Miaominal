@@ -158,7 +158,6 @@ impl SessionController {
                             .child(icon_button(
                                 AppIcon::ChevronUp,
                                 24.0,
-                                8.0,
                                 Some(button_background),
                                 Some(text_muted),
                                 None,
@@ -171,7 +170,6 @@ impl SessionController {
                             .child(icon_button(
                                 AppIcon::ChevronDown,
                                 24.0,
-                                8.0,
                                 Some(button_background),
                                 Some(text_muted),
                                 None,
@@ -184,7 +182,6 @@ impl SessionController {
                             .child(icon_button(
                                 AppIcon::Close,
                                 24.0,
-                                8.0,
                                 Some(button_background),
                                 Some(text_muted),
                                 None,

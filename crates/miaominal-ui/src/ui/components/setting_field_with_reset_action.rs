@@ -1,4 +1,4 @@
-use super::round_icon_button;
+use super::icon_button;
 use crate::ui::assets::AppIcon;
 use gpui_kit::component::h_flex;
 use gpui_kit::{App, Div, IntoElement, ParentElement, Styled, Window};
@@ -15,7 +15,7 @@ pub(crate) fn setting_field_with_reset_action(
         row = row.flex_wrap();
     }
 
-    row.child(field).child(round_icon_button(
+    row.child(field).child(icon_button(
         AppIcon::Rotate,
         28.0,
         Some(roles.surface_container_highest),

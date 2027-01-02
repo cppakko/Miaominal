@@ -3900,7 +3900,7 @@ mod tests {
             assert!(content.top() >= region.top());
             assert!(window.find("quick-host-local:connect").visible());
             assert!(
-                window.find("quick-host-local:more").bounds().right()
+                window.find("quick-host-local:edit").bounds().right()
                     <= window.find("quick-agent").bounds().left()
             );
             assert!(window.try_find("host-filter:").is_none());

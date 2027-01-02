@@ -359,7 +359,6 @@ impl Render for BridgeSecurityNotificationView {
                         .child(div().flex_none().child(icon_button(
                             AppIcon::Close,
                             30.0,
-                            10.0,
                             Some(roles.surface_container_low),
                             Some(roles.on_surface_variant),
                             None,

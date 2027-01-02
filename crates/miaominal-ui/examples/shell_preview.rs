@@ -418,6 +418,11 @@ models = [{id = "gpt-5.4"}]
     local.name = "PowerShell".into();
     local.local_shell = "pwsh.exe".into();
     profiles.push(local);
+    if scenario == "local-menu" {
+        let mut second = SessionProfile::blank_local("preview-local-alt", profiles.len() + 1);
+        second.name = "Zsh".into();
+        profiles.push(second);
+    }
     if scenario.starts_with("reference") {
         // The same public demo data as the React reference makes geometry and
         // component comparisons independent of differing host names/counts.
@@ -621,9 +626,9 @@ models = [{id = "gpt-5.4"}]
                                 "agent-workspace" | "agent-review" | "agent-empty" | "agent-mentions" => {
                                     let agent = window.find("quick-agent").bounds();
                                     if scenario == "agent-empty" {
-                                        assert!(window.try_find("quick-host-preview-local:more").is_none());
+                                        assert!(window.try_find("quick-host-preview-local:connect").is_none());
                                     } else {
-                                        assert!(window.find("quick-host-preview-local:more").bounds().right() <= agent.left());
+                                        assert!(window.find("quick-host-preview-local:edit").bounds().right() <= agent.left());
                                     }
                                     assert!(window.try_find("dock-agent").is_none());
                                     window.click("quick-agent", cx)

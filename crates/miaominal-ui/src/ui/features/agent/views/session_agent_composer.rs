@@ -245,7 +245,6 @@ fn render_terminal_settings(
                     AppIcon::Close,
                     i18n::string("dialogs.common.close"),
                     22.,
-                    8.,
                     None,
                     Some(r.on_surface_variant),
                     None,
@@ -748,7 +747,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                         .min_w(px(0.0))
                                         .items_center()
                                         .gap_1()
-                                        .child(Button::new("agent-attach-file").small().ghost().compact()
+                                        .child(Button::new("agent-attach-file").small().ghost().size_6().p_0().rounded_full()
                                             .icon(AppIcon::Paperclip)
                                             .text_color(rgb(text_muted))
                                             .tooltip(i18n::string(if waiting { "agent.flow.attach_busy" } else { "workspace.panel.agent.tooltips.attach_file" }))
@@ -756,7 +755,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                             .when(!waiting, |button| button.on_click(move|_,window,cx|
                                                 attach_controller.update(cx,|c,cx|c.open_attachment_picker(window,cx)))))
                                         .when(!agent_controller.workspace.active, |row| row.child(
-                                            Button::new("agent-terminal-settings").small().ghost().compact()
+                                            Button::new("agent-terminal-settings").small().ghost().size_6().p_0().rounded_full()
                                                 .child(crate::ui::assets::terminal_icon().size(px(15.)))
                                                 .text_color(rgb(if exec_mode_is_pty || terminal_open { roles.primary } else {text_muted}))
                                                 .tooltip(terminal_tooltip.clone())
@@ -790,11 +789,11 @@ pub(in crate::ui::features::agent) fn render_session_agent_composer(
                                                 Button::new("session-agent-context-usage")
                                                     .ghost()
                                                     .small()
-                                                    .compact()
+                                                    .size_6().p_0()
                                                     .child(gpui_kit::component::progress::ProgressCircle::new("agent-context-circle").with_size(px(15.)).color(rgb(roles.primary)).value(context_usage.map_or(0.,|(u,w)|100.*u as f32 / w as f32)).accessibility_label(label))
                                                     .tooltip(tooltip_text.clone())
                                                     .flex_shrink_0()
-                                                    .rounded(px(14.0))
+                                                    .rounded_full()
                                                     .bg(rgb(roles.surface_container_high))
                                                     .text_color(rgb(text_muted))
                                                     .dropdown_menu(move |menu, _, _| {
@@ -1036,7 +1035,7 @@ fn render_composer_badge_row(
                                             .id(remove_id)
                                             .flex_shrink_0()
                                             .size(px(16.0))
-                                            .rounded(px(4.0))
+                                            .rounded_full()
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -1113,7 +1112,7 @@ fn render_composer_badge_row(
                                         "attachment-badge-remove-{attachment_id}"
                                     )))
                                     .size(px(16.0))
-                                    .rounded(px(4.0))
+                                    .rounded_full()
                                     .flex()
                                     .items_center()
                                     .justify_center()

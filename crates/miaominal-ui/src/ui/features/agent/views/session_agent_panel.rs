@@ -307,7 +307,6 @@ impl AgentController {
                 AppIcon::Search,
                 search_tooltip,
                 26.0,
-                8.0,
                 Some(icon_bg),
                 Some(if is_search_open {
                     roles.primary
@@ -343,7 +342,7 @@ impl AgentController {
                 Button::new("new-chat-button")
                     .ghost()
                     .small()
-                    .compact()
+                    .rounded_full()
                     .icon(AppIcon::Plus)
                     .tooltip(i18n::string("workspace.panel.agent.tooltips.new_chat"))
                     .accessibility_label(i18n::string("workspace.panel.agent.tooltips.new_chat"))
@@ -422,7 +421,6 @@ impl AgentController {
                         AppIcon::CornerLeftUp,
                         i18n::string("workspace.panel.agent.tooltips.back_to_history"),
                         26.0,
-                        8.0,
                         Some(icon_bg),
                         Some(text_muted),
                         None,
@@ -507,7 +505,6 @@ impl AgentController {
                             AppIcon::PanelRight,
                             i18n::string("workspace.panel.agent.tooltips.close_panel"),
                             26.0,
-                            8.0,
                             Some(icon_bg),
                             Some(text_muted),
                             None,
@@ -781,7 +778,6 @@ impl AgentController {
                                                                 AppIcon::ChevronUp,
                                                                 i18n::string("workspace.panel.agent.tooltips.previous_search_match"),
                                                                 16.0,
-                                                                4.0,
                                                                 Some(roles.surface_container_high),
                                                                 Some(text_muted),
                                                                 None,
@@ -795,7 +791,6 @@ impl AgentController {
                                                                 AppIcon::ChevronDown,
                                                                 i18n::string("workspace.panel.agent.tooltips.next_search_match"),
                                                                 16.0,
-                                                                4.0,
                                                                 Some(roles.surface_container_high),
                                                                 Some(text_muted),
                                                                 None,
@@ -809,7 +804,6 @@ impl AgentController {
                                                                 AppIcon::PanelRight,
                                                                 i18n::string("workspace.panel.agent.tooltips.close_search"),
                                                                 16.0,
-                                                                4.0,
                                                                 Some(roles.surface_container_high),
                                                                 Some(text_muted),
                                                                 None,

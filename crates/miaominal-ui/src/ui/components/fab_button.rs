@@ -86,9 +86,7 @@ pub(crate) fn fab_icon_button(
 ) -> Button {
     fab_base(id, label.into(), cx, on_click)
         .size(space(ShellMetrics::FAB_SIZE))
-        .rounded(miaominal_settings::scaled_font_size(
-            ShellMetrics::FAB_RADIUS,
-        ))
+        .rounded_full()
         .shadow_md()
         .active(|style| style.shadow_sm())
         .p_0()

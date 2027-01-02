@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::assets::AppIcon;
 use crate::ui::components::{
     SegmentedSwitch, editor_button_with_id, font_family_picker, md3_select, md3_select_for_options,
-    md3_spinner, md3_switch, round_icon_button,
+    md3_spinner, md3_switch,
 };
 use crate::ui::i18n;
 use gpui_kit::KeyDownEvent;
@@ -1384,7 +1384,7 @@ impl Field for ProxyManagementField {
                     )
                     .into_any_element()
             })
-            .child(round_icon_button(
+            .child(icon_button(
                 AppIcon::Plus,
                 34.0,
                 None,
@@ -1397,7 +1397,7 @@ impl Field for ProxyManagementField {
                 },
             ))
             .child(if selected_proxy_id.is_some() {
-                round_icon_button(
+                icon_button(
                     AppIcon::Edit,
                     34.0,
                     None,
@@ -1428,7 +1428,7 @@ impl Field for ProxyManagementField {
                     .into_any_element()
             })
             .child(if selected_proxy_id.is_some() {
-                round_icon_button(
+                icon_button(
                     AppIcon::Trash,
                     34.0,
                     Some(roles.error_container),
@@ -2566,7 +2566,7 @@ fn render_web_search_config_field(settings: Entity<SettingsController>, cx: &App
                 .child(md3_spinner(16.0))
                 .into_any_element()
         } else {
-            round_icon_button(
+            icon_button(
                 AppIcon::Edit,
                 34.0,
                 None,
@@ -2742,7 +2742,7 @@ impl Field for SyncProviderField {
                     .child(Icon::new(AppIcon::Edit).small())
                     .into_any_element()
             } else {
-                round_icon_button(
+                icon_button(
                     AppIcon::Edit,
                     34.0,
                     None,
@@ -2886,7 +2886,7 @@ impl Field for KeyBindingCaptureField {
                         ),
                 )
                 .when(has_pending_binding, |this| {
-                    this.child(round_icon_button(
+                    this.child(icon_button(
                         AppIcon::Check,
                         28.0,
                         Some(roles_save.secondary_container),
@@ -2899,7 +2899,7 @@ impl Field for KeyBindingCaptureField {
                         },
                     ))
                 })
-                .child(round_icon_button(
+                .child(icon_button(
                     AppIcon::Close,
                     28.0,
                     None,
@@ -2926,7 +2926,7 @@ impl Field for KeyBindingCaptureField {
                 )
             })
             .when(!is_recording, |this| {
-                this.child(round_icon_button(
+                this.child(icon_button(
                     AppIcon::Edit,
                     28.0,
                     None,
@@ -2940,7 +2940,7 @@ impl Field for KeyBindingCaptureField {
                 ))
             })
             .when(!is_recording, |this| {
-                this.child(round_icon_button(
+                this.child(icon_button(
                     AppIcon::Rotate,
                     28.0,
                     None,

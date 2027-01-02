@@ -732,7 +732,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
                                 icon,
                                 i18n::string(key),
                                 24.,
-                                7.,
                                 Some(r.surface_container_high),
                                 Some(r.on_surface_variant),
                                 None,
@@ -801,6 +800,42 @@ pub(in crate::ui::features::agent) fn render_session_agent_messages(
     .overflow_x_hidden()
     .pb_2()
     .into_any_element()
+}
+
+// The built-in clipboard control does not expose its button shape.
+#[derive(gpui_kit::IntoElement)]
+struct CodeCopyButton(SharedString);
+
+impl gpui_kit::RenderOnce for CodeCopyButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let copied = window.use_keyed_state("copy", cx, |_, _| false);
+        let done = *copied.read(cx);
+        Button::new("copy")
+            .ghost()
+            .xsmall()
+            .rounded_full()
+            .icon(if done { AppIcon::Check } else { AppIcon::Copy })
+            .accessibility_label(i18n::string("workspace.menu.copy"))
+            .when(!done, |button| {
+                button.on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(self.0.to_string()));
+                    copied.update(cx, |value, cx| {
+                        *value = true;
+                        cx.notify();
+                    });
+                    let copied = copied.downgrade();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(Duration::from_secs(2)).await;
+                        let _ = copied.update(cx, |value, cx| {
+                            *value = false;
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                })
+            })
+    }
 }
 
 #[allow(
@@ -896,7 +931,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                                 crate::ui::assets::AppIcon::Computer,
                                 i18n::string("workspace.panel.agent.tooltips.insert_into_terminal"),
                                 24.0,
-                                6.0,
                                 None,
                                 Some(on_surface_variant),
                                 None,
@@ -949,10 +983,7 @@ pub(in crate::ui::features::agent) fn render_session_agent_markdown(
                                     }),
                             )
                         })
-                        .child(
-                            gpui_kit::component::clipboard::Clipboard::new("copy")
-                                .value(code.clone()),
-                        )
+                        .child(CodeCopyButton(code))
                 })
                 .selectable(selectable),
         )
@@ -2193,7 +2224,6 @@ pub(super) fn render_session_agent_approval_actions(
                             }
                         }),
                         26.0,
-                        8.0,
                         Some(roles.primary),
                         Some(roles.on_primary),
                         None,
@@ -2289,7 +2319,6 @@ fn render_session_agent_ask_user_actions(
                         AppIcon::Send,
                         i18n::string("workspace.panel.agent.tooltips.submit_answer"),
                         26.0,
-                        8.0,
                         Some(roles.primary),
                         Some(roles.on_primary),
                         None,
@@ -2434,7 +2463,6 @@ pub(in crate::ui::features::agent) fn render_session_agent_tool_call(
                                     AppIcon::Copy,
                                     i18n::string("workspace.panel.agent.tooltips.copy_tool_call"),
                                     24.,
-                                    6.,
                                     None,
                                     Some(text_muted),
                                     None,
@@ -2616,6 +2644,31 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Role, TestAppContext};
     use std::{cell::Cell, rc::Rc};
+
+    #[gpui_kit::test]
+    fn code_copy_preserves_the_block_text(cx: &mut TestAppContext) {
+        struct Block;
+        impl Render for Block {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                CodeCopyButton("echo hello\n".into())
+            }
+        }
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Block);
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("copy", cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("echo hello\n")
+            );
+        });
+    }
 
     #[test]
     fn projection_keeps_history_models_and_active_rows_distinct() {

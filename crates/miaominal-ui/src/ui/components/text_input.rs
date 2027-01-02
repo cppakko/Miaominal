@@ -117,21 +117,16 @@ pub(crate) fn surface_text_input_action_stack(
 
 fn render_secret_toggle_button(
     icon: AppIcon,
-    surface: TextInputSurface,
     disabled: bool,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let roles = miaominal_settings::current_theme().material.roles;
 
     let size = 30.0;
-    let radius = match surface {
-        TextInputSurface::Low => size / 2.0,
-        TextInputSurface::Editor | TextInputSurface::Highest => 10.0,
-    };
     if disabled {
         div()
             .size(px(size))
-            .rounded(px(radius))
+            .rounded_full()
             .bg(rgb(roles.surface_container_highest))
             .opacity(0.5)
             .flex()
@@ -144,7 +139,6 @@ fn render_secret_toggle_button(
         icon_button(
             icon,
             size,
-            radius,
             Some(roles.surface_container_highest),
             Some(roles.on_surface_variant),
             Some(roles.outline_variant),
@@ -176,9 +170,13 @@ pub(crate) fn surface_secret_text_input(
                     .disabled(disabled),
             ),
         )
-        .child(div().flex_shrink_0().child(trailing.unwrap_or_else(|| {
-            render_secret_toggle_button(reveal_icon, surface, disabled, on_toggle)
-        })))
+        .child(
+            div().flex_shrink_0().child(
+                trailing.unwrap_or_else(|| {
+                    render_secret_toggle_button(reveal_icon, disabled, on_toggle)
+                }),
+            ),
+        )
 }
 
 pub(crate) struct SecretTextInputStackOptions {

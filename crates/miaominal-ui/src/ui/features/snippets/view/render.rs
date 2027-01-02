@@ -541,7 +541,6 @@ impl SnippetsController {
                     .child(icon_button(
                         AppIcon::Plus,
                         30.0,
-                        99.0,
                         None,
                         None,
                         Some(roles.outline_variant),

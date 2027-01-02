@@ -403,7 +403,6 @@ impl SessionController {
                                 this.child(icon_button(
                                     AppIcon::Rotate,
                                     36.0,
-                                    12.0,
                                     Some(roles.primary),
                                     Some(roles.on_primary),
                                     None,
@@ -648,7 +647,6 @@ impl SessionController {
                     .child(icon_button(
                         AppIcon::Close,
                         36.0,
-                        12.0,
                         None,
                         None,
                         None,
@@ -770,7 +768,6 @@ impl SessionController {
                                 this.child(icon_button(
                                     AppIcon::Rotate,
                                     36.0,
-                                    12.0,
                                     Some(roles.primary),
                                     Some(roles.on_primary),
                                     None,
@@ -791,26 +788,18 @@ impl SessionController {
                                 ))
                             })
                             .when(!is_port_forward && profile_exists, |this| {
-                                this.child(icon_button(
-                                    AppIcon::Edit,
-                                    36.0,
-                                    12.0,
-                                    None,
-                                    None,
-                                    None,
-                                    {
-                                        move |_window, cx| {
-                                            profile_controller.update(cx, |_controller, cx| {
-                                                cx.emit(AppCommand::OpenTab(
-                                                    TabOpenRequest::ProfileEditor {
-                                                        profile_id: profile_id_edit.clone(),
-                                                        open_hosts_tab: true,
-                                                    },
-                                                ));
-                                            });
-                                        }
-                                    },
-                                ))
+                                this.child(icon_button(AppIcon::Edit, 36.0, None, None, None, {
+                                    move |_window, cx| {
+                                        profile_controller.update(cx, |_controller, cx| {
+                                            cx.emit(AppCommand::OpenTab(
+                                                TabOpenRequest::ProfileEditor {
+                                                    profile_id: profile_id_edit.clone(),
+                                                    open_hosts_tab: true,
+                                                },
+                                            ));
+                                        });
+                                    }
+                                }))
                             }),
                     ),
             )

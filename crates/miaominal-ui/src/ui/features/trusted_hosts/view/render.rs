@@ -384,7 +384,6 @@ fn trusted_detail_panel(
                             .child(icon_button(
                                 AppIcon::Edit,
                                 30.0,
-                                8.0,
                                 Some(roles.surface_container),
                                 Some(roles.on_surface_variant),
                                 None,

@@ -345,7 +345,7 @@ fn render_history_row(
     let more = Button::new(("agent-options", ix))
         .small()
         .ghost()
-        .compact()
+        .rounded_full()
         .icon(AppIcon::MoreHorizontal)
         .tooltip(i18n::string("agent.flow.manage"))
         .accessibility_label(i18n::string("agent.flow.manage"))

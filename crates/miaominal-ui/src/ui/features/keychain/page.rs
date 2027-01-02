@@ -553,7 +553,6 @@ impl KeychainController {
                             .child(icon_button(
                                 AppIcon::Folder,
                                 30.0,
-                                10.0,
                                 None,
                                 None,
                                 Some(roles.outline_variant),

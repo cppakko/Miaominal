@@ -86,7 +86,6 @@ pub(super) fn editor_environment_variable_row(
                     icon_button(
                         AppIcon::Close,
                         30.0,
-                        10.0,
                         None,
                         None,
                         Some(roles.outline_variant),

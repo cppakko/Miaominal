@@ -338,7 +338,6 @@ impl HostsController {
         environment_variables = environment_variables.child(icon_button(
             AppIcon::Plus,
             30.0,
-            99.0,
             None,
             None,
             Some(roles.outline_variant),
@@ -433,7 +432,6 @@ impl HostsController {
                                     .child(icon_button(
                                         AppIcon::Plus,
                                         30.0,
-                                        99.0,
                                         None,
                                         None,
                                         Some(roles.outline_variant),
@@ -742,7 +740,6 @@ impl HostsController {
                                                 .child(icon_button(
                                                     AppIcon::Upload,
                                                     30.0,
-                                                    99.0,
                                                     Some(roles.surface_container_highest),
                                                     Some(roles.on_surface),
                                                     Some(roles.outline_variant),
@@ -758,7 +755,6 @@ impl HostsController {
                                                 .child(icon_button(
                                                     AppIcon::Download,
                                                     30.0,
-                                                    99.0,
                                                     Some(roles.surface_container_highest),
                                                     Some(roles.on_surface),
                                                     Some(roles.outline_variant),
@@ -774,7 +770,6 @@ impl HostsController {
                                                 .child(icon_button(
                                                     AppIcon::Close,
                                                     30.0,
-                                                    99.0,
                                                     Some(roles.surface_container_highest),
                                                     Some(roles.on_surface),
                                                     Some(roles.outline_variant),
@@ -933,7 +928,6 @@ impl HostsController {
                     icon_button(
                         AppIcon::Folder,
                         30.0,
-                        10.0,
                         None,
                         None,
                         Some(roles.outline_variant),
@@ -955,7 +949,6 @@ impl HostsController {
                     icon_button(
                         AppIcon::Folder,
                         30.0,
-                        10.0,
                         None,
                         None,
                         Some(roles.outline_variant),

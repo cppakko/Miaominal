@@ -39,7 +39,6 @@ const NOTIFICATION_CORNER_RADIUS: f32 = 20.0;
 const NOTIFICATION_ICON_SIZE: f32 = 28.0;
 const NOTIFICATION_ICON_CONTAINER_SIZE: f32 = 44.0;
 const NOTIFICATION_CLOSE_BUTTON_SIZE: f32 = 30.0;
-const NOTIFICATION_CLOSE_BUTTON_RADIUS: f32 = 10.0;
 const NOTIFICATION_PANEL_ENTER_DURATION: Duration = Duration::from_millis(200);
 const NOTIFICATION_ITEM_ENTER_DURATION: Duration = Duration::from_millis(160);
 const NOTIFICATION_ITEM_EXIT_DURATION: Duration = Duration::from_millis(180);
@@ -207,7 +206,6 @@ impl AppNotificationSpec {
                         .child(div().flex_none().child(icon_button(
                             AppIcon::Close,
                             NOTIFICATION_CLOSE_BUTTON_SIZE,
-                            NOTIFICATION_CLOSE_BUTTON_RADIUS,
                             Some(roles.surface_container_low),
                             Some(roles.on_surface_variant),
                             None,
@@ -993,7 +991,6 @@ fn render_notification_history_entry(
         .child(div().flex_none().child(icon_button(
             AppIcon::Close,
             NOTIFICATION_CLOSE_BUTTON_SIZE,
-            NOTIFICATION_CLOSE_BUTTON_RADIUS,
             Some(roles.surface_container_high),
             Some(roles.on_surface_variant),
             None,

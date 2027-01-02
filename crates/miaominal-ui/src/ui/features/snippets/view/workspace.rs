@@ -269,7 +269,6 @@ impl SnippetsController {
                                     .child(div().id(button_id).child(icon_button(
                                         AppIcon::Play,
                                         36.0,
-                                        12.0,
                                         Some(roles.primary),
                                         Some(roles.on_primary),
                                         None,

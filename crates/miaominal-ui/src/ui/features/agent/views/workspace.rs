@@ -121,6 +121,7 @@ impl AgentController {
                 Button::new("agent-history-toggle")
                     .ghost()
                     .small()
+                    .rounded_full()
                     .icon(AppIcon::PanelLeft)
                     .tooltip(i18n::string("agent.workspace.toggle"))
                     .on_click(move |_, _, cx| {
@@ -223,6 +224,7 @@ impl AgentController {
                             Button::new("agent-review-button")
                                 .ghost()
                                 .small()
+                                .rounded_full()
                                 .icon(AppIcon::PanelRight)
                                 .tooltip(i18n::string("agent.workspace.review"))
                                 .accessibility_label(i18n::string("agent.workspace.review"))
@@ -293,11 +295,16 @@ impl AgentController {
                     ] {
                         let owner = entity.clone();
                         if let Some(&next) = next.and_then(|i| changes.get(i)) {
-                            bar = bar.child(Button::new(id).ghost().small().icon(icon).on_click(
-                                move |_, _, cx| {
-                                    owner.update(cx, |c, cx| c.set_review(Some(next), cx))
-                                },
-                            ));
+                            bar = bar.child(
+                                Button::new(id)
+                                    .ghost()
+                                    .small()
+                                    .rounded_full()
+                                    .icon(icon)
+                                    .on_click(move |_, _, cx| {
+                                        owner.update(cx, |c, cx| c.set_review(Some(next), cx))
+                                    }),
+                            );
                         }
                     }
                 }
@@ -307,6 +314,7 @@ impl AgentController {
                         Button::new("agent-close-review")
                             .ghost()
                             .small()
+                            .rounded_full()
                             .icon(AppIcon::Close)
                             .tooltip(i18n::string("agent.workspace.back"))
                             .on_click(move |_, _, cx| {

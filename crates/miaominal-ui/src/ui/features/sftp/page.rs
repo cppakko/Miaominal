@@ -1385,6 +1385,7 @@ fn remote_path_favorites_panel(
                     .text()
                     .size(px(24.0))
                     .p_0()
+                    .rounded_full()
                     .tooltip(i18n::string("sftp.tooltips.remove_remote_favorite"))
                     .child(Icon::new(AppIcon::Close).small())
                     .on_click(move |_, _window, cx| {
@@ -1674,7 +1675,7 @@ fn sftp_transfer_action_button(
         .tooltip(tooltip.into())
         .size(px(SFTP_TRANSFER_ACTION_SIZE))
         .p_0()
-        .rounded(px(9.0))
+        .rounded_full()
         .bg(rgb(background))
         .text_color(rgb(foreground))
         .child(Icon::new(icon).small())
