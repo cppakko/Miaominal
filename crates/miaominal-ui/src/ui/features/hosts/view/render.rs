@@ -241,15 +241,58 @@ fn local_shortcut(
     let button_id = format!("quick-host-{id}");
     let local = i18n::string("hosts.home.local");
     let open = i18n::string_args("hosts.home.open_local", &[("name", &label)]);
-    let more = if locals.len() > 1 {
-        i18n::string("hosts.home.choose_local")
-    } else {
-        i18n::string_args("hosts.home.more", &[("name", &label)])
-    };
     let connect_id = id.clone();
     let menu_controller = controller.clone();
     let menu_actions = actions.clone();
     let connect = actions.clone();
+    let secondary = |suffix: &str, icon, label: String| {
+        Button::new(SharedString::from(format!("{button_id}:{suffix}")))
+            .ghost()
+            .rounded_full()
+            .size(space(32.0))
+            .p_0()
+            .flex_shrink_0()
+            .text_color(colors.on_primary_container)
+            .child(Icon::new(icon).size(space(16.0)))
+            .accessibility_label(label.clone())
+            .tooltip(label)
+    };
+    let secondary = if locals.len() == 1 {
+        let edit_id = id.clone();
+        secondary(
+            "edit",
+            AppIcon::Edit,
+            i18n::string("hosts.editor.titles.edit_local"),
+        )
+        .on_click(move |_, window, cx| actions.edit(edit_id.clone(), window, cx))
+        .into_any_element()
+    } else {
+        secondary(
+            "more",
+            AppIcon::ChevronDown,
+            i18n::string("hosts.home.choose_local"),
+        )
+        .dropdown_menu(move |mut menu, window, cx| {
+            for (id, name, favorite) in &locals {
+                let controller = controller.clone();
+                let actions = actions.clone();
+                let id = id.clone();
+                let favorite = *favorite;
+                menu = menu.submenu(name.clone(), window, cx, move |sub, _, _| {
+                    build_host_context_menu(
+                        sub,
+                        controller.clone(),
+                        actions.clone(),
+                        id.clone(),
+                        favorite,
+                        HostShortcut::EditOnly,
+                    )
+                });
+            }
+            menu
+        })
+        .into_any_element()
+    };
     h_flex()
         .w(space(width))
         .h(space(40.0))
@@ -298,54 +341,7 @@ fn local_shortcut(
                     }
                 }),
         )
-        .child(
-            Button::new(SharedString::from(format!("{button_id}:more")))
-                .ghost()
-                .rounded_full()
-                .size(space(32.0))
-                .p_0()
-                .flex_shrink_0()
-                .text_color(colors.on_primary_container)
-                .child(
-                    Icon::new(if locals.len() > 1 {
-                        AppIcon::ChevronDown
-                    } else {
-                        AppIcon::MoreHorizontal
-                    })
-                    .size(space(16.0)),
-                )
-                .accessibility_label(more.clone())
-                .tooltip(more)
-                .dropdown_menu(move |mut menu, window, cx| {
-                    for (id, name, favorite) in &locals {
-                        let controller = controller.clone();
-                        let actions = actions.clone();
-                        let id = id.clone();
-                        let favorite = *favorite;
-                        if locals.len() == 1 {
-                            return build_host_context_menu(
-                                menu,
-                                controller,
-                                actions,
-                                id,
-                                favorite,
-                                HostShortcut::EditOnly,
-                            );
-                        }
-                        menu = menu.submenu(name.clone(), window, cx, move |sub, _, _| {
-                            build_host_context_menu(
-                                sub,
-                                controller.clone(),
-                                actions.clone(),
-                                id.clone(),
-                                favorite,
-                                HostShortcut::EditOnly,
-                            )
-                        });
-                    }
-                    menu
-                }),
-        )
+        .child(secondary)
 }
 
 fn profile_item(
