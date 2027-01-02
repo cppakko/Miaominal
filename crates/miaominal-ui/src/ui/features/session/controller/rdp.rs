@@ -10,6 +10,7 @@ pub(in crate::ui::features::session) struct RdpLaunchDraft {
     pub(in crate::ui::features::session) profile_id: String,
     pub(in crate::ui::features::session) name: String,
     pub(in crate::ui::features::session) mode: RdpConnectionMode,
+    pub(in crate::ui::features::session) expanded: bool,
     pub(in crate::ui::features::session) embedded: bool,
     pub(in crate::ui::features::session) reuse: bool,
     /// i18n key explaining why the SSH password cannot be reused for this launch.
@@ -102,6 +103,8 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let clock = cx.background_executor.clone();
         let (handle, fixture) = crate::ui::windowing::open_test_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -133,6 +136,35 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             let owner = fixture.read(cx).owner.clone();
             window.render_frame(cx);
+            assert!(window.try_find("rdp-mode").is_none());
+            let footer = |window: &Window| window.find("rdp-launch-submit").bounds().top();
+            let collapsed = footer(window);
+            window.click("rdp-launch-settings", cx);
+            window.render_frame(cx);
+            assert_eq!(footer(window), collapsed);
+            clock.advance_clock(std::time::Duration::from_millis(90));
+            window.render_frame(cx);
+            let opening = footer(window);
+            clock.advance_clock(std::time::Duration::from_millis(240));
+            window.render_frame(cx);
+            let expanded = footer(window);
+            assert!(
+                collapsed < opening && opening < expanded,
+                "{collapsed:?} -> {opening:?} -> {expanded:?}"
+            );
+            window.click("rdp-launch-settings", cx);
+            window.render_frame(cx);
+            clock.advance_clock(std::time::Duration::from_millis(90));
+            window.render_frame(cx);
+            let closing = footer(window);
+            assert!(collapsed < closing && closing < expanded);
+            // Reversing a running transition must continue from the last painted height.
+            window.click("rdp-launch-settings", cx);
+            window.render_frame(cx);
+            assert_eq!(footer(window), closing);
+            clock.advance_clock(std::time::Duration::from_millis(300));
+            window.render_frame(cx);
+            assert_eq!(footer(window), expanded);
             window.within("rdp-mode").click("rdp-mode-direct", cx);
             assert_eq!(
                 owner.read(cx).rdp_launch_draft().unwrap().mode,
@@ -203,6 +235,8 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
+            assert!(!owner.read(cx).rdp_launch_draft().unwrap().expanded);
+            assert!(window.try_find("rdp-mode").is_none());
             window.click("rdp-launch-submit", cx);
             assert!(owner.read(cx).rdp_launch_draft().is_none());
             assert!(fresh.submit(window, cx));
@@ -214,6 +248,7 @@ mod tests {
     #[gpui_kit::test]
     fn invalid_direct_port_disables_rdp_launch_submit(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(true));
         let (handle, fixture) = crate::ui::windowing::open_test_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -244,6 +279,8 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             let owner = fixture.read(cx).owner.clone();
             window.render_frame(cx);
+            window.click("rdp-launch-settings", cx);
+            window.render_frame(cx);
             window.within("rdp-mode").click("rdp-mode-direct", cx);
             owner.update(cx, |owner, cx| owner.sync_rdp_launch_input(window, cx));
             let snapshot = owner.read(cx).rdp_launch_overlay(owner.clone()).unwrap();
@@ -256,6 +293,9 @@ mod tests {
             set_input_value(&port_input, "0", window, cx);
             window.render_frame(cx);
             assert_eq!(owner.read(cx).rdp_launch_port(cx), None);
+            window.click("rdp-launch-settings", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("rdp-port-input").is_some());
             assert_eq!(window.find("rdp-launch-submit").disabled(), Some(true));
             window.click("rdp-launch-submit", cx);
             assert!(owner.read(cx).rdp_launch_draft().is_some());
@@ -263,6 +303,14 @@ mod tests {
             set_input_value(&port_input, "3390", window, cx);
             window.render_frame(cx);
             assert_eq!(owner.read(cx).rdp_launch_port(cx), Some(3390));
+            window.click("rdp-launch-settings", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("rdp-port-input").is_none());
+            assert_eq!(owner.read(cx).rdp_launch_port(cx), Some(3390));
+            assert_eq!(
+                owner.read(cx).rdp_launch_draft().unwrap().mode,
+                RdpConnectionMode::Direct
+            );
             assert_ne!(window.find("rdp-launch-submit").disabled(), Some(true));
             window.click("rdp-launch-submit", cx);
             assert!(owner.read(cx).rdp_launch_draft().is_none());
@@ -748,7 +796,12 @@ impl SessionController {
             );
         let reuse_unavailable = reuse_unavailable_reason(&profile, embedded);
         *self.rdp_launch.borrow_mut() = Some(RdpLaunchDraft {
-            name: profile.connection_label(),
+            name: if profile.name.trim().is_empty() || profile.name.trim() == profile.host {
+                profile.host.clone()
+            } else {
+                format!("{} · {}", profile.name.trim(), profile.host)
+            },
+            expanded: false,
             embedded,
             reuse: false,
             reuse_unavailable,
@@ -763,6 +816,16 @@ impl SessionController {
         self.rdp_launch_revision
             .set(self.rdp_launch_revision.get().wrapping_add(1));
         cx.notify();
+    }
+    pub(in crate::ui::features::session) fn toggle_rdp_settings(&self, cx: &mut Context<Self>) {
+        // Keep an invalid port visible so the disabled Connect action has an explanation.
+        if self.rdp_launch_port(cx).is_none() {
+            return;
+        }
+        if let Some(draft) = self.rdp_launch.borrow_mut().as_mut() {
+            draft.expanded = !draft.expanded;
+            cx.notify();
+        }
     }
     pub(in crate::ui::features::session) fn set_rdp_launch(
         &self,
@@ -802,8 +865,26 @@ impl SessionController {
         }
     }
     pub(in crate::ui::features::session) fn dismiss_rdp_launch(&self, cx: &mut Context<Self>) {
-        self.rdp_launch.borrow_mut().take();
+        self.take_rdp_launch(cx);
         cx.notify();
+    }
+    // Detach the live draft before notifying the shell. The outgoing snapshot keeps
+    // its own port input and display values, but its revision can no longer submit.
+    fn take_rdp_launch(&self, cx: &mut Context<Self>) -> Option<RdpLaunchDraft> {
+        let draft = self.rdp_launch.borrow_mut().take()?;
+        let closing = (
+            draft.clone(),
+            self.rdp_port_input(),
+            self.rdp_launch_port(cx),
+        );
+        cx.emit(AppCommand::OverlayDismissed(
+            super::super::view::rdp::launch_overlay(
+                cx.entity(),
+                self.rdp_launch_revision.get(),
+                Some(closing),
+            ),
+        ));
+        Some(draft)
     }
     /// Window lifecycle preparation: the port field exists exactly while a launch panel
     /// is open, and every newly opened panel starts from the default port.
@@ -855,7 +936,7 @@ impl SessionController {
             // Keep the panel open; it shows the field's error next to the field.
             None => return,
         };
-        let Some(draft) = self.rdp_launch.borrow_mut().take() else {
+        let Some(draft) = self.take_rdp_launch(cx) else {
             return;
         };
         let reuse = draft.reuse && draft.reuse_unavailable.is_none();
@@ -1528,7 +1609,7 @@ impl SessionController {
         entity: Entity<Self>,
     ) -> Option<OverlaySnapshot> {
         self.rdp_launch.borrow().as_ref().map(|_| {
-            super::super::view::rdp::launch_overlay(entity, self.rdp_launch_revision.get())
+            super::super::view::rdp::launch_overlay(entity, self.rdp_launch_revision.get(), None)
         })
     }
     pub(in crate::ui::features::session) fn rdp_launch_draft(&self) -> Option<RdpLaunchDraft> {

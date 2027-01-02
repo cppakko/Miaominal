@@ -649,7 +649,7 @@ models = [{id = "gpt-5.4"}]
                                     }
                                 }
                                 "local-menu" => window.click("quick-host-preview-local:more", cx),
-                                "menu" | "rdp" | "rdp-direct" => window.click("library-host-preview-0:more", cx),
+                                "menu" | "rdp" | "rdp-direct" | "rdp-motion" => window.click("library-host-preview-0:more", cx),
                                 "many" | "fusion-end" => window.scroll(
                                     "hosts-collection-scroll",
                                     gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(-10000.0))),
@@ -943,6 +943,9 @@ models = [{id = "gpt-5.4"}]
                     });
                     println!("PASS: locked forwarding start and save open the vault prompt without opening a connection");
                 }
+                if scenario == "rdp-motion" {
+                    verify_rdp_motion(handle, cx, &output).await;
+                }
                 if scenario == "rdp" || scenario == "rdp-direct" {
                     // Host menu: Connect, Edit, Favorite, SFTP, Remote desktop…
                     cx.update(|cx| {
@@ -958,17 +961,23 @@ models = [{id = "gpt-5.4"}]
                     cx.update(|cx| {
                         handle.update(cx, |_, window, cx| {
                             assert!(window.try_find("rdp-launch-submit").is_some(), "the host menu must open the remote desktop panel");
-                            if scenario == "rdp-direct" {
-                                window.within("rdp-mode").click("rdp-mode-direct", cx);
+                            assert!(window.try_find("rdp-port-input").is_none());
+                            if scenario == "rdp-direct" || std::env::var_os("MIAOMINAL_PREVIEW_RDP_PORT").is_some() {
+                                window.click("rdp-launch-settings", cx);
+                                window.render_frame(cx);
                             }
                         }).unwrap();
                     });
-                    for _ in 0..6 {
+                    for _ in 0..10 {
                         cx.background_executor().timer(Duration::from_millis(30)).await;
                         cx.update(|cx| { handle.update(cx, |_, window, cx| window.render_frame(cx)).unwrap(); });
                     }
                     cx.update(|cx| {
                         handle.update(cx, |_, window, cx| {
+                            if scenario == "rdp-direct" {
+                                window.within("rdp-mode").click("rdp-mode-direct", cx);
+                                window.render_frame(cx);
+                            }
                             if let Ok(port) = std::env::var("MIAOMINAL_PREVIEW_RDP_PORT") {
                                 window.click("rdp-port-input", cx);
                                 window.press(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" }, cx);
@@ -1952,6 +1961,58 @@ async fn verify_drawer_dock(handle: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit
         assert!(window.try_find("host-editor-save").is_none());
     }).unwrap();
     println!("PASS: cancelling navigation retains a modified drawer, discarding opens the destination");
+}
+
+/// Capture native frames in memory so GIF encoding cannot stall the animation.
+async fn verify_rdp_motion(
+    handle: gpui_kit::AnyWindowHandle,
+    cx: &mut gpui_kit::AsyncApp,
+    output: &std::path::Path,
+) {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let mut frames = Vec::new();
+    let mut steps = vec!["open", "expand", "direct", "collapse"];
+    if cfg!(feature = "embedded-rdp") {
+        steps.extend(["external", "embedded"]);
+    }
+    steps.push("cancel");
+    for step in steps {
+        handle.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            match step {
+                "open" => window.within("items").click(4usize, cx),
+                "expand" | "collapse" => window.click("rdp-launch-settings", cx),
+                "direct" => window.within("rdp-mode").click("rdp-mode-direct", cx),
+                "cancel" => window.click("rdp-launch-cancel", cx),
+                _ => window.click(gpui_kit::ElementId::from((
+                    gpui_kit::ElementId::from("rdp-shortcut-open"),
+                    if step == "external" { "item-1" } else { "item-0" }.to_string(),
+                )), cx),
+            }
+        }).unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            let last = start.elapsed() >= Duration::from_millis(320);
+            handle.update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                if last {
+                    assert_eq!(window.try_find("rdp-launch-submit").is_some(), step != "cancel");
+                    assert_eq!(window.try_find("rdp-port-input").is_some(), matches!(step, "expand" | "direct"));
+                }
+                frames.push(image::Frame::from_parts(
+                    window.render_to_image().unwrap(), 0, 0,
+                    image::Delay::from_numer_denom_ms(if last { 580 } else { 40 }, 1),
+                ));
+            }).unwrap();
+            if last { break; }
+            cx.background_executor().timer(Duration::from_millis(12)).await;
+        }
+    }
+    let file = std::fs::File::create(output.with_extension("gif")).unwrap();
+    let mut encoder = GifEncoder::new_with_speed(std::io::BufWriter::new(file), 10);
+    encoder.set_repeat(Repeat::Infinite).unwrap();
+    encoder.encode_frames(frames).unwrap();
 }
 
 /// Exercise the real selection handler and both ends of the label transition.
